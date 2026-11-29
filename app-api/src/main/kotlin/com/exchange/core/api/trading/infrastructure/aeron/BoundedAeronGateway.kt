@@ -284,7 +284,9 @@ internal class BoundedAeronGateway(
 
     private fun <T> enqueue(pending: Pending<T>): CompletableFuture<T> {
         synchronized(admissionLock) {
-            val recovery = if (recoveryGate != null && pending.isOrderOrCancellation) recoveryGate.current else null
+            val tokenChange = pending is Pending.Control && pending.command != BoundedTradingCommand.Progress
+            val needsRecoveryApproval = pending.isOrderOrCancellation || (recoveryGate?.protectTokenChanges == true && tokenChange)
+            val recovery = if (needsRecoveryApproval) recoveryGate?.current else null
             if (closing || shutdown != null || !available) {
                 pending.result.completeExceptionally(BoundedGatewayException("GATEWAY_UNAVAILABLE", false))
             } else if (recovery != null && !recovery.isReadyFor(observedFundsTerm)) {

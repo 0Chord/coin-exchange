@@ -5,6 +5,7 @@ import com.exchange.core.api.trading.application.BalanceQueryCode
 import com.exchange.core.api.trading.application.BalanceSourceStatus
 import com.exchange.core.api.trading.application.OrderQueryLifecycle
 import com.exchange.core.api.trading.application.OrderQueryNamespace
+import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
@@ -13,7 +14,15 @@ import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
 import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
+import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecoveryOrder
 import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCodec
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryCut
+import com.exchange.core.api.trading.infrastructure.recovery.splitRecoveryOrigin
+import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.LedgerReconciliationScope
+import com.exchange.core.ledger.ReconciliationStatus
+import com.exchange.core.ledger.ReservationHold
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsLedgerRecovery
@@ -39,6 +48,7 @@ internal class ArchiveOrderQueryFeedWorker(
     private val fundsSource: SplitArchiveSource,
     matchingSources: Map<ClusterLineage, SplitArchiveSource>,
     private val applyBalances: ((TradingMarketContext) -> Boolean)? = null,
+    private val protection: SplitRecoveryDurabilityGate? = null,
 ) : AutoCloseable {
     private val context =
         configuration.topology.fundsManifest.markets
@@ -46,7 +56,7 @@ internal class ArchiveOrderQueryFeedWorker(
     private val market = context.market.marketId.value
     private val stream = configuration.matchingConfiguration.resultStream(context.market.marketId)
     private val matchingSource = matchingSources.getValue(stream.matchingLineage)
-    private var funds = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration)
+    private var funds = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureRecoveryFacts = protection != null)
     private var matching = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
     private val codec = OrderQuerySourceCodec(configuration.inputContractVersion)
     private val running = AtomicBoolean(true)
@@ -64,6 +74,8 @@ internal class ArchiveOrderQueryFeedWorker(
     private var matched = 0L
     private var settled = 0L
     private var ledgerThrough = 0L
+    private var fundsOrigin: String? = null
+    private var matchingOrigin: String? = null
     private val admissions = ArrayDeque<FundsOrderDispatch>()
     private val matches = ArrayDeque<MatchingResultEnvelope>()
     private val settlements = ArrayDeque<SettlementFact>()
@@ -96,6 +108,7 @@ internal class ArchiveOrderQueryFeedWorker(
         try {
             projectUntilClosed()
         } finally {
+            protection?.suspendOrders(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE)
             if (balanceStatus.error != BalanceQueryCode.QUERY_INCONSISTENT) balanceStatus = BalanceSourceStatus()
             for (source in listOf(fundsSource, matchingSource)) {
                 runCatching(source::close).onFailure { logger.warn("Archive 조회 원본을 닫지 못했습니다", it) }
@@ -121,21 +134,50 @@ internal class ArchiveOrderQueryFeedWorker(
                     initialized = true
                 }
                 checkRunning()
+                val cut = protection?.cut
+                if (protection != null && cut == null) {
+                    if (verified) store.suspendProjection()
+                    balanceStatus = BalanceSourceStatus()
+                    verified = false
+                    Thread.sleep(20)
+                    continue
+                }
                 val progress = store.progress()
                 val durable = savedSequences(progress)
+                if (cut != null) {
+                    val protected = cut.progress
+                    require(
+                        durable.admissions <= protected.admissions && durable.matches <= protected.results &&
+                            durable.settlements <= protected.settlements && durable.financial <= protected.settlements &&
+                            durable.ledger <= protected.ledger,
+                    ) { "PostgreSQL 조회 기록이 외부 복원 범위보다 앞섭니다" }
+                }
                 if (durable.wentBackFrom(saved)) {
                     checkRunning()
                     balanceStatus = BalanceSourceStatus()
+                    protection?.suspendOrders(OrderQueryRecoveryFailure.DB_UNAVAILABLE)
                     store.suspendProjection()
                     rewind()
                     verified = false
                 }
                 saved = durable
-                val advanced = collect()
-                if (!verified && fundsRead.caughtUp && matchingRead.caughtUp && pendingEmpty() && funds.isReady && matching.isReady) {
-                    verified = verifyCatchUp()
+                val advanced = collect(cut)
+                val atProtectedBoundary = fundsRead.caughtUp && matchingRead.caughtUp && pendingEmpty() && funds.isReady && matching.isReady
+                if (!verified && atProtectedBoundary) {
+                    val ordersSettled = protection == null || protectedOrdersSettled()
+                    if (cut != null) {
+                        val protected = cut.progress
+                        require(
+                            admitted == protected.admissions && matched == protected.results && settled == protected.settlements &&
+                                ledgerThrough == protected.ledger,
+                        ) { "Archive의 업무 진행 위치와 외부 복원 범위가 다릅니다" }
+                    }
+                    verified = ordersSettled && verifyCatchUp()
                 }
                 val balancesAdvanced = projectBalances()
+                if (verified && balanceProjectionError == null && !balancesAdvanced) {
+                    protection?.projectionReady(fundsRead, matchingRead, ledgerThrough)
+                }
                 if (!advanced && !balancesAdvanced) Thread.sleep(20)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -143,6 +185,7 @@ internal class ArchiveOrderQueryFeedWorker(
             } catch (failure: Exception) {
                 if (!running.get()) break
                 balanceStatus = BalanceSourceStatus(error = BalanceQueryCode.QUERY_UNAVAILABLE)
+                protection?.suspendOrders(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE)
                 if (failure is IllegalArgumentException || failure is OrderQueryWriteConflictException ||
                     failure is OrderQueryInconsistentException || failure is OrderQueryLedgerException
                 ) {
@@ -174,13 +217,17 @@ internal class ArchiveOrderQueryFeedWorker(
         }
     }
 
-    private fun collect(): Boolean {
+    private fun collect(cut: SplitRemoteRecoveryCut?): Boolean {
         val previousFunds = fundsRead.position
         val previousMatching = matchingRead.position
         if (admissions.isEmpty() && ledger.isEmpty() && settlements.isEmpty()) {
             checkRunning()
             fundsRead =
-                fundsSource.read(previousFunds) { frame ->
+                read(fundsSource, previousFunds, cut?.funds?.appliedThrough) { frame ->
+                    if (cut != null && fundsOrigin == null) {
+                        fundsOrigin = splitRecoveryOrigin(frame)
+                        require(cut.fundsOrigin == fundsOrigin) { "자금 Archive와 외부 사본의 시작 기록이 다릅니다" }
+                    }
                     val facts = funds.apply(frame)
                     admissions.addAll(facts.admissions)
                     ledger.addAll(facts.ledger)
@@ -228,7 +275,11 @@ internal class ArchiveOrderQueryFeedWorker(
         if (matches.isEmpty()) {
             checkRunning()
             matchingRead =
-                matchingSource.read(previousMatching) { frame ->
+                read(matchingSource, previousMatching, cut?.matching?.appliedThrough) { frame ->
+                    if (cut != null && matchingOrigin == null) {
+                        matchingOrigin = splitRecoveryOrigin(frame)
+                        require(cut.matchingOrigin == matchingOrigin) { "매칭 Archive와 외부 사본의 시작 기록이 다릅니다" }
+                    }
                     val facts = matching.apply(frame)
                     matches.addAll(facts.matching)
                     facts.matching.lastOrNull()?.let { matched = it.resultSequence }
@@ -262,6 +313,14 @@ internal class ArchiveOrderQueryFeedWorker(
         return previousFunds != fundsRead.position || previousMatching != matchingRead.position
     }
 
+    private fun read(
+        source: SplitArchiveSource,
+        previous: Long,
+        protectedThrough: Long?,
+        consume: (RecordedApplicationFrame) -> Unit,
+    ): SplitArchiveRead =
+        if (protectedThrough == null) source.read(previous, consume) else source.readThrough(previous, protectedThrough, consume)
+
     private fun pendingEmpty(): Boolean = admissions.isEmpty() && matches.isEmpty() && settlements.isEmpty() && ledger.isEmpty()
 
     private fun projectBalances(): Boolean {
@@ -290,6 +349,7 @@ internal class ArchiveOrderQueryFeedWorker(
                         throw failure
                     }
                 }
+            protection?.suspendOrders(OrderQueryRecoveryFailure.DB_UNAVAILABLE)
             if (balanceProjectionError != code) logger.warn("PostgreSQL 잔고 반영 실패", failure)
             balanceProjectionError = code
             balanceStatus = balanceStatus.copy(error = code, session = Any())
@@ -310,7 +370,7 @@ internal class ArchiveOrderQueryFeedWorker(
 
     private fun rewind() {
         // DB 백업의 순번이 뒤로 이동하면 남아 있는 로그 처음부터 원문과 커밋 순번을 다시 대조한다.
-        funds = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration)
+        funds = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureRecoveryFacts = protection != null)
         matching = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
         fundsRead = SplitArchiveRead(0, false)
         matchingRead = SplitArchiveRead(0, false)
@@ -318,6 +378,8 @@ internal class ArchiveOrderQueryFeedWorker(
         matched = 0
         settled = 0
         ledgerThrough = 0
+        fundsOrigin = null
+        matchingOrigin = null
         balanceProjectionError = null
         admissions.clear()
         matches.clear()
@@ -337,12 +399,14 @@ internal class ArchiveOrderQueryFeedWorker(
         if (progress.admissionThrough > admitted || storedMatching > matched || storedSettlement > settled ||
             storedFinancial > settled || storedLedger > ledgerThrough
         ) {
+            require(protection == null) { "PostgreSQL 조회 기록이 외부 복원 범위보다 앞섭니다" }
             return false
         }
         require(progress.admissionThrough == admitted && storedMatching == matched)
         require(storedSettlement == settled && storedFinancial == settled && storedLedger == ledgerThrough)
         checkRunning()
         store.verifyLedgerPrefix(ledgerThrough)
+        if (protection != null) reconcileProtectedLedger()
         checkRunning()
         store.verifySources(
             OrderQuerySourceBounds(admitted, 0, completeFromGenesis = true),
@@ -351,6 +415,55 @@ internal class ArchiveOrderQueryFeedWorker(
             progress,
         )
         return true
+    }
+
+    private fun protectedOrdersSettled(): Boolean {
+        val fundsState = funds.recoveryState(0)
+        val bookState = matching.recoveryState(0)
+        return fundsState.issued == bookState.issued &&
+            fundsState.matchingAppliedThrough == bookState.issued && fundsState.resultThrough == bookState.resultThrough
+    }
+
+    private fun reconcileProtectedLedger() {
+        val fundsOrders = ArrayList<OrderQueryRecoveryOrder>()
+        val matchingOrders = ArrayList<OrderQueryRecoveryOrder>()
+        val balances = ArrayList<Balance>()
+        var nextOffset: Int? = 0
+        while (nextOffset != null) {
+            val page = funds.recoveryState(nextOffset)
+            fundsOrders.addAll(page.orders)
+            balances.addAll(page.balances)
+            nextOffset = page.nextOffset
+        }
+        nextOffset = 0
+        while (nextOffset != null) {
+            val page = matching.recoveryState(nextOffset)
+            matchingOrders.addAll(page.orders)
+            nextOffset = page.nextOffset
+        }
+        val expectedOrders = fundsOrders.associate { order -> order.orderId to (order.userId to order.remainingQuantity) }
+        val actualOrders = matchingOrders.associate { order -> order.orderId to (order.userId to order.remainingQuantity) }
+        require(expectedOrders.size == fundsOrders.size && actualOrders.size == matchingOrders.size && expectedOrders == actualOrders) {
+            "외부 복원 범위의 자금 예약과 주문장이 일치하지 않습니다"
+        }
+        val reservations =
+            fundsOrders.map { order ->
+                ReservationHold(
+                    market,
+                    order.orderId.value,
+                    order.userId,
+                    checkNotNull(order.assetId),
+                    "ACTIVE",
+                    checkNotNull(order.hold).value,
+                )
+            }
+        val definition = context.market
+        val scope = LedgerReconciliationScope(definition.marketId, definition.baseAssetId, definition.quoteAssetId)
+        val progress = funds.recoveryLedger()
+        val report = store.reconcileLedger(scope, fundsRead.position, progress, balances, reservations, ::checkRunning)
+        require(report.status == ReconciliationStatus.MATCHED || (progress.issued == 0L && report.status == ReconciliationStatus.EMPTY)) {
+            "외부 복원 범위의 잔고와 PostgreSQL 원장이 일치하지 않습니다"
+        }
     }
 
     private fun checkRunning() {

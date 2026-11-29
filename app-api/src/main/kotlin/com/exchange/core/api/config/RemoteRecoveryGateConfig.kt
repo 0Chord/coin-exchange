@@ -3,7 +3,10 @@ package com.exchange.core.api.config
 import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.recovery.FileRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
 import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -16,9 +19,9 @@ import java.nio.file.Path
  * 이 reader는 쓰기 API가 없으며, 공유 경로에서 인증서를 생성하거나 복구하지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = ["TRADING_GATEWAY_PROTECTION"], havingValue = "remote")
 class RemoteRecoveryGateConfig {
     @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = ["TRADING_GATEWAY_PROTECTION"], havingValue = "remote")
     internal fun fileRecoveryDurabilityGate(environment: Environment): FileRecoveryDurabilityGate {
         val values = boundedGatewayEnvironment(environment)
         val settings = AeronGatewaySettings.from(values)
@@ -46,6 +49,45 @@ class RemoteRecoveryGateConfig {
             pollIntervalMs = pollMs,
         )
     }
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = ["TRADING_GATEWAY_PROTECTION"], havingValue = "split-remote")
+    internal fun splitRecoveryDurabilityGate(
+        environment: Environment,
+        archiveNodes: OrderQueryArchiveNodes,
+    ): SplitRecoveryDurabilityGate {
+        val values = boundedGatewayEnvironment(environment)
+        val gateway = AeronGatewaySettings.from(values)
+        val root = Path.of(requireNotNull(values["TRADING_GATEWAY_RECOVERY_ROOT"]))
+        require(root.isAbsolute && root.normalize() == root && Files.isDirectory(root, NOFOLLOW_LINKS))
+        val epoch = requireNotNull(values["TRADING_GATEWAY_RECOVERY_AUTHORITY_EPOCH"]).toLong()
+        val funds = archiveNodes.funds.first()
+        val matching = archiveNodes.matching.first()
+        require(funds.hasFundsIngress(gateway.ingressEndpoints)) {
+            "외부 보호 WAS의 거래 ingress와 자금 Archive 설정이 다릅니다"
+        }
+        val authorityId = requireNotNull(PrimaryProcessFence.boundAuthorityId(funds)) { "자금 외부 복구 권한을 먼저 준비해야 합니다" }
+        require(PrimaryProcessFence.boundAuthorityId(matching) == authorityId) { "두 역할이 같은 외부 복구 권한을 사용해야 합니다" }
+        val fundsEpoch = SplitRemoteRecoveryPromotion.requiredAuthorityEpoch(funds)
+        val matchingEpoch = SplitRemoteRecoveryPromotion.requiredAuthorityEpoch(matching)
+        require(fundsEpoch == matchingEpoch && (fundsEpoch == null || fundsEpoch == epoch)) {
+            "WAS 권한 세대가 두 교체 Archive의 복구 권한과 다릅니다"
+        }
+        val pollMs = values["TRADING_GATEWAY_RECOVERY_POLL_INTERVAL_MS"]?.toLong() ?: 5
+        val maxLagBytes = values["TRADING_GATEWAY_RECOVERY_MAX_LAG_BYTES"]?.toLong() ?: 16L * 1024 * 1024
+        require(epoch > 0 && pollMs in 1..1_000 && maxLagBytes > 0)
+        return SplitRecoveryDurabilityGate(
+            root = root,
+            funds = funds,
+            matching = matching,
+            authorityEpoch = epoch,
+            authorityId = authorityId,
+            maxPending = gateway.queueCapacity + gateway.maxInFlight,
+            timeoutMs = gateway.resultTimeoutMs,
+            pollIntervalMs = pollMs,
+            maxLagBytes = maxLagBytes,
+        )
+    }
 }
 
 internal fun boundedGatewayEnvironment(environment: Environment): Map<String, String> {
@@ -64,6 +106,7 @@ internal fun boundedGatewayEnvironment(environment: Environment): Map<String, St
             "TRADING_GATEWAY_RECOVERY_ROOT",
             "TRADING_GATEWAY_RECOVERY_AUTHORITY_EPOCH",
             "TRADING_GATEWAY_RECOVERY_POLL_INTERVAL_MS",
+            "TRADING_GATEWAY_RECOVERY_MAX_LAG_BYTES",
         )
     return names.mapNotNull { name -> environment.getProperty(name)?.let { name to it } }.toMap()
 }
