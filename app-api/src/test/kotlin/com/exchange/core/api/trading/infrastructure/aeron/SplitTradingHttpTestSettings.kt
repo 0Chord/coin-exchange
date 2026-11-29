@@ -29,6 +29,7 @@ internal class SplitTradingHttpTestSettings(
         consumerId: String? = null,
         persistSettlements: Boolean = false,
         archiveQuery: Boolean = false,
+        advertisedHost: String = "127.0.0.1",
     ): Map<String, String> {
         val port = if (role == TradingServiceRole.FUNDS) base else base + 16
         val querySettings =
@@ -47,13 +48,13 @@ internal class SplitTradingHttpTestSettings(
             "SPLIT_MATCHING_LINEAGE_HIGH" to "51",
             "SPLIT_MATCHING_LINEAGE_LOW" to "52",
             "SPLIT_OWNERSHIP_EPOCH" to "1",
-            "SPLIT_FUNDS_INGRESS" to "0=127.0.0.1:$base",
-            "SPLIT_MATCHING_INGRESS" to "0=127.0.0.1:${base + 16}",
+            "SPLIT_FUNDS_INGRESS" to "0=$advertisedHost:$base",
+            "SPLIT_MATCHING_INGRESS" to "0=$advertisedHost:${base + 16}",
             "FUNDING_RUN_ROOT" to directory.resolve(role.name.lowercase()).toString(),
             "FUNDING_BASE_PORT" to port.toString(),
             "FUNDING_MEMBER_ID" to "0",
-            "FUNDING_HOST" to "127.0.0.1",
-            "FUNDING_MEMBERS" to "0,${(0..4).joinToString(",") { "127.0.0.1:${port + it}" }}",
+            "FUNDING_HOST" to advertisedHost,
+            "FUNDING_MEMBERS" to "0,${(0..4).joinToString(",") { "$advertisedHost:${port + it}" }}",
             "FUNDING_RUN_ID" to "split-http",
         ) + querySettings
     }

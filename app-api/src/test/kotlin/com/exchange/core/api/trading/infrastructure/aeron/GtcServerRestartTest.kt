@@ -1,8 +1,16 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.codec.BoundedMarketProgress
+import com.exchange.core.api.trading.infrastructure.recovery.ArchiveRecoveryProof
+import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
+import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import com.exchange.core.order.Side
+import com.exchange.core.trading.TradingServiceRole
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -13,10 +21,19 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -110,6 +127,339 @@ class GtcServerRestartTest {
             )
         }
     }
+
+    @Test
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
+    fun `외부 저장 확인 유실과 전체 거래 볼륨 유실 뒤 원래 주문의 잔량을 한번만 반환한다`() {
+        GtcExternalBackupHost.fromEnvironment(directory).use { host -> verifyExternalRecovery(host) }
+    }
+
+    private fun verifyExternalRecovery(remoteHost: GtcExternalBackupHost?) {
+        val tradingHost = remoteHost?.tradingHost ?: "127.0.0.1"
+        verifyGtcRestart(directory, controlFundsResults = true, advertisedHost = tradingHost) { database, cluster, client ->
+            val jdbc = database.jdbc()
+            val backupRoot = directory.resolve("external-original")
+            val deliveryRoot = directory.resolve("was-proof-original")
+            val initialSettings = protectedWasSettings(deliveryRoot, 1)
+            val fencePath = directory.resolve("split-primary-fence.bin")
+            val hostKey = "a".repeat(64)
+            var initialBackup: GtcExternalRecoveryBackup? = null
+            val first: TradingHttp
+            try {
+                val url =
+                    cluster.start(initialSettings) {
+                        cluster.snapshot()
+                        val backup =
+                            GtcExternalRecoveryBackup.start(
+                                backupRoot,
+                                deliveryRoot,
+                                cluster,
+                                authorityEpoch = 1,
+                                remoteHost = remoteHost,
+                            )
+                        initialBackup = backup
+                        backup.awaitSaved()
+                        cluster.capturePrimaryFence(backup.root).saveSplit(fencePath, hostKey)
+                        val fundsSettings = cluster.nodeSettings(TradingServiceRole.FUNDS)
+                        val reused = assertFails { PrimaryProcessFence.requireUnboundStartup(fundsSettings) }
+                        assertTrue(reused.message.orEmpty().contains("원래 실행"))
+                        backup.deliverAcknowledgements(true)
+                    }
+                first = TradingHttp(client, url, cluster::recordHttp, requestTimeout = Duration.ofSeconds(15))
+            } catch (failure: Throwable) {
+                initialBackup?.close()
+                throw failure
+            }
+
+            val buy: AcceptedOrder
+            val sell: AcceptedOrder
+            val firstTrade: String
+            val readyProgress: EngineProgress
+            val beforeLoss: DatabaseRows
+            val targets = cluster.recoveryTargets(directory.resolve("replacement"))
+            val lossStarted: Long
+            val damageCheckDuration: Long
+            checkNotNull(initialBackup).use { external ->
+                first.awaitBalance("buyer", "USDT", 3, available = 1_000, reserved = 0)
+                for (user in listOf("buyer", "seller", "later-buyer")) first.openChannel(user, awaitRecovery = true)
+
+                // 자금 JVM이 원래 접수를 처리하고 외부에 도달해도 WAS가 확인을 읽기 전에는 202가 오지 않는다.
+                external.deliverAcknowledgements(false)
+                val sellBody = order("seller", "SELL", quantity = 1, sequence = 1)
+                val waitingSeller = first.submitAsync(sellBody)
+                val sellerPosition = awaitAdmissionPosition(cluster, 1)
+                val sellerCut = external.awaitSaved(fundsThrough = sellerPosition)
+                assertFalse(waitingSeller.isDone, "외부 보존 확인을 전달하기 전에 접수 응답했습니다")
+                external.deliverAcknowledgements(true)
+                val sellerDelivered = external.awaitDelivered(fundsThrough = sellerPosition)
+                println(
+                    "최초 접수 로컬 위치 $sellerPosition, 외부 저장 위치 ${sellerCut.funds.appliedThrough}, " +
+                        "WAS 전달 위치 ${sellerDelivered.funds.appliedThrough}",
+                )
+                sell = first.readAccepted(sellBody, waitingSeller.get(15, TimeUnit.SECONDS))
+                first.awaitOrder(sell, "RESTING", filled = 0, remaining = 1, resultSequence = 1)
+                val beforeBuy = readDatabase(jdbc)
+
+                // 매칭까지 외부에 기록하고 자금 정산과 WAS에 전달하는 확인을 각각 보류한다.
+                cluster.allowFundsResultsThrough(1)
+                external.deliverAcknowledgements(false)
+                val beforeBuyCut = SplitRemoteRecoveryFiles.read(deliveryRoot)
+                val buyBody = order("buyer", "BUY", quantity = 3, sequence = 1)
+                val waitingBuy = first.submitAsync(buyBody)
+                val buyPosition = awaitAdmissionPosition(cluster, 2)
+                cluster.awaitMatchingResultState(issued = 2, fundsSettledThrough = 1)
+                val pendingMatchingPosition = cluster.confirmedPosition(TradingServiceRole.MATCHING)
+                val pendingFunds = cluster.fundsState()
+                val reservedBuy = pendingFunds.path("reservations").values().single { it.path("orderId").asString() != sell.id }
+                val originalBuyId = reservedBuy.path("orderId").asString()
+                assertTrue(originalBuyId.isNotBlank())
+                assertFundsBalance(pendingFunds, "buyer", "USDT", available = 694, held = 306)
+                assertActiveReservation(pendingFunds, originalBuyId, quantity = 3, held = 306)
+                assertTrue(beforeBuyCut.funds.appliedThrough < buyPosition)
+                external.awaitSaved(fundsThrough = buyPosition, matchingThrough = pendingMatchingPosition)
+                assertEquals(beforeBuyCut, SplitRemoteRecoveryFiles.read(deliveryRoot))
+                val unknown = waitingBuy.get(15, TimeUnit.SECONDS)
+                cluster.recordHttp(unknown)
+                assertEquals(504, unknown.statusCode(), unknown.body())
+                assertEquals("OUTCOME_UNKNOWN", json.readTree(unknown.body()).path("status").asString())
+                assertEquals(beforeBuy, readDatabase(jdbc), "외부 확인 상한을 넘어 조회에 반영했습니다")
+
+                external.deliverAcknowledgements(true)
+                val originalBuy = AcceptedOrder(buyBody, originalBuyId, sell.admissionSequence + 1, sell.marketAdmissionSequence + 1)
+                first.awaitOrder(originalBuy, "PARTIALLY_FILLED", filled = 1, remaining = 2, resultSequence = 2, financial = "PENDING")
+                val pendingBuyTrade = first.awaitPendingFill(originalBuy)
+                assertEquals(pendingBuyTrade, first.awaitPendingFill(sell))
+                assertTrue(readDatabase(jdbc).settlements.isEmpty())
+                cluster.allowFundsResultsThrough(Long.MAX_VALUE)
+                cluster.awaitMatchingResultState(issued = 2, fundsSettledThrough = 2)
+                firstTrade = assertPartialTrade(first, originalBuy, sell, ledgerSequence = 6)
+                assertEquals(pendingBuyTrade, firstTrade)
+
+                // 초기 504 이후 이미 정산된 요청을 재전송해 같은 최초 응답과 원장을 대조한다.
+                val settledBeforeRetry = readDatabase(jdbc)
+                buy = first.submit(buyBody)
+                assertEquals(originalBuy, buy)
+                assertEquals(settledBeforeRetry, readDatabase(jdbc))
+                readyProgress = readProgress(cluster)
+                assertEquals(2L, readyProgress.admissionSequence)
+                beforeLoss = readDatabase(jdbc)
+                assertLedger(beforeLoss, ledgerThrough = 6, reserveCount = 2, settlementCount = 1, releaseCount = 0)
+                val appliedPosition = cluster.progress().appliedLogPosition
+                val matchingPosition = cluster.confirmedPosition(TradingServiceRole.MATCHING)
+                external.awaitSaved(fundsThrough = appliedPosition, matchingThrough = matchingPosition)
+
+                // 원본 경로 전체가 사라진 뒤에만 빈 교체 경로로 승격한다.
+                lossStarted = System.nanoTime()
+                cluster.discardAllPrimaryStorage()
+                external.close()
+                val damageCheckStarted = System.nanoTime()
+                assertDamagedExternalArchiveIsRejected(external, targets.single { it.role == TradingServiceRole.MATCHING })
+                damageCheckDuration = System.nanoTime() - damageCheckStarted
+                val cut = SplitRemoteRecoveryFiles.read(external.root)
+                assertFails { PrimaryProcessFence.loadSplit(fencePath, "b".repeat(64)) }
+                val fence = PrimaryProcessFence.loadSplit(fencePath, hostKey)
+                SplitRemoteRecoveryPromotion.prepare(
+                    backupRoot = external.root,
+                    fundsBackupRoot = external.fundsRoot,
+                    matchingBackupRoot = external.matchingRoot,
+                    cut = cut,
+                    fundsTarget = targets.single { it.role == TradingServiceRole.FUNDS },
+                    matchingTarget = targets.single { it.role == TradingServiceRole.MATCHING },
+                    fence = fence,
+                )
+            }
+
+            cluster.startRecoveryNodes(targets)
+            val restoredFunds = cluster.fundsState()
+            assertFundsBalance(restoredFunds, "buyer", "USDT", available = 694, held = 204)
+            assertActiveReservation(restoredFunds, buy.id, quantity = 2, held = 204)
+            cluster.awaitMatchingResultState(issued = 2, fundsSettledThrough = 2)
+            assertEquals(readyProgress, readProgress(cluster))
+
+            cluster.snapshot()
+            val recoveredDelivery = directory.resolve("was-proof-recovered")
+            val recoveredRoot = directory.resolve("external-recovered")
+            val recoveredBackup =
+                GtcExternalRecoveryBackup.start(
+                    recoveredRoot,
+                    recoveredDelivery,
+                    cluster,
+                    authorityEpoch = 2,
+                    remoteHost = remoteHost,
+                )
+            recoveredBackup.use { external ->
+                external.awaitSaved()
+                val recoveredFence = directory.resolve("split-recovered-primary-fence.bin")
+                cluster.capturePrimaryFence(external.root).saveSplit(recoveredFence, hostKey)
+                val recoveredUrl = cluster.startRecoveryWas(protectedWasSettings(recoveredDelivery, 2))
+                val resumed = TradingHttp(client, recoveredUrl, cluster::recordHttp, requestTimeout = Duration.ofSeconds(15))
+                val laterBody = order("later-buyer", "BUY", quantity = 1, sequence = 1)
+                val unopened = resumed.submitAsync(laterBody).get(15, TimeUnit.SECONDS)
+                cluster.recordHttp(unopened)
+                assertEquals(503, unopened.statusCode(), unopened.body())
+                assertEquals("NOT_SUBMITTED", json.readTree(unopened.body()).path("status").asString())
+                assertEquals(readyProgress, readProgress(cluster))
+                assertEquals(beforeLoss, readDatabase(jdbc))
+
+                external.deliverAcknowledgements(true)
+                assertEquals(firstTrade, assertPartialTrade(resumed, buy, sell, ledgerSequence = 6))
+                resumed.awaitBook(resultSequence = 2, bids = 2)
+                assertEquals(beforeLoss, readDatabase(jdbc))
+                assertEquals(buy, resumed.submit(buy.body))
+                val beforeReturnCut = SplitRemoteRecoveryFiles.read(recoveredDelivery)
+
+                val cancelled = resumed.cancel(buy.id, user = "buyer", sequence = 2)
+                resumed.awaitOrder(buy, "CANCELLED", filled = 1, remaining = 0, cancelled = 2, resultSequence = 3)
+                resumed.awaitBook(resultSequence = 3, bids = 0)
+                resumed.awaitBalance("buyer", "USDT", 7, available = 898, reserved = 0)
+                assertEquals(cancelled, resumed.cancel(buy.id, user = "buyer", sequence = 2))
+                val returned = readDatabase(jdbc)
+                assertEquals(beforeLoss.ledger, returned.ledger.dropLast(1))
+                assertEquals(beforeLoss.settlements, returned.settlements)
+                assertEquals(beforeLoss.postings, returned.postings)
+                assertLedger(returned, ledgerThrough = 7, reserveCount = 2, settlementCount = 1, releaseCount = 1)
+                assertTransfer(returned.entry(7), "RELEASE", "buyer", "USDT", 204)
+
+                val later = resumed.submit(laterBody)
+                assertEquals(buy.admissionSequence + 1, later.admissionSequence)
+                resumed.awaitOrder(later, "RESTING", filled = 0, remaining = 1, resultSequence = 4)
+                resumed.awaitBalance("later-buyer", "USDT", 8, available = 198, reserved = 102)
+                val rtoMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lossStarted - damageCheckDuration)
+                val environment = if (remoteHost == null) "동일 호스트 로컬 시험" else "외부 백업 JVM 시험"
+                println("기존 시험 볼륨 전부 유실 후 신규 HTTP 주문 조회까지 ${rtoMs}ms ($environment)")
+                val latestRows = readDatabase(jdbc)
+                assertEquals(returned.ledger, latestRows.ledger.dropLast(1))
+
+                val beforeBlocked = readProgress(cluster)
+                external.withExternalCapacityPressure {
+                    resumed.awaitAdmissionUnavailable(buy.body)
+                    val limited =
+                        resumed.postCancellationAsync(later.id, user = "later-buyer", sequence = 2).get(15, TimeUnit.SECONDS)
+                    assertEquals(503, limited.statusCode(), limited.body())
+                    assertEquals("NOT_SUBMITTED", json.readTree(limited.body()).path("status").asString())
+                    assertEquals(beforeBlocked, readProgress(cluster))
+                    assertEquals(latestRows, readDatabase(jdbc))
+                    resumed.awaitOrder(later, "RESTING", filled = 0, remaining = 1, resultSequence = 4)
+                }
+                resumed.awaitOrder(later, "RESTING", filled = 0, remaining = 1, resultSequence = 4)
+
+                external.deliverAcknowledgements(false)
+                val proof = recoveredDelivery.resolve(SplitRemoteRecoveryFiles.FILE_NAME)
+                val bytes = Files.readAllBytes(proof)
+                bytes[0] = (bytes[0].toInt() xor 1).toByte()
+                RemoteRecoveryFiles.writeForced(proof, bytes)
+                resumed.awaitUnavailable(later.id)
+                val blockedCancel =
+                    resumed.postCancellationAsync(later.id, user = "later-buyer", sequence = 2).get(15, TimeUnit.SECONDS)
+                cluster.recordHttp(blockedCancel)
+                assertEquals(503, blockedCancel.statusCode(), blockedCancel.body())
+                assertEquals("NOT_SUBMITTED", json.readTree(blockedCancel.body()).path("status").asString())
+                assertEquals(beforeBlocked, readProgress(cluster))
+                assertEquals(latestRows, readDatabase(jdbc))
+
+                // 새 WAS에서 유효하지만 반환보다 앞선 외부 증명을 읽어 실제 DB 초과를 대조한다.
+                val behindProof = Files.createDirectory(directory.resolve("was-proof-behind-db"))
+                SplitRemoteRecoveryFiles.publish(behindProof, beforeReturnCut)
+                val behindUrl = cluster.replaceRecoveredWas(protectedWasSettings(behindProof, 2))
+                val behind = TradingHttp(client, behindUrl, cluster::recordHttp, requestTimeout = Duration.ofSeconds(15))
+                awaitDatabaseAheadBlock(jdbc)
+                behind.awaitUnavailable(later.id)
+                val refused = behind.postCancellationAsync(later.id, user = "later-buyer", sequence = 2).get(15, TimeUnit.SECONDS)
+                assertEquals(503, refused.statusCode(), refused.body())
+                assertEquals("NOT_SUBMITTED", json.readTree(refused.body()).path("status").asString())
+                assertEquals(beforeBlocked, readProgress(cluster))
+                assertEquals(latestRows, readDatabase(jdbc))
+            }
+        }
+    }
+
+    private fun assertDamagedExternalArchiveIsRejected(
+        backup: GtcExternalRecoveryBackup,
+        matchingSettings: SplitTradingNodeSettings,
+    ) {
+        val cut = SplitRemoteRecoveryFiles.read(backup.root)
+        val matchingCopy = Files.createDirectory(directory.resolve("damaged-external-copy"))
+        for (name in listOf("archive", "cluster")) {
+            Files.walk(backup.matchingRoot.resolve(name)).use { files ->
+                files.forEach { entry ->
+                    val target = matchingCopy.resolve(backup.matchingRoot.relativize(entry))
+                    if (Files.isDirectory(entry)) Files.createDirectories(target) else Files.copy(entry, target)
+                }
+            }
+        }
+
+        val segment = matchingCopy.resolve("archive/${cut.matching.logRecordingId}-0.rec")
+        FileChannel.open(segment, READ, WRITE).use { channel ->
+            val frameHeader = ByteBuffer.allocate(Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(Int.SIZE_BYTES, channel.read(frameHeader, 0))
+            val firstFrameLength = frameHeader.getInt(0)
+            assertTrue(firstFrameLength > 32 && firstFrameLength.toLong() <= cut.matching.recoverableThrough)
+            // 헤더는 유지하고 이미 증명한 첫 기록의 데이터 바이트만 바꾼다.
+            val offset = firstFrameLength - 1L
+            val original = ByteBuffer.allocate(1)
+            assertEquals(1, channel.read(original, offset))
+            val damaged = (original[0].toInt() xor 1).toByte()
+            assertEquals(1, channel.write(ByteBuffer.wrap(byteArrayOf(damaged)), offset))
+            channel.force(true)
+            try {
+                val failure =
+                    assertFails {
+                        val rejected = Files.createDirectory(directory.resolve("rejected-archive"))
+                        RemoteRecoveryPromotion.prepareArchive(matchingCopy, rejected, cut.matching, logHashStart = 0) { archive ->
+                            ArchiveRecoveryProof(archive, matchingSettings)
+                        }
+                    }
+                assertTrue(failure.message.orEmpty().contains("증명된 위치"), failure.stackTraceToString())
+            } finally {
+                original.flip()
+                assertEquals(1, channel.write(original, offset))
+                channel.force(true)
+            }
+        }
+
+        // 데이터 검증만 다시 실행한다. 별도 복제본을 거래 노드로 승격하지 않는다.
+        val verified = Files.createDirectory(directory.resolve("verified-archive"))
+        RemoteRecoveryPromotion.prepareArchive(matchingCopy, verified, cut.matching, logHashStart = 0) { archive ->
+            ArchiveRecoveryProof(archive, matchingSettings)
+        }
+        assertTrue(Files.isRegularFile(verified.resolve("cluster/recording.log")))
+    }
+
+    private fun awaitDatabaseAheadBlock(jdbc: JdbcTemplate) {
+        val sql = "select blocked_reason from order_query.feed_consumer where namespace = ?"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        do {
+            val reason = jdbc.queryForObject(sql, String::class.java, NAMESPACE)
+            if (reason == "PostgreSQL 조회 기록이 외부 복원 범위보다 앞섭니다") return
+            Thread.sleep(25)
+        } while (System.nanoTime() < deadline)
+        fail("PostgreSQL이 앞선 이유가 DB 조회 상태에 저장되지 않았습니다")
+    }
+
+    private fun awaitAdmissionPosition(
+        cluster: GtcRestartCluster,
+        sequence: Long,
+    ): Long {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (System.nanoTime() < deadline) {
+            val progress = cluster.progress()
+            if (progress.lastAdmissionSequence == sequence) return progress.appliedLogPosition
+            Thread.sleep(25)
+        }
+        error("원래 자금 접수 순번 $sequence 를 확인하지 못했습니다")
+    }
+
+    private fun protectedWasSettings(
+        deliveryRoot: Path,
+        authorityEpoch: Long,
+    ): Map<String, String> =
+        mapOf(
+            "TRADING_GATEWAY_PROTECTION" to "split-remote",
+            "TRADING_GATEWAY_RECOVERY_ROOT" to deliveryRoot.toString(),
+            "TRADING_GATEWAY_RECOVERY_AUTHORITY_EPOCH" to authorityEpoch.toString(),
+            "TRADING_GATEWAY_RESULT_TIMEOUT_MS" to "10000",
+            "exchange.order-query.order-book-enabled" to "true",
+        )
 
     @Test
     fun `정상 재기동 뒤 원래 주문이 먼저 체결되고 종료된 주문의 재전송은 중복 반영되지 않는다`() {
@@ -803,9 +1153,19 @@ class GtcServerRestartTest {
         private val client: HttpClient,
         private val url: String,
         private val recordResponse: (HttpResponse<String>) -> Unit,
+        private val requestTimeout: Duration = Duration.ofSeconds(5),
     ) {
-        fun openChannel(user: String) {
-            val receipt = post("/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""", expectedStatus = 200)
+        fun openChannel(
+            user: String,
+            awaitRecovery: Boolean = false,
+        ) {
+            val receipt =
+                post(
+                    "/channels/0/epoch",
+                    """{"userId":"$user","expectedEpoch":0}""",
+                    expectedStatus = 200,
+                    awaitRecovery = awaitRecovery,
+                )
             assertEquals("ISSUED", receipt.path("status").asString())
             assertEquals(1L, receipt.path("epoch").longValue())
         }
@@ -815,6 +1175,30 @@ class GtcServerRestartTest {
             awaitReconnect: Boolean = false,
         ): AcceptedOrder {
             val receipt = post(ORDERS, body, expectedStatus = 202, awaitReconnect = awaitReconnect)
+            return readAccepted(body, receipt)
+        }
+
+        fun submitAsync(body: String): CompletableFuture<HttpResponse<String>> = postAsync(ORDERS, body)
+
+        fun postCancellationAsync(
+            id: String,
+            user: String,
+            sequence: Int,
+        ): CompletableFuture<HttpResponse<String>> = postAsync("$ORDERS/$id/cancel", cancellationBody(user, sequence))
+
+        fun readAccepted(
+            body: String,
+            response: HttpResponse<String>,
+        ): AcceptedOrder {
+            recordResponse(response)
+            assertEquals(202, response.statusCode(), response.body())
+            return readAccepted(body, json.readTree(response.body()))
+        }
+
+        private fun readAccepted(
+            body: String,
+            receipt: JsonNode,
+        ): AcceptedOrder {
             assertEquals("ACCEPTED", receipt.path("status").asString())
             val id = receipt.path("orderId").asString()
             assertTrue(id.isNotBlank(), receipt.toString())
@@ -830,8 +1214,8 @@ class GtcServerRestartTest {
             sequence: Int,
             awaitReconnect: Boolean = false,
         ): String {
-            val body = """{"userId":"$user","channel":0,"epoch":1,"sequence":$sequence,"expectedConfigurationVersion":1}"""
-            val receipt = post("$ORDERS/$id/cancel", body, expectedStatus = 202, awaitReconnect = awaitReconnect)
+            val receipt =
+                post("$ORDERS/$id/cancel", cancellationBody(user, sequence), expectedStatus = 202, awaitReconnect = awaitReconnect)
             assertEquals("ACCEPTED", receipt.path("status").asString())
             assertEquals(id, receipt.path("orderId").asString())
             return receipt.path("cancelId").asString().also { assertTrue(it.isNotBlank(), receipt.toString()) }
@@ -856,6 +1240,20 @@ class GtcServerRestartTest {
                     body.path("cancelledQuantity").longValue(-1) == cancelled &&
                     body.path("lastAffectedResultSequence").longValue() == resultSequence
             }
+        }
+
+        fun awaitPendingFill(order: AcceptedOrder): String {
+            val result =
+                awaitGet("$ORDERS/${order.id}/fills", "정산을 기다리는 체결 1건") { body ->
+                    val fills = body.path("fills")
+                    val fill = fills.path(0)
+                    body.path("orderId").asString() == order.id && fills.size() == 1 &&
+                        fill.path("settlementStatus").asString() == "PENDING" && !fill.path("chargedFee").isObject
+                }
+            val fill = result.path("fills").path(0)
+            val tradeId = fill.path("tradeId").asString()
+            assertTrue(tradeId.isNotBlank())
+            return tradeId
         }
 
         fun awaitFills(
@@ -902,11 +1300,58 @@ class GtcServerRestartTest {
             }
         }
 
+        fun awaitUnavailable(id: String) {
+            val read = request("$ORDERS/$id").GET().build()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            do {
+                val response = client.send(read, HttpResponse.BodyHandlers.ofString())
+                recordResponse(response)
+                if (response.statusCode() == 503) return
+                Thread.sleep(25)
+            } while (System.nanoTime() < deadline)
+            fail("손상된 외부 기록으로 조회가 계속 열려 있습니다")
+        }
+
+        fun awaitAdmissionUnavailable(duplicateBody: String) = awaitDuplicateStatus(duplicateBody, expected = 503)
+
+        private fun awaitDuplicateStatus(
+            body: String,
+            expected: Int,
+        ) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            do {
+                val response = submitAsync(body).get(15, TimeUnit.SECONDS)
+                recordResponse(response)
+                if (response.statusCode() == expected) return
+                assertTrue(response.statusCode() in setOf(202, 503, 504), response.body())
+                Thread.sleep(25)
+            } while (System.nanoTime() < deadline)
+            fail("동일 요청의 보호 상태가 $expected 로 바뀌지 않았습니다")
+        }
+
+        private fun cancellationBody(
+            user: String,
+            sequence: Int,
+        ) = """{"userId":"$user","channel":0,"epoch":1,"sequence":$sequence,"expectedConfigurationVersion":1}"""
+
+        private fun postAsync(
+            path: String,
+            body: String,
+        ): CompletableFuture<HttpResponse<String>> {
+            val request =
+                request(path)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build()
+            return client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+        }
+
         private fun post(
             path: String,
             body: String,
             expectedStatus: Int,
             awaitReconnect: Boolean = false,
+            awaitRecovery: Boolean = false,
         ): JsonNode {
             val request =
                 request(path)
@@ -920,11 +1365,10 @@ class GtcServerRestartTest {
                 if (response.statusCode() == expectedStatus) return json.readTree(response.body())
 
                 // 원본 자금 명령이 제출되지 않았다고 확정된 요청만 동일 본문으로 다시 보낸다.
-                if (awaitReconnect && response.statusCode() == 503 && System.nanoTime() < deadline) {
+                if ((awaitReconnect || awaitRecovery) && response.statusCode() == 503 && System.nanoTime() < deadline) {
                     val rejection = json.readTree(response.body())
-                    if (rejection.path("status").asString() == "NOT_SUBMITTED" &&
-                        rejection.path("reason").asString() == "GATEWAY_UNAVAILABLE"
-                    ) {
+                    val reason = rejection.path("reason").asString()
+                    if (rejection.path("status").asString() == "NOT_SUBMITTED" && (awaitRecovery || reason == "GATEWAY_UNAVAILABLE")) {
                         Thread.sleep(100)
                         continue
                     }
@@ -952,7 +1396,7 @@ class GtcServerRestartTest {
             } while (true)
         }
 
-        private fun request(path: String) = HttpRequest.newBuilder(URI.create("$url/api/trading/v3$path")).timeout(Duration.ofSeconds(5))
+        private fun request(path: String) = HttpRequest.newBuilder(URI.create("$url/api/trading/v3$path")).timeout(requestTimeout)
     }
 
     companion object {
