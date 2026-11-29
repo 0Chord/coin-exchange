@@ -6,6 +6,7 @@ import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
 import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
 import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryPromotion
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingServiceRole
@@ -125,6 +126,152 @@ class GtcServerRestartTest {
                     "체결 $trade 1건, 예약 102 → 0 USDT, 원장 정산 ${completed.ledger.last().sequence}, " +
                     "재전송 이후 새 예약만 반영한 원장 ${afterReplay.ledger.last().sequence}",
             )
+        }
+    }
+
+    @Test
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
+    fun `504 직후 두 볼륨을 잃어도 가격 차액을 정산하고 잔량 예약을 한번만 반환한다`() {
+        GtcExternalBackupHost.fromEnvironment(directory).use { remoteHost ->
+            val tradingHost = remoteHost?.tradingHost ?: "127.0.0.1"
+            verifyGtcRestart(directory, controlFundsResults = true, advertisedHost = tradingHost) { database, cluster, client ->
+                val jdbc = database.jdbc()
+                val delivery = directory.resolve("original-proof")
+                val fencePath = directory.resolve("original-fence.bin")
+                val hostKey = "a".repeat(64)
+                val targets: List<SplitTradingNodeSettings>
+                var originalBackup: GtcExternalRecoveryBackup? = null
+                val buy: AcceptedOrder
+                val sell: AcceptedOrder
+                val beforeBuy: DatabaseRows
+                try {
+                    val url =
+                        cluster.start(protectedWasSettings(delivery, 1)) {
+                            cluster.snapshot()
+                            val backup =
+                                GtcExternalRecoveryBackup.start(directory.resolve("original-backup"), delivery, cluster, 1, remoteHost)
+                            originalBackup = backup
+                            backup.awaitSaved()
+                            cluster.capturePrimaryFence(backup.root).saveSplit(fencePath, hostKey)
+                            backup.deliverAcknowledgements(true)
+                        }
+                    targets = cluster.recoveryTargets(directory.resolve("replacement"))
+                    val first = TradingHttp(client, url, cluster::recordHttp, requestTimeout = Duration.ofSeconds(15))
+                    first.awaitBalance("buyer", "USDT", 3, available = 1_000, reserved = 0)
+                    first.openChannel("seller", awaitRecovery = true)
+                    first.openChannel("buyer", awaitRecovery = true)
+                    sell = first.submit(order("seller", "SELL", quantity = 1, sequence = 1))
+                    first.awaitOrder(sell, "RESTING", filled = 0, remaining = 1, resultSequence = 1)
+                    first.awaitBalance("seller", "BTC", 4, available = 2, reserved = 1)
+                    cluster.awaitMatchingResultState(issued = 1, fundsSettledThrough = 1)
+                    beforeBuy = readDatabase(jdbc)
+
+                    val backup = checkNotNull(originalBackup)
+                    cluster.allowFundsResultsThrough(1)
+                    backup.deliverAcknowledgements(false)
+                    val buyBody = order("buyer", "BUY", quantity = 3, price = 150, sequence = 1)
+                    val waitingBuy = first.submitAsync(buyBody)
+                    val buyPosition = awaitAdmissionPosition(cluster, 2)
+                    cluster.awaitMatchingResultState(issued = 2, fundsSettledThrough = 1)
+                    val funds = cluster.fundsState()
+                    val reservation = funds.path("reservations").values().single { it.path("orderId").asString() != sell.id }
+                    val orderId = reservation.path("orderId").asString()
+                    assertTrue(orderId.isNotBlank())
+                    buy = AcceptedOrder(buyBody, orderId, 2, 2)
+                    assertFundsBalance(funds, "buyer", "USDT", available = 541, held = 459)
+                    assertActiveReservation(funds, buy.id, quantity = 3, held = 459)
+                    val saved = backup.awaitSaved(buyPosition, cluster.confirmedPosition(TradingServiceRole.MATCHING))
+                    assertEquals(SplitRemoteRecoveryProgress(2, 2, 1, 5), saved.progress)
+                    assertTrue(SplitRemoteRecoveryFiles.read(delivery).funds.appliedThrough < buyPosition)
+                    val unknown = waitingBuy.get(15, TimeUnit.SECONDS)
+                    cluster.recordHttp(unknown)
+                    assertEquals(504, unknown.statusCode(), unknown.body())
+                    assertEquals("OUTCOME_UNKNOWN", json.readTree(unknown.body()).path("status").asString())
+                    assertEquals(beforeBuy, readDatabase(jdbc))
+
+                    // 확인을 다시 전달하거나 같은 주문을 재전송하기 전에 원래 두 거래 볼륨을 제거한다.
+                    cluster.discardAllPrimaryStorage()
+                    backup.close()
+                    val cut = SplitRemoteRecoveryFiles.read(backup.root)
+                    assertEquals(saved.progress, cut.progress)
+                    SplitRemoteRecoveryPromotion.prepare(
+                        backupRoot = backup.root,
+                        fundsBackupRoot = backup.fundsRoot,
+                        matchingBackupRoot = backup.matchingRoot,
+                        cut = cut,
+                        fundsTarget = targets.single { it.role == TradingServiceRole.FUNDS },
+                        matchingTarget = targets.single { it.role == TradingServiceRole.MATCHING },
+                        fence = PrimaryProcessFence.loadSplit(fencePath, hostKey),
+                    )
+                } finally {
+                    originalBackup?.close()
+                }
+
+                cluster.startRecoveryNodes(targets)
+                cluster.awaitMatchingResultState(issued = 2, fundsSettledThrough = 1)
+                val restored = cluster.fundsState()
+                assertFundsBalance(restored, "buyer", "USDT", available = 541, held = 459)
+                assertActiveReservation(restored, buy.id, quantity = 3, held = 459)
+                assertEquals(beforeBuy, readDatabase(jdbc))
+
+                // 복원된 매칭 결과를 정산한 뒤에 처음으로 같은 HTTP 주문을 다시 보낸다.
+                cluster.allowFundsResultsThrough(Long.MAX_VALUE)
+                cluster.awaitMatchingResultState(issued = 2, fundsSettledThrough = 2)
+                cluster.snapshot()
+                val fundsThrough = cluster.confirmedPosition(TradingServiceRole.FUNDS)
+                val matchingThrough = cluster.confirmedPosition(TradingServiceRole.MATCHING)
+                val recoveredDelivery = directory.resolve("replacement-proof")
+                GtcExternalRecoveryBackup
+                    .start(directory.resolve("replacement-backup"), recoveredDelivery, cluster, 2, remoteHost)
+                    .use { backup ->
+                        val recovered = backup.awaitSaved(fundsThrough, matchingThrough)
+                        assertEquals(SplitRemoteRecoveryProgress(2, 2, 2, 6), recovered.progress)
+                        cluster.capturePrimaryFence(backup.root).saveSplit(directory.resolve("replacement-fence.bin"), hostKey)
+                        backup.deliverAcknowledgements(true)
+                        val url = cluster.startRecoveryWas(protectedWasSettings(recoveredDelivery, 2))
+                        val resumed = TradingHttp(client, url, cluster::recordHttp, requestTimeout = Duration.ofSeconds(15))
+                        val tradeId = assertPartialTrade(resumed, buy, sell, ledgerSequence = 6, available = 592, reserved = 306)
+                        resumed.awaitBook(resultSequence = 2, bids = 2, bidPrice = 150)
+                        val settled = readDatabase(jdbc)
+                        assertLedger(settled, ledgerThrough = 6, reserveCount = 2, settlementCount = 1, releaseCount = 0, buyReserve = 459)
+                        assertSettlement(
+                            settled,
+                            tradeId,
+                            sell,
+                            buy,
+                            resultSequence = 2,
+                            quantity = 1,
+                            makerFee = 1,
+                            takerFee = 2,
+                            expectedPostings =
+                                firstFillPostings +
+                                    listOf(
+                                        Posting("USER:buyer:USDT:HOLD", "USDT", "DEBIT", 51),
+                                        Posting("USER:buyer:USDT:AVAILABLE", "USDT", "CREDIT", 51),
+                                    ),
+                        )
+                        val beforeOrderRetry = readProgress(cluster)
+                        assertEquals(buy, resumed.submit(buy.body))
+                        assertEquals(beforeOrderRetry, readProgress(cluster))
+                        assertEquals(settled, readDatabase(jdbc))
+
+                        val cancellation = resumed.cancel(buy.id, user = "buyer", sequence = 2)
+                        resumed.awaitOrder(buy, "CANCELLED", filled = 1, remaining = 0, cancelled = 2, resultSequence = 3)
+                        resumed.awaitBook(resultSequence = 3, bids = 0)
+                        resumed.awaitBalance("buyer", "USDT", 7, available = 898, reserved = 0)
+                        val beforeCancelRetry = readProgress(cluster)
+                        assertEquals(cancellation, resumed.cancel(buy.id, user = "buyer", sequence = 2))
+                        assertEquals(beforeCancelRetry, readProgress(cluster))
+                        val returned = readDatabase(jdbc)
+                        assertLedger(returned, ledgerThrough = 7, reserveCount = 2, settlementCount = 1, releaseCount = 1, buyReserve = 459)
+                        assertEquals(settled.ledger, returned.ledger.dropLast(1))
+                        assertEquals(settled.settlements, returned.settlements)
+                        assertEquals(settled.postings, returned.postings)
+                        assertTransfer(returned.entry(7), "RELEASE", "buyer", "USDT", 306)
+                        val environment = if (remoteHost == null) "동일 호스트 로컬 시험" else "외부 백업 JVM 시험"
+                        println("504 직후 두 원본 볼륨 유실 후 기존 체결 정산 1건, 차액 51, 취소 반환 306 한 건 ($environment)")
+                    }
+            }
         }
     }
 
@@ -1005,10 +1152,12 @@ class GtcServerRestartTest {
         buy: AcceptedOrder,
         sell: AcceptedOrder,
         ledgerSequence: Long,
+        available: Long = 694,
+        reserved: Long = 204,
     ): String {
         http.awaitOrder(buy, "PARTIALLY_FILLED", filled = 1, remaining = 2, resultSequence = 2)
         http.awaitOrder(sell, "FILLED", filled = 1, remaining = 0, resultSequence = 2)
-        http.awaitBalance("buyer", "USDT", ledgerSequence, available = 694, reserved = 204)
+        http.awaitBalance("buyer", "USDT", ledgerSequence, available, reserved)
         http.awaitBalance("buyer", "BTC", ledgerSequence, available = 1, reserved = 0)
         http.awaitBalance("seller", "USDT", ledgerSequence, available = 99, reserved = 0)
         http.awaitBalance("seller", "BTC", ledgerSequence, available = 2, reserved = 0)
@@ -1302,10 +1451,14 @@ class GtcServerRestartTest {
             resultSequence: Long,
             bids: Int,
             asks: Int = 0,
+            bidPrice: Long = 100,
         ) {
-            fun levels(quantity: Int) = json.readTree(if (quantity == 0) "[]" else """[{"price":100,"quantity":"$quantity"}]""")
-            val bidLevels = levels(bids)
-            val askLevels = levels(asks)
+            fun levels(
+                quantity: Int,
+                price: Long,
+            ) = json.readTree(if (quantity == 0) "[]" else """[{"price":$price,"quantity":"$quantity"}]""")
+            val bidLevels = levels(bids, bidPrice)
+            val askLevels = levels(asks, 100)
             awaitGet("/markets/$MARKET/order-book", "결과 $resultSequence, 매수 $bids, 매도 $asks") { body ->
                 body.path("code").asString() == "ORDER_BOOK_FOUND" && body.path("marketId").asString() == MARKET &&
                     body.path("asOfMatchingResultSequence").longValue() == resultSequence &&

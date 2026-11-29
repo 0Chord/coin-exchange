@@ -466,6 +466,103 @@ class SplitFundsTradingHttpTest {
     }
 
     @Test
+    fun `미체결 매도는 소유자 취소에만 예약 전량을 한 번 반환한다`() {
+        withTradingNodes(archiveQuery = true) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                    val url = wasUrl(was)
+                    val ordersPath = "/markets/BTC-USDT/orders"
+                    val jdbc = harness.database.jdbc()
+                    for (user in listOf("seller", "buyer")) {
+                        val epoch = post(http, url, "/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""")
+                        assertEquals(200, epoch.statusCode(), epoch.body())
+                    }
+                    val sell = post(http, url, ordersPath, orderBody("seller", "SELL", quantity = 2))
+                    assertEquals(202, sell.statusCode(), sell.body())
+                    val orderId = json.readTree(sell.body()).path("orderId").asString()
+                    awaitQuery(harness, http, url, orderId, "RESTING", filled = 0, remaining = 2, cancelled = 0)
+                    awaitOrderBook(http, url, through = 1, askQuantity = 2)
+                    awaitBalance(http, url, "BTC", sequence = 3, available = 1, reserved = 2, userId = "seller")
+                    val reserved = archiveProjectionRows(jdbc)
+
+                    fun cancel(
+                        user: String,
+                        target: String,
+                        sequence: Long,
+                    ): HttpResponse<String> {
+                        val body =
+                            """{"userId":"$user","channel":0,"epoch":1,"sequence":$sequence,"expectedConfigurationVersion":1}"""
+                        return post(http, url, "$ordersPath/$target/cancel", body)
+                    }
+
+                    fun assertNotActive(
+                        user: String,
+                        target: String,
+                        sequence: Long,
+                        dispatched: Long,
+                    ) {
+                        val response = cancel(user, target, sequence)
+                        assertEquals(422, response.statusCode(), response.body())
+                        val receipt = json.readTree(response.body())
+                        assertEquals("REJECTED", receipt.path("status").asString(), response.body())
+                        assertEquals("NOT_ACTIVE", receipt.path("reason").asString(), response.body())
+                        assertEquals(target, receipt.path("orderId").asString())
+                        assertFalse(receipt.hasNonNull("cancelId"), response.body())
+                        await("$user 취소 거절 순번 $sequence 기록") {
+                            val saved = harness.fundsSnapshot.get() ?: return@await false
+                            val channels = saved.financial.inbox.channels
+                            channels.any { channel ->
+                                channel.userId.value == user && channel.cancelEntries.any { it.sequence == sequence }
+                            }
+                        }
+                        val dispatch = checkNotNull(harness.fundsSnapshot.get()).dispatch
+                        assertEquals(dispatched, dispatch.streams.single().issued)
+                    }
+
+                    assertNotActive("buyer", orderId, sequence = 1, dispatched = 1)
+                    assertNotActive("seller", TradingIdentifiers.order(lineage, 2).value, sequence = 2, dispatched = 1)
+                    awaitQuery(harness, http, url, orderId, "RESTING", filled = 0, remaining = 2, cancelled = 0)
+                    awaitOrderBook(http, url, through = 1, askQuantity = 2)
+                    awaitBalance(http, url, "BTC", sequence = 3, available = 1, reserved = 2, userId = "seller")
+                    awaitBalance(http, url, "USDT", sequence = 3, available = 1_000, reserved = 0)
+                    assertEquals(reserved, archiveProjectionRows(jdbc))
+
+                    val cancellation = cancel("seller", orderId, sequence = 3)
+                    assertEquals(202, cancellation.statusCode(), cancellation.body())
+                    val accepted = json.readTree(cancellation.body())
+                    assertEquals("ACCEPTED", accepted.path("status").asString())
+                    assertEquals(TradingIdentifiers.cancel(lineage, 1), accepted.path("cancelId").asString())
+                    awaitQuery(harness, http, url, orderId, "CANCELLED", filled = 0, remaining = 0, cancelled = 2)
+                    awaitOrderBook(http, url, through = 2)
+                    awaitBalance(http, url, "BTC", sequence = 4, available = 3, reserved = 0, userId = "seller")
+                    val released = archiveProjectionRows(jdbc)
+                    assertEquals(listOf(1L), released.admissions)
+                    assertEquals(listOf(1L, 2L), released.matches)
+                    assertTrue(released.settlements.isEmpty())
+                    assertEquals(reserved.ledger, released.ledger.dropLast(1))
+                    val release = readRecoveryTransactions(released.ledger.last().getValue("transactions") as String).single()
+                    assertEquals(LedgerTransactionType.RELEASE, release.transactionType)
+                    val btc = AssetId("BTC")
+                    assertEquals(
+                        listOf(
+                            LedgerPosting("USER:seller:BTC:HOLD", btc, LedgerPostingSide.DEBIT, Amount(2)),
+                            LedgerPosting("USER:seller:BTC:AVAILABLE", btc, LedgerPostingSide.CREDIT, Amount(2)),
+                        ),
+                        release.postings,
+                    )
+
+                    assertNotActive("seller", orderId, sequence = 4, dispatched = 2)
+                    awaitQuery(harness, http, url, orderId, "CANCELLED", filled = 0, remaining = 0, cancelled = 2)
+                    awaitOrderBook(http, url, through = 2)
+                    awaitBalance(http, url, "BTC", sequence = 4, available = 3, reserved = 0, userId = "seller")
+                    awaitBalance(http, url, "USDT", sequence = 4, available = 1_000, reserved = 0)
+                    assertEquals(released, archiveProjectionRows(jdbc))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `Archive 잔고는 부분 체결과 잔량 반환 뒤 재시작에도 유지된다`() {
         withTradingNodes(archiveQuery = true) { harness ->
             val ordersPath = "/markets/BTC-USDT/orders"

@@ -113,11 +113,34 @@ cd "$(git rev-parse --show-toplevel)"
 
 ## #81 기존 실제 HTTP 근거와 남은 전환 목록
 
-[#220](https://github.com/0Chord/coin-exchange/pull/220)은 실제 WAS·Aeron·PostgreSQL에서 매수 주문 3개 중 1개 체결 후 남은 2개를 취소했다. 매수 가용·예약은 `694 / 204 → 898 / 0 USDT`였고, 동일 토큰 재전송 뒤에도 반환 204 한 건과 기존 체결·수수료가 유지됐다. 후속 주문까지 확인했고 `Product tests (general)`이 통과했다. 기존 MockMvc의 대표 사례는 매수가 100,000과 체결가 90,000인 가격 개선까지 포함해, 차액 10,100과 최종 취소 반환 202,000 KRW를 검증한다. 잔량 반환과 중복 방지의 근거는 #220에 있고, 기존 숫자와 응답 계약의 동등 대조는 목록에 남는다. [#220 통합 시험](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/GtcServerRestartTest.kt#L202-L267) · [#220 CI](https://github.com/0Chord/coin-exchange/actions/runs/45758137228/job/139701572539) · [가격 개선이 포함된 기존 시험](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt#L252-L358)
+[#220](https://github.com/0Chord/coin-exchange/pull/220)은 실제 WAS·Aeron·PostgreSQL에서 매수 주문 3개 중 1개 체결 후 남은 2개를 취소했다. 매수 가용·예약은 `694 / 204 → 898 / 0 USDT`였고, 동일 토큰 재전송 뒤에도 반환 204 한 건과 기존 체결·수수료가 유지됐다. 후속 주문까지 확인했고 `Product tests (general)`이 통과했다. 기존 MockMvc의 대표 사례는 매수가 100,000과 체결가 90,000인 가격 개선까지 포함해, 차액 10,100과 최종 취소 반환 202,000 KRW를 검증한다. 잔량 반환과 중복 방지는 #220에서 확인했다. 여기서는 가격 개선을 포함한 복구 사례와 기존 응답 계약을 대조한다. [#220 통합 시험](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/GtcServerRestartTest.kt#L202-L267) · [#220 CI](https://github.com/0Chord/coin-exchange/actions/runs/45758137228/job/139701572539) · [가격 개선이 포함된 기존 시험](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt#L252-L358)
 
-| 아직 남아 있는 MockMvc 시험 | 동등 대조와 정리가 필요한 항목 |
+2026-11-29, #223이 병합된 `29ec3012`에서 가격 개선 후 잔량 취소와 외부 저장 확인 유실 직후 복구를 실제 HTTP 시험 한 건으로 검증했다. 매수 3개를 150에 요청하고 1개를 100에 체결했다. 외부 사본에 주문 접수와 매칭 결과를 저장한 뒤 WAS로 보내는 확인을 보류했다. `504 OUTCOME_UNKNOWN` 직후 주문 재전송이나 정산 없이 자금·매칭 시험 볼륨을 제거했다. 같은 PostgreSQL을 유지하고 같은 Mac의 Linux VM 전용 디스크에 보관한 사본에서 복원했다.
+
+| 확인 지점 | 매수 USDT 가용 / 예약 | 관찰 결과 |
+| --- | ---: | --- |
+| 예약 직후 및 볼륨 복원 직후 | 541 / 459 | 원래 주문 ID, 매칭 결과 순번 2와 정산 완료 순번 1 유지 |
+| 주문 재전송 전 복구 정산 | 592 / 306 | 가격·수수료 차액 51 반환, 매수·매도 조회에 같은 체결 ID, PostgreSQL 정산 한 건 |
+| 남은 2개 취소 및 같은 토큰 재전송 | 898 / 0 | 공개 주문장에서 잔량 제거, 기존 정산 유지, `RELEASE` 306 한 건 |
+
+기존 `GtcServerRestartTest`의 `504 직후` 사례를 `:app-api:test -PciTestGroup=general`에서 실행했다. 자금·매칭 각 1노드, Archive `sync=2` 조건이다. 기존 장애 시험 도구가 결과 순번 2를 보류할 수 있게 주문·결과 전송은 한 건씩 처리했다. VM 백업과 기본 로컬 모드에서 각각 1건을 실행했다. 두 모드 모두 통과했고 실패·오류·건너뜀은 0건이다. 테스트 코드 스타일 검사도 통과했다. [외부 복구 검증 환경](split-external-recovery-spec-139-141.md#같은-mac의-linux-vm-검증)
+
+| 구 API의 MockMvc 시험 | 비교한 동작 |
 | --- | --- |
 | [`OrderControllerTest` 9건](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderControllerTest.kt#L62-L244) | 접수·예약, 완전 체결, 취소·반환, 없는 주문의 취소, 가격 0, 중복 주문, 지원하지 않는 주문 유형, 타인의 취소, 이미 취소된 주문의 재취소. 기존 `/api/markets` 이벤트 응답과 현행 v3 API 계약을 개별 대조한다. |
 | [`OrderLifecycleE2ETest` 6건](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt#L100-L620) | 완전 체결의 양쪽 정산, 가격 개선이 있는 부분 체결·잔량 취소, 미체결 BUY 전액 반환, 미체결 SELL 전량 반환, 구 경로의 반환 SQL 실패·롤백·후속 명령 차단, 다른 사용자·없는 주문의 취소 거절. 구 경로의 SQL 실패는 현행 경계에서 대응하는 동작부터 확인한다. |
 
-이 목록은 기존 테스트의 위치와 전환 대상을 기록한다. #81의 테스트 전환·삭제와 완료 처리는 후속 작업이다. [#81](https://github.com/0Chord/coin-exchange/issues/81)
+두 신규 시험을 선택 실행할 수 있다. 별도 백업 환경이 없으면 같은 호스트의 백업으로 실행한다.
+
+```sh
+cd "$(git rev-parse --show-toplevel)"
+./gradlew --no-daemon --max-workers=2 -PciTestGroup=general :app-api:test --rerun \
+  --tests '*GtcServerRestartTest.504 직후*' \
+  --tests '*SplitFundsTradingHttpTest.미체결 매도는*'
+```
+
+기존 15건을 현재 v3 실제 HTTP 근거와 대조했다. 접수·잘못된 가격·미지원 주문 유형은 #219, 완전 체결·양측 정산·수수료는 #194·#195, 같은 요청과 내용 충돌은 #191·#220, 미체결 매수 전액 반환은 #217·#220에서 확인했다. PostgreSQL 장애 중 엔진 진행과 복구 뒤 반환 저장은 #205, 저장 실패 시 롤백·재시도는 #201·#206에서 확인했다.
+
+이번에 `SplitFundsTradingHttpTest`의 `미체결 매도는` 사례 한 건으로 빈틈을 확인했다. 매도 2 BTC는 정상 취소 한 번에서만 반환됐고, 없는 주문·다른 소유자·완료 뒤 새 토큰의 취소는 모두 `422 NOT_ACTIVE`였다. 세 거절 앞뒤에서 주문장·잔고·원장이 같았으며, PostgreSQL에는 차변·대변이 각각 2 BTC인 반환 한 건만 남았다. 실행 1건은 7.879초에 통과했다.
+
+옛 `/api/markets`의 동기 응답과 SQL 실패 시 마켓 중지 규칙은 기존 테스트용 서버의 계약이다. 현행 제품 API는 해당 경로에 404를 반환한다. 기존 시험은 이력과 구 계약을 확인할 수 있도록 보존했다. [현행 제품 HTTP 경로 테스트](../app-api/src/test/kotlin/com/exchange/core/api/trading/api/TradingOrderHttpTest.kt) [#81](https://github.com/0Chord/coin-exchange/issues/81)
