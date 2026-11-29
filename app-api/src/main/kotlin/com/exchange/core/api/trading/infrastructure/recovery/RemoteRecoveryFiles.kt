@@ -33,8 +33,9 @@ internal object RemoteRecoveryFiles {
     fun writeForced(
         path: Path,
         bytes: ByteArray,
+        maxBytes: Int = MAX_PROOF_BYTES,
     ) {
-        require(bytes.size <= MAX_PROOF_BYTES)
+        require(bytes.size <= maxBytes)
         val temporary = path.resolveSibling(path.fileName.toString() + ".new")
         FileChannel.open(temporary, CREATE, TRUNCATE_EXISTING, WRITE).use { file ->
             val buffer = ByteBuffer.wrap(bytes)

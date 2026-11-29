@@ -17,6 +17,7 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCom
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
 import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCodec
 import com.exchange.core.api.trading.infrastructure.history.MatchingRoleSnapshotCodec
+import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.OpeningBalanceConflictException
 import com.exchange.core.ledger.OpeningBalanceRequestConflictException
 import com.exchange.core.trading.AdmissionReply
@@ -204,6 +205,22 @@ internal class SplitTradingClusterAdapter(
         serviceThread = Thread.currentThread()
         started = true
         refreshReadiness()
+    }
+
+    fun archiveRecoveryState(offset: Int): OrderQueryRecovery {
+        check(started && !this::cluster.isInitialized)
+        return checkNotNull(recoveryState(offset)) { "Archive 복구 계정 위치가 올바르지 않습니다" }
+    }
+
+    fun archiveRetiredThrough(marketId: MarketId): Long {
+        check(started && !this::cluster.isInitialized)
+        return if (role == TradingServiceRole.FUNDS) {
+            val stream = configuration.dispatchConfiguration.stream(marketId)
+            checkNotNull(funds).pendingDispatch(stream, 1, 1, 1).matchingAppliedThrough
+        } else {
+            val stream = configuration.matchingConfiguration.resultStream(marketId)
+            checkNotNull(matching).readResults(stream, 1, 1, 1).fundsSettledThrough
+        }
     }
 
     fun replayArchiveInput(frame: RecordedApplicationFrame) {

@@ -18,9 +18,12 @@ internal data class RemotePrefixProof(
     val snapshots: List<SnapshotProof>,
     val terms: List<RecoveryTerm>,
     val tailChainSha256: String,
+    val genesisChain: Boolean = false,
+    val appliedThrough: Long = recoverableThrough,
 ) {
     init {
         require(authorityEpoch > 0 && recoverableThrough >= 0 && logRecordingId >= 0)
+        require(appliedThrough in 0..recoverableThrough && (genesisChain || appliedThrough == recoverableThrough))
         require(snapshots.size == 2 && snapshots.map { it.entry.serviceId }.toSet() == setOf(-1, 0))
         val first = snapshots.first().entry
         require(first.logPosition <= recoverableThrough)
@@ -30,7 +33,13 @@ internal data class RemotePrefixProof(
                     it.entry.termBaseLogPosition == first.termBaseLogPosition
             },
         )
-        require(terms.isNotEmpty() && terms.size <= MAX_TERMS && terms.first().leadershipTermId == first.leadershipTermId)
+        require(terms.isNotEmpty() && terms.size <= MAX_TERMS)
+        if (genesisChain) {
+            require(terms.first().basePosition == 0L)
+            require(terms.any { it.leadershipTermId == first.leadershipTermId && it.basePosition == first.termBaseLogPosition })
+        } else {
+            require(terms.first().leadershipTermId == first.leadershipTermId)
+        }
         require(terms.all { it.recordingId == logRecordingId })
         require(terms.zipWithNext().all { (a, b) -> b.leadershipTermId > a.leadershipTermId && b.basePosition >= a.basePosition })
         require(terms.last().basePosition <= recoverableThrough)
@@ -43,7 +52,7 @@ internal data class RemotePrefixProof(
             .also { bytes ->
                 DataOutputStream(bytes).use { out ->
                     out.writeInt(MAGIC)
-                    out.writeUTF("aeron=1.53.3;archiveSync=2;serviceCount=1;boundedSnapshot=2")
+                    out.writeUTF(if (genesisChain) GENESIS_FORMAT else LEGACY_FORMAT)
                     out.writeLong(lineage.high)
                     out.writeLong(lineage.low)
                     out.writeLong(authorityEpoch)
@@ -70,12 +79,15 @@ internal data class RemotePrefixProof(
                         out.writeLong(term.timestamp)
                     }
                     out.writeUTF(tailChainSha256)
+                    if (genesisChain) out.writeLong(appliedThrough)
                     out.writeInt(END)
                 }
             }.toByteArray()
             .also { require(it.size <= RemoteRecoveryFiles.MAX_PROOF_BYTES) }
 
     companion object {
+        private const val LEGACY_FORMAT = "aeron=1.53.3;archiveSync=2;serviceCount=1;boundedSnapshot=2"
+        private const val GENESIS_FORMAT = "aeron=1.53.3;archiveSync=2;serviceCount=1;splitGenesis=1"
         private const val MAGIC = 0x52505032
         private const val END = 0x50524f46
         private const val MAX_TERMS = 16_384
@@ -85,7 +97,8 @@ internal data class RemotePrefixProof(
             require(bytes.size in 1..RemoteRecoveryFiles.MAX_PROOF_BYTES)
             return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 require(input.readInt() == MAGIC)
-                require(input.readUTF() == "aeron=1.53.3;archiveSync=2;serviceCount=1;boundedSnapshot=2")
+                val format = input.readUTF()
+                require(format == LEGACY_FORMAT || format == GENESIS_FORMAT)
                 val lineage = ClusterLineage(input.readLong(), input.readLong())
                 val epoch = input.readLong()
                 val execution = input.readUTF()
@@ -112,8 +125,23 @@ internal data class RemotePrefixProof(
                 require(count in 1..MAX_TERMS)
                 val terms = List(count) { RecoveryTerm(input.readLong(), input.readLong(), input.readLong(), input.readLong()) }
                 val chain = input.readUTF()
+                val isGenesis = format == GENESIS_FORMAT
+                val appliedThrough = if (isGenesis) input.readLong() else position
                 require(input.readInt() == END && input.read() == -1)
-                RemotePrefixProof(lineage, epoch, execution, artifacts, cluster, recording, position, snapshots, terms, chain)
+                RemotePrefixProof(
+                    lineage = lineage,
+                    authorityEpoch = epoch,
+                    executionManifestSha256 = execution,
+                    artifactIndexSha256 = artifacts,
+                    clusterId = cluster,
+                    logRecordingId = recording,
+                    recoverableThrough = position,
+                    snapshots = snapshots,
+                    terms = terms,
+                    tailChainSha256 = chain,
+                    genesisChain = isGenesis,
+                    appliedThrough = appliedThrough,
+                )
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Aeron
@@ -106,6 +108,8 @@ internal data class SplitTradingNodeSettings(
         require(transport.runRoot.normalize() == transport.runRoot && !Files.isSymbolicLink(transport.runRoot))
         require(TradingAeronRuntime.TERM_LENGTH_BYTES / 8 >= 32768 + 32) { "분리 메시지가 transport 한도를 넘습니다" }
     }
+
+    fun hasFundsIngress(value: String): Boolean = ingress(value) == ingress(fundsIngressEndpoints)
 
     fun endpoint(
         matching: Boolean,
@@ -551,6 +555,7 @@ private class SplitTradingRun(
             val expected = settings.identityBytes()
             if (config.recoverExisting) {
                 require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "복구할 분리 실행 루트가 없습니다" }
+                SplitRemoteRecoveryPromotion.requireStartupAllowed(settings)
                 val identity = root.resolve("split-recovery-identity.bin")
                 require(Files.isRegularFile(identity, NOFOLLOW_LINKS) && Files.size(identity) in 1..1_048_576)
                 require(Files.readAllBytes(identity).contentEquals(expected)) {
@@ -565,6 +570,7 @@ private class SplitTradingRun(
             val channel = FileChannel.open(root.resolve("recovery.lock"), CREATE, WRITE, NOFOLLOW_LINKS)
             try {
                 val lock = checkNotNull(channel.tryLock()) { "동일 분리 기록은 한 노드만 소유합니다" }
+                PrimaryProcessFence.recordRunningOwner(settings)
                 if (!config.recoverExisting) {
                     FileChannel.open(root.resolve("split-recovery-identity.bin"), CREATE_NEW, WRITE).use { output ->
                         val buffer = java.nio.ByteBuffer.wrap(expected)

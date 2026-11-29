@@ -10,6 +10,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.OrderQueryFeedWorker
 import com.exchange.core.api.trading.infrastructure.aeron.SplitFundsGatewayTransport
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
 import com.exchange.core.trading.ClusterLineage
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.web.server.context.WebServerApplicationContext
@@ -45,19 +46,26 @@ class BoundedTradingGatewayConfig {
     ): BoundedAeronGateway {
         val environment = boundedGatewayEnvironment(source)
         val protection = environment["TRADING_GATEWAY_PROTECTION"] ?: "local"
-        require(protection in setOf("local", "remote"))
+        require(protection in setOf("local", "remote", "split-remote"))
         val settings = AeronGatewaySettings.from(environment)
         val requiresRecoveryReady = source.getProperty("exchange.order-query.require-recovery-ready", Boolean::class.java, false)
         require(!requiresRecoveryReady || source.getProperty("exchange.order-query.source", "live") == "live") {
             "복구 대사 승인으로 접수를 제한하는 설정은 실시간 조회 모드에서 사용합니다"
         }
+        val splitProtection =
+            if (protection == "split-remote") {
+                require(source.getProperty("exchange.order-query.source") == "archive")
+                requireNotNull(gates.ifUnique as? SplitRecoveryDurabilityGate) { "분리 외부 보호 설정이 없습니다" }
+            } else {
+                null
+            }
         val recoveryGate =
             if (requiresRecoveryReady) {
                 require(namespace.markets.size == 1) { "복구 접수 보호는 단일 마켓 설정이 필요합니다" }
                 val worker = requireNotNull(queryWorkers.ifAvailable) { "복구 접수 보호는 exchange.order-query.consumer-id 설정이 필요합니다" }
                 worker.recoveryGate
             } else {
-                null
+                splitProtection?.orderGate
             }
 
         fun gateway(
@@ -77,6 +85,7 @@ class BoundedTradingGatewayConfig {
             },
         )
         if (protection == "local") return gateway()
+        if (splitProtection != null) return gateway(namespace.fundsLineage, splitProtection)
         val file = Path.of(requireNotNull(environment["TRADING_GATEWAY_BOUNDED_MANIFEST"]))
         val codec = BoundedTradingStateCodec()
         require(file.isAbsolute && Files.size(file) in 1..BoundedTradingStateCodec.MAX_MANIFEST_BYTES)

@@ -5,7 +5,9 @@ import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
 
 /** 수집 작업의 판정 변경과 주문 Gateway의 비차단 전송에 순서를 부여한다. */
-internal class HttpOrderRecoveryGate {
+internal class HttpOrderRecoveryGate(
+    val protectTokenChanges: Boolean = false,
+) {
     class State(
         val verdict: OrderQueryRecoveryVerdict,
         private val fundsLeadershipTermId: Long?,

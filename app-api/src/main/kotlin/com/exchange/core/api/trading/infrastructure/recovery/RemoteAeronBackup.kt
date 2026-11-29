@@ -1,10 +1,15 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
+import com.exchange.core.api.trading.infrastructure.aeron.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveProjection
+import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.trading.TradingServiceRole
 import io.aeron.archive.Archive
 import io.aeron.archive.ArchiveThreadingMode
 import io.aeron.archive.client.AeronArchive
+import io.aeron.archive.status.RecordingPos
 import io.aeron.cluster.ClusterBackup
 import io.aeron.cluster.ClusterBackupEventsListener
 import io.aeron.cluster.ClusterMember
@@ -12,6 +17,9 @@ import io.aeron.cluster.RecordingLog
 import io.aeron.driver.MediaDriver
 import io.aeron.driver.ThreadingMode
 import org.agrona.ErrorHandler
+import org.agrona.concurrent.status.CountersReader
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Files
@@ -39,13 +47,42 @@ data class RemoteAeronBackupSettings(
     }
 }
 
-/** 네 번째 프로세스가 별도의 Driver·Archive·ClusterBackup을 소유하며, 투표 멤버로 참여하지 않는다.
+internal fun splitBackupManifestSha256(settings: SplitTradingNodeSettings): String {
+    val configuration = settings.configuration
+    val manifest = BoundedTradingStateCodec().encodeManifest(configuration.topology.fundsManifest)
+    val bytes = ByteArrayOutputStream()
+    DataOutputStream(bytes).use { output ->
+        output.writeUTF("exchange-split-backup-manifest-v1")
+        output.writeUTF(settings.role.name)
+        output.writeInt(settings.clusterId)
+        output.writeUTF(configuration.resultTopologySha256)
+        output.writeInt(manifest.size)
+        output.write(manifest)
+    }
+    return RemoteRecoveryFiles.sha256(bytes.toByteArray())
+}
+
+internal fun splitBackupSourceSha256(
+    executionSha256: String,
+    sourceRunId: String,
+): String = RemoteRecoveryFiles.sha256((executionSha256 + "\n" + sourceRunId).toByteArray(Charsets.UTF_8))
+
+/** 투표에 참여하지 않는 백업이 별도의 Driver·Archive·ClusterBackup을 소유한다.
  * 백업 성공 카운터만으로는 충분하지 않다. 인증자는 완전한 Snapshot 집합과 정확한 실행 번들,
  * 커밋·강제 동기화를 마쳤으며 메시지가 온전한 연속 로그 구간도 검증한다.
  */
 class RemoteAeronBackup private constructor(
     val settings: RemoteAeronBackupSettings,
+    private val split: SplitTradingNodeSettings? = null,
 ) : AutoCloseable {
+    private val lineage =
+        if (split?.role == TradingServiceRole.MATCHING) split.configuration.matchingLineage else settings.manifest.lineage
+    private val executionManifestSha256 =
+        if (split == null) {
+            RemoteRecoveryFiles.sha256(BoundedTradingStateCodec().encodeManifest(settings.manifest))
+        } else {
+            splitBackupManifestSha256(split)
+        }
     private val stopping = AtomicBoolean()
     private val fatal = AtomicReference<Throwable?>()
     private val metadata = AtomicReference<List<BackupRecordingEntry>>(emptyList())
@@ -61,6 +98,8 @@ class RemoteAeronBackup private constructor(
     @Volatile var certificate: RemoteRecoveryCertificate? = null
         private set
 
+    @Volatile private var publishedRoleProof: RemotePrefixProof? = null
+
     @Volatile var lastCertificationFailure: String? = null
         private set
 
@@ -72,8 +111,7 @@ class RemoteAeronBackup private constructor(
         require(
             !Files.exists(root.resolve(RemotePromotionAuthority.CLAIM)),
         ) { "backup authority was consumed by a durable promotion claim" }
-        val manifestBytes = BoundedTradingStateCodec().encodeManifest(settings.manifest)
-        val authority = "${settings.manifest.lineage.high}:${settings.manifest.lineage.low}:${settings.authorityEpoch}".toByteArray()
+        val authority = "${lineage.high}:${lineage.low}:${settings.authorityEpoch}".toByteArray()
         val identity = root.resolve("authority-identity.bin")
         if (Files.exists(identity)) {
             require(Files.readAllBytes(identity).contentEquals(authority)) { "backup lineage or authority epoch differs" }
@@ -85,7 +123,7 @@ class RemoteAeronBackup private constructor(
             RemoteRecoveryFiles.writeForced(identity, authority)
         }
         val bundle = RetainedExecutionBundle.retain(root, settings.manifest)
-        require(bundle.executionManifestSha256 == RemoteRecoveryFiles.sha256(manifestBytes))
+        if (split == null) require(bundle.executionManifestSha256 == executionManifestSha256)
         val errors = ErrorHandler { failure -> fatal.compareAndSet(null, failure) }
         val directory = root.resolve("driver").toString()
         driver =
@@ -189,10 +227,13 @@ class RemoteAeronBackup private constructor(
     ) {
         try {
             AeronArchive.connect(localArchive(directory)).use { local ->
-                val verifier = ArchiveRecoveryProof(local, settings.manifest)
+                val verifier = if (split == null) ArchiveRecoveryProof(local, settings.manifest) else ArchiveRecoveryProof(local, split)
+                val projection = split?.let { SplitArchiveProjection(it.role, it.configuration) }
                 var pinnedSnapshots: List<SnapshotProof>? = null
                 var recordingId = -1L
                 var through = -1L
+                var projectedThrough = 0L
+                var applicationThrough = 0L
                 var chain = RemotePrefixProof.EMPTY_TAIL_SHA256
                 var terms = emptyList<RecoveryTerm>()
                 while (!stopping.get() && fatal.get() == null) {
@@ -234,18 +275,32 @@ class RemoteAeronBackup private constructor(
                                 Thread.sleep(5)
                                 continue
                             }
-                            pinnedSnapshots = listOf(verifier.verifySnapshot(service), verifier.verifySnapshot(consensus))
+                            pinnedSnapshots = listOf(verifier.verifySnapshot(consensus), verifier.verifySnapshot(service))
                             recordingId = log.recordingId
-                            through = consensus.logPosition
-                            terms = listOf(RecoveryTerm(recordingId, log.leadershipTermId, log.termBaseLogPosition, log.timestamp))
+                            through = if (split == null) consensus.logPosition else 0L
+                            terms =
+                                listOf(
+                                    RecoveryTerm(recordingId, log.leadershipTermId, log.termBaseLogPosition, log.timestamp),
+                                )
                         }
                         // 설정에 따른 Archive의 force(true)가 끝난 뒤에만 RecordingPos를 전진시킨다.
+                        val observedProgress = progress.get()?.takeIf { it.recordingId == recordingId }?.position ?: -1
+                        val livePosition = actual.liveLogPositionCounter().get()
                         val durable =
-                            maxOf(
-                                progress.get()?.takeIf { it.recordingId == recordingId }?.position ?: -1,
-                                actual.liveLogPositionCounter().get(),
-                            )
-                        if (durable < through) {
+                            if (split == null) {
+                                maxOf(observedProgress, livePosition)
+                            } else {
+                                // 최초 recording 위치는 progress callback보다 먼저 게시될 수 있다.
+                                val reader = local.context().aeron().countersReader()
+                                val counter = RecordingPos.findCounterIdByRecording(reader, recordingId, local.archiveId())
+                                if (counter == CountersReader.NULL_COUNTER_ID || !RecordingPos.isActive(reader, counter, recordingId)) {
+                                    -1L
+                                } else {
+                                    minOf(reader.getCounterValue(counter), livePosition)
+                                }
+                            }
+                        val snapshotPosition = requireNotNull(pinnedSnapshots).first().entry.logPosition
+                        if (durable < maxOf(through, snapshotPosition)) {
                             Thread.sleep(5)
                             continue
                         }
@@ -253,35 +308,63 @@ class RemoteAeronBackup private constructor(
                             Thread.sleep(5)
                             continue
                         }
-                        val tail = verifier.verifyTail(recordingId, through, durable, terms.last(), entries, chain)
-                        if (certificate != null && tail.through == through) {
+                        val tail =
+                            verifier.verifyTail(
+                                recordingId = recordingId,
+                                start = through,
+                                upper = durable,
+                                first = terms.last(),
+                                metadata = entries,
+                                initialChainSha256 = chain,
+                                initialAppliedThrough = if (split == null) 0L else applicationThrough,
+                            )
+                        if (tail.through < snapshotPosition || (certificate != null && tail.through == through)) {
                             Thread.sleep(5)
                             continue
                         }
                         val nextTerms = terms.dropLast(1) + tail.terms
                         val proof =
                             RemotePrefixProof(
-                                settings.manifest.lineage,
-                                settings.authorityEpoch,
-                                bundle.executionManifestSha256,
-                                bundle.artifactIndexSha256,
-                                settings.clusterId,
-                                recordingId,
-                                tail.through,
-                                requireNotNull(pinnedSnapshots),
-                                nextTerms,
-                                tail.chainSha256,
+                                lineage = lineage,
+                                authorityEpoch = settings.authorityEpoch,
+                                executionManifestSha256 = executionManifestSha256,
+                                artifactIndexSha256 = bundle.artifactIndexSha256,
+                                clusterId = settings.clusterId,
+                                logRecordingId = recordingId,
+                                recoverableThrough = tail.through,
+                                snapshots = requireNotNull(pinnedSnapshots),
+                                terms = nextTerms,
+                                tailChainSha256 = tail.chainSha256,
+                                genesisChain = split != null,
+                                appliedThrough = tail.appliedThrough,
                             )
+                        if (projection != null) {
+                            if (proof.recoverableThrough < projectedThrough) {
+                                Thread.sleep(5)
+                                continue
+                            }
+                            try {
+                                verifier.replayApplicationFrames(proof, projectedThrough) { projection.apply(it) }
+                                require(proof.appliedThrough == 0L || projection.isReady) { "split role history is not ready" }
+                                projectedThrough = proof.recoverableThrough
+                            } catch (failure: Exception) {
+                                // 적용이 일부 진행된 상태에 같은 입력을 다시 쓰지 않는다.
+                                fatal.compareAndSet(null, failure)
+                                throw failure
+                            }
+                        }
                         certificate =
                             RemoteRecoveryFiles.publish(
                                 settings.runRoot,
                                 proof.encode(),
-                                settings.manifest.lineage,
+                                lineage,
                                 settings.authorityEpoch,
                                 tail.through,
-                                bundle.executionManifestSha256,
+                                executionManifestSha256,
                             )
+                        if (split != null) publishedRoleProof = proof
                         through = tail.through
+                        applicationThrough = tail.appliedThrough
                         terms = nextTerms
                         chain = tail.chainSha256
                         lastCertificationFailure = null
@@ -292,7 +375,8 @@ class RemoteAeronBackup private constructor(
                     } catch (
                         failure: Exception,
                     ) {
-                        lastCertificationFailure = failure.javaClass.simpleName
+                        lastCertificationFailure =
+                            if (split == null) failure.javaClass.simpleName else failure.message ?: failure.javaClass.simpleName
                         Thread.sleep(10)
                     }
                 }
@@ -301,6 +385,29 @@ class RemoteAeronBackup private constructor(
             if (!stopping.get()) fatal.compareAndSet(null, failure)
         } finally {
             stopped.countDown()
+        }
+    }
+
+    internal fun sourceRunId(): String = requireNotNull(checkNotNull(split).transport.runId)
+
+    /** 파일로 발행을 끝낸 역할 증명을 하나의 값으로 읽는다. */
+    internal fun verifiedRoleProof(): RemotePrefixProof? = publishedRoleProof
+
+    internal fun replayApplicationFrames(
+        proof: RemotePrefixProof,
+        fromPosition: Long,
+        accept: (RecordedApplicationFrame) -> Unit,
+    ) {
+        val role = requireNotNull(split) { "split backup is required" }
+        val current = checkNotNull(publishedRoleProof)
+        require(
+            proof.lineage == lineage && proof.recoverableThrough <= current.recoverableThrough &&
+                proof.authorityEpoch == settings.authorityEpoch && proof.executionManifestSha256 == executionManifestSha256,
+        )
+        require(proof.recoverableThrough < current.recoverableThrough || proof == current)
+        val directory = settings.runRoot.resolve("driver").toString()
+        AeronArchive.connect(localArchive(directory)).use { local ->
+            ArchiveRecoveryProof(local, role).replayApplicationFrames(proof, fromPosition, accept)
         }
     }
 
@@ -320,8 +427,39 @@ class RemoteAeronBackup private constructor(
     }
 
     companion object {
-        fun launch(settings: RemoteAeronBackupSettings): RemoteAeronBackup {
-            val backup = RemoteAeronBackup(settings)
+        fun launch(settings: RemoteAeronBackupSettings): RemoteAeronBackup = launch(RemoteAeronBackup(settings))
+
+        internal fun launch(
+            settings: RemoteAeronBackupSettings,
+            split: SplitTradingNodeSettings,
+        ): RemoteAeronBackup {
+            require(settings.manifest == split.configuration.topology.fundsManifest && settings.clusterId == split.clusterId)
+            require(split.resultDeliveryEnabled && split.configuration.archiveQueryEnabled)
+            return launch(RemoteAeronBackup(settings, split))
+        }
+
+        internal fun launchSplit(
+            runRoot: Path,
+            split: SplitTradingNodeSettings,
+            advertisedHost: String,
+            basePort: Int,
+            authorityEpoch: Long,
+        ): RemoteAeronBackup {
+            val members = ClusterMember.parse(split.transport.members)
+            val settings =
+                RemoteAeronBackupSettings(
+                    runRoot = runRoot,
+                    manifest = split.configuration.topology.fundsManifest,
+                    consensusEndpoints = members.joinToString(",") { it.consensusEndpoint() },
+                    advertisedHost = advertisedHost,
+                    basePort = basePort,
+                    clusterId = split.clusterId,
+                    authorityEpoch = authorityEpoch,
+                )
+            return launch(settings, split)
+        }
+
+        private fun launch(backup: RemoteAeronBackup): RemoteAeronBackup {
             try {
                 return backup.start()
             } catch (failure: Throwable) {

@@ -1,8 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecovery
+import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.trading.FundsArchiveFacts
 import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.FundsLedgerProgress
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.SettlementFact
@@ -13,18 +16,24 @@ internal data class ArchiveProjectionFacts(
     val matching: List<MatchingResultEnvelope>,
     val settlements: List<SettlementFact>,
     val ledger: List<FundsLedgerBatch>,
+    val cancellations: List<FundsOrderDispatch> = emptyList(),
+    val appliedResults: List<MatchingResultEnvelope> = emptyList(),
 )
 
 /** 조회 전용 상태에서 확정 명령을 적용하고 그 프레임이 새로 만든 사실만 돌려준다. */
 internal class SplitArchiveProjection(
     role: TradingServiceRole,
     configuration: SplitTradingConfiguration,
+    captureRecoveryFacts: Boolean = false,
 ) {
     private val admissions = ArrayList<FundsOrderDispatch>()
     private val matching = ArrayList<MatchingResultEnvelope>()
     private val settlements = ArrayList<SettlementFact>()
     private val ledger = ArrayList<FundsLedgerBatch>()
+    private val cancellations = ArrayList<FundsOrderDispatch>()
+    private val appliedResults = ArrayList<MatchingResultEnvelope>()
     private var ledgerSequence = 0L
+    private var ledgerDigest = FundsLedgerBatch.GENESIS_DIGEST
     private val service: SplitTradingClusterAdapter
 
     val isReady: Boolean get() = service.tradingReady
@@ -42,12 +51,22 @@ internal class SplitArchiveProjection(
                         settlements.add(fact)
                     }
 
+                    override fun cancellation(input: FundsOrderDispatch) {
+                        if (captureRecoveryFacts) cancellations.add(input)
+                    }
+
+                    override fun appliedResult(result: MatchingResultEnvelope) {
+                        if (captureRecoveryFacts) appliedResults.add(result)
+                    }
+
                     override fun ledger(
                         position: Long,
                         transactions: List<LedgerTransaction>,
                     ) {
                         val sequence = Math.addExact(ledgerSequence, 1)
-                        ledger.add(FundsLedgerBatch(configuration.fundsLineage, sequence, position, transactions))
+                        val batch = FundsLedgerBatch(configuration.fundsLineage, sequence, position, transactions)
+                        ledger.add(batch)
+                        if (captureRecoveryFacts) ledgerDigest = batch.digestAfter(ledgerDigest)
                         ledgerSequence = sequence
                     }
                 }
@@ -64,14 +83,30 @@ internal class SplitArchiveProjection(
             )
     }
 
+    fun recoveryState(offset: Int): OrderQueryRecovery = service.archiveRecoveryState(offset)
+
+    fun recoveryLedger(): FundsLedgerProgress = FundsLedgerProgress(ledgerSequence, 0L, true, ledgerDigest)
+
+    fun retiredThrough(marketId: MarketId): Long = service.archiveRetiredThrough(marketId)
+
     fun apply(frame: RecordedApplicationFrame): ArchiveProjectionFacts {
         if (!service.started) service.startArchiveReplay()
         service.replayArchiveInput(frame)
-        val facts = ArchiveProjectionFacts(admissions.toList(), matching.toList(), settlements.toList(), ledger.toList())
+        val facts =
+            ArchiveProjectionFacts(
+                admissions = admissions.toList(),
+                matching = matching.toList(),
+                settlements = settlements.toList(),
+                ledger = ledger.toList(),
+                cancellations = cancellations.toList(),
+                appliedResults = appliedResults.toList(),
+            )
         admissions.clear()
         matching.clear()
         settlements.clear()
         ledger.clear()
+        cancellations.clear()
+        appliedResults.clear()
         return facts
     }
 }

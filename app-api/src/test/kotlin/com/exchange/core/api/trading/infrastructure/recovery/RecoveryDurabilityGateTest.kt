@@ -105,6 +105,23 @@ class RecoveryDurabilityGateTest {
         }
     }
 
+    @Test fun `split recovery proof keeps the final application position distinct from the control boundary`(
+        @TempDir root: Path,
+    ) {
+        val legacyBytes = remoteTestProof(lineage, 2, 640, execution)
+        val legacy = RemotePrefixProof.decode(legacyBytes)
+        assertFalse(legacy.genesisChain)
+        assertEquals(640L, legacy.appliedThrough)
+        val split = legacy.copy(genesisChain = true, appliedThrough = 608)
+        val encoded = split.encode()
+        RemoteRecoveryFiles.publish(root, encoded, lineage, 2, 640, execution)
+        val decoded = RemotePrefixProof.decode(RemoteRecoveryFiles.readProof(root).second)
+        assertTrue(decoded.genesisChain)
+        assertEquals(640L, decoded.recoverableThrough)
+        assertEquals(608L, decoded.appliedThrough)
+        assertThrows(IllegalArgumentException::class.java) { split.copy(appliedThrough = 672) }
+    }
+
     @Test fun `publisher refuses every envelope authority field that differs from its proof`(
         @TempDir root: Path,
     ) {

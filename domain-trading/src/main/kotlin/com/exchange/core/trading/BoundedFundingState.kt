@@ -25,6 +25,10 @@ interface FundsArchiveFacts {
 
     fun settlement(fact: SettlementFact)
 
+    fun cancellation(input: FundsOrderDispatch) = Unit
+
+    fun appliedResult(result: MatchingResultEnvelope) = Unit
+
     fun ledger(
         position: Long,
         transactions: List<LedgerTransaction>,
@@ -329,6 +333,7 @@ class BoundedFundingState(
             cancellationBytes = Math.addExact(cancellationBytes, obligation.canonicalBytes)
             lastCancellationSequence = cancelSequence
         }
+        archiveFacts?.cancellation(input)
         return CancelReply.Recorded(receipt, true)
     }
 
@@ -886,6 +891,7 @@ class BoundedFundingState(
         }
         if (archiveFacts != null) {
             archiveFacts.settlement(checkNotNull(candidate.settlementFact))
+            archiveFacts.appliedResult(result)
             if (candidate.ledgerTransactions.isNotEmpty()) archiveFacts.ledger(atLogPosition, candidate.ledgerTransactions)
         }
         return appliedFundsResult
@@ -999,6 +1005,7 @@ class BoundedFundingState(
         }
         if (archiveFacts != null) {
             archiveFacts.settlement(checkNotNull(settlementFact))
+            archiveFacts.appliedResult(result)
             releaseTransaction?.let { archiveFacts.ledger(atLogPosition, listOf(it)) }
         }
         return appliedFundsResult

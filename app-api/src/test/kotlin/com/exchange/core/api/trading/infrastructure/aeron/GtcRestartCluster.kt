@@ -5,6 +5,7 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -46,10 +47,11 @@ internal class GtcRestartCluster(
     private val database: OrderQueryTestDatabase,
     private val matchingCrashDispatch: Long?,
     controlFundsResults: Boolean,
+    private val advertisedHost: String = "127.0.0.1",
 ) : AutoCloseable {
     private val lineage = ClusterLineage(41, 42)
     private val testSettings = SplitTradingHttpTestSettings(directory, lineage)
-    private val basePort = testSettings.availablePorts()
+    private val basePort = testSettings.availablePorts(extraOffsets = (40..46).toList() + (56..62).toList())
     private val json = JsonMapper.builder().build()
     private val manifest = directory.resolve("manifest.bin")
     private val fundsResultControl = if (controlFundsResults) GtcFundsResultControl(directory) else null
@@ -63,7 +65,10 @@ internal class GtcRestartCluster(
     private var was: OrderRecoveryWas? = null
     val wasPid: Long get() = checkNotNull(was).pid
 
-    fun start(): String {
+    fun start(
+        wasOverrides: Map<String, String> = emptyMap(),
+        beforeWas: () -> Unit = {},
+    ): String {
         val fees = MakerTakerFeeRates(makerFeeRate = FeeRate(10_000), takerFeeRate = FeeRate(20_000))
         val definition = testSettings.manifest(fees, maxFundingAccounts = 8)
         Files.write(manifest, BoundedTradingStateCodec().encodeManifest(definition))
@@ -90,7 +95,64 @@ internal class GtcRestartCluster(
                 check(reply.code == "PREPARED") { "초기 자금 지급에 실패했습니다 ($user): ${reply.code}" }
             }
         }
-        return startWas(0)
+        beforeWas()
+        return startWas(0, wasOverrides)
+    }
+
+    fun backupPort(role: TradingServiceRole): Int = basePort + if (role == TradingServiceRole.FUNDS) 40 else 56
+
+    fun nodeSettings(role: TradingServiceRole): SplitTradingNodeSettings = nodes.single { it.role == role }.settings
+
+    fun nodeEnvironment(role: TradingServiceRole): Map<String, String> = nodes.single { it.role == role }.environment
+
+    fun confirmedPosition(role: TradingServiceRole): Long = nodes.single { it.role == role }.confirmedPosition()
+
+    fun capturePrimaryFence(backupRoot: Path): PrimaryProcessFence =
+        PrimaryProcessFence.captureSplit(nodes.map { node -> node.runningProcess() to node.settings }, backupRoot)
+
+    fun discardAllPrimaryStorage() {
+        checkNotNull(was).close()
+        was = null
+        for (node in nodes) {
+            val root = node.settings.transport.runRoot
+            val pid = node.pid
+            check(node.kill() == 137) { "$pid JVM을 강제 종료하지 못했습니다" }
+            // 전용 시험 루트 전체를 제거해 원래 Archive, cluster 및 driver의 재사용을 막는다.
+            check(root.parent == directory && root.fileName.toString() == node.role.name.lowercase())
+            Files.walk(root).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
+            }
+            check(!Files.exists(root))
+            recoveryEvidence.add("${node.role} 원본 JVM $pid 종료 및 시험 볼륨 $root 제거")
+        }
+    }
+
+    fun recoveryTargets(root: Path): List<SplitTradingNodeSettings> {
+        Files.createDirectories(root)
+        return nodes.map { node ->
+            val target = root.resolve(node.role.name.lowercase())
+            val settings = node.settings
+            settings.copy(transport = settings.transport.copy(runRoot = target, recoverExisting = true))
+        }
+    }
+
+    fun startRecoveryNodes(targets: List<SplitTradingNodeSettings>) {
+        val oldPids = nodes.map { it.pid }
+        for (node in nodes) {
+            val target = targets.single { it.role == node.role }
+            node.selectRecoveryRoot(target.transport.runRoot)
+            node.start(recover = true)
+            check(node.pid !in oldPids) { "원래 거래 JVM이 남았습니다" }
+            recoveryEvidence.add("${node.role} 교체 JVM ${node.pid}, 복원 경로 ${target.transport.runRoot}, 위치 ${node.confirmedPosition()}")
+        }
+    }
+
+    fun startRecoveryWas(overrides: Map<String, String>): String = startWas(1, overrides)
+
+    fun replaceRecoveredWas(overrides: Map<String, String>): String {
+        checkNotNull(was).close()
+        was = null
+        return startWas(2, overrides)
     }
 
     fun snapshot() {
@@ -244,7 +306,10 @@ internal class GtcRestartCluster(
         println(recoveryEvidence.joinToString("\n"))
     }
 
-    private fun startWas(generation: Int): String {
+    private fun startWas(
+        generation: Int,
+        overrides: Map<String, String> = emptyMap(),
+    ): String {
         val settingsFiles =
             nodes.map { node ->
                 val file = directory.resolve("${node.role.name.lowercase()}.properties")
@@ -271,7 +336,7 @@ internal class GtcRestartCluster(
                     "spring.main.banner-mode" to "off",
                     "logging.level.root" to "ERROR",
                     "logging.level.${BoundedAeronGateway::class.java.name}" to "INFO",
-                )
+                ) + overrides
         val arguments = values.map { (key, value) -> "--$key=$value" }.toTypedArray()
         val started = OrderRecoveryWas.start(arguments, directory.resolve("was-$generation.log"))
         was = started
@@ -334,10 +399,28 @@ internal class GtcRestartCluster(
     private inner class Node(
         val role: TradingServiceRole,
     ) {
-        val environment =
-            testSettings.settingsEnvironment(manifest, role, basePort, archiveQuery = true) +
+        var environment =
+            testSettings.settingsEnvironment(manifest, role, basePort, archiveQuery = true, advertisedHost = advertisedHost) +
                 if (fundsResultControl != null) mapOf("SPLIT_TRANSFER_BATCH_ENABLED" to "false") else emptyMap()
-        val settings by lazy { splitTradingSettings(environment) }
+            private set
+        private var parsedSettings: SplitTradingNodeSettings? = null
+        val settings: SplitTradingNodeSettings
+            get() {
+                val existing = parsedSettings
+                if (existing != null) return existing
+                val parsed = splitTradingSettings(environment)
+                parsedSettings = parsed
+                return parsed
+            }
+
+        fun selectRecoveryRoot(root: Path) {
+            check(process?.isAlive == false)
+            environment = environment + mapOf("FUNDING_RUN_ROOT" to root.toString(), "FUNDING_RECOVER_EXISTING" to "true")
+            parsedSettings = null
+        }
+
+        fun runningProcess(): Process = checkNotNull(process).also { check(it.isAlive) }
+
         private var process: Process? = null
         private lateinit var log: Path
         private var crashArmed = false
@@ -574,10 +657,11 @@ internal fun <T> verifyGtcRestart(
     directory: Path,
     matchingCrashDispatch: Long? = null,
     controlFundsResults: Boolean = false,
+    advertisedHost: String = "127.0.0.1",
     verify: (OrderQueryTestDatabase, GtcRestartCluster, HttpClient) -> T,
 ): T =
     OrderQueryTestDatabase(socketTimeoutSeconds = 2).use { database ->
-        GtcRestartCluster(directory, database, matchingCrashDispatch, controlFundsResults).use { cluster ->
+        GtcRestartCluster(directory, database, matchingCrashDispatch, controlFundsResults, advertisedHost).use { cluster ->
             HttpClient.newHttpClient().use { client ->
                 try {
                     verify(database, cluster, client)
