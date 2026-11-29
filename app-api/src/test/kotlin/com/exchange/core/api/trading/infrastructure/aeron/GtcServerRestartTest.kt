@@ -159,6 +159,18 @@ class GtcServerRestartTest {
                             )
                         initialBackup = backup
                         backup.awaitSaved()
+                        val foreignProcess = ProcessHandle.current()
+                        val wrongOwner =
+                            assertFails {
+                                PrimaryProcessFence.captureSplitHandles(
+                                    listOf(
+                                        foreignProcess to cluster.nodeSettings(TradingServiceRole.FUNDS),
+                                        foreignProcess to cluster.nodeSettings(TradingServiceRole.MATCHING),
+                                    ),
+                                    backup.root,
+                                )
+                            }
+                        assertTrue(wrongOwner.message.orEmpty().contains("현재 거래 기록의 소유자"))
                         cluster.capturePrimaryFence(backup.root).saveSplit(fencePath, hostKey)
                         val fundsSettings = cluster.nodeSettings(TradingServiceRole.FUNDS)
                         val reused = assertFails { PrimaryProcessFence.requireUnboundStartup(fundsSettings) }
@@ -1153,7 +1165,8 @@ class GtcServerRestartTest {
         private val client: HttpClient,
         private val url: String,
         private val recordResponse: (HttpResponse<String>) -> Unit,
-        private val requestTimeout: Duration = Duration.ofSeconds(5),
+        // 엔진 결과의 5초 마감 뒤에도 WAS가 반환하는 HTTP 응답을 관측한다.
+        private val requestTimeout: Duration = Duration.ofSeconds(10),
     ) {
         fun openChannel(
             user: String,

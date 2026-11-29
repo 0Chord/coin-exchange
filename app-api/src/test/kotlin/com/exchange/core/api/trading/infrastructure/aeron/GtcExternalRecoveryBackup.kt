@@ -9,7 +9,6 @@ import com.exchange.core.trading.TradingServiceRole
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.SPARSE
@@ -56,20 +55,7 @@ internal class GtcExternalRecoveryBackup private constructor(
     fun awaitDelivered(fundsThrough: Long): SplitRemoteRecoveryCut = awaitCut(delivered, fundsThrough, matchingThrough = 0)
 
     fun withExternalCapacityPressure(work: () -> Unit) {
-        val retained =
-            Files.walk(root).use { files ->
-                files
-                    .filter { path ->
-                        !path.startsWith(fundsRoot.resolve("driver")) &&
-                            !path.startsWith(matchingRoot.resolve("driver")) && Files.isRegularFile(path)
-                    }.mapToLong { path ->
-                        try {
-                            Files.size(path)
-                        } catch (_: NoSuchFileException) {
-                            0L
-                        }
-                    }.sum()
-            }
+        val retained = SplitRemoteRecoveryWriter.retainedBytes(root)
         val maxBytes = SplitRemoteRecoveryWriter.DEFAULT_MAX_RETAINED_BYTES
         val reserveBytes = SplitRemoteRecoveryWriter.DEFAULT_RESERVE_BYTES
         val addedBytes = maxBytes - reserveBytes / 2 - retained
@@ -155,8 +141,8 @@ internal class GtcExternalRecoveryBackup private constructor(
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
-        worker.interrupt()
         try {
+            // 확인을 읽는 중인 Aeron 채널은 I/O를 마친 뒤 닫는다.
             worker.join(30_000)
             check(!worker.isAlive) { "외부 확인 작업을 회수하지 못했습니다" }
             checkHealthy()

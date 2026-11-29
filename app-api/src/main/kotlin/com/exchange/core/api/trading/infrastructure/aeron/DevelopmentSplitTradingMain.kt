@@ -214,13 +214,8 @@ internal fun splitTradingSettings(environment: Map<String, String> = System.gete
 }
 
 /** 명시한 개발 모드의 실제 실행 진입점이다. 일반 HTTP와 인증·인가는 변경하지 않는다. */
-fun main(args: Array<String>) {
+fun main() {
     val settings = splitTradingSettings()
-    if (args.isNotEmpty()) {
-        require(args.contentEquals(arrayOf("--recovery-root=${settings.transport.runRoot}"))) {
-            "기동 인자와 분리 기록 경로가 다릅니다"
-        }
-    }
     DevelopmentSplitTradingNode.start(settings).use { node ->
         Runtime.getRuntime().addShutdownHook(Thread(node::close, "split-trading-shutdown"))
         fundingEvent(

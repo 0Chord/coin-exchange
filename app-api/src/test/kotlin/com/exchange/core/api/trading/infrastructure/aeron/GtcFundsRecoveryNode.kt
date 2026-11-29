@@ -24,10 +24,8 @@ import java.util.concurrent.TimeUnit
 
 /** 기존 자금·매칭 노드에 시험용 결과 전송 제어와 요청 시 상태 관찰을 연결한다. */
 fun main(args: Array<String>) {
-    require(args.size in 1..2)
-    val control = GtcFundsResultControl(Path.of(args.first()))
+    val control = GtcFundsResultControl(Path.of(args.single()))
     val settings = splitTradingSettings()
-    if (args.size == 2) require(args[1] == "--recovery-root=${settings.transport.runRoot}")
     require(!settings.configuration.transferBatchEnabled)
     val matching = settings.role == TradingServiceRole.MATCHING
     val inputVersion = settings.configuration.inputContractVersion

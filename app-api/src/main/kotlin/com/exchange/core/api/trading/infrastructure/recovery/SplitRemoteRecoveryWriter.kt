@@ -9,13 +9,19 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCom
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.TradingServiceRole
+import java.io.IOException
 import java.nio.channels.FileChannel
+import java.nio.file.FileVisitResult
+import java.nio.file.FileVisitResult.CONTINUE
+import java.nio.file.FileVisitResult.SKIP_SUBTREE
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -115,22 +121,7 @@ internal class SplitRemoteRecoveryWriter(
         val now = System.nanoTime()
         if (checkedAt != 0L && now - checkedAt < TimeUnit.MILLISECONDS.toNanos(250)) return
         checkedAt = now
-        val fundsDriver = funds.settings.runRoot.resolve("driver")
-        val matchingDriver = matching.settings.runRoot.resolve("driver")
-        val used =
-            Files.walk(root).use { files ->
-                files
-                    .filter { path ->
-                        !path.startsWith(fundsDriver) && !path.startsWith(matchingDriver) && Files.isRegularFile(path, NOFOLLOW_LINKS)
-                    }.mapToLong { path ->
-                        try {
-                            Files.size(path)
-                        } catch (_: NoSuchFileException) {
-                            // 백업은 동기화한 증명 파일을 원자적으로 교체한다.
-                            0L
-                        }
-                    }.sum()
-            }
+        val used = retainedBytes(root)
         val available = Files.getFileStore(root).usableSpace
         val current = published
         val nextAdmission = used <= maxRetainedBytes - reserveBytes && available >= reserveBytes
@@ -183,6 +174,39 @@ internal class SplitRemoteRecoveryWriter(
     companion object {
         const val DEFAULT_MAX_RETAINED_BYTES = 8L * 1024 * 1024 * 1024
         const val DEFAULT_RESERVE_BYTES = 512L * 1024 * 1024
+
+        fun retainedBytes(root: Path): Long {
+            val fundsDriver = root.resolve("funds/driver")
+            val matchingDriver = root.resolve("matching/driver")
+            var used = 0L
+            Files.walkFileTree(
+                root,
+                object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(
+                        directory: Path,
+                        attributes: BasicFileAttributes,
+                    ): FileVisitResult = if (directory == fundsDriver || directory == matchingDriver) SKIP_SUBTREE else CONTINUE
+
+                    override fun visitFile(
+                        file: Path,
+                        attributes: BasicFileAttributes,
+                    ): FileVisitResult {
+                        if (attributes.isRegularFile) used = Math.addExact(used, attributes.size())
+                        return CONTINUE
+                    }
+
+                    override fun visitFileFailed(
+                        file: Path,
+                        failure: IOException,
+                    ): FileVisitResult {
+                        // 증명 파일을 교체하는 사이 디렉터리 목록에서 본 임시 파일이 사라질 수 있다.
+                        if (file != root && failure is NoSuchFileException) return CONTINUE
+                        throw failure
+                    }
+                },
+            )
+            return used
+        }
     }
 }
 

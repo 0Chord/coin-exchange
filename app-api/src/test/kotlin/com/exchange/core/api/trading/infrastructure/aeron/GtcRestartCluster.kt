@@ -443,9 +443,7 @@ internal class GtcRestartCluster(
                 } else {
                     tradingProcessCommand("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentSplitTradingMainKt")
                 }
-            val rootArgument = "--recovery-root=${settings.transport.runRoot}"
-            val arguments = if (matchingCrashDispatch != null && role == TradingServiceRole.MATCHING) command else command + rootArgument
-            val builder = ProcessBuilder(arguments).redirectErrorStream(true).redirectOutput(log.toFile())
+            val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile())
             val childEnvironment = builder.environment()
             childEnvironment.keys.removeIf {
                 it.startsWith(

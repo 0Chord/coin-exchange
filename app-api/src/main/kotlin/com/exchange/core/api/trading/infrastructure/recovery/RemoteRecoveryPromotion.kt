@@ -215,10 +215,6 @@ internal class PrimaryProcessFence private constructor(
                 primariesAndSettings.map { (handle, settings) ->
                     val root = settings.transport.runRoot
                     require(root.isAbsolute && root.normalize() == root && Files.isDirectory(root, NOFOLLOW_LINKS))
-                    val info = handle.info()
-                    require(handle.isAlive && info.arguments().orElse(emptyArray()).contains("--recovery-root=$root")) {
-                        "원래 분리 노드 프로세스가 기록 경로에 연결되지 않았습니다"
-                    }
                     val identity = root.resolve("split-recovery-identity.bin")
                     require(Files.isRegularFile(identity, NOFOLLOW_LINKS))
                     require(Files.size(identity) in 1..1_048_576 && Files.readAllBytes(identity).contentEquals(settings.identityBytes())) {
@@ -226,7 +222,8 @@ internal class PrimaryProcessFence private constructor(
                     }
                     val runId = requireNotNull(settings.transport.runId)
                     val binding = splitBackupSourceSha256(splitBackupManifestSha256(settings), runId)
-                    Primary(handle.pid(), info.startInstant().orElseThrow(), root.toRealPath(), binding)
+                    val started = handle.info().startInstant().orElseThrow()
+                    Primary(handle.pid(), started, root.toRealPath(), binding).also(::requireRunningOwner)
                 }
             val cut = SplitRemoteRecoveryFiles.read(backupRoot)
             val authority = BackupAuthority.identify(backupRoot, cut)
@@ -272,14 +269,7 @@ internal class PrimaryProcessFence private constructor(
                         require(BackupAuthority.identify(authority.root, cut) == authority)
                         requireSameOrAbsent(evidence, evidenceBytes)
                         for (primary in primaries) {
-                            val current = ProcessHandle.of(primary.pid).orElseThrow()
-                            require(current.isAlive && current.info().startInstant().orElse(null) == primary.startedAt)
-                            val owner = primary.root.resolve(RUNNING_OWNER)
-                            val expectedOwner = ownerBytes(primary.pid, primary.startedAt)
-                            require(Files.isRegularFile(owner, NOFOLLOW_LINKS) && Files.size(owner) == expectedOwner.size.toLong())
-                            require(Files.readAllBytes(owner).contentEquals(expectedOwner)) {
-                                "차단 증거를 만들 프로세스가 현재 거래 기록의 소유자가 아닙니다"
-                            }
+                            requireRunningOwner(primary)
                             requireSameOrAbsent(primary.root.resolve(BACKUP_BINDING_PENDING), expected)
                             requireSameOrAbsent(primary.root.resolve(BACKUP_BINDING), expected)
                         }
@@ -291,6 +281,17 @@ internal class PrimaryProcessFence private constructor(
                     }
                 }
             }
+        }
+
+        private fun requireRunningOwner(primary: Primary) {
+            val process = ProcessHandle.of(primary.pid).orElseThrow()
+            val owner = primary.root.resolve(RUNNING_OWNER)
+            val expected = ownerBytes(primary.pid, primary.startedAt)
+            require(
+                process.isAlive && process.info().startInstant().orElse(null) == primary.startedAt &&
+                    Files.isRegularFile(owner, NOFOLLOW_LINKS) && Files.size(owner) == expected.size.toLong() &&
+                    Files.newInputStream(owner, NOFOLLOW_LINKS).use { it.readNBytes(expected.size + 1) }.contentEquals(expected),
+            ) { "차단 증거를 만들 프로세스가 현재 거래 기록의 소유자가 아닙니다" }
         }
 
         private fun requireSameOrAbsent(
