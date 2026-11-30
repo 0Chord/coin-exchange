@@ -2,13 +2,15 @@
 
 Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거래를 지원합니다. 공통 자금 클러스터가 여러 마켓의 예약과 정산을 맡고, 매칭 클러스터는 마켓별 주문장의 체결 순서를 관리합니다.
 
+**기본 구현과 실행 안내는 `main` 기준입니다.** 강제 종료 복원과 기존 WAS 자동 재연결을 검증한 [Phase 3 통합 브랜치](https://github.com/0Chord/coin-exchange/tree/feature/phase-3/integration)는 아직 `main`에 병합하지 않았습니다. [#221 원래 로그 복원](https://github.com/0Chord/coin-exchange/pull/221)과 [#222 WAS 자동 재연결](https://github.com/0Chord/coin-exchange/pull/222)의 테스트·실행 기록은 [Phase 3 복구 검증 근거](#phase-3-복구-검증-근거)에서 바로 확인할 수 있습니다.
+
 | 5분 평균 정산 | 정산 p99 관측 상한 | 최종 전량 정산 |
 | :---: | :---: | :---: |
 | **51,349.61 TPS** | **51.3 ms** | **15,406,387건** |
 
 자금 3노드 + 매칭 3노드 · `sync=2` · 현물 단일 마켓 Aeron 직접 입력 · 당시 로컬 고정 빌드. [측정 조건·분별 결과·Archive 대조](engineering/results/split-3x3-aeron-20261123/README.md)
 
-[기술 스택](#기술-스택) · [전체 설계 (HLD)](#전체-설계-hld) · [주문 한 건의 흐름](#주문-한-건의-흐름) · [상세 설계 (LLD)](#상세-설계-lld) · [성능 기록](#공개-성능-기록) · [테스트 실행](#설정과-실행)
+[기술 스택](#기술-스택) · [Phase 3 검증](#phase-3-복구-검증-근거) · [전체 설계 (HLD)](#전체-설계-hld) · [주문 한 건의 흐름](#주문-한-건의-흐름) · [상세 설계 (LLD)](#상세-설계-lld) · [성능 기록](#공개-성능-기록) · [테스트 실행](#설정과-실행)
 
 ## 기술 스택
 
@@ -23,6 +25,17 @@ Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거
 - **주문·거래** — 지정가 GTC, 가격·시간 우선 매칭, 부분·후속 체결, 잔량 취소·반환.
 - **사용자 조회** — 주문 상세·목록, 체결별 수수료, 사용 가능·예약 잔고.
 - **공개 시장 조회** — 최근 정산 체결가, 8개 주기 차트, 매수·매도 상위 10호가.
+
+## Phase 3 복구 검증 근거
+
+매칭의 확정 로그 복원과 기존 WAS의 자동 재연결을 검증한 근거입니다. [Phase 3 전체 코드](https://github.com/0Chord/coin-exchange/tree/feature/phase-3/integration)에서 구현을 탐색할 수 있고, 아래 테스트·기록 링크는 각 PR의 병합 커밋으로 고정했습니다.
+
+| 확인한 동작 | 테스트에서 확인한 결과 | 코드와 실행 기록 |
+| --- | --- | --- |
+| **매칭 로그 확정 직후 강제 종료 복원** | 로그가 확정·기록됐지만 주문장 적용 전인 지점에서 매칭 JVM을 강제 종료합니다. 같은 Archive의 원래 로그 위치에서 주문을 복원한 뒤 같은 HTTP 토큰을 재전송해, 최초 주문 ID와 한 번의 체결·정산, 예약 소진을 대조합니다. | [#221](https://github.com/0Chord/coin-exchange/pull/221) · [실제 JVM·HTTP 테스트](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/GtcServerRestartTest.kt#L24) · [실행 기록](https://github.com/0Chord/coin-exchange/blob/d5925f54cc9c1bd192452646625e9434ee666cdb/engineering/gtc-matching-commit-crash-spec-67.md#L84) |
+| **자금 복구 후 기존 WAS의 자동 재연결** | 자금 JVM을 강제 종료하고 같은 Archive로 복원합니다. WAS는 새 세션에서 자금 역할과 로그 계보를 확인한 뒤 접수를 재개합니다. WAS PID를 유지한 후속 주문의 202·체결·조회와, 같은 취소 토큰의 최초 ID·한 번의 잔량 반환을 확인합니다. | [#222](https://github.com/0Chord/coin-exchange/pull/222) · [재연결·정산 테스트](https://github.com/0Chord/coin-exchange/blob/0c9215b0600c9ff63b49021609e79388005e6055/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/GtcServerRestartTest.kt#L275) · [잔량 반환 테스트](https://github.com/0Chord/coin-exchange/blob/0c9215b0600c9ff63b49021609e79388005e6055/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/GtcServerRestartTest.kt#L459) · [실행 기록](https://github.com/0Chord/coin-exchange/blob/0c9215b0600c9ff63b49021609e79388005e6055/engineering/gtc-final-validation-spec.md#L107) |
+
+두 통합 검증은 **단일 마켓, 자금·매칭 각 1노드, `sync=2`, 실제 자식 JVM·HTTP·PostgreSQL** 구성으로, 아래의 각 3노드 리더 교체 검증과 별도 사례입니다. 자동 재연결은 세션을 복구하며, 주문 재시도는 클라이언트가 같은 토큰으로 수행합니다. 미전송·결과 미확인의 구분은 [Gateway 회귀 테스트](https://github.com/0Chord/coin-exchange/blob/0c9215b0600c9ff63b49021609e79388005e6055/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGatewayTest.kt#L366)에서 확인합니다.
 
 ## 아키텍처
 
@@ -204,8 +217,10 @@ PR의 Checks에서 실패한 작업 이름과 로그를 확인합니다. 구조 
 
 ## 남은 범위
 
+`main` 기준의 남은 범위와 Phase 3에 반영된 후속 검증을 구분합니다.
+
 - 선물 거래 지원을 후속 기능으로 계획하고 있습니다.
 - 사용자별 주문·잔고 조회는 개발용입니다. 인증·인가와 공개 호가 WebSocket·다중 WAS 배포는 후속 범위입니다.
 - Archive 조회와 공개 호가 복구는 전체 로그가 남아 있는 동일 호스트의 단일 마켓 구성에서 검증했습니다. 별도 호스트의 저장소 전체 유실 복구는 후속 설계 범위입니다. [외부 보존](https://github.com/0Chord/coin-exchange/issues/139)
-- Archive 조회 모드에 원장 대사 결과를 HTTP 주문·취소 접수 조건으로 연결하는 작업이 남아 있습니다. [복구 후 접수 재개](https://github.com/0Chord/coin-exchange/issues/59)
-- 잔고 API는 통합됐고, 양쪽 주문의 부분 체결·잔량 취소·재시작을 하나의 잔고 HTTP 흐름으로 대조하는 시험이 남아 있습니다. [잔고 후속 검증](https://github.com/0Chord/coin-exchange/issues/63)
+- 외부 복구 보호(`split-remote`) 모드에서 Archive 대사와 HTTP 주문·취소 접수 제한을 연결한 변경은 Phase 3에 반영했으며, `main`에는 아직 병합하지 않았습니다. [접수 보호 구현](https://github.com/0Chord/coin-exchange/blob/cff103077645b4a9da99085060cd1932c3733c05/app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L55) · [외부 복구·접수 보호 #223](https://github.com/0Chord/coin-exchange/pull/223)
+- 잔고 API는 `main`에 통합돼 있습니다. 양쪽 주문의 부분 체결·잔량 반환·WAS 재시작을 잔고 HTTP로 대조한 검증은 Phase 3에 반영했으며, `main` 병합이 남아 있습니다. 이 사례에서는 자금·매칭 노드를 유지합니다. [잔고 통합 검증 #217](https://github.com/0Chord/coin-exchange/pull/217) · [Phase 3 검증 기록](https://github.com/0Chord/coin-exchange/blob/cff103077645b4a9da99085060cd1932c3733c05/engineering/balance-query-spec-63.md#L179)
