@@ -11,7 +11,9 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.TradingState
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -199,6 +201,44 @@ class DevelopmentFundingEventsTest {
             ),
             event.path("result"),
         )
+    }
+
+    @Test
+    fun `시장가 BUY 거절 관찰도 예산 원문과 비어 있는 가격 수량을 보존한다`() {
+        val original = command()
+        val marketBuy =
+            original.copy(
+                order =
+                    original.order.copy(
+                        orderType = OrderType.MARKET,
+                        timeInForce = TimeInForce.IOC,
+                        price = null,
+                        quantity = null,
+                        quoteBudget = Amount(300_000_000),
+                    ),
+            )
+
+        val event = applyOrder(preparedState(), marketBuy, 256)
+
+        assertEquals("UNSUPPORTED_ORDER_CONDITION", event.at("/result/reason").asString())
+        assertEquals(
+            tree(
+                mapOf(
+                    "marketId" to "BTC-USDT",
+                    "orderId" to "O1",
+                    "userId" to "U1",
+                    "side" to "BUY",
+                    "orderType" to "MARKET",
+                    "timeInForce" to "IOC",
+                    "price" to null,
+                    "quantity" to null,
+                    "quoteBudget" to 300_000_000L,
+                ),
+            ),
+            event.at("/state/requests/0/order"),
+        )
+        assertEquals(0, event.at("/state/pendingOrders").size())
+        assertEquals(tree(listOf(balance("USDT", 1_000_000_000, 0))), event.at("/state/balances"))
     }
 
     @Test
