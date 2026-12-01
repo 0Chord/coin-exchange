@@ -279,7 +279,12 @@ internal class MultiMatchingRun(
             compose(listOf("up", "-d", "--no-deps") + SERVICES, 90_000)
             freezeRuntimes()
             tool("prepare")
-            if (quorumCase == null) await(MultiMatchingStage.INITIALIZED) else awaitQuorum(FundsQuorumStage.INITIALIZED, emptyMap())
+            if (quorumCase == null) {
+                await(MultiMatchingStage.INITIALIZED)
+            } else {
+                awaitQuorum(FundsQuorumStage.INITIALIZED, emptyMap())
+                budgets()
+            }
             scenarioBody(this)
             verifyLiveNodes(collectMemory = true)
             budgets()
@@ -1180,8 +1185,13 @@ internal class MultiMatchingRun(
         )
         command(listOf("docker", "rm", "-v", name), minOf(5_000, left()))
         checkpoints += mapOf("phase" to "client", "arguments" to args.toList(), "inspection" to inspection)
-        // 수렴 probe와 장애 진행 중에는 Docker 기록 측정을 기다리지 않는다.
-        if (args.first() == "probe" || stoppedServices.isNotEmpty()) checkDiagnosticBudget() else budgets()
+        // 과반 시험은 기동·클라이언트 세션 종료·장애 관찰·시험 완료 시 기록 용량을 검사한다.
+        // 각 요청과 재전송 응답 확인에는 진단 용량 검사만 수행한다.
+        if (quorumCase != null || args.first() == "probe" || stoppedServices.isNotEmpty()) {
+            checkDiagnosticBudget()
+        } else {
+            budgets()
+        }
         return mapper.readTree(result.stdout.lineSequence().last { it.trim().startsWith("{") })
     }
 

@@ -191,5 +191,12 @@ private fun repeatOriginals(
             "S_B" to listOf("seller", "btc", "1", "1", "SELL"),
             "S_S" to listOf("seller", "sui", "1", "1", "SELL"),
         )
-    for ((name, original) in originals) assertEquals(original, run.tool("admit", *requests.getValue(name).toTypedArray()), "$name 최초 결과 보존")
+    val names = originals.keys.toList()
+    val args = names.flatMap(requests::getValue).toTypedArray()
+    val replies = run.tool("quorum-replay-admissions", *args).path("replies")
+    check(replies.isArray) { "재전송 응답 배열이 없습니다" }
+    assertEquals(names.size, replies.size(), "재전송 응답 개수")
+    for ((index, name) in names.withIndex()) {
+        assertEquals(originals.getValue(name), replies.path(index), "$name 최초 결과 보존")
+    }
 }
