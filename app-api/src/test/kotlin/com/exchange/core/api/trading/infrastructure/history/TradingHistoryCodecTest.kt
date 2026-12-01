@@ -251,7 +251,8 @@ class TradingHistoryCodecTest {
         assertFailsWith<IllegalStateException> { codec.decodeCompletion(bytes.copyOf(bytes.size - 1)) }
         assertFailsWith<IllegalStateException> { codec.decodeCompletion(bytes + 0) }
         assertFailsWith<IllegalStateException> { codec.decodeRequest(bytes) }
-        val version = bytes.copyOf().apply { this[7] = 2 }
+        // 형식 2는 시장가 기록을 지원한다. 지원 범위 밖의 3으로 실제 헤더를 변조한다.
+        val version = bytes.copyOf().apply { this[7] = 3 }
         assertFailsWith<IllegalStateException> { codec.decodeCompletion(version) }
         assertFailsWith<IllegalStateException> {
             TradingHistoryCodec(

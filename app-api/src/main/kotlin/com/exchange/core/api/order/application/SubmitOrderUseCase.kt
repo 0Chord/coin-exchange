@@ -65,8 +65,8 @@ class SubmitOrderUseCase(
                     orderId = command.orderId,
                     userId = command.userId,
                     side = command.side,
-                    limitPrice = command.price,
-                    quantity = command.quantity,
+                    limitPrice = requireNotNull(command.price),
+                    quantity = requireNotNull(command.quantity),
                     feePolicySnapshot = feePolicySnapshot,
                 )
             },

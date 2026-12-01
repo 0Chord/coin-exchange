@@ -22,6 +22,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
@@ -171,7 +172,7 @@ private class ResultVerificationService(
                         "activeOrders" to saved.dispatch.activeOrders,
                         "activeBytes" to saved.dispatch.activeBytes,
                         "liveOrders" to saved.financial.liveOrders.size,
-                        "remainingQuantity" to saved.financial.liveOrders.sumOf { it.reservation.remainingQuantity.value },
+                        "remainingQuantity" to saved.financial.liveOrders.sumOf { requireNotNull(it.reservation.remainingQuantity).value },
                         "pendingOrders" to
                             saved.financial.markets
                                 .single()
@@ -250,7 +251,7 @@ private class ResultVerificationService(
                                         "userId" to it.order.userId.value,
                                         "admissionSequence" to it.admissionSequence,
                                         "phase" to it.phase.name,
-                                        "quantity" to it.reservation.remainingQuantity.value,
+                                        "quantity" to requireNotNull(it.reservation.remainingQuantity).value,
                                         "remainingAmount" to it.reservation.remainingAmount.value,
                                         "remainingFeeReserve" to it.reservation.remainingFeeReserveAmount.value,
                                         "feeRemainder" to it.reservation.feeRemainder.numerator,
@@ -369,6 +370,20 @@ private fun resultMeaning(result: MatchingResultEnvelope): Map<String, Any?> {
                                 "reason" to event.reason,
                             )
                         }
+
+                        is MarketOrderTerminated -> {
+                            mapOf(
+                                "kind" to "MARKET_TERMINATED",
+                                "orderId" to event.orderId.value,
+                                "reason" to event.reason.name,
+                                "quantity" to event.executedQuantity.value,
+                                "quoteAmount" to event.executedQuoteAmount.value,
+                                "actualFee" to event.actualFee.value,
+                                "remainingQuantity" to event.remainingQuantity?.value,
+                                "unusedQuoteBudget" to event.unusedQuoteBudget?.value,
+                                "referencePrice" to event.referencePrice?.value,
+                            )
+                        }
                     }
             },
         "effects" to
@@ -376,8 +391,8 @@ private fun resultMeaning(result: MatchingResultEnvelope): Map<String, Any?> {
                 mapOf(
                     "orderId" to it.orderId.value,
                     "originInputSequence" to it.origin.dispatchSequence,
-                    "beforeQuantity" to it.beforeQuantity.value,
-                    "afterQuantity" to it.afterQuantity.value,
+                    "beforeQuantity" to it.beforeQuantity?.value,
+                    "afterQuantity" to it.afterQuantity?.value,
                     "disposition" to it.disposition.name,
                 )
             },

@@ -255,8 +255,9 @@ private fun orderFields(order: OrderAdmissionInput): Map<String, Any?> =
         "side" to order.side.name,
         "orderType" to order.orderType.name,
         "timeInForce" to order.timeInForce.name,
-        "price" to order.price.value,
-        "quantity" to order.quantity.value,
+        "price" to order.price?.value,
+        "quantity" to order.quantity?.value,
+        "quoteBudget" to order.quoteBudget?.value,
     )
 
 private fun marketFields(market: MarketDefinition): Map<String, Any?> =
@@ -293,9 +294,9 @@ private fun reservationFields(reservation: OrderReservation): Map<String, Any?> 
         "userId" to reservation.userId.value,
         "side" to reservation.side.name,
         "assetId" to reservation.assetId.value,
-        "limitPrice" to reservation.limitPrice.value,
-        "initialQuantity" to reservation.initialQuantity.value,
-        "remainingQuantity" to reservation.remainingQuantity.value,
+        "limitPrice" to reservation.limitPrice?.value,
+        "initialQuantity" to reservation.initialQuantity?.value,
+        "remainingQuantity" to reservation.remainingQuantity?.value,
         "reservedAmount" to reservation.reservedAmount.value,
         "remainingAmount" to reservation.remainingAmount.value,
         "feePolicy" to feePolicyFields(reservation.feePolicySnapshot),

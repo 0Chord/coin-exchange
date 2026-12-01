@@ -80,9 +80,11 @@ class DevelopmentOrderClientTest {
                             command.order.userId.value,
                             command.order.orderId.value,
                             command.order.side.name,
-                            command.order.price.value
+                            requireNotNull(command.order.price)
+                                .value
                                 .toString(),
-                            command.order.quantity.value
+                            requireNotNull(command.order.quantity)
+                                .value
                                 .toString(),
                             command.ledgerTransactionId,
                             command.occurredAt.toString(),
@@ -709,9 +711,11 @@ class DevelopmentOrderClientTest {
             command.order.userId.value,
             command.order.orderId.value,
             command.order.side.name,
-            command.order.price.value
+            requireNotNull(command.order.price)
+                .value
                 .toString(),
-            command.order.quantity.value
+            requireNotNull(command.order.quantity)
+                .value
                 .toString(),
             command.ledgerTransactionId,
             command.occurredAt.toString(),

@@ -154,11 +154,13 @@ class MatchingRoleSnapshotCodecTest {
         // 최초 예약은 3개이며, 현재 매칭 잔량 1개와 같아야 한다고 검사하면 안 된다.
         assertEquals(
             3L,
-            restored
-                .recoveryState()
-                .active
-                .single()
-                .reservation.remainingQuantity.value,
+            requireNotNull(
+                restored
+                    .recoveryState()
+                    .active
+                    .single()
+                    .reservation.remainingQuantity,
+            ).value,
         )
         assertEquals(MatchingIntakeStatus.DUPLICATE, restored.apply(buy).status)
         assertEquals(result, restored.apply(buy).result)
@@ -180,11 +182,13 @@ class MatchingRoleSnapshotCodecTest {
             assertEquals(1, restored.recoveryState().activeOrders)
             assertEquals(
                 3L,
-                restored
-                    .recoveryState()
-                    .active
-                    .single()
-                    .reservation.remainingQuantity.value,
+                requireNotNull(
+                    restored
+                        .recoveryState()
+                        .active
+                        .single()
+                        .reservation.remainingQuantity,
+                ).value,
             )
             assertEquals(
                 1L,

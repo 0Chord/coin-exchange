@@ -259,10 +259,10 @@ private fun boundedHttpCaptureFields(
                     "side" to it.order.side.name,
                     "orderType" to it.order.orderType.name,
                     "timeInForce" to it.order.timeInForce.name,
-                    "price" to it.order.price.value,
+                    "price" to requireNotNull(it.order.price).value,
                     "phase" to it.phase.name,
-                    "quantity" to it.order.quantity.value,
-                    "reservationRemainingQuantity" to it.reservation.remainingQuantity.value,
+                    "quantity" to requireNotNull(it.order.quantity).value,
+                    "reservationRemainingQuantity" to requireNotNull(it.reservation.remainingQuantity).value,
                     "reservationRemainingAmount" to it.reservation.remainingAmount.value,
                 )
             },
@@ -317,8 +317,8 @@ private fun boundedHttpIntentFields(intent: OrderIntent): Map<String, Any?> =
         "side" to intent.side.name,
         "orderType" to intent.orderType.name,
         "timeInForce" to intent.timeInForce.name,
-        "price" to intent.price.value,
-        "quantity" to intent.quantity.value,
+        "price" to requireNotNull(intent.price).value,
+        "quantity" to requireNotNull(intent.quantity).value,
     )
 
 internal fun boundedHttpControlDirectory(): Path =

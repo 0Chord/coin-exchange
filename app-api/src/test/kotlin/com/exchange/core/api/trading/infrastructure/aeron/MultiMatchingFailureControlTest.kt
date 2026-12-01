@@ -242,7 +242,17 @@ class MultiMatchingFailureControlTest {
             null,
             sequence - 1,
             sequence,
-            listOf(OrderEnteredBook(order.marketId, sequence, order.orderId, order.userId, order.side, order.price, order.quantity)),
+            listOf(
+                OrderEnteredBook(
+                    order.marketId,
+                    sequence,
+                    order.orderId,
+                    order.userId,
+                    order.side,
+                    requireNotNull(order.price),
+                    requireNotNull(order.quantity),
+                ),
+            ),
             listOf(MatchingOrderEffect(input, order.quantity, order.quantity, MatchingOrderDisposition.RESTING)),
         )
     }

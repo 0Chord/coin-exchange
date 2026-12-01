@@ -33,6 +33,15 @@ class AdmissionCommandCodecTest {
     private val codec = AdmissionCommandCodec()
 
     @Test
+    fun `기존 v2 미지원 주문도 원문을 유지해 업무 거절과 과거 재생을 이어간다`() {
+        val original = exampleCommand()
+        for (order in listOf(original.order.copy(orderType = OrderType.MARKET), original.order.copy(timeInForce = TimeInForce.IOC))) {
+            val unsupported = original.copy(order = order)
+            assertEquals(unsupported, codec.decode(codec.encode(unsupported)))
+        }
+    }
+
+    @Test
     fun `식별자 검증은 ASCII와 다중 바이트 UTF8의 256 바이트 경계를 유지한다`() {
         listOf("R1", "x".repeat(256), "한".repeat(85) + "x", "😀".repeat(64)).forEach { value ->
             assertEquals(value, AdmissionMessageFormat.text(value))

@@ -82,6 +82,7 @@ enum SplitOrderDisposition {
   SPLIT_TERMINAL = 2;
   SPLIT_ORDER_NOT_EXECUTED = 3;
   SPLIT_ORDER_CANCELLED = 4;
+  SPLIT_MARKET_TERMINATED = 5;
 }
 
 message SplitMatchingResult {
@@ -104,6 +105,7 @@ message SplitMatchingEvent {
     SplitOrderEnteredBook entered = 2;
     SplitOrderCancelled cancelled = 3;
     SplitOrderCancelRejected cancel_rejected = 4;
+    SplitMarketOrderTerminated market_terminated = 5;
   }
 }
 
@@ -150,4 +152,28 @@ message SplitOrderCancelRejected {
   optional string order_id = 3;
   optional string user_id = 4;
   optional string reason = 5;
+}
+
+
+enum SplitMarketTerminationReason {
+  SPLIT_MARKET_TERMINATION_UNSPECIFIED = 0;
+  SPLIT_QUANTITY_FILLED = 1;
+  SPLIT_BUDGET_EXHAUSTED = 2;
+  SPLIT_NO_LIQUIDITY = 3;
+  SPLIT_PRICE_PROTECTION = 4;
+}
+
+message SplitMarketOrderTerminated {
+  optional string market_id = 1;
+  optional int64 engine_sequence = 2;
+  optional string order_id = 3;
+  optional string user_id = 4;
+  optional exchange.admission.Side side = 5;
+  optional SplitMarketTerminationReason reason = 6;
+  optional int64 executed_quantity = 7;
+  optional int64 executed_quote_amount = 8;
+  optional int64 actual_fee = 9;
+  optional int64 remaining_quantity = 10;
+  optional int64 unused_quote_budget = 11;
+  optional int64 reference_price = 12;
 }
