@@ -46,8 +46,17 @@ class OrderSettlementCalculator(
         executions: List<SettlementExecution>,
         reservations: List<OrderReservation>,
         balances: List<Balance>,
+    ): OrderSettlementCandidate = calculate(order, market, executions, reservations, balances, allowLimitIoc = false)
+
+    internal fun calculate(
+        order: OrderAdmissionInput,
+        market: MarketDefinition,
+        executions: List<SettlementExecution>,
+        reservations: List<OrderReservation>,
+        balances: List<Balance>,
+        allowLimitIoc: Boolean,
     ): OrderSettlementCandidate {
-        validateOrder(order, market)
+        validateOrder(order, market, allowLimitIoc)
         val trades = executions.toList()
         val initialReservations = uniqueIndex(reservations) { it.orderKey() }
         val initialBalances = uniqueIndex(balances) { BalanceKey(it.userId, it.assetId) }
@@ -152,18 +161,21 @@ class OrderSettlementCalculator(
     internal fun calculateEmpty(
         order: OrderAdmissionInput,
         market: MarketDefinition,
+        allowLimitIoc: Boolean = false,
     ): OrderSettlementCandidate {
-        validateOrder(order, market)
+        validateOrder(order, market, allowLimitIoc)
         return emptyCandidate(order, market)
     }
 
     private fun validateOrder(
         order: OrderAdmissionInput,
         market: MarketDefinition,
+        allowLimitIoc: Boolean,
     ) {
         require(order.marketId == market.marketId)
         if (order.orderType == OrderType.LIMIT) {
-            require(order.timeInForce == TimeInForce.GTC && order.price != null && order.quoteBudget == null)
+            require(order.timeInForce == TimeInForce.GTC || (allowLimitIoc && order.timeInForce == TimeInForce.IOC))
+            require(order.price != null && order.quoteBudget == null)
             require(requireNotNull(order.quantity).value > 0)
         } else {
             require(order.timeInForce == TimeInForce.IOC && order.price == null && market.marketOrderProtectionBps != null)
@@ -198,9 +210,10 @@ class OrderSettlementCalculator(
         taker: OrderReservation,
         recordFeeProof: ((Long) -> Unit)?,
         expectedTakerFee: Amount? = null,
+        allowLimitIoc: Boolean = false,
         balanceFor: (UserId, AssetId) -> Balance,
     ): OrderSettlementCandidate {
-        validateOrder(order, market)
+        validateOrder(order, market, allowLimitIoc)
         validateExecution(order, trade)
         require(maker.orderId == trade.makerOrderId && taker.orderId == trade.takerOrderId)
         require(maker.userId != taker.userId)

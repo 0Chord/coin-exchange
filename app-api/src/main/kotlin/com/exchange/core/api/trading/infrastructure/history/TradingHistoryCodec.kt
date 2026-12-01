@@ -21,6 +21,7 @@ import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceResult
 import com.exchange.core.matching.CancelOrderCommand
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingCommand
@@ -527,6 +528,7 @@ internal class TradingHistoryCodec(
                     is OrderCancelled -> 3
                     is OrderCancelRejected -> 4
                     is MarketOrderTerminated -> 5
+                    is LimitIocTerminated -> 6
                 },
             )
             text(value.marketId.value)
@@ -560,6 +562,12 @@ internal class TradingHistoryCodec(
                     text(value.orderId.value)
                     text(value.userId.value)
                     text(value.reason)
+                }
+
+                is LimitIocTerminated -> {
+                    text(value.orderId.value)
+                    out.writeLong(value.filledQuantity.value)
+                    out.writeLong(value.cancelledQuantity.value)
                 }
 
                 is MarketOrderTerminated -> {
@@ -844,6 +852,17 @@ internal class TradingHistoryCodec(
                         nullableLong()?.let(::Quantity),
                         nullableLong()?.let(::Amount),
                         nullableLong()?.let(::Price),
+                    )
+                }
+
+                6 -> {
+                    check(version >= 2) { "limit IOC termination in legacy history" }
+                    LimitIocTerminated(
+                        marketId = market,
+                        engineSequence = sequence,
+                        orderId = OrderId(text()),
+                        filledQuantity = Quantity(input.readLong()),
+                        cancelledQuantity = Quantity(input.readLong()),
                     )
                 }
 

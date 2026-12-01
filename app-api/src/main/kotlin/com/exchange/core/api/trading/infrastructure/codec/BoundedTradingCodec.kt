@@ -46,7 +46,12 @@ sealed interface BoundedTradingCommand {
     data class Admit(
         val token: RequestToken,
         val intent: OrderIntent,
-    ) : BoundedTradingCommand
+        val allowLimitIoc: Boolean = false,
+    ) : BoundedTradingCommand {
+        init {
+            require(!allowLimitIoc || (intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.IOC))
+        }
+    }
 
     data class Acknowledge(
         val userId: UserId,
@@ -147,6 +152,7 @@ class BoundedTradingCodec {
                             i.price?.let { price = it.value }
                             i.quantity?.let { quantity = it.value }
                             i.quoteBudget?.let { quoteBudget = it.value }
+                            if (command.allowLimitIoc) allowLimitIoc = true
                         }.build()
             }
 
@@ -269,6 +275,7 @@ class BoundedTradingCodec {
                                 if (w.hasQuantity()) Quantity(w.quantity) else null,
                                 if (w.hasQuoteBudget()) Amount(w.quoteBudget) else null,
                             ),
+                            allowLimitIoc = w.allowLimitIoc,
                         )
                     }
 

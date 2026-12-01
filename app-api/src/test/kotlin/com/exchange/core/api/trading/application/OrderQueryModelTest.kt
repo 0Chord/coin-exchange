@@ -66,6 +66,27 @@ class OrderQueryModelTest {
     }
 
     @Test
+    fun `지정가 IOC 자동 취소는 대기 주문과 구분되고 금융 반영을 기다린다`() {
+        val submitted = pending().copy(timeInForce = TimeInForce.IOC)
+        val terminated =
+            confirmed(OrderQueryOrderState.CANCELLED, 1, 0, cancelled = 2).copy(
+                state = OrderQueryOrderState.TERMINATED,
+                timeInForce = TimeInForce.IOC,
+            )
+        terminated.requireSuccessorOf(submitted)
+        assertEquals(listOf(3L, 1L, 0L, 2L, 0L), terminated.quantities())
+        assertEquals(OrderQueryFinancialStatus.PENDING, terminated.financialStatus)
+        assertEquals(OrderQueryPendingReason.RELEASE, terminated.pendingReason)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, terminated.copy(financialThrough = 7).financialStatus)
+
+        assertFailsWith<IllegalArgumentException> { terminated.copy(timeInForce = TimeInForce.GTC) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(cancelledQuantity = 1, remainingQuantity = 1) }
+        assertFailsWith<IllegalArgumentException> {
+            terminated.copy(state = OrderQueryOrderState.PARTIALLY_FILLED, cancelledQuantity = 0, remainingQuantity = 2)
+        }
+    }
+
+    @Test
     fun `결과 위치는 같은 funds lineage와 마켓의 매칭 확인 상태에만 존재한다`() {
         val resting = confirmed(OrderQueryOrderState.RESTING, 0, 3)
         assertFailsWith<IllegalArgumentException> { pending().copy(resultStream = STREAM) }

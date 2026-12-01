@@ -303,13 +303,12 @@ class MatchingResultState {
                 }
                 return
             }
-            requireResult(
-                command.timeInForce == TimeInForce.GTC && command.price != null && command.quantity != null,
-                "LIMIT/GTC 원본이 잘못됐습니다",
-            )
+            requireResult(command.price != null && command.quantity != null, "지정가 주문의 가격·수량이 잘못됐습니다")
             requireResult(command.quoteBudget == null, "지정가에 시장가 예산이 포함됐습니다")
             val limitPrice = requireNotNull(command.price)
             val initialQuantity = requireNotNull(command.quantity)
+            val immediate = command.timeInForce == TimeInForce.IOC
+            requireResult(!immediate || events.last() is LimitIocTerminated, "지정가 IOC 결과에 종료 이벤트가 없습니다")
             var totalQuantity = 0L
             events.forEachIndexed { index, event ->
                 when (event) {
@@ -327,13 +326,22 @@ class MatchingResultState {
                     }
 
                     is OrderEnteredBook -> {
-                        requireResult(index == events.lastIndex, "잔량 대기는 마지막 이벤트 하나여야 합니다")
+                        requireResult(!immediate && index == events.lastIndex, "잔량 대기는 GTC 결과의 마지막 이벤트여야 합니다")
                         requireResult(
                             event.orderId == command.orderId && event.userId == command.userId && event.side == command.side &&
                                 event.price == command.price && event.remainingQuantity.value > 0,
                             "잔량 대기 정보가 원본 제출과 다릅니다",
                         )
                         totalQuantity = exactAdd(totalQuantity, event.remainingQuantity.value)
+                    }
+
+                    is LimitIocTerminated -> {
+                        requireResult(
+                            immediate && index == events.lastIndex && event.orderId == command.orderId &&
+                                event.filledQuantity.value == totalQuantity,
+                            "지정가 IOC 종료가 원본 제출·체결과 다릅니다",
+                        )
+                        totalQuantity = exactAdd(totalQuantity, event.cancelledQuantity.value)
                     }
 
                     else -> {

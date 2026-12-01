@@ -1,6 +1,13 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.MarketId
+import com.exchange.core.ledger.LedgerPosting
+import com.exchange.core.ledger.LedgerPostingSide
+import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.order.OrderReservation
 import java.time.Instant
 import java.util.Collections
@@ -369,45 +376,42 @@ private fun requireFundsOriginal(
     require(current.assetId == initial.assetId && current.feePolicySnapshot == initial.feePolicySnapshot)
 }
 
-/** 무체결 최종 거절의 반환을 정산과 다른 원장 사건으로 균형 검증한다. */
+/** 종료 뒤 예약 반환을 체결 정산과 구별되는 원장 거래로 기록한다. */
 internal fun fundsResultReleaseTransaction(
     result: MatchingResultEnvelope,
-    reservation: com.exchange.core.order.OrderReservation,
+    reservation: OrderReservation,
     appliedAt: Instant,
-): com.exchange.core.ledger.LedgerTransaction {
+): LedgerTransaction {
+    val lastEvent = result.events.lastOrNull()
     require(
-        (result.outcome == MatchingOutcome.NOT_EXECUTED && result.events.isEmpty()) ||
-            (result.outcome == MatchingOutcome.CANCELLED && result.events.singleOrNull() is com.exchange.core.matching.OrderCancelled) ||
-            (result.outcome == MatchingOutcome.MATCHED && result.events.lastOrNull() is com.exchange.core.matching.MarketOrderTerminated),
+        (result.outcome == MatchingOutcome.NOT_EXECUTED && lastEvent == null) ||
+            (result.outcome == MatchingOutcome.CANCELLED && result.events.singleOrNull() is OrderCancelled) ||
+            (result.outcome == MatchingOutcome.MATCHED && (lastEvent is MarketOrderTerminated || lastEvent is LimitIocTerminated)),
     )
-    val marketTermination = result.events.lastOrNull() is com.exchange.core.matching.MarketOrderTerminated
-    val id =
-        if (result.outcome == MatchingOutcome.CANCELLED) {
-            "F4" + checkNotNull(result.input.cancel).cancelId.substring(2)
-        } else {
-            (if (marketTermination) "F5" else "F3") +
-                TradingIdentifiers.settlement(result.stream.fundsLineage, result.input.context.ordinal, result.resultSequence).substring(2)
+    val settlementId = TradingIdentifiers.settlement(result.stream.fundsLineage, result.input.context.ordinal, result.resultSequence)
+    val (id, source) =
+        when (lastEvent) {
+            is LimitIocTerminated -> "F6" + settlementId.substring(2) to "LIMIT_IOC_TERMINATED"
+            is MarketOrderTerminated -> "F5" + settlementId.substring(2) to "MARKET_ORDER_TERMINATED"
+            is OrderCancelled -> "F4" + checkNotNull(result.input.cancel).cancelId.substring(2) to "ORDER_CANCELLED"
+            else -> "F3" + settlementId.substring(2) to "MATCHING_NOT_EXECUTED"
         }
-    return com.exchange.core.ledger.LedgerTransaction(
+    return LedgerTransaction(
         id,
-        when {
-            marketTermination -> "MARKET_ORDER_TERMINATED:$id"
-            result.outcome == MatchingOutcome.CANCELLED -> "ORDER_CANCELLED:$id"
-            else -> "MATCHING_NOT_EXECUTED:$id"
-        },
-        com.exchange.core.ledger.LedgerTransactionType.RELEASE,
+        "$source:$id",
+        LedgerTransactionType.RELEASE,
         appliedAt,
         listOf(
-            com.exchange.core.ledger.LedgerPosting(
+            LedgerPosting(
                 "USER:${reservation.userId.value}:${reservation.assetId.value}:HOLD",
                 reservation.assetId,
-                com.exchange.core.ledger.LedgerPostingSide.DEBIT,
+                LedgerPostingSide.DEBIT,
                 reservation.remainingAmount,
             ),
-            com.exchange.core.ledger.LedgerPosting(
+            LedgerPosting(
                 "USER:${reservation.userId.value}:${reservation.assetId.value}:AVAILABLE",
                 reservation.assetId,
-                com.exchange.core.ledger.LedgerPostingSide.CREDIT,
+                LedgerPostingSide.CREDIT,
                 reservation.remainingAmount,
             ),
         ),

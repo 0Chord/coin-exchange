@@ -63,6 +63,20 @@ class BoundedTradingCodecTest {
     }
 
     @Test
+    fun `지정가 IOC 접수는 예전 원문과 구분되어 재생된다`() {
+        val ioc = intent.copy(timeInForce = TimeInForce.IOC)
+        val old = BoundedTradingCommand.Admit(token, ioc)
+        val supported = old.copy(allowLimitIoc = true)
+
+        val oldBody = codec.encodeCommandBody(17, old)
+        val supportedBody = codec.encodeCommandBody(17, supported)
+        assertEquals(false, oldBody.admission.hasAllowLimitIoc())
+        assertEquals(true, supportedBody.admission.allowLimitIoc)
+        assertEquals(old, codec.decode(codec.encode(17, old)).command)
+        assertEquals(supported, codec.decode(codec.encode(17, supported)).command)
+    }
+
+    @Test
     fun `body reader도 unknown 필드와 필수값 누락을 공개 wrapper와 같이 거절한다`() {
         val unknown =
             UnknownFieldSet

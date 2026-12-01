@@ -22,6 +22,7 @@ internal sealed class AdmissionTransitionResult {
         previousBalance: Balance,
         val nextBalance: Balance,
         val reservation: OrderReservation,
+        allowLimitIoc: Boolean,
     ) : AdmissionTransitionResult() {
         private val balanceUserId = previousBalance.userId
         private val balanceAssetId = previousBalance.assetId
@@ -41,6 +42,7 @@ internal sealed class AdmissionTransitionResult {
                 previousHold,
                 nextBalance.available.value,
                 nextBalance.hold.value,
+                allowLimitIoc,
             )
         }
 
@@ -67,15 +69,13 @@ internal fun validateAdmissionTransition(
     previousHold: Long,
     nextAvailable: Long,
     nextHold: Long,
+    allowLimitIoc: Boolean = false,
 ): AssetId {
-    require(
-        (order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC) ||
-            (order.orderType == OrderType.MARKET && order.timeInForce == TimeInForce.IOC),
-    )
     if (order.orderType == OrderType.LIMIT) {
+        require(order.timeInForce == TimeInForce.GTC || (allowLimitIoc && order.timeInForce == TimeInForce.IOC))
         market.requireOrderUnits(requireNotNull(order.price), requireNotNull(order.quantity))
     } else {
-        require(market.marketOrderProtectionBps != null)
+        require(order.timeInForce == TimeInForce.IOC && market.marketOrderProtectionBps != null)
         order.quantity?.let(market::requireQuantityUnits)
     }
     val expectedAssetId =

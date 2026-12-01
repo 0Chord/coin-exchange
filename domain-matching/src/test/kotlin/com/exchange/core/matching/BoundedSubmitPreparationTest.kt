@@ -86,7 +86,8 @@ class BoundedSubmitPreparationTest {
             assertFailsWith<IllegalArgumentException> { engine.prepareSubmitBounded(command, limit) }
         }
         assertFailsWith<IllegalArgumentException> { engine.prepareSubmitBounded(command.copy(orderType = OrderType.MARKET), 1) }
-        assertFailsWith<IllegalArgumentException> { engine.prepareSubmitBounded(command.copy(timeInForce = TimeInForce.IOC), 1) }
+        val missingIocPrice = command.copy(timeInForce = TimeInForce.IOC, price = null)
+        assertFailsWith<IllegalArgumentException> { engine.prepareSubmitBounded(missingIocPrice, 1) }
         assertEquals(0L, engine.lastEngineSequence(market))
         engine.process(command)
         val before = engine.restingOrders(market)

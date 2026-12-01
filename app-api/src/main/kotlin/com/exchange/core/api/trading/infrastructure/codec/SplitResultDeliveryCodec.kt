@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.codec
 
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitFundsSettledAck
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLimitIocTerminated
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketOrderTerminated
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketTerminationReason
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEffect
@@ -26,6 +27,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingEvent
@@ -994,6 +996,19 @@ internal class SplitResultDeliveryCodec(
                         .build()
             }
 
+            is LimitIocTerminated -> {
+                require(inputContractVersion == 2)
+                builder.limitIocTerminated =
+                    SplitLimitIocTerminated
+                        .newBuilder()
+                        .setMarketId(text(value.marketId.value))
+                        .setEngineSequence(value.engineSequence)
+                        .setOrderId(text(value.orderId.value))
+                        .setFilledQuantity(value.filledQuantity.value)
+                        .setCancelledQuantity(value.cancelledQuantity.value)
+                        .build()
+            }
+
             is MarketOrderTerminated -> {
                 builder.marketTerminated =
                     SplitMarketOrderTerminated
@@ -1081,6 +1096,19 @@ internal class SplitResultDeliveryCodec(
                 }
             }
 
+            SplitMatchingEvent.BodyCase.LIMIT_IOC_TERMINATED -> {
+                require(inputContractVersion == 2)
+                val event = wire.limitIocTerminated
+                complete(event)
+                LimitIocTerminated(
+                    marketId = MarketId(text(event.marketId)),
+                    engineSequence = event.engineSequence,
+                    orderId = OrderId(text(event.orderId)),
+                    filledQuantity = Quantity(event.filledQuantity),
+                    cancelledQuantity = Quantity(event.cancelledQuantity),
+                )
+            }
+
             SplitMatchingEvent.BodyCase.MARKET_TERMINATED -> {
                 val event = wire.marketTerminated
                 complete(event, setOf("remaining_quantity", "unused_quote_budget", "reference_price"))
@@ -1131,6 +1159,11 @@ internal class SplitResultDeliveryCodec(
                         SplitOrderDisposition.SPLIT_MARKET_TERMINATED
                     }
 
+                    MatchingOrderDisposition.IOC_TERMINATED -> {
+                        require(inputContractVersion == 2)
+                        SplitOrderDisposition.SPLIT_IOC_TERMINATED
+                    }
+
                     MatchingOrderDisposition.CANCELLED -> {
                         require(inputContractVersion == 2)
                         SplitOrderDisposition.SPLIT_ORDER_CANCELLED
@@ -1159,6 +1192,11 @@ internal class SplitResultDeliveryCodec(
 
                 SplitOrderDisposition.SPLIT_MARKET_TERMINATED -> {
                     MatchingOrderDisposition.MARKET_TERMINATED
+                }
+
+                SplitOrderDisposition.SPLIT_IOC_TERMINATED -> {
+                    require(inputContractVersion == 2)
+                    MatchingOrderDisposition.IOC_TERMINATED
                 }
 
                 SplitOrderDisposition.SPLIT_ORDER_CANCELLED -> {
@@ -1232,6 +1270,13 @@ internal class SplitResultDeliveryCodec(
 
                 is OrderEnteredBook -> {
                     require(it.remainingQuantity.value > 0)
+                }
+
+                is LimitIocTerminated -> {
+                    require(inputContractVersion == 2 && it === value.events.last())
+                    require(value.input.order.orderType == OrderType.LIMIT && value.input.order.timeInForce == TimeInForce.IOC)
+                    require(it.orderId == value.input.order.orderId)
+                    require(value.effects.first().disposition == MatchingOrderDisposition.IOC_TERMINATED)
                 }
 
                 is MarketOrderTerminated -> {
@@ -1670,6 +1715,9 @@ internal class SplitResultDeliveryCodec(
             check(strings(terminated.descriptorForType) == 3)
             check(terminated.serializedSize - 3 * 256 + 8 - (88 + 3 * 4) <= 32)
             if (inputContractVersion == 2) {
+                val iocTerminated = maximum(SplitLimitIocTerminated.getDefaultInstance())
+                check(strings(iocTerminated.descriptorForType) == 2)
+                check(iocTerminated.serializedSize - 2 * 256 + 8 - (24 + 2 * 4) <= 32)
                 val cancelled = maximum(SplitOrderCancelled.getDefaultInstance())
                 val rejected = maximum(SplitOrderCancelRejected.getDefaultInstance())
                 check(strings(cancelled.descriptorForType) == 3 && strings(rejected.descriptorForType) == 4)

@@ -1,5 +1,6 @@
 package com.exchange.core.api.order.api
 
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
@@ -63,6 +64,17 @@ fun MatchingEvent.toResponse(): MatchingEventResponse =
                 orderId = orderId.value,
                 userId = userId.value,
                 reason = reason,
+            )
+        }
+
+        is LimitIocTerminated -> {
+            MatchingEventResponse(
+                type = "LIMIT_IOC_TERMINATED",
+                marketId = marketId.value,
+                engineSequence = engineSequence,
+                orderId = orderId.value,
+                quantity = filledQuantity.value,
+                remainingQuantity = cancelledQuantity.value,
             )
         }
 

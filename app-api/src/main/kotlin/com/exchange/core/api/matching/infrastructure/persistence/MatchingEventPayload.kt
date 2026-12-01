@@ -1,5 +1,6 @@
 package com.exchange.core.api.matching.infrastructure.persistence
 
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
@@ -62,6 +63,7 @@ fun MatchingEvent.toEventType(): MatchingEventType =
         is OrderCancelled -> MatchingEventType.ORDER_CANCELLED
         is OrderCancelRejected -> MatchingEventType.ORDER_CANCEL_REJECTED
         is MarketOrderTerminated -> MatchingEventType.MARKET_ORDER_TERMINATED
+        is LimitIocTerminated -> MatchingEventType.LIMIT_IOC_TERMINATED
     }
 
 /**
@@ -119,6 +121,17 @@ fun MatchingEvent.toPayload(): MatchingEventPayload =
                 orderId = orderId.value,
                 userId = userId.value,
                 reason = reason,
+            )
+        }
+
+        is LimitIocTerminated -> {
+            MatchingEventPayload(
+                type = MatchingEventType.LIMIT_IOC_TERMINATED,
+                marketId = marketId.value,
+                engineSequence = engineSequence,
+                orderId = orderId.value,
+                quantity = filledQuantity.value,
+                remainingQuantity = cancelledQuantity.value,
             )
         }
 

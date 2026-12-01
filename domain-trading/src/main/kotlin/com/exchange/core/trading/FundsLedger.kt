@@ -28,12 +28,11 @@ class FundsLedgerBatch(
         require(this.transactions.size == 1 || kind == LedgerTransactionType.SETTLEMENT)
         var bytes = 64L
         for ((index, transaction) in this.transactions.withIndex()) {
-            val finalMarketRelease =
+            val finalOrderRelease =
                 kind == LedgerTransactionType.SETTLEMENT && index == this.transactions.lastIndex &&
                     transaction.transactionType == LedgerTransactionType.RELEASE &&
-                    transaction.ledgerTransactionId.startsWith("F5") &&
-                    transaction.sourceEventId == "MARKET_ORDER_TERMINATED:${transaction.ledgerTransactionId}"
-            require((transaction.transactionType == kind || finalMarketRelease) && transaction.postings.size <= 10)
+                    isImmediateOrderRelease(transaction)
+            require((transaction.transactionType == kind || finalOrderRelease) && transaction.postings.size <= 10)
             bytes += 64L + tradingTextBytes(transaction.ledgerTransactionId) + tradingTextBytes(transaction.sourceEventId)
             for (posting in transaction.postings) {
                 bytes += 32L + tradingTextBytes(posting.accountId) + tradingTextBytes(posting.assetId.value)
@@ -41,6 +40,12 @@ class FundsLedgerBatch(
         }
         require(bytes <= MAX_CANONICAL_BYTES) { "자금 명령의 분개 전송 한도를 초과했습니다" }
         canonicalBytes = bytes
+    }
+
+    private fun isImmediateOrderRelease(transaction: LedgerTransaction): Boolean {
+        val id = transaction.ledgerTransactionId
+        return (id.startsWith("F5") && transaction.sourceEventId == "MARKET_ORDER_TERMINATED:$id") ||
+            (id.startsWith("F6") && transaction.sourceEventId == "LIMIT_IOC_TERMINATED:$id")
     }
 
     /** 정산 전송 한 건에 든 결과들은 같은 로그 위치를 원장 순번으로 나눈다. */

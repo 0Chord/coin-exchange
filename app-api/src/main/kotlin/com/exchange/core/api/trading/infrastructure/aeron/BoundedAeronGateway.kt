@@ -16,6 +16,8 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.CancelIntent
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.OrderIntent
@@ -192,6 +194,8 @@ internal class BoundedAeronGateway(
                     submission.quantity?.let(::Quantity),
                     submission.quoteBudget?.let(::Amount),
                 ),
+                // 예전 로그에 기록된 미지원 IOC와 새 접수를 재생할 때도 구별한다.
+                allowLimitIoc = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.IOC,
             ),
         ).handle(::applicationResult)
 

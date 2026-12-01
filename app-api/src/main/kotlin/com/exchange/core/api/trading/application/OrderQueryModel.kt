@@ -114,7 +114,14 @@ data class OrderQueryRecord(
         require(admissionSequence > 0 && marketAdmissionSequence > 0)
         if (orderType == OrderType.LIMIT) {
             require(price != null && price > 0 && initialQuantity != null && initialQuantity > 0)
-            require(timeInForce == TimeInForce.GTC) { "LIMIT queries require GTC" }
+            if (timeInForce == TimeInForce.IOC) {
+                require(
+                    state == OrderQueryOrderState.MATCHING_PENDING || state == OrderQueryOrderState.FILLED ||
+                        state == OrderQueryOrderState.TERMINATED || state == OrderQueryOrderState.NOT_EXECUTED,
+                ) { "limit IOC orders cannot rest or use a user cancellation state" }
+            } else {
+                require(timeInForce == TimeInForce.GTC) { "unsupported limit order condition" }
+            }
             require(quoteBudget == null && executedQuoteAmount == null && actualFee == null && unusedQuoteBudget == null)
             require(terminationReason == null && referencePrice == null)
         } else {
@@ -209,7 +216,7 @@ data class OrderQueryRecord(
                 }
 
                 OrderQueryOrderState.TERMINATED -> {
-                    orderType == OrderType.MARKET && filledQuantity < requestedQuantity &&
+                    timeInForce == TimeInForce.IOC && filledQuantity < requestedQuantity &&
                         remainingQuantity == 0L && cancelledQuantity == requestedQuantity - filledQuantity && notExecutedQuantity == 0L
                 }
             }

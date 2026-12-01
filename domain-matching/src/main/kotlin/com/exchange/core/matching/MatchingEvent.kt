@@ -136,3 +136,12 @@ data class MarketOrderTerminated(
     val unusedQuoteBudget: Amount?,
     val referencePrice: Price?,
 ) : MatchingEvent
+
+/** 지정가 IOC의 체결과 자동 취소 수량을 기록한다. 예약 반환은 자금 쪽에서 처리한다. */
+data class LimitIocTerminated(
+    override val marketId: MarketId,
+    override val engineSequence: Long,
+    val orderId: OrderId,
+    val filledQuantity: Quantity,
+    val cancelledQuantity: Quantity,
+) : MatchingEvent

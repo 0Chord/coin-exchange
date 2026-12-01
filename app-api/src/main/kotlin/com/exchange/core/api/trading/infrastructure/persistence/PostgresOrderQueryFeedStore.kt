@@ -23,9 +23,11 @@ import com.exchange.core.ledger.LedgerReconciliationScope
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.ReservationHold
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsLedgerProgress
 import com.exchange.core.trading.FundsLedgerRecovery
@@ -891,6 +893,22 @@ class PostgresOrderQueryFeedStore(
                         filled > 0L -> OrderQueryOrderState.PARTIALLY_FILLED
                         else -> OrderQueryOrderState.RESTING
                     }
+            }
+
+            MatchingOrderDisposition.IOC_TERMINATED -> {
+                val termination = result.events.last() as LimitIocTerminated
+                require(
+                    result.outcome == MatchingOutcome.MATCHED && origin.orderType == OrderType.LIMIT &&
+                        origin.timeInForce == TimeInForce.IOC && previous.state == OrderQueryOrderState.MATCHING_PENDING,
+                )
+                require(termination.orderId == effect.orderId && beforeQuantity == origin.initialQuantity)
+                require(afterQuantity == termination.cancelledQuantity.value)
+                filled = termination.filledQuantity.value
+                cancelled = termination.cancelledQuantity.value
+                require(filled == beforeQuantity - cancelled)
+                remaining = 0
+                notExecuted = 0
+                state = if (cancelled == 0L) OrderQueryOrderState.FILLED else OrderQueryOrderState.TERMINATED
             }
 
             MatchingOrderDisposition.MARKET_TERMINATED -> {

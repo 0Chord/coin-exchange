@@ -725,30 +725,6 @@ class MatchingEngineTest {
     }
 
     @Test
-    fun `지원하지 않는 LIMIT IOC 주문은 event 생성 전에 실패한다`() {
-        val engine = MatchingEngine()
-
-        val exception =
-            assertFailsWith<IllegalArgumentException> {
-                engine.process(
-                    submit(
-                        orderId = "ioc1",
-                        side = Side.BUY,
-                        price = 100,
-                        quantity = 1,
-                        timeInForce = TimeInForce.IOC,
-                    ),
-                )
-            }
-
-        assertEquals("LIMIT requires GTC", exception.message)
-        assertEquals(
-            listOf(entered(seq = 1, orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
-            engine.process(submit(orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
-        )
-    }
-
-    @Test
     fun `지원하지 않는 submit 실패는 orderId와 sequence를 사용하지 않는다`() {
         val engine = MatchingEngine()
 
@@ -768,17 +744,9 @@ class MatchingEngineTest {
             engine.process(submit(orderId = "m1", side = Side.BUY, price = 100, quantity = 1)),
         )
 
-        assertFailsWith<IllegalArgumentException> {
-            engine.process(
-                submit(
-                    orderId = "ioc1",
-                    side = Side.BUY,
-                    price = 100,
-                    quantity = 1,
-                    timeInForce = TimeInForce.IOC,
-                ),
-            )
-        }
+        val ioc = submit(orderId = "ioc1", side = Side.BUY, price = 100, quantity = 1, timeInForce = TimeInForce.IOC)
+        val missingIocPrice = ioc.copy(price = null)
+        assertFailsWith<IllegalArgumentException> { engine.process(missingIocPrice) }
         assertEquals(
             listOf(entered(seq = 2, orderId = "ioc1", side = Side.BUY, price = 101, quantity = 1)),
             engine.process(submit(orderId = "ioc1", side = Side.BUY, price = 101, quantity = 1)),

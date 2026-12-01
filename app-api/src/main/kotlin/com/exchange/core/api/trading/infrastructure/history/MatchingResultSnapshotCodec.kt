@@ -6,6 +6,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.OrderCancelRejected
@@ -115,6 +116,15 @@ internal class MatchingResultSnapshotCodec {
                     text(event.reason)
                 }
 
+                is LimitIocTerminated -> {
+                    require(version == 2)
+                    writeInt(6)
+                    writeLong(event.engineSequence)
+                    text(event.orderId.value)
+                    writeLong(event.filledQuantity.value)
+                    writeLong(event.cancelledQuantity.value)
+                }
+
                 is MarketOrderTerminated -> {
                     writeInt(5)
                     writeLong(event.engineSequence)
@@ -221,6 +231,17 @@ internal class MatchingResultSnapshotCodec {
                             nullableLong()?.let(::Quantity),
                             nullableLong()?.let(::Amount),
                             nullableLong()?.let(::Price),
+                        )
+                    }
+
+                    6 -> {
+                        require(version == 2)
+                        LimitIocTerminated(
+                            marketId = market,
+                            engineSequence = readLong(),
+                            orderId = OrderId(text()),
+                            filledQuantity = Quantity(readLong()),
+                            cancelledQuantity = Quantity(readLong()),
                         )
                     }
 

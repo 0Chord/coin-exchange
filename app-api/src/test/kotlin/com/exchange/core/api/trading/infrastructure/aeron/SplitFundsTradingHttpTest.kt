@@ -330,6 +330,173 @@ class SplitFundsTradingHttpTest {
         }
     }
 
+    @Test
+    fun `지정가 IOC 매수는 매칭 뒤 재시작해도 남은 예약을 한 번만 반환한다`() {
+        withTradingNodes(archiveQuery = true, sourceRestart = true, takerFeeRate = FeeRate(10_000)) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                val orderPath = "/markets/BTC-USDT/orders"
+                val request = orderBody("buyer", "BUY", quantity = 3, timeInForce = TimeInForce.IOC)
+                try {
+                    val (orderId, tradeId) =
+                        archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                            val url = wasUrl(was)
+                            val (filledMaker, outsideMaker) =
+                                prepareLimitIocBook(harness, http, url, makerUser = "seller", makerSide = "SELL", outsidePrice = 110)
+                            harness.settlementGate.paused.set(true)
+                            val response = post(http, url, orderPath, request)
+                            assertEquals(202, response.statusCode(), response.body())
+                            val orderId = json.readTree(response.body()).path("orderId").asString()
+                            awaitLimitIocOrder(http, url, orderId, "PENDING")
+                            awaitBalance(http, url, "USDT", sequence = 5, available = 697, reserved = 303)
+                            awaitQuery(harness, http, url, outsideMaker, "RESTING", filled = 0, remaining = 2, cancelled = 0)
+                            awaitOrderBook(http, url, through = 3, askQuantity = 2, askPrice = 110)
+                            val fill = readOrderFills(http, url, orderId).fills.single()
+                            assertEquals(HttpOrderFill(fill.tradeId, 100, 1, "TAKER", "PENDING"), fill)
+                            assertEquals(fill.tradeId, readOrderFills(http, url, filledMaker).fills.single().tradeId)
+
+                            takeSnapshot(harness.fundsNode, harness.funds)
+                            takeSnapshot(harness.matchingNode, harness.funds)
+                            orderId to fill.tradeId
+                        }
+
+                    // 매칭은 확정됐지만 정산을 받기 전의 두 노드를 같은 저장소로 재시작한다.
+                    harness.funds.close()
+                    harness.fundsNode.close()
+                    harness.matchingNode.close()
+                    withRestartedTradingNodes(harness, expectedResultThrough = 2) {
+                        val restoredFunds = checkNotNull(harness.fundsSnapshot.get()).financial
+                        val pendingBalance = Balance(UserId("buyer"), AssetId("USDT"), Amount(697), Amount(303))
+                        assertTrue(pendingBalance in restoredFunds.balances)
+                        assertTrue(restoredFunds.liveOrders.any { it.reservation.orderId.value == orderId })
+                        archiveBalanceWas(harness, run = 1, orderBookEnabled = true).use { was ->
+                            val url = wasUrl(was)
+                            awaitLimitIocOrder(http, url, orderId, "PENDING")
+                            awaitBalance(http, url, "USDT", sequence = 5, available = 697, reserved = 303)
+                            val beforeSettlement = storedLedgerRows(harness)
+                            val repeatedPending = post(http, url, orderPath, request)
+                            assertEquals(202, repeatedPending.statusCode(), repeatedPending.body())
+                            assertEquals(orderId, json.readTree(repeatedPending.body()).path("orderId").asString())
+                            assertEquals(beforeSettlement, storedLedgerRows(harness))
+
+                            harness.settlementGate.paused.set(false)
+                            awaitLimitIocOrder(http, url, orderId, "APPLIED")
+                            awaitBalance(http, url, "USDT", sequence = 6, available = 899, reserved = 0)
+                            awaitBalance(http, url, "BTC", sequence = 6, available = 1, reserved = 0)
+                            val fill = readOrderFills(http, url, orderId).fills.single()
+                            assertEquals(HttpOrderFill(tradeId, 100, 1, "TAKER", "COMPLETED", usdtFee(1)), fill)
+                            val committedLedger = storedLedgerRows(harness)
+                            assertLimitIocRelease(committedLedger, user = "buyer", asset = "USDT", amount = 202)
+
+                            val repeated = post(http, url, orderPath, request)
+                            assertEquals(202, repeated.statusCode(), repeated.body())
+                            assertEquals(orderId, json.readTree(repeated.body()).path("orderId").asString())
+                            val changedCondition = post(http, url, orderPath, orderBody("buyer", "BUY", quantity = 3))
+                            assertEquals(409, changedCondition.statusCode(), changedCondition.body())
+                            assertEquals("REQUEST_CONTENT_CONFLICT", json.readTree(changedCondition.body()).path("status").asString())
+                            awaitOrderBook(http, url, through = 3, askQuantity = 2, askPrice = 110)
+                            assertEquals(fill, readOrderFills(http, url, orderId).fills.single())
+                            assertEquals(committedLedger, storedLedgerRows(harness))
+                            val afterReplay = checkNotNull(harness.fundsSnapshot.get())
+                            assertEquals(3L, afterReplay.financial.lastAdmissionSequence)
+                            val results = checkNotNull(afterReplay.results)
+                            assertEquals(3L, results.streams.single().resultThrough)
+                            assertFalse(afterReplay.financial.liveOrders.any { it.reservation.orderId.value == orderId })
+                        }
+                    }
+                } finally {
+                    harness.settlementGate.paused.set(false)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `지정가 IOC 매도는 한 개 체결 뒤 코인 두 개를 반환한다`() {
+        withTradingNodes(archiveQuery = true, takerFeeRate = FeeRate(10_000)) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                    val url = wasUrl(was)
+                    val (filledMaker, outsideMaker) =
+                        prepareLimitIocBook(harness, http, url, makerUser = "buyer", makerSide = "BUY", outsidePrice = 90)
+                    val request = orderBody("seller", "SELL", quantity = 3, timeInForce = TimeInForce.IOC)
+                    val response = post(http, url, "/markets/BTC-USDT/orders", request)
+                    assertEquals(202, response.statusCode(), response.body())
+                    val orderId = json.readTree(response.body()).path("orderId").asString()
+                    awaitLimitIocOrder(http, url, orderId, "APPLIED")
+                    awaitBalance(http, url, "BTC", sequence = 6, available = 2, reserved = 0, userId = "seller")
+                    awaitBalance(http, url, "USDT", sequence = 6, available = 99, reserved = 0, userId = "seller")
+                    awaitQuery(harness, http, url, outsideMaker, "RESTING", filled = 0, remaining = 2, cancelled = 0)
+                    awaitOrderBook(http, url, through = 3, bidQuantity = 2, bidPrice = 90)
+                    val fill = readOrderFills(http, url, orderId).fills.single()
+                    assertEquals(HttpOrderFill(fill.tradeId, 100, 1, "TAKER", "COMPLETED", usdtFee(1)), fill)
+                    assertEquals(fill.tradeId, readOrderFills(http, url, filledMaker).fills.single().tradeId)
+                    assertLimitIocRelease(storedLedgerRows(harness), user = "seller", asset = "BTC", amount = 2)
+                }
+            }
+        }
+    }
+
+    private fun prepareLimitIocBook(
+        harness: TradingHarness,
+        http: HttpClient,
+        url: String,
+        makerUser: String,
+        makerSide: String,
+        outsidePrice: Long,
+    ): List<String> {
+        awaitBalance(http, url, "USDT", sequence = 2, available = 1_000, reserved = 0)
+        for (user in listOf("buyer", "seller")) {
+            val epoch = post(http, url, "/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""")
+            assertEquals(200, epoch.statusCode(), epoch.body())
+        }
+        return listOf(100L to 1L, outsidePrice to 2L).mapIndexed { index, (price, quantity) ->
+            val request = orderBody(makerUser, makerSide, quantity, price = price, sequence = index + 1L)
+            val response = post(http, url, "/markets/BTC-USDT/orders", request)
+            assertEquals(202, response.statusCode(), response.body())
+            val makerOrderId = json.readTree(response.body()).path("orderId").asString()
+            awaitQuery(harness, http, url, makerOrderId, "RESTING", filled = 0, remaining = quantity, cancelled = 0)
+            makerOrderId
+        }
+    }
+
+    private fun awaitLimitIocOrder(
+        http: HttpClient,
+        url: String,
+        orderId: String,
+        financialStatus: String,
+    ) {
+        var last: HttpResponse<String>? = null
+        await("지정가 IOC $orderId 체결 1·자동 취소 2·정산 $financialStatus", { last?.body().orEmpty() }) {
+            val response = getQuery(http, url, orderId)
+            last = response
+            val order = json.readTree(response.body())
+            response.statusCode() == 200 &&
+                order.path("orderType").asString() == "LIMIT" && order.path("timeInForce").asString() == "IOC" &&
+                order.path("state").asString() == "TERMINATED" && order.path("financialStatus").asString() == financialStatus &&
+                order.path("initialQuantity").longValue(-1) == 3L && order.path("filledQuantity").longValue(-1) == 1L &&
+                order.path("remainingQuantity").longValue(-1) == 0L && order.path("cancelledQuantity").longValue(-1) == 2L
+        }
+    }
+
+    private fun assertLimitIocRelease(
+        ledger: List<Map<String, Any?>>,
+        user: String,
+        asset: String,
+        amount: Long,
+    ) {
+        assertEquals((1L..6L).toList(), ledger.map { it.getValue("sequence") })
+        val transactions = ledger.flatMap { readRecoveryTransactions(it.getValue("transactions") as String) }
+        assertEquals(1, transactions.count { it.transactionType == LedgerTransactionType.SETTLEMENT })
+        val release = transactions.single { it.transactionType == LedgerTransactionType.RELEASE }
+        assertEquals(
+            listOf(
+                LedgerPosting("USER:$user:$asset:HOLD", AssetId(asset), LedgerPostingSide.DEBIT, Amount(amount)),
+                LedgerPosting("USER:$user:$asset:AVAILABLE", AssetId(asset), LedgerPostingSide.CREDIT, Amount(amount)),
+            ),
+            release.postings,
+        )
+    }
+
     private fun marketOrderBody(
         user: String,
         side: String,
@@ -404,6 +571,8 @@ class SplitFundsTradingHttpTest {
                             validBuy.replace("\"buyer\"", "\"\""),
                             validBuy.replace("\"price\":100", "\"price\":0"),
                             orderBody("buyer", "BUY", quantity = 0),
+                            orderBody("buyer", "BUY", quantity = 1, timeInForce = TimeInForce.IOC)
+                                .dropLast(1) + ""","quoteBudget":300}""",
                         )
                     for (request in invalidInputs) {
                         assertRefused(request, 400, "INVALID_INPUT", "INVALID_REQUEST")
@@ -422,12 +591,12 @@ class SplitFundsTradingHttpTest {
                     assertRefused(validBuy, 409, "REQUEST_CONTENT_CONFLICT", "REQUEST_CONTENT_CONFLICT")
                     assertRefused(orderBody("buyer", "SELL", 1, sequence = 2), 422, "REJECTED", "INSUFFICIENT_BALANCE")
                     assertRefused(orderBody("seller", "SELL", 4), 422, "REJECTED", "INSUFFICIENT_BALANCE")
-                    val iocSell = orderBody("seller", "SELL", 1, sequence = 2).replace("\"GTC\"", "\"IOC\"")
+                    val unaffordableIocSell = orderBody("seller", "SELL", 4, sequence = 2, timeInForce = TimeInForce.IOC)
                     val marketSell =
                         orderBody("seller", "SELL", 1, sequence = 3)
                             .replace("\"LIMIT\"", "\"MARKET\"")
                             .replace("\"price\":100,", "")
-                    assertRefused(iocSell, 422, "REJECTED", "UNSUPPORTED_ORDER_CONDITION")
+                    assertRefused(unaffordableIocSell, 422, "REJECTED", "INSUFFICIENT_BALANCE")
                     assertRefused(marketSell, 422, "REJECTED", "UNSUPPORTED_ORDER_CONDITION")
 
                     await("구매자와 판매자의 최초 거절이 자금 엔진에 기록됨") {
@@ -1506,6 +1675,8 @@ class SplitFundsTradingHttpTest {
         through: Long,
         bidQuantity: Long? = null,
         askQuantity: Long? = null,
+        bidPrice: Long = 100,
+        askPrice: Long = 100,
     ) {
         val request =
             HttpRequest
@@ -1514,8 +1685,8 @@ class SplitFundsTradingHttpTest {
                 .GET()
                 .build()
         val emptyLevels = json.readTree("[]")
-        val bids = bidQuantity?.let { json.readTree("""[{"price":100,"quantity":"$it"}]""") } ?: emptyLevels
-        val asks = askQuantity?.let { json.readTree("""[{"price":100,"quantity":"$it"}]""") } ?: emptyLevels
+        val bids = bidQuantity?.let { json.readTree("""[{"price":$bidPrice,"quantity":"$it"}]""") } ?: emptyLevels
+        val asks = askQuantity?.let { json.readTree("""[{"price":$askPrice,"quantity":"$it"}]""") } ?: emptyLevels
         var lastResponse: HttpResponse<String>? = null
         await("공개 주문장 반영 순번 $through", { "마지막 응답 ${lastResponse?.statusCode()}: ${lastResponse?.body()}" }) {
             val response = http.send(request, HttpResponse.BodyHandlers.ofString())
@@ -5141,8 +5312,9 @@ class SplitFundsTradingHttpTest {
         epoch: Long = 1,
         price: Long = 100,
         sequence: Long = 1,
+        timeInForce: TimeInForce = TimeInForce.GTC,
     ) = """{"userId":"$user","channel":0,"epoch":$epoch,"sequence":$sequence,"expectedConfigurationVersion":1,""" +
-        """"side":"$side","orderType":"LIMIT","timeInForce":"GTC","price":$price,"quantity":$quantity}"""
+        """"side":"$side","orderType":"LIMIT","timeInForce":"$timeInForce","price":$price,"quantity":$quantity}"""
 
     private fun awaitQuery(
         harness: TradingHarness,

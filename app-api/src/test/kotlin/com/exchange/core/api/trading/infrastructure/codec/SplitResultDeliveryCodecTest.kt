@@ -23,6 +23,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.OrderCancelRejected
@@ -216,6 +217,37 @@ class SplitResultDeliveryCodecTest {
                 assertFailsWith<IllegalArgumentException> { cancellationCodec.encode(91, command) }
             }
         }
+    }
+
+    @Test
+    fun `지정가 IOC의 가격과 주문 조건, 종료 수량을 일반 전송에서 보존한다`() {
+        val gtcResults = compactResults(64)
+        val last = gtcResults.last()
+        val ioc = last.input.copy(order = last.input.order.copy(timeInForce = TimeInForce.IOC))
+        val engineSequence = last.engineSequenceAfter + 1
+        val termination = LimitIocTerminated(stream.marketId, engineSequence, ioc.order.orderId, Quantity(2), Quantity.ZERO)
+        val takerEffect = last.effects.first().copy(origin = ioc, disposition = MatchingOrderDisposition.IOC_TERMINATED)
+        val iocResult =
+            MatchingResultEnvelope(
+                stream = stream,
+                resultSequence = last.resultSequence,
+                input = ioc,
+                outcome = last.outcome,
+                reason = last.reason,
+                engineSequenceBefore = last.engineSequenceBefore,
+                engineSequenceAfter = engineSequence,
+                events = last.events + termination,
+                effects = listOf(takerEffect, last.effects[1]),
+            )
+        val mixed = gtcResults.dropLast(1) + iocResult
+        val command = SplitResultDeliveryCommand.ApplyBatch(mixed.takeLast(2))
+        val encoded = cancellationCodec.encode(91, command)
+        val single = cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(iocResult))
+
+        assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, gtcResults, 2_700, allowMarket = true))
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, mixed, 2_700, allowMarket = true))
+        assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(encoded))
+        assertFailsWith<AdmissionMessageException> { codec.decode(single) }
     }
 
     @Test

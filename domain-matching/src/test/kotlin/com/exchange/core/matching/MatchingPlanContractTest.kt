@@ -175,7 +175,7 @@ class MatchingPlanContractTest {
             listOf(
                 submit("S1", Side.SELL, 100, 2),
                 command.copy(orderType = OrderType.MARKET),
-                command.copy(timeInForce = TimeInForce.IOC),
+                command.copy(timeInForce = TimeInForce.IOC, quantity = null),
             )
 
         for (rejected in rejectedCommands) {
