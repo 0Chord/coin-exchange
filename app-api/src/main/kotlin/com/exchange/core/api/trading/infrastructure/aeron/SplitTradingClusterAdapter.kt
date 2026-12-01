@@ -21,6 +21,7 @@ import com.exchange.core.api.trading.infrastructure.history.MatchingRoleSnapshot
 import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.OpeningBalanceConflictException
 import com.exchange.core.ledger.OpeningBalanceRequestConflictException
+import com.exchange.core.order.OrderType
 import com.exchange.core.trading.AdmissionReply
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.FundsArchiveFacts
@@ -327,6 +328,13 @@ internal class SplitTradingClusterAdapter(
                     }
 
                     is SplitOrderDeliveryCommand.ControlBatch -> {
+                        val first = command.commands.first().command as BoundedTradingCommand.Admit
+                        if (first.intent.orderType == OrderType.MARKET && !configuration.compactMarketBatchesEnabled) {
+                            for (entry in command.commands) {
+                                send(session, response(entry.correlationId, "MARKET_BATCH_DISABLED"))
+                            }
+                            return
+                        }
                         val batched =
                             if (command.batchAcceptedReplies && session != null && liveLeader &&
                                 cluster.role() == Cluster.Role.LEADER && role == TradingServiceRole.FUNDS

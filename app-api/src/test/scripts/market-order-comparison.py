@@ -37,6 +37,7 @@ def main():
     p.add_argument('--funds-heap-mib', type=int, choices=[256, 384], default=256)
     p.add_argument('--result-compression', action='store_true')
     p.add_argument('--compact-results', action='store_true')
+    p.add_argument('--compact-market-batches', action='store_true')
     p.add_argument('--dispatch-compression', action='store_true')
     p.add_argument('--direct-result-reads', action='store_true')
     p.add_argument('--result-read-entries', type=int, default=8)
@@ -62,14 +63,18 @@ def main():
             p.error('measure orders must be positive')
     if not 0 <= a.target_rate <= 1_000_000 or (a.target_rate and not timed):
         p.error('target rate must be 0–1,000,000 in timed mode')
-    if a.batch_admission_replies and (not a.admission_batch or a.kind != 'GTC'):
-        p.error('batched admission replies require GTC and --admission-batch')
+    if a.batch_admission_replies and not a.admission_batch:
+        p.error('batched admission replies require --admission-batch')
     if a.admission_settlement_progress and not a.batch_admission_replies:
         p.error('settlement progress requires --batch-admission-replies')
-    if a.pending_response_headroom and (not timed or a.kind != 'GTC'):
-        p.error('pending response headroom requires timed GTC')
+    if a.pending_response_headroom and not timed:
+        p.error('pending response headroom requires timed measurement')
     if a.settlement_probe and a.compact_results:
         p.error('the settlement probe supports standard result frames; omit --compact-results')
+    if a.compact_market_batches and not a.compact_results:
+        p.error('compact market results require --compact-results')
+    if a.kind != 'GTC' and a.admission_batch and not a.compact_market_batches:
+        p.error('market admission batches require --compact-market-batches')
     max_read_entries = 96 if a.compact_results else 64
     if not (1 <= a.result_read_entries <= max_read_entries and 1 <= a.result_in_flight_entries <= 1024):
         p.error('result limits exceed the supported window')
@@ -120,6 +125,7 @@ def main():
             'COMPARISON_PRODUCER_IDLE_BACKOFF': str(a.producer_idle_backoff).lower(),
             'SPLIT_RESULT_BATCH_COMPRESSION': str(a.result_compression).lower(),
             'SPLIT_COMPACT_RESULT_BATCH': str(a.compact_results).lower(),
+            'SPLIT_COMPACT_MARKET_BATCHES': str(a.compact_market_batches).lower(),
             'SPLIT_DISPATCH_BATCH_COMPRESSION': str(a.dispatch_compression).lower(),
             'SPLIT_DIRECT_RESULT_READS': str(a.direct_result_reads).lower(),
             'SPLIT_RESULT_MAX_READ_ENTRIES': str(a.result_read_entries),

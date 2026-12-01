@@ -325,8 +325,8 @@ private fun comparisonLoad(
     require(warmupOrders > 0 && durationSeconds in 0..3600)
     require((durationSeconds > 0 && measureOrders == 0 && httpUrl == null) || (durationSeconds == 0 && measureOrders > 0))
     require(targetRate in 0..1_000_000 && (targetRate == 0 || durationSeconds > 0))
-    require(pendingResponseHeadroom == 0 || (pendingResponseHeadroom == 128 && durationSeconds > 0 && kind == "GTC"))
-    val admissionBatchEnabled = kind == "GTC" && env["COMPARISON_ADMISSION_BATCH"] == "true"
+    require(pendingResponseHeadroom == 0 || (pendingResponseHeadroom == 128 && durationSeconds > 0))
+    val admissionBatchEnabled = env["COMPARISON_ADMISSION_BATCH"] == "true"
     val batchAdmissionReplies = env["COMPARISON_BATCH_ADMISSION_REPLIES"] == "true"
     val includeSettlementProgress = env["COMPARISON_ADMISSION_SETTLEMENT_PROGRESS"] == "true"
     val producerIdleBackoff = env["COMPARISON_PRODUCER_IDLE_BACKOFF"] == "true"
@@ -334,6 +334,8 @@ private fun comparisonLoad(
     require(!includeSettlementProgress || batchAdmissionReplies)
     val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(comparisonControl.resolve("manifest.bin")))
     val configuration = splitTradingConfiguration(manifest, env)
+    val marketAdmissionBatch = kind != "GTC" && admissionBatchEnabled
+    require(!marketAdmissionBatch || configuration.compactMarketBatchesEnabled)
     val sell = kind == "MARKET_SELL"
     val users = (0 until TAKER_COUNT).map { UserId("taker$it") }
     val maker = UserId("maker")
@@ -576,6 +578,11 @@ private fun comparisonLoad(
                         }
                     })
                 client.use {
+                    if (marketAdmissionBatch) {
+                        val peer = client.request(SplitOrderDeliveryCommand.DescribePeer)
+                        check(peer.code == "DESCRIBED" && peer.role == TradingServiceRole.FUNDS)
+                        check(peer.lineage == configuration.fundsLineage && peer.topologySha256 == configuration.topologySha256)
+                    }
                     val startingCpuNs =
                         process
                             .info()

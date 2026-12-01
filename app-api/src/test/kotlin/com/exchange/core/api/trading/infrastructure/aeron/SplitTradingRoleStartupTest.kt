@@ -147,6 +147,17 @@ class SplitTradingRoleStartupTest {
                 environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_RESULT_MAX_READ_ENTRIES" to "96"),
             )
         assertEquals(96, expanded.resultDeliveryLimits.maxReadEntries)
+        val marketCompact =
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_COMPACT_MARKET_BATCHES" to "true"),
+            )
+        assertNotEquals(compact.topologySha256, marketCompact.topologySha256)
+        assertNotEquals(compact.resultTopologySha256, marketCompact.resultTopologySha256)
+        assertTrue(marketCompact.forMatching(matchingLineage).compactMarketBatchesEnabled)
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_MARKET_BATCHES" to "true"))
+        }
         assertFailsWith<IllegalArgumentException> {
             splitTradingConfiguration(
                 manifest,

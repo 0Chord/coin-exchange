@@ -39,6 +39,7 @@ import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
+import com.exchange.core.order.ReservationRequirement
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.AdmissionCode
@@ -52,6 +53,7 @@ import com.exchange.core.trading.FundsDispatchStream
 import com.exchange.core.trading.FundsMatchingAppliedAck
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.OrderAdmissionInput
+import com.exchange.core.trading.OrderIntent
 import com.exchange.core.trading.RequestToken
 import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingLifecycle
@@ -221,7 +223,7 @@ internal class SplitOrderDeliveryCodec(
         return frame(COMMAND_KIND, builder.build())
     }
 
-    /** 같은 지정가 GTC 주문 32건만 공통 원본으로 묶고, 다른 입력은 기존 전송으로 돌려보낸다. */
+    /** 원본이 같은 지정가 GTC 또는 시장가 IOC 주문 32건을 한 단편으로 보낸다. */
     internal fun encodeSharedAdmissionBatch(
         firstCorrelation: Long,
         commands: List<SplitOrderDeliveryCommand>,
@@ -253,12 +255,6 @@ internal class SplitOrderDeliveryCodec(
     ): ByteArray? {
         require(sharedAdmissionRequests && inputContractVersion == 2)
         require(!includeSettlementProgress || batchAcceptedReplies)
-        val version =
-            when {
-                includeSettlementProgress -> SETTLEMENT_PROGRESS_REQUEST_VERSION
-                batchAcceptedReplies -> BATCHED_ACK_REQUEST_VERSION
-                else -> SHARED_ADMISSION_BATCH_VERSION
-            }
         if (commands.size != MAX_SHARED_ADMISSION_ENTRIES || firstCorrelation <= 0 ||
             commands.first().correlationId != firstCorrelation
         ) {
@@ -266,12 +262,20 @@ internal class SplitOrderDeliveryCodec(
         }
         val first = commands.first().command as? BoundedTradingCommand.Admit ?: return null
         val intent = first.intent
-        if (intent.orderType != OrderType.LIMIT || intent.timeInForce != TimeInForce.GTC || intent.quoteBudget != null) return null
+        if (!canShareAdmissionIntent(intent)) return null
+        val replyVersion =
+            when {
+                includeSettlementProgress -> SETTLEMENT_PROGRESS_REQUEST_VERSION
+                batchAcceptedReplies -> BATCHED_ACK_REQUEST_VERSION
+                else -> SHARED_ADMISSION_BATCH_VERSION
+            }
+        val version = if (intent.orderType == OrderType.MARKET) replyVersion or MARKET_ADMISSION_VERSION_FLAG else replyVersion
         val seed = encode(firstCorrelation, SplitOrderDeliveryCommand.Control(first))
         val limit = minOf(maximumPayload, MAX_SHARED_ADMISSION_BYTES)
         var length = HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES + seed.size
         var previousCorrelation = firstCorrelation
-        for (envelope in commands.drop(1)) {
+        for (index in 1..commands.lastIndex) {
+            val envelope = commands[index]
             val admission = envelope.command as? BoundedTradingCommand.Admit ?: return null
             if (admission.intent != intent || envelope.correlationId <= previousCorrelation) return null
             previousCorrelation = envelope.correlationId
@@ -291,7 +295,8 @@ internal class SplitOrderDeliveryCodec(
             .putShort(seed.size.toShort())
             .put(seed)
         val output = CodedOutputStream.newInstance(bytes, prefix.position(), length - prefix.position())
-        for (envelope in commands.drop(1)) {
+        for (index in 1..commands.lastIndex) {
+            val envelope = commands[index]
             val token = (envelope.command as BoundedTradingCommand.Admit).token
             output.writeFixed64NoTag(envelope.correlationId)
             output.writeStringNoTag(token.userId.value)
@@ -303,21 +308,38 @@ internal class SplitOrderDeliveryCodec(
         return bytes
     }
 
-    private fun isSharedAdmissionBatch(
+    private fun canShareAdmissionIntent(intent: OrderIntent): Boolean =
+        when (intent.orderType) {
+            OrderType.LIMIT -> {
+                intent.timeInForce == TimeInForce.GTC && intent.quoteBudget == null
+            }
+
+            OrderType.MARKET -> {
+                intent.timeInForce == TimeInForce.IOC && intent.price == null &&
+                    when (intent.side) {
+                        Side.BUY -> intent.quantity == null && intent.quoteBudget != null
+                        Side.SELL -> intent.quantity != null && intent.quoteBudget == null
+                    }
+            }
+        }
+
+    private fun sharedAdmissionVersion(
         bytes: ByteArray,
         offset: Int,
         length: Int,
-    ): Boolean {
+    ): Int {
         // 보관된 입력은 송신 옵션과 무관하게 같은 계약의 Archive 재생에서도 읽는다.
-        if (inputContractVersion != 2 || offset < 0 || length < HEADER_BYTES || offset > bytes.size - length) return false
+        if (inputContractVersion != 2 || offset < 0 || length < HEADER_BYTES || offset > bytes.size - length) return 0
         val version =
             ByteBuffer
                 .wrap(bytes, offset + VERSION_OFFSET, Short.SIZE_BYTES)
                 .order(ByteOrder.LITTLE_ENDIAN)
                 .short
                 .toInt()
-        return version == SHARED_ADMISSION_BATCH_VERSION || version == BATCHED_ACK_REQUEST_VERSION ||
-            version == SETTLEMENT_PROGRESS_REQUEST_VERSION
+        return when (version and MARKET_ADMISSION_VERSION_FLAG.inv()) {
+            SHARED_ADMISSION_BATCH_VERSION, BATCHED_ACK_REQUEST_VERSION, SETTLEMENT_PROGRESS_REQUEST_VERSION -> version
+            else -> 0
+        }
     }
 
     /** 마지막 token까지 검사한 뒤에만 반환한다. 호출자는 이 목록을 순서대로 접수한다. */
@@ -325,14 +347,9 @@ internal class SplitOrderDeliveryCodec(
         bytes: ByteArray,
         offset: Int,
         length: Int,
+        version: Int,
     ): SplitOrderDeliveryEnvelope {
         require(length in HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES..MAX_SHARED_ADMISSION_BYTES)
-        val version =
-            ByteBuffer
-                .wrap(bytes, offset + VERSION_OFFSET, Short.SIZE_BYTES)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .short
-                .toInt()
         validate(bytes, offset, length, COMMAND_KIND, version)
         val prefix = ByteBuffer.wrap(bytes, offset + HEADER_BYTES, length - HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         val count = prefix.get().toInt() and 255
@@ -344,7 +361,9 @@ internal class SplitOrderDeliveryCodec(
         val admission = (first.command as? SplitOrderDeliveryCommand.Control)?.command as? BoundedTradingCommand.Admit
         require(admission != null && first.correlationId > 0)
         val intent = admission.intent
-        require(intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.GTC && intent.quoteBudget == null)
+        val marketBatch = version and MARKET_ADMISSION_VERSION_FLAG != 0
+        require(canShareAdmissionIntent(intent) && marketBatch == (intent.orderType == OrderType.MARKET))
+        val replyVersion = version and MARKET_ADMISSION_VERSION_FLAG.inv()
         val rowsOffset = prefix.position() + seedLength
         val input = CodedInputStream.newInstance(bytes, rowsOffset, offset + length - rowsOffset)
         val commands = ArrayList<BoundedCommandEnvelope>(count)
@@ -363,8 +382,8 @@ internal class SplitOrderDeliveryCodec(
             first.correlationId,
             SplitOrderDeliveryCommand.ControlBatch(
                 commands,
-                batchAcceptedReplies = version != SHARED_ADMISSION_BATCH_VERSION,
-                includeSettlementProgress = version == SETTLEMENT_PROGRESS_REQUEST_VERSION,
+                batchAcceptedReplies = replyVersion != SHARED_ADMISSION_BATCH_VERSION,
+                includeSettlementProgress = replyVersion == SETTLEMENT_PROGRESS_REQUEST_VERSION,
             ),
         )
     }
@@ -375,13 +394,22 @@ internal class SplitOrderDeliveryCodec(
         length: Int = bytes.size - offset,
     ): SplitOrderDeliveryEnvelope =
         AdmissionMessageFormat.readValues {
-            if (isSharedAdmissionBatch(bytes, offset, length)) {
-                return@readValues decodeSharedAdmissionBatch(bytes, offset, length)
+            val sharedVersion = sharedAdmissionVersion(bytes, offset, length)
+            if (sharedVersion != 0) {
+                return@readValues decodeSharedAdmissionBatch(bytes, offset, length, sharedVersion)
             }
-            val compressed =
-                inputContractVersion == 2 && offset >= 0 && length in HEADER_BYTES + 1..MAX_MESSAGE_BYTES &&
-                    offset <= bytes.size - length &&
-                    bytes[offset + VERSION_OFFSET + 1].toInt() == (COMPRESSED_BATCH_VERSION ushr Byte.SIZE_BITS)
+            val encodedBatchKind =
+                if (inputContractVersion == 2 && offset >= 0 && length in HEADER_BYTES + 1..MAX_MESSAGE_BYTES &&
+                    offset <= bytes.size - length
+                ) {
+                    bytes[offset + VERSION_OFFSET + 1].toInt() and 255
+                } else {
+                    0
+                }
+            if (encodedBatchKind == (COMPACT_MARKET_DISPATCH_VERSION ushr Byte.SIZE_BITS)) {
+                return@readValues decodeCompactMarketDispatch(bytes, offset, length)
+            }
+            val compressed = encodedBatchKind == (COMPRESSED_BATCH_VERSION ushr Byte.SIZE_BITS)
             val version = if (compressed) COMPRESSED_BATCH_VERSION else inputContractVersion
             validate(bytes, offset, length, COMMAND_KIND, version)
             val bodyOffset = offset + HEADER_BYTES
@@ -740,16 +768,20 @@ internal class SplitOrderDeliveryCodec(
         maxEntries: Int,
         maxFrameBytes: Int,
         compressBatch: Boolean = false,
+        compactMarketBatch: Boolean = false,
     ): Pair<ByteArray, Int>? {
         require(correlationId >= 0 && fromIndex in inputs.indices && maxEntries in 1..MAX_BATCH_ENTRIES)
         val frameLimit = minOf(maxFrameBytes, MAX_MESSAGE_BYTES)
+        val end = fromIndex + minOf(inputs.size - fromIndex, maxEntries)
+        if (compactMarketBatch && inputContractVersion == 2 && end - fromIndex >= MIN_COMPACT_MARKET_DISPATCH_ENTRIES) {
+            encodeCompactMarketDispatch(correlationId, inputs, fromIndex, end, frameLimit)?.let { return it }
+        }
         val commonBytes = HEADER_BYTES + CodedOutputStream.computeInt64Size(SplitDeliveryCommand.CORRELATION_ID_FIELD_NUMBER, correlationId)
         val first = dispatch(inputs[fromIndex])
         val singleSize = commonBytes + CodedOutputStream.computeMessageSize(SplitDeliveryCommand.APPLY_FIELD_NUMBER, first)
         if (singleSize > frameLimit) return null
 
         val builder = SplitDeliveryCommand.newBuilder().setCorrelationId(correlationId)
-        val end = minOf(inputs.size, fromIndex + maxEntries)
         if (inputContractVersion == 2 && end > fromIndex + 1) {
             val batch = SplitDispatchBatch.newBuilder().addEntries(first)
             val entriesField = SplitDispatchBatch.ENTRIES_FIELD_NUMBER
@@ -773,6 +805,170 @@ internal class SplitOrderDeliveryCodec(
         }
         builder.apply = first
         return frame(COMMAND_KIND, builder.build()) to 1
+    }
+
+    private fun encodeCompactMarketDispatch(
+        correlationId: Long,
+        inputs: List<FundsOrderDispatch>,
+        fromIndex: Int,
+        end: Int,
+        frameLimit: Int,
+    ): Pair<ByteArray, Int>? {
+        val anchor = inputs[fromIndex]
+        if (compactMarketDispatchAmount(anchor, anchor) == null) return null
+        val seed = encode(correlationId, SplitOrderDeliveryCommand.Apply(anchor))
+        var length = HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES + seed.size
+        var count = 1
+        for (index in fromIndex + 1 until end) {
+            val entry = inputs[index]
+            val previous = inputs[index - 1]
+            if (entry.dispatchSequence - 1 != previous.dispatchSequence ||
+                entry.admissionSequence <= previous.admissionSequence ||
+                entry.marketAdmissionSequence - 1 != previous.marketAdmissionSequence
+            ) {
+                return null
+            }
+            val amount = compactMarketDispatchAmount(anchor, entry) ?: break
+            val rowBytes =
+                CodedOutputStream.computeUInt64SizeNoTag(entry.admissionSequence) +
+                    CodedOutputStream.computeUInt64SizeNoTag(entry.marketAdmissionSequence) +
+                    CodedOutputStream.computeStringSizeNoTag(text(entry.order.userId.value)) +
+                    CodedOutputStream.computeUInt64SizeNoTag(amount)
+            if (rowBytes > frameLimit - length) break
+            length += rowBytes
+            count++
+        }
+        if (count < MIN_COMPACT_MARKET_DISPATCH_ENTRIES) return null
+        val bytes = ByteArray(length)
+        val prefix =
+            ByteBuffer
+                .wrap(bytes)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .putShort((length - HEADER_BYTES).toShort())
+                .putShort(COMMAND_KIND.toShort())
+                .putShort(SCHEMA.toShort())
+                .putShort(COMPACT_MARKET_DISPATCH_VERSION.toShort())
+                .put(count.toByte())
+                .putShort(seed.size.toShort())
+                .put(seed)
+        val output = CodedOutputStream.newInstance(bytes, prefix.position(), length - prefix.position())
+        for (index in fromIndex + 1 until fromIndex + count) {
+            val entry = inputs[index]
+            output.writeUInt64NoTag(entry.admissionSequence)
+            output.writeUInt64NoTag(entry.marketAdmissionSequence)
+            output.writeStringNoTag(entry.order.userId.value)
+            output.writeUInt64NoTag(entry.reservation.reservedAmount.value)
+        }
+        output.checkNoSpaceLeft()
+        return bytes to count
+    }
+
+    private fun compactMarketDispatchAmount(
+        anchor: FundsOrderDispatch,
+        entry: FundsOrderDispatch,
+    ): Long? {
+        val order = entry.order
+        val market = anchor.context.market
+        if (entry.formatVersion != 2 || entry.isCancellation || entry.stream != anchor.stream || entry.context != anchor.context ||
+            market.marketOrderProtectionBps == null || order.marketId != market.marketId || order.marketId != anchor.stream.marketId ||
+            order.orderType != OrderType.MARKET || order.timeInForce != TimeInForce.IOC || order.side != anchor.order.side ||
+            order.price != null || entry.marketAdmissionSequence !in 1..entry.dispatchSequence ||
+            entry.marketAdmissionSequence > entry.admissionSequence ||
+            order.orderId != TradingIdentifiers.order(anchor.stream.fundsLineage, entry.admissionSequence)
+        ) {
+            return null
+        }
+        val asset: AssetId
+        val amount: Amount
+        if (order.side == Side.BUY) {
+            if (order.quantity != null) return null
+            amount = order.quoteBudget ?: return null
+            asset = market.quoteAssetId
+        } else {
+            if (order.quoteBudget != null) return null
+            val quantity = order.quantity ?: return null
+            if (quantity.value % market.quantityStep != 0L) return null
+            amount = Amount(quantity.value)
+            asset = market.baseAssetId
+        }
+        if (amount.isZero()) return null
+        val original =
+            entry.reservation.matchesInitial(
+                order.marketId,
+                order.orderId,
+                order.userId,
+                order.side,
+                null,
+                order.quantity,
+                ReservationRequirement(asset, amount, Amount.ZERO),
+                entry.context.feePolicySnapshot,
+                OrderType.MARKET,
+                order.quoteBudget,
+            )
+        return amount.value.takeIf { original }
+    }
+
+    /** 공통 시장·정책은 기존 Apply의 검사를 거치며, 모든 행을 읽기 전에는 적용 명령을 돌려주지 않는다. */
+    private fun decodeCompactMarketDispatch(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): SplitOrderDeliveryEnvelope {
+        require(length > HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES + HEADER_BYTES)
+        validate(bytes, offset, length, COMMAND_KIND, COMPACT_MARKET_DISPATCH_VERSION)
+        val prefix = ByteBuffer.wrap(bytes, offset + HEADER_BYTES, length - HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        val count = prefix.get().toInt() and 255
+        require(count in MIN_COMPACT_MARKET_DISPATCH_ENTRIES..MAX_BATCH_ENTRIES)
+        val seedLength = prefix.short.toInt() and 65_535
+        require(seedLength in HEADER_BYTES + 1..prefix.remaining())
+        validate(bytes, prefix.position(), seedLength, COMMAND_KIND)
+        val seed = decode(bytes, prefix.position(), seedLength)
+        val anchor = requireNotNull((seed.command as? SplitOrderDeliveryCommand.Apply)?.input) { "market dispatch seed is not an Apply" }
+        require(compactMarketDispatchAmount(anchor, anchor) != null && anchor.dispatchSequence <= Long.MAX_VALUE - (count - 1))
+        val rowsOffset = prefix.position() + seedLength
+        val input = CodedInputStream.newInstance(bytes, rowsOffset, offset + length - rowsOffset)
+        val isBuy = anchor.order.side == Side.BUY
+        val entries = ArrayList<FundsOrderDispatch>(count)
+        entries.add(anchor)
+        var previousAdmission = anchor.admissionSequence
+        var previousMarketAdmission = anchor.marketAdmissionSequence
+        repeat(count - 1) { index ->
+            val dispatchSequence = anchor.dispatchSequence + index + 1L
+            val admissionSequence = readRowSequence(input)
+            val marketSequence = readRowSequence(input)
+            require(
+                admissionSequence > previousAdmission && marketSequence - 1 == previousMarketAdmission &&
+                    marketSequence <= admissionSequence && marketSequence <= dispatchSequence,
+            )
+            val user = UserId(readRowText(input, bytes, rowsOffset, offset + length))
+            val amount = Amount(readRowSequence(input))
+            val quantity = if (isBuy) null else Quantity(amount.value)
+            quantity?.let { anchor.context.market.requireQuantityUnits(it) }
+            val budget = amount.takeIf { isBuy }
+            val id = TradingIdentifiers.order(anchor.stream.fundsLineage, admissionSequence)
+            entries.add(
+                anchor.copy(
+                    dispatchSequence = dispatchSequence,
+                    admissionSequence = admissionSequence,
+                    marketAdmissionSequence = marketSequence,
+                    order = anchor.order.copy(orderId = id, userId = user, quantity = quantity, quoteBudget = budget),
+                    reservation =
+                        anchor.reservation.copy(
+                            orderId = id,
+                            userId = user,
+                            initialQuantity = quantity,
+                            remainingQuantity = quantity,
+                            reservedAmount = amount,
+                            remainingAmount = amount,
+                            quoteBudget = budget,
+                        ),
+                ),
+            )
+            previousAdmission = admissionSequence
+            previousMarketAdmission = marketSequence
+        }
+        require(input.isAtEnd) { "trailing compact market dispatch bytes" }
+        return SplitOrderDeliveryEnvelope(seed.correlationId, SplitOrderDeliveryCommand.ApplyBatch(entries))
     }
 
     private fun requireDispatchBatch(inputs: List<FundsOrderDispatch>) {
@@ -1374,8 +1570,13 @@ internal class SplitOrderDeliveryCodec(
         private const val SHARED_ROW_FIXED_BYTES = 3 * Long.SIZE_BYTES + Int.SIZE_BYTES
         private const val SHARED_ADMISSION_BATCH_VERSION = 0x5102
         private const val COMPRESSED_BATCH_VERSION = 0x4002
+        private const val COMPACT_MARKET_DISPATCH_VERSION = 0x4102
+        private const val MIN_COMPACT_MARKET_DISPATCH_ENTRIES = 8
         private const val BATCHED_ACK_REQUEST_VERSION = 0x5202
         private const val SETTLEMENT_PROGRESS_REQUEST_VERSION = 0x5302
+
+        // 시장가 묶음을 이전 지정가 전용 헤더에서 해석하지 않는다.
+        private const val MARKET_ADMISSION_VERSION_FLAG = 0x0800
         private const val BATCHED_ACK_REPLY_VERSION = 0x7202
         private const val SETTLEMENT_PROGRESS_REPLY_VERSION = 0x7302
         private const val ADMISSION_BATCH_CODE = "ADMISSION_BATCH"

@@ -188,7 +188,7 @@ class OrderSettlementCalculator(
         maker: OrderReservation,
         taker: OrderReservation,
         balanceFor: (UserId, AssetId) -> Balance,
-    ): OrderSettlementCandidate = calculateSingleFill(order, market, trade, maker, taker, null, balanceFor)
+    ): OrderSettlementCandidate = calculateSingleFill(order, market, trade, maker, taker, recordFeeProof = null, balanceFor = balanceFor)
 
     internal fun calculateSingleFill(
         order: OrderAdmissionInput,
@@ -197,6 +197,7 @@ class OrderSettlementCalculator(
         maker: OrderReservation,
         taker: OrderReservation,
         recordFeeProof: ((Long) -> Unit)?,
+        expectedTakerFee: Amount? = null,
         balanceFor: (UserId, AssetId) -> Balance,
     ): OrderSettlementCandidate {
         validateOrder(order, market)
@@ -214,7 +215,7 @@ class OrderSettlementCalculator(
         val makerUnrelatedHold = unrelatedHoldAt(makerHold, maker.remainingAmount.value)
         val takerUnrelatedHold = unrelatedHoldAt(takerHold, taker.remainingAmount.value)
 
-        return calculateSingleCandidate(order, market, trade, maker, taker, recordFeeProof) { makerPlan, takerPlan ->
+        return calculateSingleCandidate(order, market, trade, maker, taker, recordFeeProof, expectedTakerFee) { makerPlan, takerPlan ->
             val changes = ArrayList<OrderSettlementCandidate.BalanceChange>(4)
             appendSingleBalanceChanges(market, maker, makerPlan, makerHold, makerCredit, makerUnrelatedHold, changes)
             appendSingleBalanceChanges(market, taker, takerPlan, takerHold, takerCredit, takerUnrelatedHold, changes)
@@ -268,11 +269,13 @@ class OrderSettlementCalculator(
         maker: OrderReservation,
         taker: OrderReservation,
         noinline recordFeeProof: ((Long) -> Unit)? = null,
+        expectedTakerFee: Amount? = null,
         balanceChanges: (OrderFillSettlementPlan, OrderFillSettlementPlan) -> List<OrderSettlementCandidate.BalanceChange>,
     ): OrderSettlementCandidate {
         validateTrade(trade, maker, taker)
         val makerPlan = fillCalculator.calculate(market, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
         val takerPlan = fillCalculator.calculate(market, taker, trade.price, trade.quantity, LiquidityRole.TAKER)
+        require(expectedTakerFee == null || takerPlan.actualFeeAmount == expectedTakerFee) { "market fee proof differs" }
         val changes = balanceChanges(makerPlan, takerPlan)
         val feeProof =
             if (recordFeeProof == null) {

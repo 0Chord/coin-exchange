@@ -701,8 +701,8 @@ class BoundedFundingState(
                         live
                     }
                 val directSingleFill =
-                    taker.order.orderType == OrderType.LIMIT && tradeCount == 1 &&
-                        participants.size == 2 && participants[1].order.userId != taker.order.userId
+                    tradeCount == 1 && participants.size == 2 && participants[1].order.userId != taker.order.userId
+                val termination = result.events.lastOrNull() as? MarketOrderTerminated
                 var releaseTransaction: LedgerTransaction? = null
                 var singleFillFee: Long? = null
                 var settlement =
@@ -761,6 +761,7 @@ class BoundedFundingState(
                                         } else {
                                             null
                                         },
+                                    expectedTakerFee = termination?.actualFee,
                                 ) { user, asset ->
                                     checkNotNull(current.balances[TradingBalanceKey(user, asset)]) {
                                         "participant balance capacity was not reserved"
@@ -780,15 +781,16 @@ class BoundedFundingState(
                             }
                         }
                     }
-                val termination = result.events.lastOrNull() as? MarketOrderTerminated
                 if (termination != null) {
                     val takerChange = settlement.reservationChanges.singleOrNull { it.next.orderId == taker.order.orderId }
                     val afterFills = takerChange?.next ?: taker.reservation
-                    val actualFee =
-                        settlement.settlements.fold(0L) { total, fill ->
-                            Math.addExact(total, fill.takerPlan.actualFeeAmount.value)
-                        }
-                    require(termination.actualFee.value == actualFee) { "market fee proof differs" }
+                    if (!directSingleFill) {
+                        val actualFee =
+                            settlement.settlements.fold(0L) { total, fill ->
+                                Math.addExact(total, fill.takerPlan.actualFeeAmount.value)
+                            }
+                        require(termination.actualFee.value == actualFee) { "market fee proof differs" }
+                    }
                     if (taker.order.side == Side.BUY) {
                         require(termination.unusedQuoteBudget == afterFills.remainingAmount) { "market budget proof differs" }
                     }

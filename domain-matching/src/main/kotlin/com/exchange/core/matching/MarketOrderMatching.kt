@@ -9,6 +9,8 @@ import com.exchange.core.order.calculateMarketOrderFee
 import com.exchange.core.order.calculateQuoteAmount
 import java.math.BigInteger
 
+private const val BASIS_POINT_DENOMINATOR = 10_000L
+
 /** 정책 값은 접수 시 고정한 마켓·수수료 설정에서 전달한다. */
 internal fun validateMarketCommand(command: SubmitOrderCommand) {
     require(command.timeInForce == TimeInForce.IOC) { "MARKET requires IOC" }
@@ -41,9 +43,14 @@ internal fun marketPriceProtected(
     makerPrice: Price,
 ): Boolean {
     val basisPoints = requireNotNull(command.marketDefinition?.marketOrderProtectionBps)
-    val denominator = BigInteger.valueOf(10_000L)
-    val maker = BigInteger.valueOf(makerPrice.value).multiply(denominator)
-    val factor = if (command.side == Side.BUY) 10_000L + basisPoints else 10_000L - basisPoints
+    if (makerPrice == referencePrice) return true
+    val factor = if (command.side == Side.BUY) BASIS_POINT_DENOMINATOR + basisPoints else BASIS_POINT_DENOMINATOR - basisPoints
+    if (makerPrice.value <= Long.MAX_VALUE / BASIS_POINT_DENOMINATOR && referencePrice.value <= Long.MAX_VALUE / factor) {
+        val maker = makerPrice.value * BASIS_POINT_DENOMINATOR
+        val boundary = referencePrice.value * factor
+        return if (command.side == Side.BUY) maker <= boundary else maker >= boundary
+    }
+    val maker = BigInteger.valueOf(makerPrice.value).multiply(BigInteger.valueOf(BASIS_POINT_DENOMINATOR))
     val boundary = BigInteger.valueOf(referencePrice.value).multiply(BigInteger.valueOf(factor))
     return if (command.side == Side.BUY) maker <= boundary else maker >= boundary
 }

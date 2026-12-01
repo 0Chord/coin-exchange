@@ -211,11 +211,13 @@ object TradingIdentifiers {
         sequence: Long,
     ): String {
         require(sequence > 0)
-        val bytes = ByteArray(24)
+        val buffers = idBuffers.get()
+        val bytes = buffers.orderSource
         writeLong(bytes, 0, lineage.high)
         writeLong(bytes, 8, lineage.low)
         writeLong(bytes, 16, sequence)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        idEncoder.encode(bytes, buffers.orderEncoded)
+        return String(buffers.orderEncoded, Charsets.US_ASCII)
     }
 
     private fun writeLong(

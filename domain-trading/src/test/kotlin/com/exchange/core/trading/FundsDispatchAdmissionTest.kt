@@ -336,6 +336,33 @@ class FundsDispatchAdmissionTest {
     }
 
     @Test
+    fun `전달 원본은 복사와 반복 조회에도 자기 UTF-8 보관 크기를 유지한다`() {
+        val owner = owner()
+        fund(owner)
+        admit(owner, 1, a, 300)
+        val original =
+            owner
+                .fundsRecoveryState()
+                .dispatch.streams
+                .first { it.stream.marketId == a.marketId }
+                .outstanding
+                .single()
+        repeat(2) { assertEquals(444L, original.dispatchCanonicalBytes) }
+
+        val user = UserId("가😀")
+        val unicode = original.copy(order = original.order.copy(userId = user), reservation = original.reservation.copy(userId = user))
+        // 기존 buyer 5바이트가 7바이트로 바뀌며 두 사용자 슬롯에서 2바이트씩 늘어난다.
+        repeat(2) { assertEquals(448L, unicode.dispatchCanonicalBytes) }
+        val cancellation = unicode.copy(cancel = FundsCancelDispatch("cancel", RequestToken(user, 0, 1, 2), 1, 1), inputContractVersion = 2)
+        repeat(2) { assertEquals(551L, cancellation.dispatchCanonicalBytes) }
+        assertEquals(444L, original.copy().dispatchCanonicalBytes)
+        assertEquals(444L, original.dispatchCanonicalBytes)
+
+        val invalid = original.copy(order = original.order.copy(userId = UserId("\uD800")))
+        repeat(2) { assertFailsWith<IllegalArgumentException> { invalid.dispatchCanonicalBytes } }
+    }
+
+    @Test
     fun `새 자금 역할은 snapshot manifest에 들어가지 않는 배치를 조립 전에 거절한다`() {
         val markets =
             (0 until 40).map { ordinal ->

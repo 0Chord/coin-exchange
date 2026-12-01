@@ -181,6 +181,7 @@ internal fun splitTradingConfiguration(
         compactResultBatchEnabled = environment["SPLIT_COMPACT_RESULT_BATCH"]?.toBooleanStrict() ?: false,
         directResultReads = environment["SPLIT_DIRECT_RESULT_READS"]?.toBooleanStrict() ?: false,
         dispatchBatchCompressionEnabled = environment["SPLIT_DISPATCH_BATCH_COMPRESSION"]?.toBooleanStrict() ?: false,
+        compactMarketBatchesEnabled = environment["SPLIT_COMPACT_MARKET_BATCHES"]?.toBooleanStrict() ?: false,
     )
 }
 

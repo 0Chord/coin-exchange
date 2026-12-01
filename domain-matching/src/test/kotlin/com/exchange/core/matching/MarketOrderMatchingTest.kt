@@ -13,6 +13,7 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.calculateMarketOrderFee
 import com.exchange.core.order.calculateQuoteAmount
+import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,6 +24,28 @@ import kotlin.test.assertTrue
 class MarketOrderMatchingTest {
     private val marketId = MarketId("BTC-USDT")
     private val market = MarketDefinition(marketId, AssetId("BTC"), AssetId("USDT"), 0, marketOrderProtectionBps = 1_000)
+
+    @Test
+    fun `시장가 가격 보호 비교는 Long 범위 안팎에서 정확한 경계와 같다`() {
+        val maximum = Long.MAX_VALUE
+        val prices = listOf(1L, 89L, 90L, 100L, 110L, 111L, maximum / 10_000, maximum / 10_000 + 1, maximum - 1, maximum)
+        for (side in Side.entries) {
+            for (basisPoints in listOf(0, 1, 1_000, 9_999)) {
+                val command =
+                    (if (side == Side.BUY) marketOrder(side, budget = 300) else marketOrder(side, quantity = 1))
+                        .copy(marketDefinition = market.copy(marketOrderProtectionBps = basisPoints))
+                val factor = if (side == Side.BUY) 10_000L + basisPoints else 10_000L - basisPoints
+                for (reference in prices) {
+                    val boundary = BigInteger.valueOf(reference).multiply(BigInteger.valueOf(factor))
+                    for (maker in prices) {
+                        val compare = BigInteger.valueOf(maker).multiply(BigInteger.valueOf(10_000L)).compareTo(boundary)
+                        val expected = if (side == Side.BUY) compare <= 0 else compare >= 0
+                        assertEquals(expected, marketPriceProtected(command, Price(reference), Price(maker)))
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun `시장가 매도는 즉시 체결한 뒤 잔량을 종료하고 지정가는 대기한다`() {

@@ -564,6 +564,7 @@ internal class FundsOrderDeliveryAgent(
                         maxEntries,
                         byteBudget.toInt(),
                         compressBatch = configuration.dispatchBatchCompressionEnabled,
+                        compactMarketBatch = configuration.compactMarketBatchesEnabled,
                     ) ?: return work
                 item = Prepared(stream, count, Frame(correlation, bytes, now))
                 prepared = item

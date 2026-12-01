@@ -258,11 +258,23 @@ data class FundsOrderDispatch(
     val formatVersion: Int get() = inputContractVersion
     val isCancellation: Boolean get() = cancel != null
     val reservationId: String get() = TradingIdentifiers.reserve(stream.fundsLineage, admissionSequence)
-    val dispatchCanonicalBytes: Long get() =
-        Math.addExact(
-            FundsDispatchCharge.dispatch(order, context),
-            cancel?.let { 96L + tradingTextBytes(it.requestToken.userId.value) } ?: 0L,
-        )
+
+    @Volatile
+    private var cachedDispatchCanonicalBytes = 0L
+
+    val dispatchCanonicalBytes: Long
+        get() {
+            val cached = cachedDispatchCanonicalBytes
+            if (cached != 0L) return cached
+            val bytes =
+                Math.addExact(
+                    FundsDispatchCharge.dispatch(order, context),
+                    cancel?.let { 96L + tradingTextBytes(it.requestToken.userId.value) } ?: 0L,
+                )
+            cachedDispatchCanonicalBytes = bytes
+            return bytes
+        }
+
     val activeCanonicalBytes: Long get() = FundsDispatchCharge.active(order, context)
 }
 

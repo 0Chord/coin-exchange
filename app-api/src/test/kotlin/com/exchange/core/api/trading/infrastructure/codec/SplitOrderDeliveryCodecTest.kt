@@ -93,6 +93,85 @@ class SplitOrderDeliveryCodecTest {
     }
 
     @Test
+    fun `시장가 전달 묶음은 서로 다른 승인 순번 사용자와 예산 또는 수량을 그대로 복원한다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        for (side in Side.entries) {
+            val inputs = compactMarketInputs(side)
+            val originals = inputs.drop(2)
+            val command = SplitOrderDeliveryCommand.ApplyBatch(originals)
+            val ordinary = wireV2.encode(91, command)
+            val (encoded, count) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 2, originals.size, ordinary.size, compactMarketBatch = true))
+            assertEquals(originals.size, count)
+            assertTrue(encoded.size < ordinary.size)
+            assertEquals(
+                0x4102,
+                ByteBuffer
+                    .wrap(encoded)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .getShort(6)
+                    .toInt(),
+            )
+            val padded = byteArrayOf(1, 2) + encoded + byteArrayOf(3)
+            assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(padded, 2, encoded.size))
+            assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+
+            val (firstEight, _) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 2, 8, ordinary.size, compactMarketBatch = true))
+            val (smallerFrame, smallerCount) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 2, originals.size, firstEight.size, compactMarketBatch = true))
+            assertEquals(8, smallerCount)
+            assertContentEquals(firstEight, smallerFrame)
+        }
+    }
+
+    @Test
+    fun `시장가 전달 묶음으로 복원할 수 없는 예약 원본은 일반 형식에 남긴다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val inputs = compactMarketInputs(Side.BUY).take(8)
+        val partial = inputs.last().let { it.copy(reservation = it.reservation.copy(remainingAmount = Amount(1))) }
+        val mixed = inputs.dropLast(1) + partial
+        val command = SplitOrderDeliveryCommand.ApplyBatch(mixed)
+        val ordinary = wireV2.encode(91, command)
+        val (selected, count) = assertNotNull(wireV2.encodeApplyPrefix(91, mixed, 0, 8, ordinary.size, compactMarketBatch = true))
+        assertEquals(8, count)
+        assertContentEquals(ordinary, selected)
+        assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(selected))
+    }
+
+    @Test
+    fun `시장가 전달 묶음의 원본 헤더와 마지막 행까지 검사해 잘린 레코드를 거절한다`() {
+        val reader = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val (frame, count) =
+            assertNotNull(reader.encodeApplyPrefix(91, compactMarketInputs(Side.BUY), 0, 8, 32_768, compactMarketBatch = true))
+        assertEquals(8, count)
+
+        fun header(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val rowsStart = 11 + (header(frame).getShort(9).toInt() and 65_535)
+        val overlongAdmission =
+            frame.copyOfRange(0, rowsStart) + byteArrayOf((frame[rowsStart].toInt() or 128).toByte(), 0) +
+                frame.copyOfRange(rowsStart + 1, frame.size)
+        val invalid =
+            listOf(
+                frame.copyOf().also { it[8] = 7 },
+                frame.copyOf().also { it[8] = 65 },
+                frame.copyOf().also { header(it).putShort(9, 0) },
+                frame.copyOf().also { header(it).putShort(11 + 6, 0x4102) },
+                frame.copyOf().also { it[rowsStart] = 0 },
+                frame.copyOf().also { it[rowsStart + 1] = 127 },
+                // 첫 행의 두 순번은 각각 1바이트, 사용자 길이 바로 뒤가 UTF-8 본문이다.
+                frame.copyOf().also { it[rowsStart + 3] = 0xff.toByte() },
+                frame.copyOf(frame.size - 1),
+                frame.copyOf(frame.size + 1),
+                overlongAdmission,
+            )
+        for (bytes in invalid) {
+            header(bytes).putShort(0, (bytes.size - 8).toShort())
+            assertFailsWith<AdmissionMessageException> { reader.decode(bytes) }
+        }
+    }
+
+    @Test
     fun `전송 압축은 선택한 8건 이상에서만 시장가 주문과 취소 원본을 줄인다`() {
         val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
         val buy = marketDispatch(2, Side.BUY, 1_000)
@@ -1146,6 +1225,34 @@ class SplitOrderDeliveryCodecTest {
 
     private fun reply(code: String): SplitOrderDeliveryReply =
         SplitOrderDeliveryReply(91, code, TradingServiceRole.MATCHING, matching, topology, 8192, lifecycle = TradingLifecycle.RUNNING.name)
+
+    private fun compactMarketInputs(side: Side): List<FundsOrderDispatch> {
+        val anchor = marketDispatch(2, side, 1_000)
+        return List(64) { index ->
+            val admissionSequence = 11L + index * 2
+            val user = UserId("사용자$index")
+            val id = TradingIdentifiers.order(source, admissionSequence)
+            val amount = Amount(if (side == Side.BUY) 300L + index else 6L + index * 3)
+            val budget = if (side == Side.BUY) amount else null
+            val quantity = if (side == Side.SELL) Quantity(amount.value) else null
+            anchor.copy(
+                dispatchSequence = 5L + index,
+                admissionSequence = admissionSequence,
+                marketAdmissionSequence = 3L + index,
+                order = anchor.order.copy(orderId = id, userId = user, quantity = quantity, quoteBudget = budget),
+                reservation =
+                    anchor.reservation.copy(
+                        orderId = id,
+                        userId = user,
+                        initialQuantity = quantity,
+                        remainingQuantity = quantity,
+                        reservedAmount = amount,
+                        remainingAmount = amount,
+                        quoteBudget = budget,
+                    ),
+            )
+        }
+    }
 
     private fun marketDispatch(
         version: Int,

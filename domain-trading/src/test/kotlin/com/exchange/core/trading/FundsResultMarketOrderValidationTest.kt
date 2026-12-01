@@ -10,6 +10,7 @@ import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -18,6 +19,59 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FundsResultMarketOrderValidationTest {
+    @Test
+    fun `시장가 단일 체결은 V2에서 수수료와 미사용 예약을 양 방향 모두 한 번 적용한다`() {
+        for (side in Side.entries) {
+            for (unused in listOf(0L, 1L)) {
+                val f = FundsResultTestFixture(makerPpm = 20_000, takerPpm = 10_000, marketProtectionBps = 1_000, inputContractVersion = 2)
+                val funds = f.owner()
+                val matching = f.matching()
+                f.fund(funds, f.buyer, f.quote, 1_000)
+                f.fund(funds, f.seller, f.a.baseAssetId, 5)
+                val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+                val maker = if (side == Side.BUY) f.seller else f.buyer
+                val makerQuantity = if (side == Side.BUY) 2L else 1L
+                f.apply(funds, f.match(matching, f.admit(funds, 1, maker, makerSide, quantity = makerQuantity)))
+                val input =
+                    if (side == Side.BUY) {
+                        marketAdmission(f, funds, f.buyer, side, budget = 101 + unused)
+                    } else {
+                        marketAdmission(f, funds, f.seller, side, quantity = 1 + unused)
+                    }
+                val result = f.match(matching, input)
+                assertEquals(1, result.events.count { it is TradeExecuted })
+                val ended = assertIs<MarketOrderTerminated>(result.events.last())
+                assertEquals(Amount(1), ended.actualFee)
+                assertEquals(if (side == Side.BUY) Amount(unused) else null, ended.unusedQuoteBudget)
+                assertEquals(if (side == Side.SELL) Quantity(unused) else null, ended.remainingQuantity)
+
+                val before = funds.fundsRecoveryState()
+                val wrongFee = f.changed(result, events = result.events.dropLast(1) + ended.copy(actualFee = Amount(2)))
+                val rejected = f.apply(funds, wrongFee)
+                assertEquals(FundsResultStatus.INVALID_RESULT, rejected.status)
+                assertNull(rejected.ack)
+                f.assertSame(before, funds.fundsRecoveryState())
+
+                assertEquals(FundsResultStatus.APPLIED, f.apply(funds, result).status)
+                if (side == Side.BUY) {
+                    f.assertBalance(funds, f.buyer, f.quote, 899)
+                    f.assertBalance(funds, f.seller, f.a.baseAssetId, 3, 1)
+                    f.assertBalance(funds, f.seller, f.quote, 98)
+                } else {
+                    f.assertBalance(funds, f.buyer, f.quote, 898)
+                    f.assertBalance(funds, f.seller, f.a.baseAssetId, 4)
+                    f.assertBalance(funds, f.seller, f.quote, 99)
+                }
+                f.assertBalance(funds, f.buyer, f.a.baseAssetId, 1)
+                val applied = funds.fundsRecoveryState()
+                assertEquals(BigInteger.valueOf(3), applied.financial.feeRevenueByAsset[f.quote])
+                assertEquals(FundsResultStatus.DUPLICATE, f.apply(funds, result).status)
+                f.assertSame(applied, funds.fundsRecoveryState())
+                f.assertConserved(funds)
+            }
+        }
+    }
+
     @Test
     fun `시장가 매수는 수수료 포함 300에서 212를 지출하고 88을 한 번 반환한다`() {
         val f = FundsResultTestFixture(takerPpm = 10_000, marketProtectionBps = 1_000)

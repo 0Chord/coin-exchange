@@ -757,6 +757,99 @@ class OrderSettlementContractTest {
     }
 
     @Test
+    fun `시장가 단일 체결의 직접 계산은 양 방향의 일반 계산과 잔고·예약·원장이 같다`() {
+        val protectedMarket = market.copy(marketOrderProtectionBps = 1_000)
+        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val rates = policy(10_000, 20_000)
+        for (side in Side.entries) {
+            val maker =
+                if (side == Side.BUY) {
+                    reservation("sell", "seller", Side.SELL, 100, 3, rates)
+                } else {
+                    reservation("buy", "buyer", Side.BUY, 100, 3, rates, feeReserve = 6)
+                }
+            val takerUser = UserId(if (side == Side.BUY) "buyer" else "seller")
+            val takerId = OrderId("market-${side.name.lowercase()}")
+            val quantity = if (side == Side.SELL) Quantity(2) else null
+            val budget = if (side == Side.BUY) Amount(203) else null
+            val order =
+                OrderAdmissionInput(market.marketId, takerId, takerUser, side, OrderType.MARKET, TimeInForce.IOC, null, quantity, budget)
+            val requirement = reserve.calculate(protectedMarket, side, null, quantity, rates, OrderType.MARKET, budget)
+            val taker =
+                OrderReservation.create(
+                    market.marketId,
+                    takerId,
+                    takerUser,
+                    side,
+                    null,
+                    quantity,
+                    requirement,
+                    rates,
+                    OrderType.MARKET,
+                    budget,
+                )
+            val balances =
+                listOf(
+                    balance("buyer", usdt, 600, if (side == Side.BUY) 230 else 330),
+                    balance("buyer", btc, 2, 3),
+                    balance("seller", btc, 4, 5),
+                    balance("seller", usdt, 20, 30),
+                )
+            val trade = execution(10, maker, taker, 100)
+            val expected = calculator.calculate(order, protectedMarket, listOf(trade), listOf(maker, taker), balances)
+            val expectedFill = expected.settlements.single()
+            val expectedTakerFee = expectedFill.takerPlan.actualFeeAmount
+            val byKey = balances.associateBy { it.userId to it.assetId }
+            val actual =
+                calculator.calculateSingleFill(
+                    order,
+                    protectedMarket,
+                    trade,
+                    maker,
+                    taker,
+                    recordFeeProof = null,
+                    expectedTakerFee = expectedTakerFee,
+                ) { user, asset ->
+                    byKey.getValue(user to asset)
+                }
+            assertEquals(expected.balanceChanges, actual.balanceChanges)
+            assertEquals(expected.reservationChanges, actual.reservationChanges)
+            val actualFill = actual.settlements.single()
+            assertEquals(expectedFill.transaction.postings, actualFill.transaction.postings)
+            assertEquals(expectedFill.transaction.ledgerTransactionId, actualFill.transaction.ledgerTransactionId)
+
+            var fee: Long? = null
+            val live =
+                calculator.calculateSingleFill(
+                    order,
+                    protectedMarket,
+                    trade,
+                    maker,
+                    taker,
+                    recordFeeProof = { fee = it },
+                    expectedTakerFee = expectedTakerFee,
+                ) { user, asset ->
+                    byKey.getValue(user to asset)
+                }
+            assertEquals(feeRevenue(expected), fee)
+            assertTrue(live.settlements.isEmpty())
+            assertEquals(expected.balanceChanges, live.balanceChanges)
+            assertEquals(expected.reservationChanges, live.reservationChanges)
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculateSingleFill(
+                    order,
+                    protectedMarket,
+                    trade,
+                    maker,
+                    taker,
+                    recordFeeProof = { error("invalid taker fee reached financial proof") },
+                    expectedTakerFee = Amount(expectedTakerFee.value + 1),
+                ) { user, asset -> byKey.getValue(user to asset) }
+            }
+        }
+    }
+
+    @Test
     fun `청구 수수료가 0이어도 양쪽 수수료 자산이 호가 자산이어야 한다`() {
         val ledger = SettlementLedgerTransactions()
         val sell = reservation("sell", "seller", Side.SELL, 1, 1)

@@ -66,6 +66,7 @@ internal class SplitTradingConfiguration(
     val compactResultBatchEnabled: Boolean = false,
     val directResultReads: Boolean = false,
     val dispatchBatchCompressionEnabled: Boolean = false,
+    val compactMarketBatchesEnabled: Boolean = false,
 ) {
     val matchingDeclarations: List<TradingRoleDeclaration> =
         Collections.unmodifiableList(matchingDeclarations.sortedWith(compareBy({ it.lineage.high }, { it.lineage.low })))
@@ -109,6 +110,7 @@ internal class SplitTradingConfiguration(
             compactResultBatchEnabled,
             directResultReads,
             dispatchBatchCompressionEnabled,
+            compactMarketBatchesEnabled,
         )
     }
 
@@ -150,6 +152,7 @@ internal class SplitTradingConfiguration(
         require(!resultBatchCompressionEnabled || inputContractVersion == 2) { "결과 배치 압축은 입력 계약 2가 필요합니다" }
         require(!dispatchBatchCompressionEnabled || transferBatchEnabled) { "주문 배치 압축은 전송 배치가 필요합니다" }
         require(!compactResultBatchEnabled || transferBatchEnabled) { "압축 정산 형식은 전송 배치가 필요합니다" }
+        require(!compactMarketBatchesEnabled || compactResultBatchEnabled) { "시장가 묶음 전송에는 압축 정산 설정이 필요합니다" }
         require(compactResultBatchEnabled || resultDeliveryLimits.maxReadEntries <= SplitResultDeliveryCodec.MAX_BATCH_ENTRIES) {
             "64건을 넘는 결과 조회는 압축 정산 형식이 필요합니다"
         }
@@ -299,6 +302,7 @@ internal class SplitTradingConfiguration(
             writeOrderDeliveryLimits(out)
             if (archiveQueryEnabled) out.writeUTF("archive-query-v1")
             if (dispatchBatchCompressionEnabled) out.writeUTF("compressed-dispatch-batch-v1")
+            if (compactMarketBatchesEnabled) out.writeUTF("market-transport-batches-v1")
         }
     }
 

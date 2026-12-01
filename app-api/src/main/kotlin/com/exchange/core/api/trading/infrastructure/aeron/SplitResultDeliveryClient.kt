@@ -286,7 +286,9 @@ internal class MatchingResultDeliveryTransport(
         now: Long,
     ): Frame? {
         check(nextCorrelation < Long.MAX_VALUE) { "split result correlation sequence exhausted" }
-        val bytes = codec.tryEncodeCompactBatch(nextCorrelation, results, byteLimit) ?: return null
+        val bytes =
+            codec.tryEncodeCompactBatch(nextCorrelation, results, byteLimit, allowMarket = configuration.compactMarketBatchesEnabled)
+                ?: return null
         return Frame(nextCorrelation++, bytes, now)
     }
 

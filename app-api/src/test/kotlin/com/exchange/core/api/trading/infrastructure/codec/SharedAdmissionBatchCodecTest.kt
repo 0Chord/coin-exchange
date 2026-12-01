@@ -72,20 +72,38 @@ class SharedAdmissionBatchCodecTest {
     }
 
     @Test
-    fun `시장가 다른 지정가와 32건 외의 입력은 기존 단건 형식으로 돌아간다`() {
+    fun `같은 시장가 매수나 매도 묶음은 기존 단건 주문 원본과 개별 token을 보존한다`() {
+        val reader = SplitOrderDeliveryCodec(2)
+        val replyModes = listOf(Triple(0x5902, false, false), Triple(0x5a02, true, false), Triple(0x5b02, true, true))
+        for (market in listOf(marketBuyIntent(), marketSellIntent())) {
+            val commands = admissions(market)
+            val expected = commands.mapIndexed { index, command -> BoundedCommandEnvelope(100L + index, command.command) }
+            for ((version, batchReplies, progress) in replyModes) {
+                val bytes =
+                    assertNotNull(
+                        codec.encodeSharedAdmissionBatch(
+                            100,
+                            commands,
+                            1_344,
+                            batchAcceptedReplies = batchReplies,
+                            includeSettlementProgress = progress,
+                        ),
+                    )
+                assertTrue(bytes.size <= 1_344)
+                assertEquals(version, buffer(bytes).getShort(6).toInt() and 65_535)
+                val batch = SplitOrderDeliveryCommand.ControlBatch(expected, batchReplies, progress)
+                assertEquals(SplitOrderDeliveryEnvelope(100, batch), reader.decode(bytes))
+                assertContentEquals(bytes, codec.encode(100, batch))
+                assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decode(bytes) }
+            }
+        }
+    }
+
+    @Test
+    fun `원본이 다른 주문과 32건 외의 입력은 기존 단건 형식으로 돌아간다`() {
         val commands = admissions()
-        val market = withIntent(commands[31], marketIntent())
-        val marketBuy =
-            withIntent(
-                commands[31],
-                intent.copy(
-                    orderType = OrderType.MARKET,
-                    timeInForce = TimeInForce.IOC,
-                    price = null,
-                    quantity = null,
-                    quoteBudget = Amount(100),
-                ),
-            )
+        val market = withIntent(commands[31], marketSellIntent())
+        val marketBuy = withIntent(commands[31], marketBuyIntent())
         val immediate = withIntent(commands[31], intent.copy(timeInForce = TimeInForce.IOC))
         val changed = withIntent(commands[31], intent.copy(price = Price(101)))
         val budget = withIntent(commands[31], intent.copy(quoteBudget = Amount(100)))
@@ -99,6 +117,28 @@ class SharedAdmissionBatchCodecTest {
             assertContentEquals(legacy, codec.encode(100, command))
             assertEquals(SplitOrderDeliveryEnvelope(100, command), codec.decode(legacy))
         }
+    }
+
+    @Test
+    fun `시장가 공통 원본은 IOC와 방향에 맞는 수량 또는 예산만 허용한다`() {
+        val buy = marketBuyIntent()
+        val sell = marketSellIntent()
+        val unsupported =
+            listOf(
+                buy.copy(timeInForce = TimeInForce.GTC),
+                buy.copy(price = Price(100)),
+                buy.copy(quantity = Quantity(1)),
+                buy.copy(quoteBudget = null),
+                sell.copy(quantity = null),
+                sell.copy(quoteBudget = Amount(100)),
+            )
+        for (malformed in unsupported) {
+            assertNull(codec.encodeSharedAdmissionBatch(100, admissions(malformed), 1_344))
+        }
+        val buys = admissions(buy)
+        assertNull(codec.encodeSharedAdmissionBatch(100, buys.dropLast(1) + withIntent(buys.last(), sell), 1_344))
+        val differentBudget = withIntent(buys.last(), buy.copy(quoteBudget = Amount(101)))
+        assertNull(codec.encodeSharedAdmissionBatch(100, buys.dropLast(1) + differentBudget, 1_344))
     }
 
     @Test
@@ -124,16 +164,22 @@ class SharedAdmissionBatchCodecTest {
     }
 
     @Test
-    fun `공통 원본 안의 시장가 unknown field와 중복 필드는 전체 묶음을 거절한다`() {
+    fun `원본의 주문 유형과 묶음 헤더가 다르거나 필드가 잘못되면 전체 묶음을 거절한다`() {
         val bytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, admissions(), 1_344))
-        val market = withIntent(admissions().first(), marketIntent())
+        val market = admissions(marketSellIntent()).first()
         assertFailsWith<AdmissionMessageException> { codec.decode(replaceSeed(bytes, codec.encode(100, market))) }
-        val seedLength = buffer(bytes).getShort(9).toInt() and 65_535
-        val seed = bytes.copyOfRange(11, 11 + seedLength)
-        for (extra in listOf(byteArrayOf(0x08, 100), byteArrayOf(0xf8.toByte(), 0x07, 1))) {
-            val malformed = seed + extra
-            buffer(malformed).putShort(0, (malformed.size - 8).toShort())
-            assertFailsWith<AdmissionMessageException> { codec.decode(replaceSeed(bytes, malformed)) }
+        val marketBytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, admissions(marketSellIntent()), 1_344))
+        assertFailsWith<AdmissionMessageException> { codec.decode(replaceSeed(marketBytes, codec.encode(100, admissions().first()))) }
+        val corruptedMarketToken = marketBytes.copyOf().also { buffer(it).putLong(it.size - 16, 0) }
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(2).decode(corruptedMarketToken) }
+        for (frame in listOf(bytes, marketBytes)) {
+            val seedLength = buffer(frame).getShort(9).toInt() and 65_535
+            val seed = frame.copyOfRange(11, 11 + seedLength)
+            for (extra in listOf(byteArrayOf(0x08, 100), byteArrayOf(0xf8.toByte(), 0x07, 1))) {
+                val malformed = seed + extra
+                buffer(malformed).putShort(0, (malformed.size - 8).toShort())
+                assertFailsWith<AdmissionMessageException> { codec.decode(replaceSeed(frame, malformed)) }
+            }
         }
     }
 
@@ -249,8 +295,11 @@ class SharedAdmissionBatchCodecTest {
         }
     }
 
-    private fun marketIntent(): OrderIntent =
+    private fun marketSellIntent(): OrderIntent =
         intent.copy(side = Side.SELL, orderType = OrderType.MARKET, timeInForce = TimeInForce.IOC, price = null)
+
+    private fun marketBuyIntent(): OrderIntent =
+        intent.copy(orderType = OrderType.MARKET, timeInForce = TimeInForce.IOC, price = null, quantity = null, quoteBudget = Amount(100))
 
     private fun withIntent(
         command: SplitOrderDeliveryCommand.Control,
@@ -260,10 +309,10 @@ class SharedAdmissionBatchCodecTest {
         return command.copy(command = admission.copy(intent = intent))
     }
 
-    private fun admissions(): List<SplitOrderDeliveryCommand.Control> =
+    private fun admissions(orderIntent: OrderIntent = intent): List<SplitOrderDeliveryCommand.Control> =
         List(32) { index ->
             val token = RequestToken(UserId("u${index.toString().padStart(2, '0')}"), index, 1, index + 1L)
-            SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, intent))
+            SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, orderIntent))
         }
 
     private fun buffer(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

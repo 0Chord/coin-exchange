@@ -157,6 +157,23 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `시장가 묶음 형식이 꺼진 토폴로지는 예약 전에 모든 행을 거절한다`() {
+        val funds = fixture(TradingServiceRole.FUNDS, settings = configuration(inputContractVersion = 2))
+        prepare(funds, openingAmount = 10_000)
+        val intent = OrderIntent(market.marketId, 7, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(101))
+        val commands = (1L..32L).map { sequence -> control(BoundedTradingCommand.Admit(RequestToken(user, 0, 1, sequence), intent)) }
+        val encoder = SplitOrderDeliveryCodec(inputContractVersion = 2, sharedAdmissionRequests = true)
+        val bytes = assertNotNull(encoder.encodeSharedAdmissionBatch(100, commands, SplitOrderDeliveryCodec.MAX_SHARED_ADMISSION_BYTES))
+
+        val before = funds.replies.size
+        funds.replayBytes(bytes)
+
+        assertEquals(List(32) { "MARKET_BATCH_DISABLED" }, funds.replies.drop(before).map { it.code })
+        assertEquals(Balance(user, quote, Amount(10_000), Amount.ZERO), funds.funds().currentBalance(user, quote))
+        assertEquals(0L, funds.funds().progress().lastAdmissionSequence)
+    }
+
+    @Test
     fun `묶음 응답을 보내지 못하면 같은 영수증을 개별 응답으로 보낸다`() {
         val funds = fixture(TradingServiceRole.FUNDS, settings = configuration(inputContractVersion = 2))
         prepare(funds, openingAmount = 10_000)

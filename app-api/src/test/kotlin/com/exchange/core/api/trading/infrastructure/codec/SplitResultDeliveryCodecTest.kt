@@ -219,6 +219,66 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
+    fun `시장가 한 번 체결 묶음은 실제 주문장 결과와 예산·수수료·남은 maker를 복원한다`() {
+        for (side in Side.entries) {
+            for (count in listOf(64, 96)) {
+                val results = compactMarketResults(count, side)
+                val command = SplitResultDeliveryCommand.ApplyBatch(results)
+                assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+                val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700, allowMarket = true))
+                assertEquals(13, flags(encoded))
+                assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(encoded))
+                assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(uncompressedCompactFrame(encoded)))
+                assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1, allowMarket = true))
+                assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+                if (count == 64) assertTrue(encoded.size < compressedCodec.encode(91, command).size)
+                val last = results.last()
+                val termination = last.events.last() as MarketOrderTerminated
+                assertEquals(Quantity(1), last.effects[1].afterQuantity)
+                assertEquals(Amount(3), termination.actualFee)
+                if (side == Side.BUY) {
+                    assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, termination.reason)
+                    assertEquals(Amount(1), termination.unusedQuoteBudget)
+                    assertNull(termination.remainingQuantity)
+                } else {
+                    assertEquals(MarketOrderTerminationReason.QUANTITY_FILLED, termination.reason)
+                    assertEquals(Quantity.ZERO, termination.remainingQuantity)
+                    assertNull(termination.unusedQuoteBudget)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `시장가 짧은 묶음이 표현할 수 없는 종료나 예산 불일치는 조용히 축약하지 않는다`() {
+        val results = compactMarketResults(64, Side.BUY)
+        val last = results.last()
+        val termination = last.events[1] as MarketOrderTerminated
+        val altered =
+            MatchingResultEnvelope(
+                last.stream,
+                last.resultSequence,
+                last.input,
+                last.outcome,
+                last.reason,
+                last.engineSequenceBefore,
+                last.engineSequenceAfter,
+                listOf(last.events[0], termination.copy(unusedQuoteBudget = Amount(2))),
+                last.effects,
+            )
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, results.dropLast(1) + altered, 2_700, allowMarket = true))
+        val noFills = List(64) { marketTerminationResult(it + 1L, Side.BUY) }
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, noFills, 2_700, allowMarket = true))
+
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700, allowMarket = true))
+        val plain = uncompressedCompactFrame(encoded)
+        assertEquals(12, flags(plain))
+        // 마지막 행의 수수료 3을 남은 예산보다 큰 값으로 바꿔도 일부 행을 반환하면 안 된다.
+        plain[plain.lastIndex] = 127
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain) }
+    }
+
+    @Test
     fun `시장가 취소 연속하지 않은 엔진 순번과 다른 매수 원본은 기존 프레임을 사용한다`() {
         val candidates =
             listOf(
@@ -1232,7 +1292,7 @@ class SplitResultDeliveryCodecTest {
         ByteBuffer
             .wrap(plain)
             .order(ByteOrder.LITTLE_ENDIAN)
-            .putShort(6, 10)
+            .putShort(6, (flags(encoded) - 1).toShort())
             .putInt(8, bodyLength)
         return plain
     }
@@ -1288,38 +1348,8 @@ class SplitResultDeliveryCodecTest {
         val fixed = context.copy(market = context.market.copy(marketOrderProtectionBps = 1_000))
         val quantity = if (side == Side.SELL) Quantity(3) else null
         val budget = if (side == Side.BUY) Amount(300) else null
-        val order =
-            input(sequence, side, fixed = fixed).order.copy(
-                orderType = OrderType.MARKET,
-                timeInForce = TimeInForce.IOC,
-                price = null,
-                quantity = quantity,
-                quoteBudget = budget,
-            )
-        val reservation =
-            OrderReservation.create(
-                order.marketId,
-                order.orderId,
-                order.userId,
-                side,
-                null,
-                quantity,
-                reservations.calculate(fixed.market, side, null, quantity, policy, OrderType.MARKET, budget),
-                policy,
-                OrderType.MARKET,
-                budget,
-            )
-        val dispatch =
-            FundsOrderDispatch(
-                FundsDispatchStream(funds, matching, fixed.market.marketId, 13, 19),
-                sequence,
-                sequence,
-                sequence,
-                order,
-                reservation,
-                fixed,
-                inputContractVersion = 2,
-            )
+        val dispatch = marketInput(sequence, side, quantity, budget, fixed)
+        val order = dispatch.order
         val terminated =
             MarketOrderTerminated(
                 fixed.market.marketId,
@@ -1345,6 +1375,82 @@ class SplitResultDeliveryCodecTest {
             sequence,
             listOf(terminated),
             listOf(MatchingOrderEffect(dispatch, quantity, quantity, MatchingOrderDisposition.MARKET_TERMINATED)),
+        )
+    }
+
+    private fun compactMarketResults(
+        count: Int,
+        side: Side,
+    ): List<MatchingResultEnvelope> {
+        val fixed = context.copy(market = context.market.copy(marketOrderProtectionBps = 1_000))
+        val configuration =
+            MatchingIntakeConfiguration(
+                TradingRoleTopology(
+                    TradingClusterManifest(
+                        funds,
+                        "result-wire-market",
+                        "0".repeat(64),
+                        "1".repeat(64),
+                        19,
+                        listOf(fixed),
+                        TradingResourceLimits(),
+                    ),
+                    listOf(TradingMarketAssignment(fixed.market.marketId, matching, 13)),
+                ),
+                TradingRoleDeclaration(TradingServiceRole.MATCHING, matching, 19, listOf(fixed), mapOf(fixed.market.marketId to 13L)),
+                inputContractVersion = 2,
+            )
+        val owner = ReservedMatchingState(configuration).also { it.initialize() }
+        val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+        val maker = input(1, makerSide, 2L * count + 1, "공급자", fixed).copy(inputContractVersion = 2)
+        assertEquals(MatchingIntakeStatus.APPLIED, owner.apply(maker).status)
+        return List(count) { index ->
+            val sequence = index + 2L
+            val quantity = if (side == Side.SELL) Quantity(2) else null
+            val budget = if (side == Side.BUY) Amount(204) else null
+            val applied = owner.apply(marketInput(sequence, side, quantity, budget, fixed))
+            assertEquals(MatchingIntakeStatus.APPLIED, applied.status)
+            assertNotNull(applied.result)
+        }
+    }
+
+    private fun marketInput(
+        sequence: Long,
+        side: Side,
+        quantity: Quantity?,
+        budget: Amount?,
+        fixed: TradingMarketContext,
+    ): FundsOrderDispatch {
+        val order =
+            input(sequence, side, fixed = fixed).order.copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                quantity = quantity,
+                quoteBudget = budget,
+            )
+        val reservation =
+            OrderReservation.create(
+                order.marketId,
+                order.orderId,
+                order.userId,
+                side,
+                null,
+                quantity,
+                reservations.calculate(fixed.market, side, null, quantity, policy, OrderType.MARKET, budget),
+                policy,
+                OrderType.MARKET,
+                budget,
+            )
+        return FundsOrderDispatch(
+            FundsDispatchStream(funds, matching, fixed.market.marketId, 13, 19),
+            sequence,
+            sequence,
+            sequence,
+            order,
+            reservation,
+            fixed,
+            inputContractVersion = 2,
         )
     }
 
