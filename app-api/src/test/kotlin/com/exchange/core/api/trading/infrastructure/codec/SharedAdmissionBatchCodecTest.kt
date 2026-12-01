@@ -1,0 +1,280 @@
+package com.exchange.core.api.trading.infrastructure.codec
+
+import com.exchange.core.common.Amount
+import com.exchange.core.common.MarketId
+import com.exchange.core.common.OrderId
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
+import com.exchange.core.common.UserId
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.AdmissionCode
+import com.exchange.core.trading.AdmissionReceipt
+import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.OrderIntent
+import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.TradingServiceRole
+import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SharedAdmissionBatchCodecTest {
+    private val codec = SplitOrderDeliveryCodec(inputContractVersion = 2, sharedAdmissionRequests = true)
+    private val intent = OrderIntent(MarketId("BTC-USDT"), 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1))
+
+    @Test
+    fun `공통 접수 32건은 개별 correlation과 token을 보존하고 1344 byte 안에 들어간다`() {
+        val commands = admissions()
+        val bytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, commands, 1_344))
+        assertTrue(bytes.size <= 1_344)
+        assertEquals(0x5102, buffer(bytes).getShort(6).toInt() and 65_535)
+        val expected = commands.mapIndexed { index, command -> BoundedCommandEnvelope(100L + index, command.command) }
+        val envelope = codec.decode(bytes)
+        assertEquals(100L, envelope.correlationId)
+        assertEquals(expected, assertIs<SplitOrderDeliveryCommand.ControlBatch>(envelope.command).commands)
+        assertContentEquals(bytes, codec.encode(100, envelope.command))
+        val padded = ByteArray(bytes.size + 7)
+        bytes.copyInto(padded, 3)
+        assertEquals(envelope, codec.decode(padded, 3, bytes.size))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands, bytes.size - 1))
+        val replayCodec = SplitOrderDeliveryCodec(2)
+        assertEquals(envelope, replayCodec.decode(bytes))
+        assertFailsWith<IllegalArgumentException> { replayCodec.encode(100, envelope.command) }
+        assertFailsWith<IllegalArgumentException> { replayCodec.encodeSharedAdmissionBatch(100, commands, 1_344) }
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decode(bytes) }
+        assertFailsWith<IllegalArgumentException> { SplitOrderDeliveryCodec(1, true) }
+    }
+
+    @Test
+    fun `명시한 correlation의 증가 간격은 유지하고 중복 역순과 overflow는 거절한다`() {
+        val commands = admissions().mapIndexed { index, command -> BoundedCommandEnvelope(100L + index * 2, command.command) }
+        val batch = SplitOrderDeliveryCommand.ControlBatch(commands)
+        assertEquals(SplitOrderDeliveryEnvelope(100, batch), codec.decode(codec.encode(100, batch)))
+        val duplicate = commands.toMutableList()
+        duplicate[31] = duplicate[31].copy(correlationId = duplicate[30].correlationId)
+        assertFailsWith<IllegalArgumentException> { codec.encode(100, SplitOrderDeliveryCommand.ControlBatch(duplicate)) }
+        duplicate[31] = duplicate[31].copy(correlationId = duplicate[30].correlationId - 1)
+        assertFailsWith<IllegalArgumentException> { codec.encode(100, SplitOrderDeliveryCommand.ControlBatch(duplicate)) }
+        assertFailsWith<IllegalArgumentException> { codec.encode(99, batch) }
+        val largest = assertNotNull(codec.encodeSharedAdmissionBatch(Long.MAX_VALUE - 31, admissions(), 1_344))
+        val largestBatch = assertIs<SplitOrderDeliveryCommand.ControlBatch>(codec.decode(largest).command)
+        assertEquals(Long.MAX_VALUE, largestBatch.commands.last().correlationId)
+        assertNull(codec.encodeSharedAdmissionBatch(Long.MAX_VALUE - 30, admissions(), 1_344))
+        assertNull(codec.encodeSharedAdmissionBatch(0, admissions(), 1_344))
+    }
+
+    @Test
+    fun `시장가 다른 지정가와 32건 외의 입력은 기존 단건 형식으로 돌아간다`() {
+        val commands = admissions()
+        val market = withIntent(commands[31], marketIntent())
+        val marketBuy =
+            withIntent(
+                commands[31],
+                intent.copy(
+                    orderType = OrderType.MARKET,
+                    timeInForce = TimeInForce.IOC,
+                    price = null,
+                    quantity = null,
+                    quoteBudget = Amount(100),
+                ),
+            )
+        val immediate = withIntent(commands[31], intent.copy(timeInForce = TimeInForce.IOC))
+        val changed = withIntent(commands[31], intent.copy(price = Price(101)))
+        val budget = withIntent(commands[31], intent.copy(quoteBudget = Amount(100)))
+        for (last in listOf(market, marketBuy, immediate, changed, budget)) {
+            assertNull(codec.encodeSharedAdmissionBatch(100, commands.dropLast(1) + last, 1_344))
+        }
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands.take(31), 1_344))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands + commands.last(), 1_344))
+        for (command in listOf(commands.first(), market, marketBuy)) {
+            val legacy = SplitOrderDeliveryCodec(2).encode(100, command)
+            assertContentEquals(legacy, codec.encode(100, command))
+            assertEquals(SplitOrderDeliveryEnvelope(100, command), codec.decode(legacy))
+        }
+    }
+
+    @Test
+    fun `마지막 token과 correlation까지 검증하고 잘린 행 초과 개수 뒤쪽 bytes를 거절한다`() {
+        val bytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, admissions(), 1_344))
+        val invalid = mutableListOf<ByteArray>()
+        invalid += bytes.copyOf().also { buffer(it).putLong(it.size - 8, 0) }
+        invalid += bytes.copyOf().also { buffer(it).putLong(it.size - 16, 0) }
+        invalid += bytes.copyOf().also { buffer(it).putInt(it.size - 20, -1) }
+        invalid += bytes.copyOf().also { it[it.size - 23] = 0xc0.toByte() }
+        invalid += bytes.copyOf().also { it[it.size - 22] = ':'.code.toByte() }
+        invalid += bytes.copyOf().also { buffer(it).putLong(it.size - 32, 130) }
+        invalid += bytes.copyOf().also { buffer(it).putLong(it.size - 32, Long.MIN_VALUE) }
+        invalid += bytes.copyOf().also { it[8] = 33 }
+        invalid += bytes.copyOf().also { it[8] = 31 }
+        invalid += bytes.copyOf(bytes.size - 1).also { buffer(it).putShort(0, (it.size - 8).toShort()) }
+        invalid += bytes.copyOf(bytes.size + 1).also { buffer(it).putShort(0, (it.size - 8).toShort()) }
+        invalid += bytes.copyOf(1_345).also { buffer(it).putShort(0, (it.size - 8).toShort()) }
+        for (malformed in invalid) {
+            assertFailsWith<AdmissionMessageException> { codec.decode(malformed) }
+            assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(2).decode(malformed) }
+        }
+    }
+
+    @Test
+    fun `공통 원본 안의 시장가 unknown field와 중복 필드는 전체 묶음을 거절한다`() {
+        val bytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, admissions(), 1_344))
+        val market = withIntent(admissions().first(), marketIntent())
+        assertFailsWith<AdmissionMessageException> { codec.decode(replaceSeed(bytes, codec.encode(100, market))) }
+        val seedLength = buffer(bytes).getShort(9).toInt() and 65_535
+        val seed = bytes.copyOfRange(11, 11 + seedLength)
+        for (extra in listOf(byteArrayOf(0x08, 100), byteArrayOf(0xf8.toByte(), 0x07, 1))) {
+            val malformed = seed + extra
+            buffer(malformed).putShort(0, (malformed.size - 8).toShort())
+            assertFailsWith<AdmissionMessageException> { codec.decode(replaceSeed(bytes, malformed)) }
+        }
+    }
+
+    @Test
+    fun `응답 묶음을 요청해도 접수 원본과 개별 최초 영수증이 모두 같다`() {
+        val legacy = assertNotNull(codec.encodeSharedAdmissionBatch(100, admissions(), 1_344))
+        val requested = assertNotNull(codec.encodeSharedAdmissionBatch(100, admissions(), 1_344, batchAcceptedReplies = true))
+        val original = assertIs<SplitOrderDeliveryCommand.ControlBatch>(codec.decode(legacy).command)
+        val batched = assertIs<SplitOrderDeliveryCommand.ControlBatch>(SplitOrderDeliveryCodec(2).decode(requested).command)
+        assertEquals(original.copy(batchAcceptedReplies = true), batched)
+        val withProgress =
+            assertNotNull(
+                codec.encodeSharedAdmissionBatch(
+                    100,
+                    admissions(),
+                    1_344,
+                    batchAcceptedReplies = true,
+                    includeSettlementProgress = true,
+                ),
+            )
+        val progressRequest = assertIs<SplitOrderDeliveryCommand.ControlBatch>(SplitOrderDeliveryCodec(2).decode(withProgress).command)
+        assertEquals(batched.copy(includeSettlementProgress = true), progressRequest)
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decode(withProgress) }
+        val firstUserLength = 11 + (buffer(requested).getShort(9).toInt() and 65_535) + Long.SIZE_BYTES
+        val wrappedLength =
+            byteArrayOf(
+                (requested[firstUserLength].toInt() or 128).toByte(),
+                128.toByte(),
+                128.toByte(),
+                128.toByte(),
+                16,
+            )
+        val malformedRequest =
+            requested.copyOfRange(0, firstUserLength) + wrappedLength +
+                requested.copyOfRange(firstUserLength + 1, requested.size)
+        buffer(malformedRequest).putShort(0, (malformedRequest.size - 8).toShort())
+        assertFailsWith<AdmissionMessageException> { codec.decode(malformedRequest) }
+
+        val lineage = ClusterLineage(3, 4)
+        val replies =
+            List(32) { index ->
+                val correlation = 100L + index
+                val receipt = AdmissionReceipt(AdmissionCode.ACCEPTED, OrderId("order-$index"), index + 1L, index + 100L)
+                SplitOrderDeliveryReply(
+                    correlation,
+                    "ACCEPTED",
+                    TradingServiceRole.FUNDS,
+                    lineage,
+                    "a".repeat(64),
+                    256,
+                    control = BoundedTradingReply(correlation, "ACCEPTED", 256, receipt, lineage = lineage),
+                    lifecycle = "RUNNING",
+                )
+            }
+        val encoded = assertNotNull(codec.encodeAcceptedReplies(replies))
+        assertEquals(replies, SplitOrderDeliveryCodec(2).decodeReplies(encoded))
+        val progress = AdmissionSettlementProgress(intent.marketId, Long.MAX_VALUE)
+        val encodedProgress = assertNotNull(codec.encodeAcceptedReplies(replies, progress))
+        val expectedProgressReplies = listOf(replies.first().copy(settlementProgress = progress)) + replies.drop(1)
+        assertEquals(expectedProgressReplies, SplitOrderDeliveryCodec(2).decodeReplies(encodedProgress))
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decodeReplies(encodedProgress) }
+        val marketStart = 10 + (buffer(encodedProgress).getShort(8).toInt() and 65_535)
+        val negativeProgress = encodedProgress.copyOf()
+        buffer(negativeProgress).putLong(marketStart + 1 + intent.marketId.value.length, -1)
+        assertFailsWith<AdmissionMessageException> { codec.decodeReplies(negativeProgress) }
+        val malformedProgressMarket = encodedProgress.copyOf().also { it[marketStart] = 0 }
+        assertFailsWith<AdmissionMessageException> { codec.decodeReplies(malformedProgressMarket) }
+        val malformedProgressTail = encodedProgress.copyOf(encodedProgress.size - 1)
+        buffer(malformedProgressTail).putShort(0, (malformedProgressTail.size - 8).toShort())
+        assertFailsWith<AdmissionMessageException> { codec.decodeReplies(malformedProgressTail) }
+
+        val retries =
+            replies.map {
+                it.copy(code = "RETRYABLE_CAPACITY", control = it.control?.copy(code = "RETRYABLE_CAPACITY", admission = null))
+            }
+        val mixed = listOf(retries.first()) + replies.subList(1, replies.lastIndex) + retries.last()
+        assertNull(codec.encodeAcceptedReplies(mixed))
+        for (admissionReplies in listOf(mixed, retries)) {
+            val bytes = assertNotNull(codec.encodeAcceptedReplies(admissionReplies, progress))
+            val expected = listOf(admissionReplies.first().copy(settlementProgress = progress)) + admissionReplies.drop(1)
+            assertEquals(expected, SplitOrderDeliveryCodec(2).decodeReplies(bytes))
+            val wrongBitmap = bytes.copyOf()
+            val bitmapOffset = marketStart + 1 + intent.marketId.value.length + Long.SIZE_BYTES
+            buffer(wrongBitmap).putInt(bitmapOffset, 0)
+            assertFailsWith<AdmissionMessageException> { codec.decodeReplies(wrongBitmap) }
+        }
+        val unsupported =
+            replies.first().copy(
+                code = "NOT_READY",
+                control = replies.first().control?.copy(code = "NOT_READY", admission = null),
+            )
+        assertNull(codec.encodeAcceptedReplies(listOf(unsupported) + replies.drop(1), progress))
+        val retryWithReceipt =
+            replies.first().copy(
+                code = "RETRYABLE_CAPACITY",
+                control = replies.first().control?.copy(code = "RETRYABLE_CAPACITY"),
+            )
+        assertNull(codec.encodeAcceptedReplies(listOf(retryWithReceipt) + replies.drop(1), progress))
+        val firstCorrelation = 10 + (buffer(encoded).getShort(8).toInt() and 65_535)
+        val malformedReply =
+            encoded.copyOfRange(0, firstCorrelation) +
+                byteArrayOf((100 or 128).toByte(), 0) + encoded.copyOfRange(firstCorrelation + 1, encoded.size)
+        buffer(malformedReply).putShort(0, (malformedReply.size - 8).toShort())
+        assertFailsWith<AdmissionMessageException> { codec.decodeReplies(malformedReply) }
+        assertTrue(encoded.size < replies.sumOf { codec.encodeReply(it).size })
+        assertNull(codec.encodeAcceptedReplies(replies.dropLast(1) + replies.last().copy(code = "RETRYABLE_CAPACITY")))
+        assertNull(codec.encodeAcceptedReplies(replies.dropLast(1) + replies.last().copy(appliedLogPosition = 288)))
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decodeReplies(encoded) }
+        for (size in listOf(encoded.size - 1, encoded.size + 1)) {
+            val malformed = encoded.copyOf(size)
+            buffer(malformed).putShort(0, (size - 8).toShort())
+            assertFailsWith<AdmissionMessageException> { codec.decodeReplies(malformed) }
+        }
+    }
+
+    private fun marketIntent(): OrderIntent =
+        intent.copy(side = Side.SELL, orderType = OrderType.MARKET, timeInForce = TimeInForce.IOC, price = null)
+
+    private fun withIntent(
+        command: SplitOrderDeliveryCommand.Control,
+        intent: OrderIntent,
+    ): SplitOrderDeliveryCommand.Control {
+        val admission = command.command as BoundedTradingCommand.Admit
+        return command.copy(command = admission.copy(intent = intent))
+    }
+
+    private fun admissions(): List<SplitOrderDeliveryCommand.Control> =
+        List(32) { index ->
+            val token = RequestToken(UserId("u${index.toString().padStart(2, '0')}"), index, 1, index + 1L)
+            SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, intent))
+        }
+
+    private fun buffer(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+    private fun replaceSeed(
+        bytes: ByteArray,
+        seed: ByteArray,
+    ): ByteArray {
+        val seedLength = buffer(bytes).getShort(9).toInt() and 65_535
+        val result = bytes.copyOfRange(0, 11) + seed + bytes.copyOfRange(11 + seedLength, bytes.size)
+        buffer(result).putShort(0, (result.size - 8).toShort()).putShort(9, seed.size.toShort())
+        return result
+    }
+}

@@ -365,6 +365,50 @@ class ReservedMatchingStateTest {
     }
 
     @Test
+    fun `공개한 매칭 결과만 직접 읽고 정산한 슬롯은 다음 결과에 재사용한다`() {
+        val market = f.a.marketId
+        val configuration =
+            MatchingIntakeConfiguration(
+                TradingRoleTopology(
+                    f.manifest,
+                    listOf(
+                        TradingMarketAssignment(market, f.matching, 1),
+                        TradingMarketAssignment(f.b.marketId, ClusterLineage(7, 8), 1),
+                    ),
+                ),
+                TradingRoleDeclaration(TradingServiceRole.MATCHING, f.matching, 7, listOf(f.contexts.first()), mapOf(market to 1L)),
+                MatchingIntakeLimits(mapOf(market to MarketMatchingIntakeLimits(maxResultEntries = 2)), maxResultEntries = 2),
+            )
+        val stream = configuration.resultStream(market)
+        val owner = ReservedMatchingState(configuration, directResultReads = true)
+        owner.initialize()
+        assertNull(owner.readCommittedResults(stream, 1, 2, 10_000))
+        owner.publishCommittedResults()
+        val first = assertNotNull(owner.apply(f.input(1)).result)
+        val second = assertNotNull(owner.apply(f.input(2)).result)
+        assertFalse(owner.hasCommittedResultAt(stream, 1))
+        assertTrue(assertNotNull(owner.readCommittedResults(stream, 1, 2, 10_000)).entries.isEmpty())
+
+        owner.publishCommittedResults()
+        assertTrue(owner.hasCommittedResultAt(stream, 2))
+        assertEquals(listOf(first, second), assertNotNull(owner.readCommittedResults(stream, 1, 2, 10_000)).entries)
+        val tooSmall = assertNotNull(owner.readCommittedResults(stream, 1, 2, 1))
+        assertEquals(MatchingResultReadStatus.BATCH_TOO_SMALL, tooSmall.status)
+        assertEquals(first.canonicalBytes, tooSmall.requiredBytes)
+        assertEquals(MatchingIntakeStatus.BUSY, owner.apply(f.input(3)).status)
+
+        assertEquals(MatchingResultAckStatus.ACKNOWLEDGED, owner.acknowledgeFundsSettled(ack(1)).status)
+        val third = assertNotNull(owner.apply(f.input(3)).result)
+        assertNull(owner.readCommittedResults(stream, 1, 2, 10_000), "공개 전에는 슬롯에 남은 다른 순번을 읽을 수 없다")
+        owner.publishCommittedResults()
+        assertFalse(owner.hasCommittedResultAt(stream, 1))
+        assertEquals(MatchingResultReadStatus.PRUNED, assertNotNull(owner.readCommittedResults(stream, 1, 2, 10_000)).status)
+        assertEquals(listOf(second, third), assertNotNull(owner.readCommittedResults(stream, 2, 2, 10_000)).entries)
+        assertEquals(MatchingIntakeStatus.PRUNED, owner.apply(f.input(1)).status)
+        assertSame(third, owner.apply(f.input(3)).result)
+    }
+
+    @Test
     fun `정산 ACK는 연속 suffix만 정리하고 다른 마켓과 대기 원본은 유지한다`() {
         val owner = f.owner()
         for (sequence in 1L..7L) owner.apply(f.input(sequence, price = 100 - sequence))

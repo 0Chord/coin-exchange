@@ -62,6 +62,170 @@ import kotlin.test.assertTrue
 /** 작업의 제어·재전송 경계 검사다. 실제 Aeron·복제 로그 증거는 별도 6노드 검사에서 수집한다. */
 class MatchingResultDeliveryAgentTest {
     @Test
+    fun `64건 배치16개의 창은 1025번째 조회를 막고 ACK64 뒤에 다시 연다`() {
+        val f =
+            Fixture(
+                limits = MatchingResultDeliveryLimits(maxReadEntries = 64, maxInFlightEntries = 1_024),
+                batchEnabled = true,
+                dispatchBytes = 1L * 1_024 * 1_024,
+                buyerOpeningBalance = 2_048,
+            )
+        repeat(1_025) { f.produce() }
+        f.transport.holdFunds = true
+        f.agent.use {
+            f.cycles(24)
+            val batches = f.transport.applies.map { assertIs<SplitResultDeliveryCommand.ApplyBatch>(it.command).results }
+            assertEquals(List(16) { 64 }, batches.map { it.size })
+            assertEquals((1L..1_024L).toList(), batches.flatten().map { it.resultSequence })
+            assertEquals(List(16) { it * 64L + 1 }, f.source.queries.map { it.from })
+            assertEquals(1_025, f.matching.recoveryState().resultEntries)
+            assertEquals(0L, f.confirmed())
+            assertTrue(f.transport.recordedAcks.isEmpty())
+            val frameBytes =
+                f.transport.fundsConnection.offers.filter {
+                    f.transport.codec
+                        .decode(it)
+                        .command is SplitResultDeliveryCommand.ApplyBatch
+                }
+            assertTrue(frameBytes.all { it.size <= SplitResultDeliveryCodec.MAX_MESSAGE_BYTES })
+            assertTrue(frameBytes.sumOf { it.size } + f.config.resultDeliveryLimits.controlReserve(f.config) <= 4L * 1_024 * 1_024)
+
+            val fundsConnection = f.transport.fundsConnection
+            fundsConnection.ready += fundsConnection.held.removeAt(0)
+            f.cycles(4)
+            assertEquals(listOf(64L), f.transport.recordedAcks.map { it.through })
+            assertEquals(64L, f.confirmed())
+            assertEquals(961, f.matching.recoveryState().resultEntries)
+            assertEquals(1_025L, f.source.queries[16].from)
+            val next =
+                assertIs<SplitResultDeliveryCommand.Apply>(
+                    f.transport.applies
+                        .last()
+                        .command,
+                )
+            assertEquals(1_025L, next.result.resultSequence)
+            assertEquals(17, f.transport.applies.size)
+
+            f.transport.releaseFunds(onlyLast = true)
+            f.cycles(8)
+            assertEquals(listOf(64L, 1_025L), f.transport.recordedAcks.map { it.through })
+            assertEquals(1_025L, f.confirmed())
+            assertEquals(0, f.matching.recoveryState().resultEntries)
+            assertEquals(1_025, assertNotNull(f.funds.fundsRecoveryState().results).receipts.size)
+            assertNull(f.agent.failure)
+        }
+    }
+
+    @Test
+    fun `64건 배치 두 개를 응답 없이 보내고 마지막 누적 ACK로 128건만 회수한다`() {
+        val f =
+            Fixture(
+                limits = MatchingResultDeliveryLimits(maxReadEntries = 64, maxInFlightEntries = 128),
+                batchEnabled = true,
+                dispatchBytes = 256L * 1_024,
+            )
+        repeat(129) { f.produce() }
+        f.transport.holdFunds = true
+        f.agent.use {
+            f.cycles(12)
+            val batches = f.transport.applies.map { assertIs<SplitResultDeliveryCommand.ApplyBatch>(it.command).results }
+            assertEquals(listOf(64, 64), batches.map { it.size })
+            assertEquals((1L..128L).toList(), batches.flatten().map { it.resultSequence })
+            assertEquals(listOf(1L, 65L), f.source.queries.map { it.from })
+            assertEquals(129, f.matching.recoveryState().resultEntries)
+            assertEquals(0L, f.confirmed())
+            assertTrue(f.transport.recordedAcks.isEmpty())
+            val frameBytes =
+                f.transport.applies.map {
+                    f.transport.codec
+                        .encode(it.correlationId, it.command)
+                        .size
+                }
+            assertTrue(frameBytes.all { it <= SplitResultDeliveryCodec.MAX_MESSAGE_BYTES })
+            assertTrue(frameBytes.sum() + f.config.resultDeliveryLimits.controlReserve(f.config) <= 4L * 1_024 * 1_024)
+
+            f.transport.releaseFunds(onlyLast = true)
+            f.transport.holdFunds = false
+            f.cycles(12)
+            assertEquals(listOf(128L, 129L), f.transport.recordedAcks.map { it.through })
+            assertEquals(129L, f.confirmed())
+            assertEquals(0, f.matching.recoveryState().resultEntries)
+            assertEquals(129, assertNotNull(f.funds.fundsRecoveryState().results).receipts.size)
+
+            val previous = f.transport.applies.first()
+            f.transport.fundsConnection.ready += f.transport.reply(previous, TradingServiceRole.FUNDS, "DUPLICATE", f.ack(64))
+            f.cycles(2)
+            assertEquals(listOf(128L, 129L), f.transport.recordedAcks.map { it.through })
+            assertEquals(129L, f.confirmed())
+            assertNull(f.agent.failure)
+        }
+    }
+
+    @Test
+    fun `64건 배치의 적용된 접두사만 회수하고 다음 순번부터 다시 보낸다`() {
+        val f = Fixture(limits = MatchingResultDeliveryLimits(maxReadEntries = 64, maxInFlightEntries = 128), batchEnabled = true)
+        val results = List(64) { f.produce() }
+        f.transport.overrideFunds = { envelope ->
+            val batch = assertIs<SplitResultDeliveryCommand.ApplyBatch>(envelope.command)
+            assertEquals(results, batch.results)
+            for (result in batch.results.take(33)) {
+                val applied = f.funds.applyMatchingResult(result, Instant.EPOCH, f.config.settlementCalculator())
+                assertEquals(FundsResultStatus.APPLIED, applied.status)
+            }
+            f.transport.reply(envelope, TradingServiceRole.FUNDS, "NOT_READY", f.ack(33), expected = 34)
+        }
+        f.agent.use {
+            f.cycles(10)
+            assertEquals(listOf(33L), f.transport.recordedAcks.map { it.through })
+            assertEquals(33L, f.confirmed())
+            assertEquals(31, f.matching.recoveryState().resultEntries)
+            assertEquals(33, assertNotNull(f.funds.fundsRecoveryState().results).receipts.size)
+
+            f.transport.overrideFunds = null
+            f.advance(f.config.resultDeliveryLimits.busyMinDelayNs)
+            f.cycles(12)
+            val retry =
+                assertIs<SplitResultDeliveryCommand.ApplyBatch>(
+                    f.transport.applies
+                        .last()
+                        .command,
+                )
+            assertEquals(results.drop(33), retry.results)
+            assertEquals(listOf(33L, 64L), f.transport.recordedAcks.map { it.through })
+            assertEquals(64L, f.confirmed())
+            assertEquals(64, assertNotNull(f.funds.fundsRecoveryState().results).receipts.size)
+            assertNull(f.agent.failure)
+        }
+    }
+
+    @Test
+    fun `큰 배치의 GAP은 앞 순번부터 재전송하고 미래 ACK를 만들지 않는다`() {
+        val f = Fixture(limits = MatchingResultDeliveryLimits(maxReadEntries = 64, maxInFlightEntries = 128), batchEnabled = true)
+        val results = List(64) { f.produce() }
+        var rejected = false
+        f.transport.overrideFunds = { envelope ->
+            if (!rejected) {
+                rejected = true
+                f.transport.reply(envelope, TradingServiceRole.FUNDS, "GAP", expected = 1)
+            } else {
+                null
+            }
+        }
+        f.agent.use {
+            f.cycles(4)
+            assertTrue(f.transport.recordedAcks.isEmpty())
+            assertEquals(0L, f.confirmed())
+            assertEquals(64, f.matching.recoveryState().resultEntries)
+            f.cycles(12)
+            val delivered = f.transport.applies.map { assertIs<SplitResultDeliveryCommand.ApplyBatch>(it.command).results }
+            assertEquals(listOf(results, results), delivered)
+            assertEquals(listOf(64L), f.transport.recordedAcks.map { it.through })
+            assertEquals(64, assertNotNull(f.funds.fundsRecoveryState().results).receipts.size)
+            assertNull(f.agent.failure)
+        }
+    }
+
+    @Test
     fun `부분 적용 ACK만 회수하고 막힌 순번부터 다시 보낸다`() {
         val f = Fixture(batchEnabled = true)
         val results = List(3) { f.produce() }
@@ -582,15 +746,24 @@ class MatchingResultDeliveryAgentTest {
     fun `실제 frame 예산과 준비 상계가 건수 창보다 먼저 차면 다음 결과를 보존한다`() {
         val f =
             Fixture(
-                limits = MatchingResultDeliveryLimits(maxInFlightBytes = 7_000),
+                limits = MatchingResultDeliveryLimits(maxReadEntries = 64, maxInFlightEntries = 128, maxInFlightBytes = 7_000),
                 maxSingleResultBytes = 4_096,
                 maxResultEvents = 1,
+                batchEnabled = true,
             )
-        repeat(8) { f.produce() }
+        repeat(64) { f.produce() }
         f.transport.holdFunds = true
         f.agent.use {
             f.cycles(12)
-            assertTrue(f.transport.applies.size in 1..7)
+            val deliveredEntries =
+                f.transport.applies.sumOf {
+                    when (val command = it.command) {
+                        is SplitResultDeliveryCommand.Apply -> 1
+                        is SplitResultDeliveryCommand.ApplyBatch -> command.results.size
+                        else -> error("expected a result delivery")
+                    }
+                }
+            assertTrue(deliveredEntries in 1..63)
             val bytes =
                 f.transport.applies.sumOf {
                     f.transport.codec
@@ -598,12 +771,12 @@ class MatchingResultDeliveryAgentTest {
                         .size
                 }
             assertTrue(bytes + f.config.resultDeliveryLimits.controlReserve(f.config) <= 7_000)
-            assertEquals(8, f.matching.recoveryState().resultEntries)
+            assertEquals(64, f.matching.recoveryState().resultEntries)
             assertEquals(0L, f.confirmed())
             f.transport.releaseFunds()
             f.transport.holdFunds = false
             f.cycles(30)
-            assertEquals(8L, f.confirmed())
+            assertEquals(64L, f.confirmed())
             assertEquals(0, f.matching.recoveryState().resultEntries)
             assertNull(f.agent.failure)
         }
@@ -773,6 +946,14 @@ class MatchingResultDeliveryAgentTest {
                     .copy(maxInFlightBytes = 1)
                     .requireCompatible(f.config)
             }
+            assertFailsWith<IllegalArgumentException> { f.config.resultDeliveryLimits.copy(maxReadEntries = 97) }
+            assertEquals(
+                129,
+                f.config.resultDeliveryLimits
+                    .copy(maxInFlightEntries = 129)
+                    .maxInFlightEntries,
+            )
+            assertFailsWith<IllegalArgumentException> { f.config.resultDeliveryLimits.copy(maxInFlightEntries = 1_025) }
             assertTrue(f.transport.connections.isEmpty())
         }
     }
@@ -800,6 +981,8 @@ class MatchingResultDeliveryAgentTest {
         maxSingleResultBytes: Long = 1L * 1_024 * 1_024,
         maxResultEvents: Int = 1_024,
         batchEnabled: Boolean = false,
+        dispatchBytes: Long = 65_536,
+        buyerOpeningBalance: Long = 1_000,
     ) {
         val quote = AssetId("QUOTE")
         val asset = AssetId("A")
@@ -835,9 +1018,12 @@ class MatchingResultDeliveryAgentTest {
                 dispatchLimits =
                     if (batchEnabled) {
                         FundsDispatchLimits(
-                            mapOf(market.marketId to MarketFundsDispatchLimits(maxDispatchBytes = 65_536, maxActiveBytes = 65_536)),
-                            maxDispatchBytes = 65_536,
-                            maxActiveBytes = 65_536,
+                            mapOf(
+                                market.marketId to
+                                    MarketFundsDispatchLimits(maxDispatchBytes = dispatchBytes, maxActiveBytes = dispatchBytes),
+                            ),
+                            maxDispatchBytes = dispatchBytes,
+                            maxActiveBytes = dispatchBytes,
                         )
                     } else {
                         FundsDispatchLimits.defaults(manifest)
@@ -855,7 +1041,7 @@ class MatchingResultDeliveryAgentTest {
         val funds =
             config.funds().also {
                 it.initialize(manifest)
-                it.prepareDevelopmentBalance(OpeningBalance("buyer-opening", buyer, quote, Amount(1_000)), Instant.EPOCH)
+                it.prepareDevelopmentBalance(OpeningBalance("buyer-opening", buyer, quote, Amount(buyerOpeningBalance)), Instant.EPOCH)
                 it.prepareDevelopmentBalance(OpeningBalance("seller-opening", seller, asset, Amount(5)), Instant.EPOCH)
                 it.rotateEpoch(buyer, 0, 0)
                 it.rotateEpoch(seller, 0, 0)

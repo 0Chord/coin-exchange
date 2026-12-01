@@ -64,7 +64,8 @@ internal object AeronSplitOrderDeliveryConnectionFactory : SplitOrderDeliveryCon
             AeronCluster
                 .Context()
                 .aeronDirectoryName(endpoint.driverDirectory)
-                .ingressChannel("aeron:udp?term-length=${TradingAeronRuntime.TERM_LENGTH_BYTES}")
+                // 주문 메시지는 최대 32 KiB다. 정산 클라이언트와 달리 16 MiB term이 필요하지 않다.
+                .ingressChannel(TradingAeronRuntime.UDP_CHANNEL)
                 .ingressEndpoints(endpoint.ingressEndpoints)
                 .egressChannel("aeron:udp?endpoint=${endpoint.egressEndpoint}")
                 .messageTimeoutNs(timeoutNs)
@@ -76,7 +77,7 @@ internal object AeronSplitOrderDeliveryConnectionFactory : SplitOrderDeliveryCon
                     }
                     val bytes = ByteArray(length)
                     buffer.getBytes(offset, bytes)
-                    onReply(codec.decodeReply(bytes))
+                    codec.decodeReplies(bytes).forEach(onReply)
                 }
         val attempt =
             try {
@@ -140,6 +141,8 @@ internal class SplitOrderDeliveryClient(
     factory: SplitOrderDeliveryConnectionFactory = AeronSplitOrderDeliveryConnectionFactory,
 ) : AutoCloseable {
     private val codec = SplitOrderDeliveryCodec(endpoint.inputContractVersion)
+    private val sharedAdmissionCodec =
+        if (endpoint.inputContractVersion == 2) SplitOrderDeliveryCodec(2, sharedAdmissionRequests = true) else null
     private val connection: SplitOrderDeliveryConnection
     private var expected: Long? = null
     private var response: SplitOrderDeliveryReply? = null
@@ -187,6 +190,32 @@ internal class SplitOrderDeliveryClient(
         correlationId: Long,
         command: SplitOrderDeliveryCommand,
     ): Long = connection.offer(codec.encode(correlationId, command))
+
+    /** 명시한 공통 접수만 한 단편에 넣는다. null은 기존 단건 전송으로 돌아가라는 뜻이다. */
+    fun offerSharedAdmissionBatch(
+        firstCorrelation: Long,
+        commands: List<SplitOrderDeliveryCommand>,
+        batchAcceptedReplies: Boolean = false,
+        includeSettlementProgress: Boolean = false,
+    ): Long? {
+        val batchingCodec = sharedAdmissionCodec ?: return null
+        val publication = connection.aeronCluster?.ingressPublication() ?: return null
+        val maximumPayload =
+            minOf(
+                SplitOrderDeliveryCodec.MAX_SHARED_ADMISSION_BYTES,
+                publication.maxPayloadLength() - AeronCluster.SESSION_HEADER_LENGTH,
+            )
+        if (maximumPayload <= 0) return null
+        val bytes =
+            batchingCodec.encodeSharedAdmissionBatch(
+                firstCorrelation,
+                commands,
+                maximumPayload,
+                batchAcceptedReplies,
+                includeSettlementProgress,
+            ) ?: return null
+        return connection.offer(bytes)
+    }
 
     fun poll(): Int {
         val work = connection.poll()

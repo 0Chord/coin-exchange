@@ -118,6 +118,16 @@ internal fun splitTradingConfiguration(
     requireNotNull(matchingDeclaration) { "자기 매칭 담당이 전체 선언에 없습니다" }
     val resultEntries = environment["SPLIT_MAX_RESULT_ENTRIES"]?.toInt() ?: 4_096
     val activeOrders = environment["SPLIT_MAX_MATCHING_ACTIVE"]?.toInt() ?: 8_192
+    val deliveryLimits =
+        FundsOrderDeliveryLimits(
+            maxReadEntries = environment["SPLIT_ORDER_MAX_READ_ENTRIES"]?.toInt() ?: 64,
+            maxInFlightEntries = environment["SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES"]?.toInt() ?: 64,
+        )
+    val resultDeliveryLimits =
+        MatchingResultDeliveryLimits(
+            maxReadEntries = environment["SPLIT_RESULT_MAX_READ_ENTRIES"]?.toInt() ?: 8,
+            maxInFlightEntries = environment["SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES"]?.toInt() ?: 8,
+        )
     val inputContractVersion = environment["SPLIT_INPUT_CONTRACT_VERSION"]?.takeIf { it.isNotBlank() }?.toInt() ?: 1
     val dispatchBytes = environment["SPLIT_MAX_FUNDS_DISPATCH_BYTES"]?.takeIf { it.isNotBlank() }?.toLong()
     val activeBytes = environment["SPLIT_MAX_FUNDS_ACTIVE_BYTES"]?.takeIf { it.isNotBlank() }?.toLong()
@@ -159,12 +169,18 @@ internal fun splitTradingConfiguration(
         matchingDeclaration,
         dispatchLimits = dispatchLimits,
         matchingLimits = matchingLimitsByLineage.getValue(matchingDeclaration.lineage),
+        deliveryLimits = deliveryLimits,
+        resultDeliveryLimits = resultDeliveryLimits,
         inputContractVersion = inputContractVersion,
         matchingDeclarations = matchingDeclarations,
         matchingLimitsByLineage = matchingLimitsByLineage,
         queryRetention = splitQueryRetentionConfiguration(topology, environment, dispatchLimits, inputContractVersion),
         transferBatchEnabled = environment["SPLIT_TRANSFER_BATCH_ENABLED"]?.toBooleanStrict() ?: false,
         archiveQueryEnabled = querySource == "archive",
+        resultBatchCompressionEnabled = environment["SPLIT_RESULT_BATCH_COMPRESSION"]?.toBooleanStrict() ?: false,
+        compactResultBatchEnabled = environment["SPLIT_COMPACT_RESULT_BATCH"]?.toBooleanStrict() ?: false,
+        directResultReads = environment["SPLIT_DIRECT_RESULT_READS"]?.toBooleanStrict() ?: false,
+        dispatchBatchCompressionEnabled = environment["SPLIT_DISPATCH_BATCH_COMPRESSION"]?.toBooleanStrict() ?: false,
     )
 }
 
@@ -210,6 +226,7 @@ internal fun splitTradingSettings(environment: Map<String, String> = System.gete
         },
         required("SPLIT_MODE"),
         matchingTargets,
+        fundsFragmentLimit = environment["SPLIT_FUNDS_FRAGMENT_LIMIT"]?.toInt() ?: TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT,
     )
 }
 

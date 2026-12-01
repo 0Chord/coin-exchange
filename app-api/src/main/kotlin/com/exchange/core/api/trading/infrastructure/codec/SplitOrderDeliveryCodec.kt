@@ -41,6 +41,8 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.AdmissionCode
+import com.exchange.core.trading.AdmissionReceipt
 import com.exchange.core.trading.CancelCode
 import com.exchange.core.trading.CancelIntent
 import com.exchange.core.trading.CancelReceipt
@@ -83,6 +85,12 @@ internal sealed interface SplitOrderDeliveryCommand {
         val command: BoundedTradingCommand,
     ) : SplitOrderDeliveryCommand
 
+    data class ControlBatch(
+        val commands: List<BoundedCommandEnvelope>,
+        val batchAcceptedReplies: Boolean = false,
+        val includeSettlementProgress: Boolean = false,
+    ) : SplitOrderDeliveryCommand
+
     data class Apply(
         val input: FundsOrderDispatch,
     ) : SplitOrderDeliveryCommand
@@ -106,6 +114,11 @@ internal data class SplitOrderDeliveryEnvelope(
     val command: SplitOrderDeliveryCommand,
 )
 
+internal data class AdmissionSettlementProgress(
+    val marketId: MarketId,
+    val settledThrough: Long,
+)
+
 internal data class SplitOrderDeliveryReply(
     val correlationId: Long,
     val code: String,
@@ -118,6 +131,7 @@ internal data class SplitOrderDeliveryReply(
     val control: BoundedTradingReply? = null,
     val lifecycle: String? = null,
     val cancellation: CancelReceipt? = null,
+    val settlementProgress: AdmissionSettlementProgress? = null,
 )
 
 /** 고정한 입력 계약에 맞는 schema88 프레임만 읽고 쓴다. 기존 통합 v2/v3 계약은 유지한다. */
@@ -125,6 +139,12 @@ internal class SplitOrderDeliveryCodec(
     private val inputContractVersion: Int = 1,
 ) {
     private val bounded = BoundedTradingCodec()
+    private var sharedAdmissionRequests = false
+
+    constructor(inputContractVersion: Int, sharedAdmissionRequests: Boolean) : this(inputContractVersion) {
+        require(!sharedAdmissionRequests || inputContractVersion == 2) { "common admission batches require contract 2" }
+        this.sharedAdmissionRequests = sharedAdmissionRequests
+    }
 
     init {
         require(inputContractVersion in 1..2) { "unsupported split input contract" }
@@ -135,6 +155,15 @@ internal class SplitOrderDeliveryCodec(
         command: SplitOrderDeliveryCommand,
     ): ByteArray {
         require(correlationId >= 0) { "negative split correlation" }
+        if (command is SplitOrderDeliveryCommand.ControlBatch) {
+            return encodeSharedAdmissionCommands(
+                correlationId,
+                command.commands,
+                MAX_SHARED_ADMISSION_BYTES,
+                command.batchAcceptedReplies,
+                command.includeSettlementProgress,
+            ) ?: throw IllegalArgumentException("admission batch cannot use the common input format")
+        }
         val builder = SplitDeliveryCommand.newBuilder().setCorrelationId(correlationId)
         when (command) {
             SplitOrderDeliveryCommand.DescribePeer -> {
@@ -147,10 +176,18 @@ internal class SplitOrderDeliveryCodec(
 
             is SplitOrderDeliveryCommand.Control -> {
                 allowedControl(command.command)
-                val bytes = bounded.encode(correlationId, command.command)
-                // 저빈도 제어 명령은 기존 타입 검증을 재사용한다.
-                bounded.decode(bytes)
-                builder.control = WireControl.parser().parseFrom(bytes, HEADER_BYTES, bytes.size - HEADER_BYTES).also(::known)
+                val wire = bounded.encodeCommandBody(correlationId, command.command)
+                bounded.decodeCommandBody(wire)
+                if (inputContractVersion == 2) {
+                    val bytes = wire.toByteArray()
+                    scanContractFields(bytes, 0, bytes.size, WireControl.getDescriptor())
+                }
+                if (inputContractVersion == 1) known(wire)
+                builder.control = wire
+            }
+
+            is SplitOrderDeliveryCommand.ControlBatch -> {
+                error("common admission batch was encoded separately")
             }
 
             is SplitOrderDeliveryCommand.Apply -> {
@@ -184,16 +221,178 @@ internal class SplitOrderDeliveryCodec(
         return frame(COMMAND_KIND, builder.build())
     }
 
+    /** 같은 지정가 GTC 주문 32건만 공통 원본으로 묶고, 다른 입력은 기존 전송으로 돌려보낸다. */
+    internal fun encodeSharedAdmissionBatch(
+        firstCorrelation: Long,
+        commands: List<SplitOrderDeliveryCommand>,
+        maximumPayload: Int,
+        batchAcceptedReplies: Boolean = false,
+        includeSettlementProgress: Boolean = false,
+    ): ByteArray? {
+        require(sharedAdmissionRequests && inputContractVersion == 2)
+        require(maximumPayload > 0)
+        if (commands.size != MAX_SHARED_ADMISSION_ENTRIES || firstCorrelation <= 0 ||
+            firstCorrelation > Long.MAX_VALUE - commands.lastIndex
+        ) {
+            return null
+        }
+        val envelopes =
+            commands.mapIndexed { index, command ->
+                val control = command as? SplitOrderDeliveryCommand.Control ?: return null
+                BoundedCommandEnvelope(firstCorrelation + index, control.command)
+            }
+        return encodeSharedAdmissionCommands(firstCorrelation, envelopes, maximumPayload, batchAcceptedReplies, includeSettlementProgress)
+    }
+
+    private fun encodeSharedAdmissionCommands(
+        firstCorrelation: Long,
+        commands: List<BoundedCommandEnvelope>,
+        maximumPayload: Int,
+        batchAcceptedReplies: Boolean,
+        includeSettlementProgress: Boolean,
+    ): ByteArray? {
+        require(sharedAdmissionRequests && inputContractVersion == 2)
+        require(!includeSettlementProgress || batchAcceptedReplies)
+        val version =
+            when {
+                includeSettlementProgress -> SETTLEMENT_PROGRESS_REQUEST_VERSION
+                batchAcceptedReplies -> BATCHED_ACK_REQUEST_VERSION
+                else -> SHARED_ADMISSION_BATCH_VERSION
+            }
+        if (commands.size != MAX_SHARED_ADMISSION_ENTRIES || firstCorrelation <= 0 ||
+            commands.first().correlationId != firstCorrelation
+        ) {
+            return null
+        }
+        val first = commands.first().command as? BoundedTradingCommand.Admit ?: return null
+        val intent = first.intent
+        if (intent.orderType != OrderType.LIMIT || intent.timeInForce != TimeInForce.GTC || intent.quoteBudget != null) return null
+        val seed = encode(firstCorrelation, SplitOrderDeliveryCommand.Control(first))
+        val limit = minOf(maximumPayload, MAX_SHARED_ADMISSION_BYTES)
+        var length = HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES + seed.size
+        var previousCorrelation = firstCorrelation
+        for (envelope in commands.drop(1)) {
+            val admission = envelope.command as? BoundedTradingCommand.Admit ?: return null
+            if (admission.intent != intent || envelope.correlationId <= previousCorrelation) return null
+            previousCorrelation = envelope.correlationId
+            val user = text(admission.token.userId.value)
+            length += SHARED_ROW_FIXED_BYTES + CodedOutputStream.computeStringSizeNoTag(user)
+            if (length > limit) return null
+        }
+        if (length > limit) return null
+        val bytes = ByteArray(length)
+        val prefix = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        prefix
+            .putShort((length - HEADER_BYTES).toShort())
+            .putShort(COMMAND_KIND.toShort())
+            .putShort(SCHEMA.toShort())
+            .putShort(version.toShort())
+            .put(commands.size.toByte())
+            .putShort(seed.size.toShort())
+            .put(seed)
+        val output = CodedOutputStream.newInstance(bytes, prefix.position(), length - prefix.position())
+        for (envelope in commands.drop(1)) {
+            val token = (envelope.command as BoundedTradingCommand.Admit).token
+            output.writeFixed64NoTag(envelope.correlationId)
+            output.writeStringNoTag(token.userId.value)
+            output.writeFixed32NoTag(token.channel)
+            output.writeFixed64NoTag(token.epoch)
+            output.writeFixed64NoTag(token.sequence)
+        }
+        output.checkNoSpaceLeft()
+        return bytes
+    }
+
+    private fun isSharedAdmissionBatch(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Boolean {
+        // 보관된 입력은 송신 옵션과 무관하게 같은 계약의 Archive 재생에서도 읽는다.
+        if (inputContractVersion != 2 || offset < 0 || length < HEADER_BYTES || offset > bytes.size - length) return false
+        val version =
+            ByteBuffer
+                .wrap(bytes, offset + VERSION_OFFSET, Short.SIZE_BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .short
+                .toInt()
+        return version == SHARED_ADMISSION_BATCH_VERSION || version == BATCHED_ACK_REQUEST_VERSION ||
+            version == SETTLEMENT_PROGRESS_REQUEST_VERSION
+    }
+
+    /** 마지막 token까지 검사한 뒤에만 반환한다. 호출자는 이 목록을 순서대로 접수한다. */
+    private fun decodeSharedAdmissionBatch(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): SplitOrderDeliveryEnvelope {
+        require(length in HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES..MAX_SHARED_ADMISSION_BYTES)
+        val version =
+            ByteBuffer
+                .wrap(bytes, offset + VERSION_OFFSET, Short.SIZE_BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .short
+                .toInt()
+        validate(bytes, offset, length, COMMAND_KIND, version)
+        val prefix = ByteBuffer.wrap(bytes, offset + HEADER_BYTES, length - HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        val count = prefix.get().toInt() and 255
+        require(count == MAX_SHARED_ADMISSION_ENTRIES)
+        val seedLength = prefix.short.toInt() and 65_535
+        require(seedLength in HEADER_BYTES + 1..prefix.remaining())
+        validate(bytes, prefix.position(), seedLength, COMMAND_KIND)
+        val first = decode(bytes, prefix.position(), seedLength)
+        val admission = (first.command as? SplitOrderDeliveryCommand.Control)?.command as? BoundedTradingCommand.Admit
+        require(admission != null && first.correlationId > 0)
+        val intent = admission.intent
+        require(intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.GTC && intent.quoteBudget == null)
+        val rowsOffset = prefix.position() + seedLength
+        val input = CodedInputStream.newInstance(bytes, rowsOffset, offset + length - rowsOffset)
+        val commands = ArrayList<BoundedCommandEnvelope>(count)
+        commands.add(BoundedCommandEnvelope(first.correlationId, admission))
+        var previousCorrelation = first.correlationId
+        repeat(count - 1) {
+            val correlation = input.readFixed64()
+            require(correlation > previousCorrelation) { "admission batch correlations must increase" }
+            val user = UserId(readRowText(input, bytes, rowsOffset, offset + length))
+            val token = RequestToken(user, input.readFixed32(), input.readFixed64(), input.readFixed64())
+            commands.add(BoundedCommandEnvelope(correlation, BoundedTradingCommand.Admit(token, intent)))
+            previousCorrelation = correlation
+        }
+        require(input.isAtEnd) { "trailing common admission bytes" }
+        return SplitOrderDeliveryEnvelope(
+            first.correlationId,
+            SplitOrderDeliveryCommand.ControlBatch(
+                commands,
+                batchAcceptedReplies = version != SHARED_ADMISSION_BATCH_VERSION,
+                includeSettlementProgress = version == SETTLEMENT_PROGRESS_REQUEST_VERSION,
+            ),
+        )
+    }
+
     fun decode(
         bytes: ByteArray,
         offset: Int = 0,
         length: Int = bytes.size - offset,
     ): SplitOrderDeliveryEnvelope =
         AdmissionMessageFormat.readValues {
-            validate(bytes, offset, length, COMMAND_KIND)
-            scanContractFields(bytes, offset + HEADER_BYTES, length - HEADER_BYTES, SplitDeliveryCommand.getDescriptor())
-            val wire = SplitDeliveryCommand.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
-            known(wire)
+            if (isSharedAdmissionBatch(bytes, offset, length)) {
+                return@readValues decodeSharedAdmissionBatch(bytes, offset, length)
+            }
+            val compressed =
+                inputContractVersion == 2 && offset >= 0 && length in HEADER_BYTES + 1..MAX_MESSAGE_BYTES &&
+                    offset <= bytes.size - length &&
+                    bytes[offset + VERSION_OFFSET + 1].toInt() == (COMPRESSED_BATCH_VERSION ushr Byte.SIZE_BITS)
+            val version = if (compressed) COMPRESSED_BATCH_VERSION else inputContractVersion
+            validate(bytes, offset, length, COMMAND_KIND, version)
+            val bodyOffset = offset + HEADER_BYTES
+            val bodyLength = length - HEADER_BYTES
+            val wire =
+                if (compressed) {
+                    readCompressedDispatchBatch(bytes, bodyOffset, bodyLength)
+                } else {
+                    readCommandBody(bytes, bodyOffset, bodyLength)
+                }
+            if (inputContractVersion == 1) known(wire)
             require(wire.hasCorrelationId() && wire.correlationId >= 0) { "missing or negative split correlation" }
             val command =
                 when (wire.bodyCase) {
@@ -207,7 +406,7 @@ internal class SplitOrderDeliveryCodec(
                     }
 
                     SplitDeliveryCommand.BodyCase.CONTROL -> {
-                        val control = bounded.decode(controlFrame(20, wire.control))
+                        val control = bounded.decodeCommandBody(wire.control)
                         require(control.correlationId == wire.correlationId) { "nested control correlation differs" }
                         allowedControl(control.command)
                         SplitOrderDeliveryCommand.Control(control.command)
@@ -218,7 +417,6 @@ internal class SplitOrderDeliveryCodec(
                     }
 
                     SplitDeliveryCommand.BodyCase.APPLY_BATCH -> {
-                        known(wire.applyBatch)
                         val inputs = wire.applyBatch.entriesList.map(::dispatch)
                         requireDispatchBatch(inputs)
                         SplitOrderDeliveryCommand.ApplyBatch(inputs)
@@ -249,8 +447,191 @@ internal class SplitOrderDeliveryCodec(
             SplitOrderDeliveryEnvelope(wire.correlationId, command)
         }
 
+    /** 요청한 세션에는 공통 메타데이터를 한 번 보내고 개별 접수 응답을 이어 쓴다. */
+    fun encodeAcceptedReplies(
+        replies: List<SplitOrderDeliveryReply>,
+        settlementProgress: AdmissionSettlementProgress? = null,
+    ): ByteArray? {
+        if (inputContractVersion != 2 || replies.size != MAX_SHARED_ADMISSION_ENTRIES) return null
+        val first = replies.first()
+        if (first.role != TradingServiceRole.FUNDS || first.lifecycle == null ||
+            first.ack != null || first.expectedSequence != null || first.cancellation != null || first.settlementProgress != null
+        ) {
+            return null
+        }
+        val commonCode = if (settlementProgress == null) AdmissionCode.ACCEPTED.name else ADMISSION_BATCH_CODE
+        val common = first.copy(correlationId = 0, code = commonCode, control = null)
+        val header = encodeReply(common)
+        var size = HEADER_BYTES + Short.SIZE_BYTES + header.size
+        val market = settlementProgress?.let { text(it.marketId.value) }
+        if (market != null) {
+            require(checkNotNull(settlementProgress).settledThrough >= 0)
+            size += CodedOutputStream.computeStringSizeNoTag(market) + Long.SIZE_BYTES + Int.SIZE_BYTES
+        }
+        var previous = 0L
+        var retryRows = 0
+        for ((index, reply) in replies.withIndex()) {
+            val control = reply.control ?: return null
+            val receipt = control.admission
+            if (reply.correlationId <= previous || reply.role != common.role || reply.lineage != common.lineage ||
+                reply.appliedLogPosition != common.appliedLogPosition || reply.topologySha256 != common.topologySha256 ||
+                reply.lifecycle != common.lifecycle || reply.ack != null || reply.expectedSequence != null ||
+                reply.cancellation != null || reply.settlementProgress != null ||
+                control.correlationId != reply.correlationId || control.code != reply.code ||
+                control.appliedLogPosition != reply.appliedLogPosition ||
+                control.lineage != reply.lineage || control.epoch != null || control.retiredThrough != null ||
+                control.markets.isNotEmpty() ||
+                control.lifecycle != null || control.lastAdmissionSequence != null || control.funding != null
+            ) {
+                return null
+            }
+            previous = reply.correlationId
+            size += CodedOutputStream.computeUInt64SizeNoTag(reply.correlationId)
+            if (reply.code == AdmissionCode.ACCEPTED.name && receipt?.code == AdmissionCode.ACCEPTED) {
+                size += CodedOutputStream.computeStringSizeNoTag(checkNotNull(receipt.orderId).value)
+                size += CodedOutputStream.computeUInt64SizeNoTag(checkNotNull(receipt.admissionSequence))
+                size += CodedOutputStream.computeUInt64SizeNoTag(checkNotNull(receipt.marketAdmissionSequence))
+            } else if (settlementProgress != null && reply.code == CAPACITY_RETRY_CODE && receipt == null) {
+                retryRows = retryRows or (1 shl index)
+            } else {
+                return null
+            }
+        }
+        return ByteArray(size).also { bytes ->
+            val prefix = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            prefix.putShort((size - HEADER_BYTES).toShort())
+            prefix.putShort(REPLY_KIND.toShort())
+            prefix.putShort(SCHEMA.toShort())
+            val version = if (settlementProgress == null) BATCHED_ACK_REPLY_VERSION else SETTLEMENT_PROGRESS_REPLY_VERSION
+            prefix.putShort(version.toShort())
+            prefix.putShort(header.size.toShort())
+            prefix.put(header)
+            val output = CodedOutputStream.newInstance(bytes, prefix.position(), prefix.remaining())
+            if (settlementProgress != null) {
+                output.writeStringNoTag(checkNotNull(market))
+                output.writeFixed64NoTag(settlementProgress.settledThrough)
+                output.writeFixed32NoTag(retryRows)
+            }
+            for (reply in replies) {
+                output.writeUInt64NoTag(reply.correlationId)
+                val receipt = reply.control?.admission ?: continue
+                output.writeStringNoTag(checkNotNull(receipt.orderId).value)
+                output.writeUInt64NoTag(checkNotNull(receipt.admissionSequence))
+                output.writeUInt64NoTag(checkNotNull(receipt.marketAdmissionSequence))
+            }
+            output.checkNoSpaceLeft()
+        }
+    }
+
+    fun decodeReplies(
+        bytes: ByteArray,
+        offset: Int = 0,
+        length: Int = bytes.size - offset,
+    ): List<SplitOrderDeliveryReply> =
+        AdmissionMessageFormat.readValues {
+            if (inputContractVersion != 2 || offset < 0 || length < HEADER_BYTES || offset > bytes.size - length) {
+                return@readValues listOf(decodeReply(bytes, offset, length))
+            }
+            val version =
+                ByteBuffer
+                    .wrap(bytes, offset + VERSION_OFFSET, Short.SIZE_BYTES)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .short
+                    .toInt()
+            if (version != BATCHED_ACK_REPLY_VERSION && version != SETTLEMENT_PROGRESS_REPLY_VERSION) {
+                return@readValues listOf(decodeReply(bytes, offset, length))
+            }
+            validate(bytes, offset, length, REPLY_KIND, version)
+            require(length > HEADER_BYTES + Short.SIZE_BYTES)
+            val prefix = ByteBuffer.wrap(bytes, offset + HEADER_BYTES, length - HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            val metadataLength = prefix.short.toInt() and 65_535
+            require(metadataLength in HEADER_BYTES + 1..prefix.remaining())
+            val common = decodeReply(bytes, prefix.position(), metadataLength)
+            val expectedCode = if (version == SETTLEMENT_PROGRESS_REPLY_VERSION) ADMISSION_BATCH_CODE else AdmissionCode.ACCEPTED.name
+            require(common.correlationId == 0L && common.code == expectedCode && common.role == TradingServiceRole.FUNDS)
+            require(common.ack == null && common.expectedSequence == null && common.control == null && common.lifecycle != null)
+            require(common.cancellation == null)
+            val rowsOffset = prefix.position() + metadataLength
+            val input = CodedInputStream.newInstance(bytes, rowsOffset, offset + length - rowsOffset)
+            val progress =
+                if (version == SETTLEMENT_PROGRESS_REPLY_VERSION) {
+                    val market = MarketId(readRowText(input, bytes, rowsOffset, offset + length))
+                    val settledThrough = input.readFixed64()
+                    require(settledThrough >= 0)
+                    AdmissionSettlementProgress(market, settledThrough)
+                } else {
+                    null
+                }
+            // 32행 고정이므로 각 비트가 정확히 한 행의 재시도 여부를 나타낸다.
+            val retryRows = if (progress != null) input.readFixed32() else 0
+            var previous = 0L
+            val replies =
+                List(MAX_SHARED_ADMISSION_ENTRIES) { index ->
+                    val correlation = readRowSequence(input)
+                    require(correlation > previous)
+                    previous = correlation
+                    val retry = (retryRows and (1 shl index)) != 0
+                    val code = if (retry) CAPACITY_RETRY_CODE else AdmissionCode.ACCEPTED.name
+                    val receipt =
+                        if (retry) {
+                            null
+                        } else {
+                            AdmissionReceipt(
+                                AdmissionCode.ACCEPTED,
+                                OrderId(readRowText(input, bytes, rowsOffset, offset + length)),
+                                readRowSequence(input),
+                                readRowSequence(input),
+                            )
+                        }
+                    common.copy(
+                        correlationId = correlation,
+                        code = code,
+                        control =
+                            BoundedTradingReply(
+                                correlation,
+                                code,
+                                common.appliedLogPosition,
+                                receipt,
+                                lineage = common.lineage,
+                            ),
+                        settlementProgress = if (index == 0) progress else null,
+                    )
+                }
+            require(input.isAtEnd)
+            replies
+        }
+
+    private fun readRowSequence(input: CodedInputStream): Long {
+        val start = input.totalBytesRead
+        val value = input.readUInt64()
+        require(value > 0 && input.totalBytesRead - start == CodedOutputStream.computeUInt64SizeNoTag(value))
+        return value
+    }
+
+    private fun readRowText(
+        input: CodedInputStream,
+        bytes: ByteArray,
+        start: Int,
+        end: Int,
+    ): String {
+        val offset = start + input.totalBytesRead
+        require(offset < end)
+        val low = bytes[offset].toInt() and 255
+        val size =
+            if (low < 128) {
+                low
+            } else {
+                require(offset + 1 < end)
+                val high = bytes[offset + 1].toInt() and 255
+                require(high in 1..2)
+                (low and 127) + (high shl 7)
+            }
+        require(size in 1..AdmissionMessageFormat.MAX_IDENTIFIER_LENGTH)
+        return text(input.readStringRequireUtf8())
+    }
+
     fun encodeReply(reply: SplitOrderDeliveryReply): ByteArray {
-        require(reply.correlationId >= 0 && reply.appliedLogPosition >= 0)
+        require(reply.correlationId >= 0 && reply.appliedLogPosition >= 0 && reply.settlementProgress == null)
         val builder =
             SplitDeliveryReply
                 .newBuilder()
@@ -269,9 +650,14 @@ internal class SplitOrderDeliveryCodec(
         if (control != null) {
             require(control.correlationId == reply.correlationId) { "nested control correlation differs" }
             require(control.markets.size <= MAX_MARKETS)
-            val bytes = bounded.encode(control)
-            bounded.decodeResponse(bytes)
-            builder.control = WireControlReply.parser().parseFrom(bytes, HEADER_BYTES, bytes.size - HEADER_BYTES).also(::known)
+            val wire = bounded.encodeResponseBody(control)
+            bounded.decodeResponseBody(wire)
+            if (inputContractVersion == 2) {
+                val bytes = wire.toByteArray()
+                scanContractFields(bytes, 0, bytes.size, WireControlReply.getDescriptor())
+            }
+            if (inputContractVersion == 1) known(wire)
+            builder.control = wire
             // 정산 순번은 분리 실행의 응답에만 실어 기존 통합 제어 스키마를 유지한다.
             if (control.markets.any { it.dispatchIssued != null }) {
                 require(inputContractVersion == 2)
@@ -304,7 +690,7 @@ internal class SplitOrderDeliveryCodec(
             validate(bytes, offset, length, REPLY_KIND)
             scanContractFields(bytes, offset + HEADER_BYTES, length - HEADER_BYTES, SplitDeliveryReply.getDescriptor())
             val wire = SplitDeliveryReply.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
-            known(wire)
+            if (inputContractVersion == 1) known(wire)
             complete(wire, setOf("ack", "expected_sequence", "control", "lifecycle", "cancellation", "settlement_progress"))
             require(wire.correlationId >= 0 && wire.appliedLogPosition >= 0)
             val replyRole = role(wire.role)
@@ -332,7 +718,7 @@ internal class SplitOrderDeliveryCodec(
             return null
         }
         require(wire.control.marketsCount <= MAX_MARKETS)
-        val control = bounded.decodeResponse(controlFrame(21, wire.control))
+        val control = bounded.decodeResponseBody(wire.control)
         require(control.correlationId == wire.correlationId) { "nested control correlation differs" }
         if (wire.settlementProgressCount == 0) return control
         require(replyRole == TradingServiceRole.FUNDS && wire.code == "PROGRESS" && control.code == "PROGRESS")
@@ -353,6 +739,7 @@ internal class SplitOrderDeliveryCodec(
         fromIndex: Int,
         maxEntries: Int,
         maxFrameBytes: Int,
+        compressBatch: Boolean = false,
     ): Pair<ByteArray, Int>? {
         require(correlationId >= 0 && fromIndex in inputs.indices && maxEntries in 1..MAX_BATCH_ENTRIES)
         val frameLimit = minOf(maxFrameBytes, MAX_MESSAGE_BYTES)
@@ -380,7 +767,8 @@ internal class SplitOrderDeliveryCodec(
             }
             if (batch.entriesCount > 1) {
                 builder.applyBatch = batch.build()
-                return frame(COMMAND_KIND, builder.build()) to batch.entriesCount
+                val compress = compressBatch && batch.entriesCount >= SplitBatchCompression.MIN_ENTRIES
+                return frame(COMMAND_KIND, builder.build(), compress = compress) to batch.entriesCount
             }
         }
         builder.apply = first
@@ -436,7 +824,10 @@ internal class SplitOrderDeliveryCodec(
     }
 
     internal fun dispatch(wire: SplitDispatch): FundsOrderDispatch {
-        complete(wire, setOf("input_kind", "cancellation"))
+        require(
+            wire.hasFormatVersion() && wire.hasStream() && wire.hasDispatchSequence() && wire.hasAdmissionSequence() &&
+                wire.hasMarketAdmissionSequence() && wire.hasOrder() && wire.hasReservation() && wire.hasContext(),
+        ) { "missing split SplitDispatch field" }
         require(wire.formatVersion == inputContractVersion) { "split input contract differs" }
         require(wire.dispatchSequence > 0 && wire.admissionSequence > 0 && wire.marketAdmissionSequence > 0)
         if (inputContractVersion == 1) {
@@ -549,7 +940,10 @@ internal class SplitOrderDeliveryCodec(
             .build()
 
     private fun stream(wire: SplitDispatchStream): FundsDispatchStream {
-        complete(wire)
+        require(
+            wire.hasFundsLineage() && wire.hasMatchingLineage() && wire.hasMarketId() && wire.hasDirection() &&
+                wire.hasOwnershipEpoch() && wire.hasConfigurationVersion(),
+        ) { "missing split SplitDispatchStream field" }
         require(wire.direction == SplitDirection.SPLIT_FUNDS_TO_MATCHING)
         return FundsDispatchStream(
             lineage(wire.fundsLineage),
@@ -579,7 +973,9 @@ internal class SplitOrderDeliveryCodec(
     }
 
     private fun order(wire: SplitOrderInput): OrderAdmissionInput {
-        complete(wire, setOf("price", "quantity", "quote_budget"))
+        require(
+            wire.hasMarketId() && wire.hasOrderId() && wire.hasUserId() && wire.hasSide() && wire.hasOrderType() && wire.hasTimeInForce(),
+        ) { "missing split SplitOrderInput field" }
         require(!wire.hasQuantity() || wire.quantity > 0)
         requireOrderInputFields(
             OrderType.valueOf(wire.orderType.name),
@@ -639,7 +1035,10 @@ internal class SplitOrderDeliveryCodec(
     }
 
     internal fun context(wire: SplitMarketContext): TradingMarketContext {
-        complete(wire, setOf("market_order_protection_bps"))
+        require(
+            wire.hasMarketId() && wire.hasBaseAssetId() && wire.hasQuoteAssetId() && wire.hasBaseAssetScale() &&
+                wire.hasPriceTick() && wire.hasQuantityStep() && wire.hasFeePolicy() && wire.hasOrdinal(),
+        ) { "missing split SplitMarketContext field" }
         require(wire.ordinal >= 0)
         return TradingMarketContext(
             MarketDefinition(
@@ -682,7 +1081,11 @@ internal class SplitOrderDeliveryCodec(
     }
 
     private fun reservation(wire: SplitReservation): OrderReservation {
-        complete(wire, setOf("released_amount", "limit_price", "initial_quantity", "remaining_quantity", "order_type", "quote_budget"))
+        require(
+            wire.hasMarketId() && wire.hasOrderId() && wire.hasUserId() && wire.hasSide() && wire.hasAssetId() &&
+                wire.hasReservedAmount() && wire.hasRemainingAmount() && wire.hasFeePolicy() && wire.hasInitialFeeReserveAmount() &&
+                wire.hasRemainingFeeReserveAmount() && wire.hasStatus() && wire.hasFeeRemainder(),
+        ) { "missing split SplitReservation field" }
         return OrderReservation(
             MarketId(text(wire.marketId)),
             OrderId(text(wire.orderId)),
@@ -729,7 +1132,7 @@ internal class SplitOrderDeliveryCodec(
             .build()
 
     internal fun lineage(wire: SplitLineage): ClusterLineage {
-        complete(wire)
+        require(wire.hasHigh() && wire.hasLow()) { "missing split SplitLineage field" }
         return ClusterLineage(wire.high, wire.low)
     }
 
@@ -804,33 +1207,72 @@ internal class SplitOrderDeliveryCodec(
         schema: Int = SCHEMA,
         version: Int = inputContractVersion,
         maxBytes: Int = MAX_MESSAGE_BYTES,
+        compress: Boolean = false,
     ): ByteArray {
         val size = message.serializedSize
         require(size in 1..maxBytes - HEADER_BYTES) { "split message exceeds frame limit" }
-        return ByteArray(HEADER_BYTES + size).also { bytes ->
-            ByteBuffer
-                .wrap(bytes)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .putShort(size.toShort())
-                .putShort(kind.toShort())
-                .putShort(schema.toShort())
-                .putShort(version.toShort())
-            val output = CodedOutputStream.newInstance(bytes, HEADER_BYTES, size)
-            message.writeTo(output)
-            output.checkNoSpaceLeft()
-        }
+        val frameLength = HEADER_BYTES + size
+        val bytes = if (compress) SplitBatchCompression.rawBuffer(frameLength) else ByteArray(frameLength)
+        ByteBuffer
+            .wrap(bytes)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(size.toShort())
+            .putShort(kind.toShort())
+            .putShort(schema.toShort())
+            .putShort(version.toShort())
+        val output = CodedOutputStream.newInstance(bytes, HEADER_BYTES, size)
+        message.writeTo(output)
+        output.checkNoSpaceLeft()
+        if (!compress) return bytes
+
+        val compressed =
+            SplitBatchCompression.compress(bytes, HEADER_BYTES, size, Short.SIZE_BYTES) ?: return bytes.copyOf(frameLength)
+        ByteBuffer
+            .wrap(compressed)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(0, (compressed.size - HEADER_BYTES).toShort())
+            .putShort(VERSION_OFFSET, COMPRESSED_BATCH_VERSION.toShort())
+            .putShort(HEADER_BYTES, size.toShort())
+        return compressed
     }
 
-    private fun controlFrame(
-        kind: Int,
-        message: Message,
-    ): ByteArray = frame(kind, message, 87, 3, BoundedTradingCodec.MAX_MESSAGE_BYTES)
+    private fun readCommandBody(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): SplitDeliveryCommand {
+        scanContractFields(bytes, offset, length, SplitDeliveryCommand.getDescriptor())
+        return SplitDeliveryCommand.parser().parseFrom(bytes, offset, length)
+    }
+
+    private fun readCompressedDispatchBatch(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): SplitDeliveryCommand {
+        require(length > Short.SIZE_BYTES) { "compressed dispatch body is missing" }
+        val plainLength =
+            ByteBuffer
+                .wrap(bytes, offset, Short.SIZE_BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .short
+                .toInt() and 65535
+        require(plainLength in length + 1..MAX_BODY_BYTES) { "invalid compressed dispatch body length" }
+        val plain = SplitBatchCompression.rawBuffer(plainLength)
+        SplitBatchCompression.decompress(bytes, offset + Short.SIZE_BYTES, length - Short.SIZE_BYTES, plain, 0, plainLength)
+        val command = readCommandBody(plain, 0, plainLength)
+        require(command.hasApplyBatch() && command.applyBatch.entriesCount in SplitBatchCompression.MIN_ENTRIES..MAX_BATCH_ENTRIES) {
+            "invalid compressed dispatch batch"
+        }
+        return command
+    }
 
     private fun validate(
         bytes: ByteArray,
         offset: Int,
         length: Int,
         kind: Int,
+        version: Int = inputContractVersion,
     ) {
         require(offset >= 0 && length in HEADER_BYTES + 1..MAX_MESSAGE_BYTES && offset <= bytes.size - length) {
             "invalid split frame bounds"
@@ -838,11 +1280,11 @@ internal class SplitOrderDeliveryCodec(
         val header = ByteBuffer.wrap(bytes, offset, length).order(ByteOrder.LITTLE_ENDIAN)
         require(
             (header.short.toInt() and 65535) == length - HEADER_BYTES && (header.short.toInt() and 65535) == kind &&
-                (header.short.toInt() and 65535) == SCHEMA && (header.short.toInt() and 65535) == inputContractVersion,
+                (header.short.toInt() and 65535) == SCHEMA && (header.short.toInt() and 65535) == version,
         ) { "unsupported split header" }
     }
 
-    /** v1에 추가 필드를 숨기거나 v2의 int32·oneof를 parser가 잘라 읽기 전에 거절한다. */
+    /** v1의 기존 해석은 유지하고 v2는 문자열·enum·타입까지 한 번의 스캔에서 검증한다. */
     private fun scanContractFields(
         bytes: ByteArray,
         offset: Int,
@@ -879,6 +1321,9 @@ internal class SplitOrderDeliveryCodec(
                     }
                 }
                 val wireType = WireFormat.getTagWireType(tag)
+                if (inputContractVersion == 2) {
+                    require(wireType == field.liteType.wireType) { "wrong split field wire type" }
+                }
                 when {
                     field.javaType == JavaType.MESSAGE && wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED -> {
                         val size = input.readRawVarint32()
@@ -889,7 +1334,17 @@ internal class SplitOrderDeliveryCodec(
                         input.popLimit(old)
                     }
 
-                    inputContractVersion == 2 && field.javaType in setOf(JavaType.INT, JavaType.ENUM, JavaType.BOOLEAN) -> {
+                    inputContractVersion == 2 && field.javaType == JavaType.STRING -> {
+                        text(input.readStringRequireUtf8())
+                    }
+
+                    inputContractVersion == 2 && field.javaType == JavaType.ENUM -> {
+                        val value = input.readInt64()
+                        require(value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "split enum overflows" }
+                        require(field.enumType.findValueByNumber(value.toInt()) != null) { "unknown split enum" }
+                    }
+
+                    inputContractVersion == 2 && (field.javaType == JavaType.INT || field.javaType == JavaType.BOOLEAN) -> {
                         require(wireType == WireFormat.WIRETYPE_VARINT)
                         val value = input.readInt64()
                         if (field.javaType == JavaType.BOOLEAN) {
@@ -913,6 +1368,19 @@ internal class SplitOrderDeliveryCodec(
         const val MAX_MESSAGE_BYTES = 32_768
         const val MAX_BODY_BYTES = MAX_MESSAGE_BYTES - HEADER_BYTES
         const val MAX_BATCH_ENTRIES = 64
+        const val MAX_SHARED_ADMISSION_ENTRIES = 32
+        const val MAX_SHARED_ADMISSION_BYTES = 1_344
+        private const val SHARED_BATCH_PREFIX_BYTES = Byte.SIZE_BYTES + Short.SIZE_BYTES
+        private const val SHARED_ROW_FIXED_BYTES = 3 * Long.SIZE_BYTES + Int.SIZE_BYTES
+        private const val SHARED_ADMISSION_BATCH_VERSION = 0x5102
+        private const val COMPRESSED_BATCH_VERSION = 0x4002
+        private const val BATCHED_ACK_REQUEST_VERSION = 0x5202
+        private const val SETTLEMENT_PROGRESS_REQUEST_VERSION = 0x5302
+        private const val BATCHED_ACK_REPLY_VERSION = 0x7202
+        private const val SETTLEMENT_PROGRESS_REPLY_VERSION = 0x7302
+        private const val ADMISSION_BATCH_CODE = "ADMISSION_BATCH"
+        private const val CAPACITY_RETRY_CODE = "RETRYABLE_CAPACITY"
+        private const val VERSION_OFFSET = 6
         private const val COMMAND_KIND = 1
         private const val REPLY_KIND = 2
         private const val SCHEMA = 88

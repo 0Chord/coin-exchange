@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 
 /** 가변 업무 상태를 노출하지 않는 서비스 소유 스레드의 제한 조회 입구다. */
 internal interface FundsDispatchSource {
@@ -44,8 +45,8 @@ internal data class FundsOrderDeliveryLimits(
     val shutdownTimeoutMs: Long = 5_000,
 ) {
     init {
-        require(maxReadEntries in 1..64 && maxReadBytes in 1..256L * 1_024)
-        require(maxInFlightEntries in 1..64 && maxInFlightBytes in SplitOrderDeliveryCodec.MAX_MESSAGE_BYTES.toLong()..512L * 1_024)
+        require(maxReadEntries in 1..256 && maxReadBytes in 1..256L * 1_024)
+        require(maxInFlightEntries in 1..1_024 && maxInFlightBytes in SplitOrderDeliveryCodec.MAX_MESSAGE_BYTES.toLong()..512L * 1_024)
         require(ackBatchSize in 1..16 && ackDelayNs in 1..2_000_000)
         require(attemptTimeoutNs in 1..3_000_000_000 && reconnectDelayNs in 1..50_000_000)
         require(busyMinDelayNs > 0 && busyMaxDelayNs in busyMinDelayNs..20_000_000)
@@ -160,7 +161,8 @@ internal class FundsOrderDeliveryAgent(
     private var generation: Long? = null
     private var nextCorrelation = 1L
     private var nextStream = 0
-    private var thread: Thread? = null
+
+    @Volatile private var thread: Thread? = null
     private var owner: Thread? = null
     private val stopping = AtomicBoolean()
     private val failureRef = AtomicReference<Throwable?>()
@@ -188,10 +190,19 @@ internal class FundsOrderDeliveryAgent(
         return this
     }
 
+    internal fun wake() = LockSupport.unpark(thread)
+
     private fun run() {
         val idle = TradingAeronRuntime.idleStrategy()
         try {
-            while (!stopping.get()) idle.idle(doWork())
+            while (!stopping.get()) {
+                val work = doWork()
+                if (configuration.directResultReads && generation == null && work == 0) {
+                    LockSupport.parkNanos(this, TradingAeronRuntime.FOLLOWER_RECHECK_NS)
+                } else {
+                    idle.idle(work)
+                }
+            }
             // 종료 중 새 Apply는 만들지 않는다. 이미 받은 ACK는 가능한 즉시 ingress에 보낸다.
             val flushNs = minOf(limits.attemptTimeoutNs, TimeUnit.MILLISECONDS.toNanos((limits.shutdownTimeoutMs - 200).coerceAtLeast(0)))
             val deadline = nanoTime() + flushNs
@@ -533,7 +544,7 @@ internal class FundsOrderDeliveryAgent(
     private fun offerBatch(now: Long): Int {
         var work = 0
         // 한 duty cycle의 최대64건 뒤에는 반드시 두 egress로 돌아간다.
-        repeat(limits.maxInFlightEntries) {
+        repeat(minOf(limits.maxReadEntries, SplitOrderDeliveryCodec.MAX_BATCH_ENTRIES)) {
             if (source.activeGeneration() != generation || !matching.verified || !funds.verified) return work
             val available =
                 minOf(payloadEntryLimit, limits.maxInFlightEntries - if (ackRequest == null) 0 else 1) - inFlightEntries
@@ -541,12 +552,19 @@ internal class FundsOrderDeliveryAgent(
             var item = prepared
             if (item == null) {
                 val stream = streams.firstOrNull { it.failure == null && it.batchIndex < it.batch.size } ?: return work
-                val maxEntries = if (configuration.transferBatchEnabled) available else 1
+                val maxEntries = if (configuration.transferBatchEnabled) minOf(available, SplitOrderDeliveryCodec.MAX_BATCH_ENTRIES) else 1
                 val byteBudget = payloadByteBudget - inFlightBytes
                 if (byteBudget <= 0) return work
                 val correlation = nextCorrelationId()
                 val (bytes, count) =
-                    codec.encodeApplyPrefix(correlation, stream.batch, stream.batchIndex, maxEntries, byteBudget.toInt()) ?: return work
+                    codec.encodeApplyPrefix(
+                        correlation,
+                        stream.batch,
+                        stream.batchIndex,
+                        maxEntries,
+                        byteBudget.toInt(),
+                        compressBatch = configuration.dispatchBatchCompressionEnabled,
+                    ) ?: return work
                 item = Prepared(stream, count, Frame(correlation, bytes, now))
                 prepared = item
             }
@@ -762,6 +780,7 @@ internal class FundsOrderDeliveryAgent(
             check(owner == null || owner === Thread.currentThread()) { "only the delivery owner can close its clients" }
             clearGeneration()
         } else if (worker !== Thread.currentThread()) {
+            LockSupport.unpark(worker)
             val firstWaitMs = (limits.shutdownTimeoutMs - 100).coerceAtLeast(1)
             worker.join(firstWaitMs)
             if (worker.isAlive) {
