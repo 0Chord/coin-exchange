@@ -121,7 +121,7 @@ class SplitTradingRoleStartupTest {
     }
 
     @Test
-    fun `96건 정산 형식은 명시적으로 활성화한 계약2에서만 사용한다`() {
+    fun `96건 정산 형식과 지정가 IOC 묶음은 활성화한 계약2 지문을 쓴다`() {
         val manifest = configuration().topology.fundsManifest
         val environment =
             mapOf(
@@ -135,7 +135,7 @@ class SplitTradingRoleStartupTest {
             )
         val legacy = splitTradingConfiguration(manifest, environment)
         val compact = splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_RESULT_BATCH" to "true"))
-        assertEquals(legacy.topologySha256, compact.topologySha256)
+        assertNotEquals(legacy.topologySha256, compact.topologySha256)
         assertNotEquals(legacy.resultTopologySha256, compact.resultTopologySha256)
         assertTrue(compact.forMatching(matchingLineage).compactResultBatchEnabled)
         assertFailsWith<IllegalArgumentException> {

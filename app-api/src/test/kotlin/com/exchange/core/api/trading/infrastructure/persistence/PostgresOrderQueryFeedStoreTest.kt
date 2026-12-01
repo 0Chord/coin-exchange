@@ -1078,6 +1078,47 @@ class PostgresOrderQueryFeedStoreTest {
     }
 
     @Test
+    fun `같은 접수 로그 위치의 두 예약을 저장하고 재전송해도 잔고에 한 번씩만 반영한다`() {
+        val f = fixture(supportedOnlyA = true)
+        val firstUser = UserId("u1")
+        val secondUser = UserId("u2")
+        val asset = f.a.market.quoteAssetId
+
+        fun reserve(
+            sequence: Long,
+            position: Long,
+            user: UserId,
+            amount: Long,
+        ) = FundsLedgerBatch(
+            f.namespace.fundsLineage,
+            sequence,
+            position,
+            listOf(balanceTransfer(user, asset, amount, LedgerTransactionType.RESERVE)),
+        )
+
+        val first = reserve(3L, 96L, firstUser, 300)
+        val second = reserve(4L, 96L, secondUser, 200)
+        assertEquals(3L, f.feed.applyLedgerPage(listOf(f.ledgerBatch(1, amount = 1_000), f.ledgerBatch(2, amount = 500), first)))
+
+        val reopened = f.reopen()
+        val projection = balanceProjection(reopened)
+        assertTrue(projection.applyNextPage(f.a))
+        assertEquals(4L, reopened.feed.applyLedgerPage(listOf(second)))
+        assertEquals(4L, reopened.feed.applyLedgerPage(listOf(first, second)))
+        assertTrue(projection.applyNextPage(f.a))
+        assertFalse(projection.applyNextPage(f.a))
+        assertProjectedBalance(projection, firstUser.value, asset.value, 700, 300, through = 4)
+        assertProjectedBalance(projection, secondUser.value, asset.value, 300, 200, through = 4)
+
+        val changed = reserve(4L, 96L, secondUser, 201)
+        val next = reserve(5L, 128L, firstUser, 20)
+        val conflict = assertFailsWith<OrderQueryLedgerException> { reopened.feed.applyLedgerPage(listOf(changed, next)) }
+        assertEquals(OrderQueryRecoveryFailure.LEDGER_MISMATCH, conflict.reason)
+        assertEquals(4L, reopened.feed.ledgerThrough())
+        reopened.feed.verifyLedgerPrefix(4L)
+    }
+
+    @Test
     fun `기존 원장 마이그레이션 뒤 한 로그 위치에서 정산한 두 원장을 순번으로 저장한다`() {
         val f = migratedLedgerFixture
         assertEquals(1L, f.feed.applyLedgerPage(listOf(f.ledgerBatch(1))))

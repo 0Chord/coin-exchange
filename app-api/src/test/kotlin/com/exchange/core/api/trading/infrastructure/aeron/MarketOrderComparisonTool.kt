@@ -164,6 +164,8 @@ private class ComparisonService(
                 saved.matching.markets.flatMap { it.orders }.map {
                     mapOf("side" to it.side, "remainingQuantity" to it.remainingQuantity.value)
                 }
+            val market = saved.matching.markets.singleOrNull()
+            common["lastEngineSequence"] = market?.lastEngineSequence ?: 0
             common["appliedThrough"] = saved.streams.single().appliedThrough
             common["resultIssued"] = saved.streams.single().resultIssued
             common["fundsSettledThrough"] = saved.streams.single().fundsSettledThrough
@@ -318,7 +320,7 @@ private fun comparisonLoad(
     pendingResponseHeadroom: Int = 0,
 ) {
     require(outstanding in 1..1024)
-    require(kind in setOf("GTC", "MARKET_BUY", "MARKET_SELL"))
+    require(kind in setOf("GTC", "GTC_SELL", "LIMIT_IOC_BUY", "LIMIT_IOC_SELL", "MIXED_LIMIT_BUY", "MARKET_BUY", "MARKET_SELL"))
     val env = System.getenv()
     val phaseTimeout = env["COMPARISON_TIMEOUT_SECONDS"]?.toLong() ?: 120L
     require(phaseTimeout in 1..120)
@@ -329,14 +331,16 @@ private fun comparisonLoad(
     val admissionBatchEnabled = env["COMPARISON_ADMISSION_BATCH"] == "true"
     val batchAdmissionReplies = env["COMPARISON_BATCH_ADMISSION_REPLIES"] == "true"
     val includeSettlementProgress = env["COMPARISON_ADMISSION_SETTLEMENT_PROGRESS"] == "true"
+    val progressOnlyWhenPending = env["COMPARISON_PROGRESS_ONLY_WHEN_PENDING"] == "true"
     val producerIdleBackoff = env["COMPARISON_PRODUCER_IDLE_BACKOFF"] == "true"
     require(!batchAdmissionReplies || admissionBatchEnabled)
     require(!includeSettlementProgress || batchAdmissionReplies)
     val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(comparisonControl.resolve("manifest.bin")))
     val configuration = splitTradingConfiguration(manifest, env)
-    val marketAdmissionBatch = kind != "GTC" && admissionBatchEnabled
+    val market = kind == "MARKET_BUY" || kind == "MARKET_SELL"
+    val marketAdmissionBatch = market && admissionBatchEnabled
     require(!marketAdmissionBatch || configuration.compactMarketBatchesEnabled)
-    val sell = kind == "MARKET_SELL"
+    val sell = kind == "MARKET_SELL" || kind == "GTC_SELL" || kind == "LIMIT_IOC_SELL"
     val users = (0 until TAKER_COUNT).map { UserId("taker$it") }
     val maker = UserId("maker")
     MediaDriver
@@ -419,17 +423,39 @@ private fun comparisonLoad(
             val totalByUser = LongArray(TAKER_COUNT)
             val lastReceiptSequences = LongArray(TAKER_COUNT)
             val lastReceipts = arrayOfNulls<AdmissionReceipt>(TAKER_COUNT)
-            val intent =
+            val standardIntent =
                 OrderIntent(
                     comparisonMarket,
                     1,
                     if (sell) Side.SELL else Side.BUY,
-                    if (kind == "GTC") OrderType.LIMIT else OrderType.MARKET,
-                    if (kind == "GTC") TimeInForce.GTC else TimeInForce.IOC,
-                    if (kind == "GTC") Price(100) else null,
+                    if (market) OrderType.MARKET else OrderType.LIMIT,
+                    if (market) TimeInForce.IOC else TimeInForce.GTC,
+                    if (market) null else Price(100),
                     if (kind == "MARKET_BUY") null else Quantity(1),
                     if (kind == "MARKET_BUY") Amount(101) else null,
                 )
+            val limitIocIntent = if (market) null else standardIntent.copy(timeInForce = TimeInForce.IOC)
+            val limitIocUsers =
+                BooleanArray(TAKER_COUNT) { user ->
+                    kind == "LIMIT_IOC_BUY" || kind == "LIMIT_IOC_SELL" || (kind == "MIXED_LIMIT_BUY" && user % 2 == 1)
+                }
+
+            fun admission(
+                user: Int,
+                sequence: Long,
+            ): SplitOrderDeliveryCommand.Control {
+                val token = RequestToken(users[user], 0, 1, sequence)
+                val command =
+                    if (limitIocUsers[user]) {
+                        BoundedTradingCommand.Admit(token, checkNotNull(limitIocIntent), allowLimitIoc = true)
+                    } else {
+                        BoundedTradingCommand.Admit(token, standardIntent)
+                    }
+                return SplitOrderDeliveryCommand.Control(command)
+            }
+
+            fun limitIocAccepted(): Long = totalByUser.indices.filter { limitIocUsers[it] }.sumOf { totalByUser[it] }
+
             var correlation = 1_000_000L
             var frontier = 1L
             val allPhases = mutableListOf<Map<String, Any>>()
@@ -440,6 +466,7 @@ private fun comparisonLoad(
                 seconds: Int = 0,
             ) {
                 val timed = seconds > 0
+                val limitIocBefore = limitIocAccepted()
                 val headroom = if (timed) pendingResponseHeadroom else 0
                 val producerLimit = outstanding + headroom
                 val minuteNs = TimeUnit.MINUTES.toNanos(1)
@@ -680,7 +707,10 @@ private fun comparisonLoad(
                             } else {
                                 lastProgress
                             }
-                        if (progressCorrelation == null && now - lastProgressActivity >= progressIntervalNs) {
+                        val awaitingSettlement = accepted.isNotEmpty()
+                        if ((!progressOnlyWhenPending || awaitingSettlement) && progressCorrelation == null &&
+                            now - lastProgressActivity >= progressIntervalNs
+                        ) {
                             val requestCorrelation = ++correlation
                             if (client.offer(requestCorrelation, SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Progress)) > 0) {
                                 progressCorrelation = requestCorrelation
@@ -717,11 +747,7 @@ private fun comparisonLoad(
                                             ComparisonAttempt(user, nextSequences[user]++, System.nanoTime())
                                         }
                                     attempts.add(++correlation to attempt)
-                                    commands.add(
-                                        SplitOrderDeliveryCommand.Control(
-                                            BoundedTradingCommand.Admit(RequestToken(users[attempt.user], 0, 1, attempt.sequence), intent),
-                                        ),
-                                    )
+                                    commands.add(admission(attempt.user, attempt.sequence))
                                 }
                                 unoffered = attempts
                                 unofferedCommands = commands
@@ -737,6 +763,7 @@ private fun comparisonLoad(
                                         unofferedCommands,
                                         batchAdmissionReplies,
                                         includeSettlementProgress,
+                                        allowLimitIocBatch = configuration.compactResultBatchEnabled,
                                     )
                                 if (offered != null) {
                                     if (offered <= 0) {
@@ -806,6 +833,7 @@ private fun comparisonLoad(
                             if (timed) settledInWindow.toDouble() / seconds else settlements * 1_000_000_000.0 / (lastSettlementNs - start),
                         "finalAccepted" to admissions,
                         "finalSettled" to settlements,
+                        "limitIocAccepted" to limitIocAccepted() - limitIocBefore,
                         "transportBackpressure" to transportBackpressure,
                         "progressOffers" to progressOffers,
                         "progressReplies" to progressReplies,
@@ -863,8 +891,7 @@ private fun comparisonLoad(
                     val retained = users.indices.firstOrNull { lastReceiptSequences[it] > acked[it] }
                     val user = retained ?: users.indices.first { lastReceiptSequences[it] > 0 }
                     val sequence = lastReceiptSequences[user]
-                    val command =
-                        SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(RequestToken(users[user], 0, 1, sequence), intent))
+                    val command = admission(user, sequence)
                     SplitOrderDeliveryClient(endpoint(false), 60_000).use { client ->
                         val reply = client.request(command)
                         if (retained != null || reply.code != "RETIRED_UNAVAILABLE") {
@@ -906,9 +933,11 @@ private fun comparisonLoad(
                     "admissionBatchEnabled" to admissionBatchEnabled,
                     "batchAdmissionReplies" to batchAdmissionReplies,
                     "admissionSettlementProgress" to includeSettlementProgress,
+                    "progressOnlyWhenPending" to progressOnlyWhenPending,
                     "phases" to allPhases,
                     "acceptedByUser" to totalByUser.toList(),
                     "totalFills" to totalByUser.sum(),
+                    "limitIocAccepted" to limitIocAccepted(),
                     "makerQuantity" to MAKER_QUANTITY,
                     "takerOpening" to TAKER_FUNDS,
                     "configuredFundsPendingLimit" to manifest.limits.maxPendingOrders,

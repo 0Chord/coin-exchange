@@ -22,6 +22,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
@@ -368,6 +369,15 @@ private fun resultMeaning(result: MatchingResultEnvelope): Map<String, Any?> {
                                 "kind" to "CANCEL_REJECTED",
                                 "orderId" to event.orderId.value,
                                 "reason" to event.reason,
+                            )
+                        }
+
+                        is LimitIocTerminated -> {
+                            mapOf(
+                                "kind" to "LIMIT_IOC_TERMINATED",
+                                "orderId" to event.orderId.value,
+                                "quantity" to event.filledQuantity.value,
+                                "cancelledQuantity" to event.cancelledQuantity.value,
                             )
                         }
 

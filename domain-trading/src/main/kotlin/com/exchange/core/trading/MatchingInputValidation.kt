@@ -6,6 +6,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.CancelOrderCommand
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingResultState
@@ -81,10 +82,15 @@ internal object MatchingInputValidation {
                 "matching cancellation must follow its target input"
             }
         }
-        require(
-            (order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC) ||
-                (order.orderType == OrderType.MARKET && order.timeInForce == TimeInForce.IOC),
-        )
+        when (order.orderType) {
+            OrderType.LIMIT -> {
+                require(order.timeInForce == TimeInForce.GTC || (inputContractVersion == 2 && order.timeInForce == TimeInForce.IOC))
+            }
+
+            OrderType.MARKET -> {
+                require(order.timeInForce == TimeInForce.IOC)
+            }
+        }
         val requirement =
             reservationCalculator.calculate(
                 context.market,
@@ -243,10 +249,11 @@ internal object MatchingInputValidation {
                     result.engineSequenceAfter,
                     result.events,
                 )
-                // 체결 목록 뒤에는 지정가 잔량 대기 또는 시장가 종료 사건이 올 수 있다.
-                val enteredBook = result.events.last() is OrderEnteredBook
-                val terminated = result.events.last() as? MarketOrderTerminated
-                val tradeCount = if (enteredBook || terminated != null) result.eventCount - 1 else result.eventCount
+                val lastEvent = result.events.last()
+                val enteredBook = lastEvent is OrderEnteredBook
+                val terminated = lastEvent as? MarketOrderTerminated
+                val iocTermination = lastEvent as? LimitIocTerminated
+                val tradeCount = if (lastEvent is TradeExecuted) result.eventCount else result.eventCount - 1
                 require(result.effects.size == tradeCount + 1)
                 var takerRemaining = taker.beforeQuantity?.value
                 var executedQuantity = 0L
@@ -323,8 +330,13 @@ internal object MatchingInputValidation {
                             previousQuote = 0,
                         )
                     }
+                } else if (iocTermination != null) {
+                    require(result.input.order.orderType == OrderType.LIMIT && result.input.order.timeInForce == TimeInForce.IOC)
+                    require(taker.disposition == MatchingOrderDisposition.IOC_TERMINATED)
+                    require(iocTermination.filledQuantity.value == executedQuantity)
+                    require(iocTermination.cancelledQuantity.value == takerRemaining)
                 } else {
-                    require(result.input.order.orderType == OrderType.LIMIT)
+                    require(result.input.order.orderType == OrderType.LIMIT && result.input.order.timeInForce == TimeInForce.GTC)
                     val expectedDisposition =
                         if (takerRemaining ==
                             0L

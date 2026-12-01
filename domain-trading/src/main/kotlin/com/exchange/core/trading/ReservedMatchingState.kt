@@ -4,6 +4,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.BoundedSubmitPreparation
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingCheckpoint
 import com.exchange.core.matching.MatchingEngine
@@ -12,6 +13,7 @@ import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.RestingOrderSnapshot
 import com.exchange.core.matching.SubmitOrderPlan
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 /** 단일 서비스 스레드에서 입력 prefix·주문장·결과 전달 의무를 함께 변경하는 매칭 소유자다. */
@@ -279,7 +281,8 @@ class ReservedMatchingState(
             state.resultEntries = newResultCount
             for (effect in result.effects) {
                 if (effect.disposition == MatchingOrderDisposition.TERMINAL ||
-                    effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED
+                    effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED ||
+                    effect.disposition == MatchingOrderDisposition.IOC_TERMINATED
                 ) {
                     state.engine.releaseTerminalOrderIdentity(input.stream.marketId, effect.orderId)
                 }
@@ -970,7 +973,8 @@ class ReservedMatchingState(
                     origins.remove(effect.orderId)
                 }
                 if (effect.disposition == MatchingOrderDisposition.TERMINAL ||
-                    effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED
+                    effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED ||
+                    effect.disposition == MatchingOrderDisposition.IOC_TERMINATED
                 ) {
                     engine.releaseTerminalOrderIdentity(row.stream.marketId, effect.orderId)
                 }
@@ -1042,6 +1046,7 @@ class ReservedMatchingState(
                 order.price == input.order.price &&
                 order.originalQuantity == input.order.quantity,
         )
+        require(input.order.timeInForce == TimeInForce.GTC) { "only GTC may rest in the order book" }
         require(order.remainingQuantity.value > 0 && order.remainingQuantity <= input.order.quantity)
         configuration.context(input.stream.marketId).market.requireOrderUnits(order.price, order.remainingQuantity)
     }
@@ -1097,14 +1102,10 @@ class ReservedMatchingState(
                 input,
                 input.order.quantity,
                 remaining?.let(::Quantity),
-                if (plan.events.lastOrNull() is MarketOrderTerminated) {
-                    MatchingOrderDisposition.MARKET_TERMINATED
-                } else if (remaining ==
-                    0L
-                ) {
-                    MatchingOrderDisposition.TERMINAL
-                } else {
-                    MatchingOrderDisposition.RESTING
+                when (plan.events.lastOrNull()) {
+                    is MarketOrderTerminated -> MatchingOrderDisposition.MARKET_TERMINATED
+                    is LimitIocTerminated -> MatchingOrderDisposition.IOC_TERMINATED
+                    else -> if (remaining == 0L) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING
                 },
             ),
         ) +

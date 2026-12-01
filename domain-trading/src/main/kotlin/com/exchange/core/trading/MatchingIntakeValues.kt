@@ -5,6 +5,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingCheckpoint
 import com.exchange.core.matching.MatchingEvent
@@ -401,7 +402,7 @@ enum class MatchingOutcome { MATCHED, NOT_EXECUTED, CANCELLED, CANCEL_REJECTED }
 
 enum class MatchingNotExecutedReason { ACTIVE_ORDER_LIMIT, RESULT_TOO_LARGE }
 
-enum class MatchingOrderDisposition { RESTING, TERMINAL, NOT_EXECUTED, CANCELLED, MARKET_TERMINATED }
+enum class MatchingOrderDisposition { RESTING, TERMINAL, NOT_EXECUTED, CANCELLED, MARKET_TERMINATED, IOC_TERMINATED }
 
 data class MatchingOrderEffect(
     val origin: FundsOrderDispatch,
@@ -498,6 +499,10 @@ object MatchingResultCharge {
 
             is MarketOrderTerminated -> {
                 88L + text(event.marketId.value) + text(event.orderId.value) + text(event.userId.value)
+            }
+
+            is LimitIocTerminated -> {
+                32L + text(event.marketId.value) + text(event.orderId.value)
             }
 
             is OrderCancelRejected -> {

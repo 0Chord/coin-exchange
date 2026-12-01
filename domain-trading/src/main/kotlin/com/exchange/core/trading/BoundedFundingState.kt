@@ -10,6 +10,7 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.MarketDefinition
@@ -17,6 +18,7 @@ import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import java.time.Instant
 
 private val appliedFundsResult = FundsResultReply(FundsResultStatus.APPLIED)
@@ -148,6 +150,7 @@ class BoundedFundingState(
         intent: OrderIntent,
         at: Instant,
         atLogPosition: Long = 0L,
+        allowLimitIoc: Boolean = false,
     ): AdmissionReply {
         val current = runningBounded()
         when (val lookup = current.inbox.lookup(token, intent)) {
@@ -213,6 +216,7 @@ class BoundedFundingState(
                     context.market,
                     context.feePolicySnapshot,
                     balance,
+                    allowLimitIoc = allowLimitIoc && dispatchConfiguration?.inputContractVersion == 2,
                 )
             }
         if (calculation is AdmissionTransitionResult.Rejected) {
@@ -702,7 +706,9 @@ class BoundedFundingState(
                     }
                 val directSingleFill =
                     tradeCount == 1 && participants.size == 2 && participants[1].order.userId != taker.order.userId
-                val termination = result.events.lastOrNull() as? MarketOrderTerminated
+                val lastEvent = result.events.lastOrNull()
+                val termination = lastEvent as? MarketOrderTerminated
+                val iocTermination = lastEvent as? LimitIocTerminated
                 var releaseTransaction: LedgerTransaction? = null
                 var singleFillFee: Long? = null
                 var settlement =
@@ -726,7 +732,7 @@ class BoundedFundingState(
                     } else {
                         if (tradeCount == 0) {
                             validateNoFillBalances(taker.snapshot(), context)
-                            settlementCalculator.calculateEmpty(taker.order, context.market)
+                            settlementCalculator.calculateEmpty(taker.order, context.market, allowLimitIoc = iocTermination != null)
                         } else {
                             fun execution(index: Int): SettlementExecution {
                                 val trade = result.events[index] as TradeExecuted
@@ -762,6 +768,7 @@ class BoundedFundingState(
                                             null
                                         },
                                     expectedTakerFee = termination?.actualFee,
+                                    allowLimitIoc = iocTermination != null,
                                 ) { user, asset ->
                                     checkNotNull(current.balances[TradingBalanceKey(user, asset)]) {
                                         "participant balance capacity was not reserved"
@@ -777,22 +784,26 @@ class BoundedFundingState(
                                     executions,
                                     reservations,
                                     participantBalances(reservations, context.market),
+                                    allowLimitIoc = iocTermination != null,
                                 )
                             }
                         }
                     }
-                if (termination != null) {
+                if (termination != null || iocTermination != null) {
                     val takerChange = settlement.reservationChanges.singleOrNull { it.next.orderId == taker.order.orderId }
                     val afterFills = takerChange?.next ?: taker.reservation
-                    if (!directSingleFill) {
+                    if (termination != null && !directSingleFill) {
                         val actualFee =
                             settlement.settlements.fold(0L) { total, fill ->
                                 Math.addExact(total, fill.takerPlan.actualFeeAmount.value)
                             }
                         require(termination.actualFee.value == actualFee) { "market fee proof differs" }
                     }
-                    if (taker.order.side == Side.BUY) {
+                    if (termination != null && taker.order.side == Side.BUY) {
                         require(termination.unusedQuoteBudget == afterFills.remainingAmount) { "market budget proof differs" }
+                    }
+                    if (iocTermination != null) {
+                        require(afterFills.remainingQuantity == iocTermination.cancelledQuantity) { "IOC cancelled quantity differs" }
                     }
                     if (afterFills.status == OrderReservationStatus.ACTIVE) {
                         val released = afterFills.release()
@@ -849,7 +860,7 @@ class BoundedFundingState(
                             error("cancellation effect in a submit result")
                         }
 
-                        MatchingOrderDisposition.MARKET_TERMINATED -> {
+                        MatchingOrderDisposition.MARKET_TERMINATED, MatchingOrderDisposition.IOC_TERMINATED -> {
                             require(
                                 after.status == OrderReservationStatus.SETTLED || after.status == OrderReservationStatus.RELEASED,
                             )
@@ -1194,7 +1205,12 @@ class BoundedFundingState(
             require(saved.configuration == configuration) { "funds recovery configuration differs" }
             val financial = saved.financial
             val candidate = BoundedFundingState(admissionCalculator, expectedManifest)
-            candidate.restoreRecoveryState(financial, settlementCalculator, restoreActiveDispatchBytes = true)
+            candidate.restoreRecoveryState(
+                financial,
+                settlementCalculator,
+                restoreActiveDispatchBytes = true,
+                allowLimitIoc = configuration.inputContractVersion == 2,
+            )
             if (saved.results == null) {
                 // 결과 상태가 없는 과거 v1은 최초 PENDING 형식만 허용한다.
                 require(financial.markets.all { it.executedThrough == 0L }) { "legacy funds snapshot has settled progress" }
@@ -1448,6 +1464,12 @@ class BoundedFundingState(
                         val unused = terminal.unusedQuoteBudget?.value ?: terminal.remainingQuantity?.value ?: 0L
                         retainedTerminals[effect.origin.admissionSequence] =
                             if (unused == 0L) OrderReservationStatus.SETTLED else OrderReservationStatus.RELEASED
+                    }
+
+                    MatchingOrderDisposition.IOC_TERMINATED -> {
+                        val terminal = result.events.last() as LimitIocTerminated
+                        retainedTerminals[effect.origin.admissionSequence] =
+                            if (terminal.cancelledQuantity.isZero()) OrderReservationStatus.SETTLED else OrderReservationStatus.RELEASED
                     }
 
                     MatchingOrderDisposition.RESTING -> {
@@ -1885,6 +1907,7 @@ class BoundedFundingState(
         saved: BoundedFundingRecoveryState,
         settlementCalculator: OrderSettlementCalculator,
         restoreActiveDispatchBytes: Boolean = false,
+        allowLimitIoc: Boolean = false,
     ) {
         requireExpectedManifest(saved.manifest)
         check(!isBlocked && bounded == null) { "bounded restore requires an empty owner" }
@@ -1946,7 +1969,10 @@ class BoundedFundingState(
                 ) { "duplicate live market sequence" }
                 val context = requireNotNull(candidate.contexts[order.order.marketId])
                 require(admissionCalculator.validOrderIdentifiers(order.order))
-                require(admissionCalculator.supports(order.order.orderType, order.order.timeInForce))
+                require(admissionCalculator.supports(order.order.orderType, order.order.timeInForce, allowLimitIoc))
+                if (order.order.orderType == OrderType.LIMIT && order.order.timeInForce == TimeInForce.IOC) {
+                    require(order.phase == LiveOrderPhase.PENDING) { "limit IOC cannot restore as a resting order" }
+                }
                 val activeDispatchBytes =
                     if (restoreActiveDispatchBytes) FundsDispatchCharge.active(order.order, context) else 0L
                 val live =
@@ -2066,6 +2092,7 @@ class BoundedFundingState(
                             ),
                             context.market,
                             context.feePolicySnapshot,
+                            allowLimitIoc = allowLimitIoc,
                         )
                         candidate.liveBySequence[sequence]?.let { live ->
                             require(

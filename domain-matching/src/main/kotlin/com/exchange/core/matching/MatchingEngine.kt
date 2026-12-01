@@ -13,7 +13,7 @@ import com.exchange.core.order.calculateQuoteAmount
 import java.util.Collections
 
 /**
- * LIMIT/GTC와 MARKET/IOC 매칭 상태의 소유자. 한 실행자가 같은 마켓의 명령을 순차 호출해야 한다.
+ * 매칭 상태의 소유자. 한 실행자가 같은 마켓의 명령을 순차 호출해야 한다.
  *
  * 새 주문은 [prepareSubmit]으로 읽기 전용 후보를 만들고 [apply]에서만 반영한다.
  * 취소도 [prepareCancel]로 후보를 만든 뒤 [apply]에서만 주문장과 순번을 변경한다.
@@ -166,7 +166,8 @@ class MatchingEngine {
         val fills = mutableListOf<MakerFill>()
         val events = mutableListOf<MatchingEvent>()
         val limitPrice = requireNotNull(command.price)
-        var remaining = requireNotNull(command.quantity)
+        val initialQuantity = requireNotNull(command.quantity)
+        var remaining = initialQuantity
 
         // 다음 사건의 값 객체를 만들기 전에 검사해 임시 목록도 고정 한도를 넘지 않는다.
         fun cannotAppend(): BoundedSubmitPreparation? =
@@ -179,7 +180,7 @@ class MatchingEngine {
         // 없는 마켓을 읽을 때 getOrPut으로 빈 주문장을 만들지 않는다.
         val makers = orderBooks[command.marketId]?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
-            if (remaining.isZero() || !priceCrosses(command.side, limitPrice, maker.price)) break
+            if (!priceCrosses(command.side, limitPrice, maker.price)) break
             cannotAppend()?.let { return it }
             val quantity = minOf(remaining, maker.remainingQuantity)
             fills +=
@@ -205,8 +206,20 @@ class MatchingEngine {
                     quantity,
                 )
             remaining -= quantity
+            if (remaining.isZero()) break
         }
-        if (!remaining.isZero()) {
+        val immediate = command.timeInForce == TimeInForce.IOC
+        if (immediate) {
+            cannotAppend()?.let { return it }
+            events +=
+                LimitIocTerminated(
+                    marketId = command.marketId,
+                    engineSequence = sequenceAt(baseSequence, events.size),
+                    orderId = command.orderId,
+                    filledQuantity = initialQuantity - remaining,
+                    cancelledQuantity = remaining,
+                )
+        } else if (!remaining.isZero()) {
             cannotAppend()?.let { return it }
             events +=
                 OrderEnteredBook(
@@ -219,7 +232,8 @@ class MatchingEngine {
                     remaining,
                 )
         }
-        return BoundedSubmitPreparation.Prepared(SubmitOrderPlan(planToken, baseSequence, command, fills, remaining, events))
+        val restingQuantity = if (immediate) Quantity.ZERO else remaining
+        return BoundedSubmitPreparation.Prepared(SubmitOrderPlan(planToken, baseSequence, command, fills, restingQuantity, events))
     }
 
     private fun prepareMarket(
@@ -349,6 +363,10 @@ class MatchingEngine {
         }
         val limitPrice = requireNotNull(command.price)
         val initialQuantity = requireNotNull(command.quantity)
+        val immediate = command.timeInForce == TimeInForce.IOC
+        val hasResting = !plan.restingQuantity.isZero()
+        val hasEndEvent = immediate || hasResting
+        check(plan.events.size == plan.fills.size + if (hasEndEvent) 1 else 0) { "invalid matching plan event count" }
         val book = orderBooks[command.marketId]
         val makerCursor = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
         var filled = 0L
@@ -362,8 +380,9 @@ class MatchingEngine {
             check(
                 fill.side != command.side && priceCrosses(command.side, limitPrice, fill.price),
             ) { "invalid matching plan price or side" }
-            check(fill.filledQuantity.value > 0 && fill.filledQuantity <= fill.remainingQuantity) { "invalid matching plan fill quantity" }
-            filled = Math.addExact(filled, fill.filledQuantity.value)
+            val available = minOf(initialQuantity.value - filled, maker.remainingQuantity.value)
+            check(available > 0 && fill.filledQuantity.value == available) { "invalid matching plan fill quantity" }
+            filled += available
             val event = plan.events[index]
             check(
                 event is TradeExecuted && event.marketId == command.marketId &&
@@ -373,13 +392,21 @@ class MatchingEngine {
                     event.side == command.side && event.price == fill.price && event.quantity == fill.filledQuantity,
             ) { "matching plan event does not match maker change" }
         }
-        check(Math.addExact(filled, plan.restingQuantity.value) == initialQuantity.value) { "matching plan quantity is not conserved" }
-        val hasResting = !plan.restingQuantity.isZero()
-        check(plan.events.size == plan.fills.size + if (hasResting) 1 else 0) { "invalid matching plan event count" }
+        val remaining = Quantity(initialQuantity.value - filled)
+        if (!remaining.isZero() && makerCursor.hasNext()) {
+            check(!priceCrosses(command.side, limitPrice, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
+        }
+        if (immediate) {
+            val ended = plan.events.last()
+            check(
+                !hasResting && ended is LimitIocTerminated && ended.marketId == command.marketId &&
+                    ended.engineSequence == plan.lastEngineSequence && ended.orderId == command.orderId &&
+                    ended.filledQuantity.value == filled && ended.cancelledQuantity == remaining,
+            ) { "invalid limit IOC matching end" }
+            return
+        }
+        check(plan.restingQuantity == remaining) { "matching plan quantity is not conserved" }
         if (hasResting) {
-            if (makerCursor.hasNext()) {
-                check(!priceCrosses(command.side, limitPrice, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
-            }
             val event = plan.events.last()
             check(
                 event is OrderEnteredBook && event.marketId == command.marketId &&
@@ -544,7 +571,6 @@ class MatchingEngine {
             validateMarketCommand(command)
             return
         }
-        require(command.timeInForce == TimeInForce.GTC) { "LIMIT requires GTC" }
         require(command.price != null && command.quantity != null) { "LIMIT requires price and quantity" }
         require(command.quoteBudget == null) { "LIMIT cannot carry a market budget" }
     }

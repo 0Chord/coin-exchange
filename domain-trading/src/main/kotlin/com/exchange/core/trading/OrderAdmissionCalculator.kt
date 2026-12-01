@@ -79,10 +79,11 @@ class OrderAdmissionCalculator(
         market: MarketDefinition,
         feePolicySnapshot: TradingFeePolicySnapshot,
         balance: Balance,
+        allowLimitIoc: Boolean = false,
     ): AdmissionTransitionResult {
-        staticRejectionReason(order)?.let { return AdmissionTransitionResult.Rejected(it) }
+        staticRejectionReason(order, allowLimitIoc)?.let { return AdmissionTransitionResult.Rejected(it) }
         validateContext(order, market, feePolicySnapshot, balance)
-        return calculatePreparedTransition(order, market, feePolicySnapshot, balance)
+        return calculatePreparedTransition(order, market, feePolicySnapshot, balance, allowLimitIoc)
     }
 
     private fun validateContext(
@@ -109,6 +110,7 @@ class OrderAdmissionCalculator(
         market: MarketDefinition,
         feePolicySnapshot: TradingFeePolicySnapshot,
         balance: Balance,
+        allowLimitIoc: Boolean = false,
     ): AdmissionTransitionResult {
         if (order.orderType == OrderType.MARKET && market.marketOrderProtectionBps == null) {
             return AdmissionTransitionResult.Rejected(Reason.UNSUPPORTED_ORDER_CONDITION)
@@ -157,14 +159,15 @@ class OrderAdmissionCalculator(
                 orderType = order.orderType,
                 quoteBudget = order.quoteBudget,
             )
-        return AdmissionTransitionResult.Calculated(order, market, feePolicySnapshot, balance, nextBalance, reservation)
+        return AdmissionTransitionResult.Calculated(order, market, feePolicySnapshot, balance, nextBalance, reservation, allowLimitIoc)
     }
 
     internal fun supports(
         orderType: OrderType,
         timeInForce: TimeInForce,
+        allowLimitIoc: Boolean = false,
     ): Boolean =
-        (orderType == OrderType.LIMIT && timeInForce == TimeInForce.GTC) ||
+        (orderType == OrderType.LIMIT && (timeInForce == TimeInForce.GTC || (allowLimitIoc && timeInForce == TimeInForce.IOC))) ||
             (orderType == OrderType.MARKET && timeInForce == TimeInForce.IOC)
 
     /**
@@ -175,8 +178,9 @@ class OrderAdmissionCalculator(
         order: OrderAdmissionInput,
         market: MarketDefinition,
         feePolicySnapshot: TradingFeePolicySnapshot,
+        allowLimitIoc: Boolean = false,
     ) {
-        require(staticRejectionReason(order) == null) { "accepted receipt contains a statically rejected order" }
+        require(staticRejectionReason(order, allowLimitIoc) == null) { "accepted receipt contains a statically rejected order" }
         require(order.marketId == market.marketId) { "accepted receipt market differs" }
         require(validIdentifier(market.baseAssetId.value, accountPart = true))
         require(validIdentifier(market.quoteAssetId.value, accountPart = true))
@@ -192,13 +196,16 @@ class OrderAdmissionCalculator(
         )
     }
 
-    private fun staticRejectionReason(order: OrderAdmissionInput): Reason? =
+    private fun staticRejectionReason(
+        order: OrderAdmissionInput,
+        allowLimitIoc: Boolean = false,
+    ): Reason? =
         when {
             !validOrderIdentifiers(order) -> {
                 Reason.INVALID_ORDER_IDENTIFIER
             }
 
-            !supports(order.orderType, order.timeInForce) -> {
+            !supports(order.orderType, order.timeInForce, allowLimitIoc) -> {
                 Reason.UNSUPPORTED_ORDER_CONDITION
             }
 

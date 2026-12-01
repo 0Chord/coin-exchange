@@ -18,4 +18,6 @@ enum class MatchingEventType {
 
     /** 시장가 주문의 즉시 처리와 잔량 종료가 확정된 event. */
     MARKET_ORDER_TERMINATED,
+
+    LIMIT_IOC_TERMINATED,
 }

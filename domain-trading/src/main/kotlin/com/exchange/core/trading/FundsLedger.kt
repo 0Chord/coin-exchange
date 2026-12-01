@@ -28,12 +28,11 @@ class FundsLedgerBatch(
         require(this.transactions.size == 1 || kind == LedgerTransactionType.SETTLEMENT)
         var bytes = 64L
         for ((index, transaction) in this.transactions.withIndex()) {
-            val finalMarketRelease =
+            val finalOrderRelease =
                 kind == LedgerTransactionType.SETTLEMENT && index == this.transactions.lastIndex &&
                     transaction.transactionType == LedgerTransactionType.RELEASE &&
-                    transaction.ledgerTransactionId.startsWith("F5") &&
-                    transaction.sourceEventId == "MARKET_ORDER_TERMINATED:${transaction.ledgerTransactionId}"
-            require((transaction.transactionType == kind || finalMarketRelease) && transaction.postings.size <= 10)
+                    isImmediateOrderRelease(transaction)
+            require((transaction.transactionType == kind || finalOrderRelease) && transaction.postings.size <= 10)
             bytes += 64L + tradingTextBytes(transaction.ledgerTransactionId) + tradingTextBytes(transaction.sourceEventId)
             for (posting in transaction.postings) {
                 bytes += 32L + tradingTextBytes(posting.accountId) + tradingTextBytes(posting.assetId.value)
@@ -43,11 +42,19 @@ class FundsLedgerBatch(
         canonicalBytes = bytes
     }
 
-    /** 정산 전송 한 건에 든 결과들은 같은 로그 위치를 원장 순번으로 나눈다. */
+    private fun isImmediateOrderRelease(transaction: LedgerTransaction): Boolean {
+        val id = transaction.ledgerTransactionId
+        return (id.startsWith("F5") && transaction.sourceEventId == "MARKET_ORDER_TERMINATED:$id") ||
+            (id.startsWith("F6") && transaction.sourceEventId == "LIMIT_IOC_TERMINATED:$id")
+    }
+
+    /** 주문 접수나 정산 메시지 한 건이 만든 분개는 같은 로그 위치에서 원장 순번으로 구분한다. */
     fun followsLogPosition(previous: Long): Boolean {
-        val kind = transactions.first().transactionType
-        return logPosition > previous ||
-            (logPosition == previous && (kind == LedgerTransactionType.SETTLEMENT || kind == LedgerTransactionType.RELEASE))
+        if (logPosition != previous) return logPosition > previous
+        return when (transactions.first().transactionType) {
+            LedgerTransactionType.RESERVE, LedgerTransactionType.SETTLEMENT, LedgerTransactionType.RELEASE -> true
+            LedgerTransactionType.OPENING, LedgerTransactionType.REVERSAL -> false
+        }
     }
 
     /** 저장소에서도 재계산할 수 있도록 값의 순서와 인코딩을 고정한다. */
