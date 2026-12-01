@@ -34,6 +34,13 @@ data class OrderQueryResponse(
     val lifecycle: String? = null,
     val freshness: String? = null,
     val updatedAt: Instant? = null,
+    val quoteBudget: Long? = null,
+    val executedQuoteAmount: Long? = null,
+    val actualFee: Long? = null,
+    val unusedQuoteBudget: Long? = null,
+    val releasedAmount: Long? = null,
+    val terminationReason: String? = null,
+    val referencePrice: Long? = null,
 )
 
 data class OrderQueryResultStreamResponse(

@@ -23,6 +23,9 @@ import com.exchange.core.ledger.LedgerReconciliationScope
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.ReservationHold
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsLedgerProgress
 import com.exchange.core.trading.FundsLedgerRecovery
@@ -772,8 +775,8 @@ class PostgresOrderQueryFeedStore(
             side = origin.order.side,
             orderType = origin.order.orderType,
             timeInForce = origin.order.timeInForce,
-            price = origin.order.price.value,
-            initialQuantity = origin.order.quantity.value,
+            price = origin.order.price?.value,
+            initialQuantity = origin.order.quantity?.value,
             admissionSequence = origin.admissionSequence,
             marketAdmissionSequence = origin.marketAdmissionSequence,
             filledQuantity = 0,
@@ -781,6 +784,7 @@ class PostgresOrderQueryFeedStore(
             cancelledQuantity = 0,
             notExecutedQuantity = 0,
             state = OrderQueryOrderState.MATCHING_PENDING,
+            quoteBudget = origin.order.quoteBudget?.value,
         )
 
     private fun project(
@@ -801,10 +805,51 @@ class PostgresOrderQueryFeedStore(
                 resultStream = previous.resultStream,
                 lastAffectedResultSequence = previous.lastAffectedResultSequence,
                 financialThrough = previous.financialThrough,
+                executedQuoteAmount = previous.executedQuoteAmount,
+                actualFee = previous.actualFee,
+                unusedQuoteBudget = previous.unusedQuoteBudget,
+                terminationReason = previous.terminationReason,
+                referencePrice = previous.referencePrice,
             )
         originWithPreviousState.requireSuccessorOf(previous)
-        val beforeQuantity = effect.beforeQuantity.value
-        val afterQuantity = effect.afterQuantity.value
+        if (effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED) {
+            val termination = result.events.last() as MarketOrderTerminated
+            require(result.outcome == MatchingOutcome.MATCHED && origin.orderType == OrderType.MARKET)
+            require(termination.orderId == effect.orderId && termination.userId == effect.userId && termination.side == effect.side)
+            require(effect.beforeQuantity?.value == origin.initialQuantity && effect.afterQuantity == termination.remainingQuantity)
+            val sellCompleted = effect.side == Side.SELL && termination.remainingQuantity?.isZero() == true
+            return origin.copy(
+                filledQuantity = termination.executedQuantity.value,
+                remainingQuantity = if (effect.side == Side.BUY) null else 0L,
+                cancelledQuantity = termination.remainingQuantity?.value ?: 0L,
+                state = if (sellCompleted) OrderQueryOrderState.FILLED else OrderQueryOrderState.TERMINATED,
+                resultStream = result.stream,
+                lastAffectedResultSequence = result.resultSequence,
+                financialThrough = maxOf(financial, previous.financialThrough ?: 0),
+                executedQuoteAmount = termination.executedQuoteAmount.value,
+                actualFee = termination.actualFee.value,
+                unusedQuoteBudget = termination.unusedQuoteBudget?.value,
+                terminationReason = termination.reason,
+                referencePrice = termination.referencePrice?.value,
+            )
+        }
+        if (effect.disposition == MatchingOrderDisposition.NOT_EXECUTED && origin.orderType == OrderType.MARKET) {
+            require(result.outcome == MatchingOutcome.NOT_EXECUTED)
+            require(effect.beforeQuantity?.value == origin.initialQuantity && effect.afterQuantity == effect.beforeQuantity)
+            return origin.copy(
+                remainingQuantity = if (origin.side == Side.BUY) null else 0L,
+                notExecutedQuantity = origin.initialQuantity ?: 0L,
+                state = OrderQueryOrderState.NOT_EXECUTED,
+                resultStream = result.stream,
+                lastAffectedResultSequence = result.resultSequence,
+                financialThrough = maxOf(financial, previous.financialThrough ?: 0),
+                executedQuoteAmount = 0,
+                actualFee = 0,
+                unusedQuoteBudget = origin.quoteBudget,
+            )
+        }
+        val beforeQuantity = requireNotNull(effect.beforeQuantity).value
+        val afterQuantity = requireNotNull(effect.afterQuantity).value
         require(beforeQuantity == (previous.remainingQuantity ?: previous.initialQuantity) && afterQuantity in 0..beforeQuantity)
         val filled: Long
         val remaining: Long
@@ -829,7 +874,7 @@ class PostgresOrderQueryFeedStore(
                 filled = 0
                 remaining = 0
                 cancelled = 0
-                notExecuted = origin.initialQuantity
+                notExecuted = requireNotNull(origin.initialQuantity)
                 state = OrderQueryOrderState.NOT_EXECUTED
             }
 
@@ -846,6 +891,10 @@ class PostgresOrderQueryFeedStore(
                         filled > 0L -> OrderQueryOrderState.PARTIALLY_FILLED
                         else -> OrderQueryOrderState.RESTING
                     }
+            }
+
+            MatchingOrderDisposition.MARKET_TERMINATED -> {
+                error("market termination was projected above")
             }
         }
         return origin.copy(

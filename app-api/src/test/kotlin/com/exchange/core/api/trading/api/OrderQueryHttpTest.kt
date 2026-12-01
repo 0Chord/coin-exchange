@@ -14,6 +14,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.common.MarketId
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -928,6 +929,54 @@ class OrderQueryHttpTest {
             (store as PostgresOrderQueryStore).verifySourceReads()
         }
         url = "http://127.0.0.1:${(context as ServletWebServerApplicationContext).webServer!!.port}"
+    }
+
+    @Test
+    fun `시장가 매수 조회는 요청 수량과 반환 완료를 만들어내지 않는다`() {
+        val terminated =
+            record(1, OrderQueryOrderState.MATCHING_PENDING).copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                initialQuantity = null,
+                quoteBudget = 300,
+                filledQuantity = 2,
+                state = OrderQueryOrderState.TERMINATED,
+                resultStream = MatchingResultStream(ClusterLineage(51, 52), lineage, MarketId("BTC-USDT"), 1, 1),
+                lastAffectedResultSequence = 1,
+                financialThrough = 0,
+                executedQuoteAmount = 210,
+                actualFee = 2,
+                unusedQuoteBudget = 88,
+                terminationReason = MarketOrderTerminationReason.NO_LIQUIDITY,
+                referencePrice = 100,
+            )
+        apply(listOf(terminated))
+        store.transitionLifecycle(OrderQueryLifecycle.READY)
+
+        val pending = body(get(terminated.orderId))
+        assertEquals("TERMINATED", pending.path("state").asString())
+        assertEquals("PENDING", pending.path("financialStatus").asString())
+        assertTrue(pending.path("price").isNull)
+        assertTrue(pending.path("initialQuantity").isNull)
+        assertTrue(pending.path("remainingQuantity").isNull)
+        assertEquals(300L, pending.path("quoteBudget").longValue())
+        assertEquals(2L, pending.path("filledQuantity").longValue())
+        assertEquals(88L, pending.path("unusedQuoteBudget").longValue())
+        assertTrue(pending.path("releasedAmount").isNull)
+        assertTrue(pending.path("actualFee").isNull)
+
+        apply(listOf(terminated.copy(financialThrough = 1)), expectedRevision = 1)
+        val completed = body(get(terminated.orderId))
+        assertEquals("APPLIED", completed.path("financialStatus").asString())
+        assertEquals(88L, completed.path("releasedAmount").longValue())
+        assertEquals(2L, completed.path("actualFee").longValue())
+        assertEquals("NO_LIQUIDITY", completed.path("terminationReason").asString())
+        val listed = body(getPath("/orders?userId=U1")).path("orders").single()
+        assertEquals("MARKET", listed.path("orderType").asString())
+        assertTrue(listed.path("initialQuantity").isNull)
+        assertEquals(300L, listed.path("quoteBudget").longValue())
+        assertEquals(88L, listed.path("releasedAmount").longValue())
     }
 
     private fun record(

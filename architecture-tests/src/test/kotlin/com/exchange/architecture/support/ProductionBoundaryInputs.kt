@@ -27,7 +27,13 @@ object ProductionBoundaryInputs {
             "$BASE.trading.MatchingResultStream",
         )
     private val httpEnums =
-        setOf("$BASE.order.Side", "$BASE.order.OrderType", "$BASE.order.TimeInForce", "$BASE.trading.MatchingResultDirection")
+        setOf(
+            "$BASE.order.Side",
+            "$BASE.order.OrderType",
+            "$BASE.order.TimeInForce",
+            "$BASE.trading.MatchingResultDirection",
+            "$BASE.matching.MarketOrderTerminationReason",
+        )
 
     // HTTP가 변환하는 공개 입력·결과만 DATA로 분류한다.
     private val applicationHttpData =

@@ -473,6 +473,12 @@ class PostgresOrderQueryStore(
                 },
             "lastAffectedResultSequence" to record.lastAffectedResultSequence,
             "financialThrough" to record.financialThrough,
+            "quoteBudget" to record.quoteBudget,
+            "executedQuoteAmount" to record.executedQuoteAmount,
+            "actualFee" to record.actualFee,
+            "unusedQuoteBudget" to record.unusedQuoteBudget,
+            "terminationReason" to record.terminationReason?.name,
+            "referencePrice" to record.referencePrice,
         )
 
     private fun <T> write(action: () -> T): T =
@@ -522,6 +528,12 @@ class PostgresOrderQueryStore(
                 "resultStream",
                 "lastAffectedResultSequence",
                 "financialThrough",
+                "quoteBudget",
+                "executedQuoteAmount",
+                "actualFee",
+                "unusedQuoteBudget",
+                "terminationReason",
+                "referencePrice",
             )
         val STREAM_FIELDS = setOf("matchingLineage", "fundsLineage", "marketId", "ownershipEpoch", "configurationVersion")
     }

@@ -544,6 +544,7 @@ internal class OrderQueryFeedWorker(
             return
         }
 
+        // 미완료 예산형 주문도 제외하지 않는다. 두 prefix가 같아졌는데 예약이 남았다면 빈 주문장과 대조해 차단한다.
         val expectedOrders = funds.orders.associate { it.orderId to (it.userId to it.remainingQuantity) }
         val matchingOrders = matching.orders.associate { it.orderId to (it.userId to it.remainingQuantity) }
         val ordersMatch =
@@ -648,6 +649,16 @@ internal class OrderQueryFeedWorker(
             reply.topologySha256 != topology || reply.recovery == null
         ) {
             throw OrderQueryLedgerException(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE, "복구 상태를 읽을 수 없다 (${reply.code})")
+        }
+        val recovery = reply.recovery
+        val validOrders =
+            if (role == TradingServiceRole.FUNDS) {
+                recovery.orders.all { it.assetId != null && it.hold != null }
+            } else {
+                recovery.balances.isEmpty() && recovery.orders.all { it.remainingQuantity != null && it.assetId == null && it.hold == null }
+            }
+        if (!validOrders) {
+            throw OrderQueryLedgerException(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE, "복구 주문의 수량·예약 증거가 역할과 다르다")
         }
         return reply
     }

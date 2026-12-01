@@ -122,6 +122,22 @@ class PostgresOrderQueryFeedStoreTest {
         migratedLedgerFixture.feed.applyLedgerPage(listOf(migratedLedgerFixture.ledgerBatch(1)))
         migratedBalanceFixture = fixture(supportedOnlyA = true)
         migratedBalanceFixture.feed.applyLedgerPage(listOf(migratedBalanceFixture.ledgerBatch(1)))
+        // 이전 실행 버전의 LIMIT JSON에는 시장가 필드가 없었다. 그 형식을 실제 migration에 넘긴다.
+        jdbc.jdbcTemplate.execute(
+            """
+            update order_query.order_record set record_payload = record_payload -
+                array['quoteBudget', 'executedQuoteAmount', 'actualFee', 'unusedQuoteBudget', 'terminationReason', 'referencePrice'];
+            update order_query.applied_batch b set batch_payload = jsonb_set(b.batch_payload, '{records}',
+                coalesce((select jsonb_agg(item.record -
+                    array['quoteBudget', 'executedQuoteAmount', 'actualFee', 'unusedQuoteBudget', 'terminationReason', 'referencePrice']
+                    order by item.position)
+                    from jsonb_array_elements(b.batch_payload -> 'records') with ordinality as item(record, position)), '[]'::jsonb));
+            update order_query.feed_consumer c set configuration_payload = jsonb_set(c.configuration_payload, '{contexts}',
+                (select jsonb_object_agg(entry.key, jsonb_set(entry.value, '{market}',
+                    (entry.value -> 'market') - 'marketOrderProtectionBps'))
+                from jsonb_each(c.configuration_payload -> 'contexts') as entry(key, value)));
+            """.trimIndent(),
+        )
         migrations.target(MigrationVersion.LATEST).load().migrate()
     }
 
@@ -1378,17 +1394,117 @@ class PostgresOrderQueryFeedStoreTest {
         }
     }
 
+    @Test
+    fun `시장가 매수는 금액형 원문과 종료 이유를 보존하고 정산 전 수수료를 확정하지 않는다`() {
+        val f =
+            fixture(
+                settlementEnabled = true,
+                fees = MakerTakerFeeRates(FeeRate.ZERO, FeeRate(10_000)),
+                marketOrderProtectionBps = 1_000,
+            )
+        val firstMaker = f.input(1, side = Side.SELL, quantity = 1, price = 100)
+        val secondMaker = f.input(2, side = Side.SELL, quantity = 1, price = 110)
+        val buyer = f.input(3, quantity = null, price = null, orderType = OrderType.MARKET, quoteBudget = 300)
+        val results =
+            listOf(firstMaker, secondMaker, buyer).map { input ->
+                f.admit(input)
+                val result = assertNotNull(f.owner.apply(input).result)
+                f.match(result)
+                result
+            }
+        f.verify(3, 3)
+
+        val record = assertNotNull(f.read(buyer).record)
+        assertNull(record.price)
+        assertNull(record.initialQuantity)
+        assertNull(record.remainingQuantity)
+        assertEquals(300L, record.quoteBudget)
+        assertEquals(2L, record.filledQuantity)
+        assertEquals(210L, record.executedQuoteAmount)
+        assertEquals(88L, record.unusedQuoteBudget)
+        assertEquals(OrderQueryOrderState.TERMINATED, record.state)
+        assertEquals("NO_LIQUIDITY", record.terminationReason?.name)
+        assertEquals(OrderQueryFinancialStatus.PENDING, record.financialStatus)
+        val pendingFills = f.readFills(buyer)
+        assertTrue(pendingFills.fills.all { it.chargedFee == null })
+        assertNull(pendingFills.settledFeeTotal)
+
+        for (result in results) f.feed.applySettlement(f.settlement(result, takerFee = 1))
+        repeat(3) { f.feed.applyFinancial(f.watermark(3)) }
+        val reopened = f.reopen()
+        val applied = assertNotNull(reopened.read(buyer).record)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, applied.financialStatus)
+        assertEquals(record.copy(financialThrough = 3), applied)
+        val settledFills = reopened.readFills(buyer)
+        assertEquals(OrderChargedFee(amount = "2", assetId = "QUOTE"), settledFills.settledFeeTotal)
+        assertEquals(listOf(100L, 110L), assertNotNull(settledFills.fills).map { it.price })
+        val beforeRetry = reopened.feed.progress()
+        reopened.match(results.last())
+        assertEquals(beforeRetry, reopened.feed.progress())
+    }
+
+    @Test
+    fun `시장가 매도 잔량과 빈 주문장의 매수 예산은 전량 체결로 표시하지 않는다`() {
+        val f = fixture(settlementEnabled = true, marketOrderProtectionBps = 1_000)
+        val maker = f.input(1, quantity = 1)
+        val seller = f.input(2, side = Side.SELL, quantity = 3, price = null, orderType = OrderType.MARKET)
+        for (input in listOf(maker, seller)) {
+            f.admit(input)
+            val result = assertNotNull(f.owner.apply(input).result)
+            f.match(result)
+            f.feed.applySettlement(f.settlement(result))
+        }
+        f.verify(2, 2)
+        val sellRecord = assertNotNull(f.read(seller).record)
+        assertNull(sellRecord.price)
+        assertEquals(3L, sellRecord.initialQuantity)
+        assertEquals(1L, sellRecord.filledQuantity)
+        assertEquals(0L, sellRecord.remainingQuantity)
+        assertEquals(2L, sellRecord.cancelledQuantity)
+        assertEquals(OrderQueryOrderState.TERMINATED, sellRecord.state)
+        assertEquals("NO_LIQUIDITY", sellRecord.terminationReason?.name)
+        repeat(2) { f.feed.applyFinancial(f.watermark(2)) }
+        assertEquals(
+            OrderQueryFinancialStatus.APPLIED,
+            f
+                .reopen()
+                .read(seller)
+                .record!!
+                .financialStatus,
+        )
+
+        val emptyBuy = f.input(3, quantity = null, price = null, orderType = OrderType.MARKET, quoteBudget = 100)
+        f.admit(emptyBuy)
+        val emptyResult = assertNotNull(f.owner.apply(emptyBuy).result)
+        f.match(emptyResult)
+        f.feed.applySettlement(f.settlement(emptyResult))
+        f.feed.applyFinancial(f.watermark(3))
+        val emptyRecord = assertNotNull(f.read(emptyBuy).record)
+        assertEquals(OrderQueryOrderState.TERMINATED, emptyRecord.state)
+        assertEquals(0L, emptyRecord.filledQuantity)
+        assertEquals(100L, emptyRecord.unusedQuoteBudget)
+        assertNull(emptyRecord.initialQuantity)
+        assertNull(emptyRecord.referencePrice)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, emptyRecord.financialStatus)
+    }
+
     private fun fixture(
         supportedOnlyA: Boolean = false,
         aMarketName: String = "A-QUOTE",
         sourceIdentity: String? = null,
         settlementEnabled: Boolean = false,
         fees: MakerTakerFeeRates = MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO),
+        marketOrderProtectionBps: Int? = null,
     ): Fixture {
         val funds = ClusterLineage(identities.incrementAndGet(), 42)
         val matching = ClusterLineage(43, 44)
         val feePolicy = TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, fees)
-        val a = TradingMarketContext(MarketDefinition(MarketId(aMarketName), AssetId("A"), AssetId("QUOTE"), 0, 1, 1), feePolicy, 0)
+        val a =
+            TradingMarketContext(
+                MarketDefinition(MarketId(aMarketName), AssetId("A"), AssetId("QUOTE"), 0, 1, 1, marketOrderProtectionBps),
+                feePolicy,
+                0,
+            )
         val b = TradingMarketContext(MarketDefinition(MarketId("B-QUOTE"), AssetId("B"), AssetId("QUOTE"), 0, 1, 1), feePolicy, 1)
         val contexts = listOf(a, b)
         val manifest =
@@ -1486,11 +1602,14 @@ class PostgresOrderQueryFeedStoreTest {
         fun input(
             admission: Long,
             side: Side = Side.BUY,
-            quantity: Long = 3,
+            quantity: Long? = 3,
             market: TradingMarketContext = a,
             dispatch: Long = admission,
             marketAdmission: Long = dispatch,
             userId: UserId = UserId("u$admission"),
+            price: Long? = 100,
+            orderType: OrderType = OrderType.LIMIT,
+            quoteBudget: Long? = null,
         ): FundsOrderDispatch {
             val order =
                 OrderAdmissionInput(
@@ -1498,10 +1617,11 @@ class PostgresOrderQueryFeedStoreTest {
                     TradingIdentifiers.order(namespace.fundsLineage, admission),
                     userId,
                     side,
-                    OrderType.LIMIT,
-                    TimeInForce.GTC,
-                    Price(100),
-                    Quantity(quantity),
+                    orderType,
+                    if (orderType == OrderType.MARKET) TimeInForce.IOC else TimeInForce.GTC,
+                    price?.let(::Price),
+                    quantity?.let(::Quantity),
+                    quoteBudget?.let(::Amount),
                 )
             val requirement =
                 OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())).calculate(
@@ -1510,6 +1630,8 @@ class PostgresOrderQueryFeedStoreTest {
                     order.price,
                     order.quantity,
                     market.feePolicySnapshot,
+                    orderType = orderType,
+                    quoteBudget = order.quoteBudget,
                 )
             val reservation =
                 OrderReservation.create(
@@ -1521,6 +1643,8 @@ class PostgresOrderQueryFeedStoreTest {
                     order.quantity,
                     requirement,
                     market.feePolicySnapshot,
+                    orderType = orderType,
+                    quoteBudget = order.quoteBudget,
                 )
             val stream = streams.getValue(market.market.marketId.value)
             return FundsOrderDispatch(

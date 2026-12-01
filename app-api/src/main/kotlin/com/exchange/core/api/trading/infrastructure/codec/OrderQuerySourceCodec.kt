@@ -111,13 +111,17 @@ internal data class OrderQueryRecovery(
 internal data class OrderQueryRecoveryOrder(
     val orderId: OrderId,
     val userId: UserId,
-    val remainingQuantity: Quantity,
+    val remainingQuantity: Quantity?,
     val assetId: AssetId? = null,
     val hold: Amount? = null,
 ) {
     init {
         require((assetId == null) == (hold == null))
-        require(remainingQuantity.value > 0 && (hold == null || hold.value > 0))
+        require(remainingQuantity == null || remainingQuantity.value > 0)
+        require(hold == null || hold.value > 0)
+        require(remainingQuantity != null || (assetId != null && hold != null)) {
+            "a budget order requires its reserved asset and remaining hold"
+        }
     }
 }
 
@@ -557,7 +561,7 @@ internal class OrderQuerySourceCodec(
         for (order in recovery.orders) {
             text(order.orderId.value)
             text(order.userId.value)
-            writeLong(order.remainingQuantity.value)
+            writeLong(order.remainingQuantity?.value ?: -1L)
             writeBoolean(order.assetId != null)
             if (order.assetId != null) {
                 text(order.assetId.value)
@@ -587,7 +591,9 @@ internal class OrderQuerySourceCodec(
             List(count(RECOVERY_PAGE_ROWS)) {
                 val orderId = OrderId(text())
                 val userId = UserId(text())
-                val remainingQuantity = Quantity(readLong())
+                val quantityValue = readLong()
+                require(quantityValue == -1L || quantityValue > 0) { "invalid recovery quantity" }
+                val remainingQuantity = if (quantityValue == -1L) null else Quantity(quantityValue)
                 if (readBoolean()) {
                     val asset = AssetId(text())
                     val hold = Amount(readLong())

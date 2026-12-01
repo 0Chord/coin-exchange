@@ -49,18 +49,18 @@ internal class PublicOrderBook(
                 val taker = result.effects.first()
                 // 신규 주문은 매칭 전 주문장에 없으므로 대기하게 된 잔량만 더한다.
                 if (taker.disposition == MatchingOrderDisposition.RESTING) {
-                    stageQuantity(updated, taker, taker.afterQuantity.value)
+                    stageQuantity(updated, taker, requireNotNull(taker.afterQuantity).value)
                 }
                 for (index in 1 until result.effects.size) {
                     val maker = result.effects[index]
-                    val change = maker.afterQuantity.value - maker.beforeQuantity.value
+                    val change = requireNotNull(maker.afterQuantity).value - requireNotNull(maker.beforeQuantity).value
                     stageQuantity(updated, maker, change)
                 }
             }
 
             MatchingOutcome.CANCELLED -> {
                 val cancelled = result.effects.single()
-                stageQuantity(updated, cancelled, -cancelled.beforeQuantity.value)
+                stageQuantity(updated, cancelled, -requireNotNull(cancelled.beforeQuantity).value)
             }
 
             MatchingOutcome.NOT_EXECUTED, MatchingOutcome.CANCEL_REJECTED -> {
@@ -88,7 +88,7 @@ internal class PublicOrderBook(
         effect: MatchingOrderEffect,
         change: Long,
     ) {
-        val key = LevelKey(effect.side, effect.origin.order.price.value)
+        val key = LevelKey(effect.side, requireNotNull(effect.origin.order.price).value)
         val previous = updated[key] ?: levels(key.side)[key.price] ?: BigInteger.ZERO
         val quantity = previous.add(BigInteger.valueOf(change))
         require(quantity.signum() >= 0) { "호가 잔량이 음수입니다: ${key.side} ${key.price}" }
