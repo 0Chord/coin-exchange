@@ -11,7 +11,9 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedCommandEnvelope
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
+import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
+import com.exchange.core.common.Quantity
 import com.exchange.core.trading.AdmissionCode
 import com.exchange.core.trading.AdmissionReceipt
 import org.junit.jupiter.api.AfterAll
@@ -58,6 +60,33 @@ class BoundedTradingOrderHttpTest {
         if (::context.isInitialized) context.close()
         client.close()
         if (::root.isInitialized) Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+    }
+
+    @Test fun `시장가 예산 매수와 수량 매도는 실제 HTTP에서 구별하고 충돌 필드는 전송하지 않는다`() {
+        val path = "/api/trading/v3/markets/BTC-USDT/orders"
+        val common = "\"userId\":\"U1\",\"channel\":0,\"epoch\":1,\"sequence\":7,\"expectedConfigurationVersion\":1"
+        val buy = "{$common,\"side\":\"BUY\",\"orderType\":\"MARKET\",\"timeInForce\":\"IOC\",\"quoteBudget\":300}"
+        val sell = "{$common,\"side\":\"SELL\",\"orderType\":\"MARKET\",\"timeInForce\":\"IOC\",\"quantity\":3}"
+        val probe = context.getBean(BoundedHttpProbe::class.java)
+        assertEquals(202, post(path, buy).statusCode())
+        val buyCommand = assertIs<BoundedTradingCommand.Admit>(probe.requests.last().command)
+        assertEquals(Amount(300), buyCommand.intent.quoteBudget)
+        assertEquals(null, buyCommand.intent.quantity)
+        assertEquals(null, buyCommand.intent.price)
+        assertEquals(202, post(path, sell).statusCode())
+        val sellCommand = assertIs<BoundedTradingCommand.Admit>(probe.requests.last().command)
+        assertEquals(Quantity(3), sellCommand.intent.quantity)
+        assertEquals(null, sellCommand.intent.quoteBudget)
+        val offers = probe.requests.size
+        for (invalid in listOf(
+            buy.replace("300}", "300,\"quantity\":1}"),
+            buy.replace("300}", "300,\"price\":100}"),
+            buy.replace("300", "0"),
+            sell.replace("3}", "3,\"quoteBudget\":300}"),
+        )) {
+            assertEquals(400, post(path, invalid).statusCode())
+        }
+        assertEquals(offers, probe.requests.size)
     }
 
     @Test fun `HTTP v3 preserves token and returns the server issued order identity`() {

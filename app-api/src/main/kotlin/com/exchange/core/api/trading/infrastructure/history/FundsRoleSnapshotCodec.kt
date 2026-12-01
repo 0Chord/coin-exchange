@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.SettlementFactCodec
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
@@ -699,21 +700,43 @@ internal class FundsRoleSnapshotCodec {
         text(order.side.name)
         text(order.orderType.name)
         text(order.timeInForce.name)
-        writeLong(order.price.value)
-        writeLong(order.quantity.value)
+        writeLong(order.price?.value ?: -1L)
+        writeLong(order.quantity?.value ?: -1L)
+        if (order.orderType == OrderType.MARKET) {
+            writeBoolean(order.quoteBudget != null)
+            order.quoteBudget?.let { writeLong(it.value) }
+        }
     }
 
-    private fun DataInputStream.order() =
-        OrderAdmissionInput(
-            MarketId(text()),
-            OrderId(text()),
-            UserId(text()),
-            Side.valueOf(text()),
-            OrderType.valueOf(text()),
-            TimeInForce.valueOf(text()),
-            Price(readLong()),
-            Quantity(readLong()),
+    private fun DataInputStream.order(): OrderAdmissionInput {
+        val marketId = MarketId(text())
+        val orderId = OrderId(text())
+        val userId = UserId(text())
+        val side = Side.valueOf(text())
+        val orderType = OrderType.valueOf(text())
+        val timeInForce = TimeInForce.valueOf(text())
+        val price = readLong()
+        val quantity = readLong()
+        val budget =
+            if (orderType == OrderType.MARKET) {
+                val presence = readUnsignedByte()
+                require(presence in 0..1) { "invalid market budget presence" }
+                if (presence == 1) Amount(readLong()) else null
+            } else {
+                null
+            }
+        return OrderAdmissionInput(
+            marketId,
+            orderId,
+            userId,
+            side,
+            orderType,
+            timeInForce,
+            price.takeIf { it != -1L }?.let(::Price),
+            quantity.takeIf { it != -1L }?.let(::Quantity),
+            budget,
         )
+    }
 
     private fun DataOutputStream.text(value: String) = blob(value.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
 

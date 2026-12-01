@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionCommand
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
@@ -37,8 +38,6 @@ class AdmissionCommandCodec {
                 .setSide(WireSide.valueOf(command.order.side.name))
                 .setOrderType(WireOrderType.valueOf(command.order.orderType.name))
                 .setTimeInForce(WireTimeInForce.valueOf(command.order.timeInForce.name))
-                .setPrice(command.order.price.value)
-                .setQuantity(command.order.quantity.value)
                 .setBaseAssetScale(command.market.baseAssetScale)
                 .setProductType(WireProductType.valueOf(command.feePolicySnapshot.productType.name))
                 .setFeeTier(WireFeeTier.valueOf(command.feePolicySnapshot.feeTier.name))
@@ -61,7 +60,12 @@ class AdmissionCommandCodec {
                 .setLedgerTransactionId(AdmissionMessageFormat.text(command.ledgerTransactionId))
                 .setPriceTick(command.market.priceTick)
                 .setQuantityStep(command.market.quantityStep)
-                .build()
+                .apply {
+                    command.order.price?.let { price = it.value }
+                    command.order.quantity?.let { quantity = it.value }
+                    command.order.quoteBudget?.let { quoteBudget = it.value }
+                    command.market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it }
+                }.build()
         return AdmissionMessageFormat.encode(AdmissionMessageFormat.COMMAND, message)
     }
 
@@ -77,7 +81,7 @@ class AdmissionCommandCodec {
             // optional 필드의 기본값으로 누락된 입력을 채우면 원래 명령과 다른 판단을 할 수 있다.
             AdmissionMessageFormat.verify(
                 message.hasSide() && message.hasOrderType() && message.hasTimeInForce() &&
-                    message.hasPrice() && message.hasQuantity() && message.hasBaseAssetScale() &&
+                    message.hasBaseAssetScale() &&
                     message.hasProductType() && message.hasFeeTier() && message.hasScheduleVersion() &&
                     message.hasMakerPpm() && message.hasTakerPpm() && message.hasOccurredAtEpochSecond() &&
                     message.hasOccurredAtNano() && message.hasRequestId() && message.hasUserId() &&
@@ -90,6 +94,17 @@ class AdmissionCommandCodec {
                 "가격·수량 단위는 함께 존재하거나 함께 생략해야 합니다",
             )
             AdmissionMessageFormat.verify(message.occurredAtNano in 0..999_999_999, "나노초 범위가 잘못됐습니다")
+            // v2에서 MARKET·IOC도 가격/수량 원문을 전달한 뒤 업무 거절했다. 그 기록은 재생 가능하게 유지한다.
+            val legacyOrderFields = message.hasPrice() && message.hasQuantity() && !message.hasQuoteBudget()
+            if (!legacyOrderFields) {
+                requireOrderInputFields(
+                    OrderType.valueOf(message.orderType.name),
+                    Side.valueOf(message.side.name),
+                    message.hasPrice(),
+                    message.hasQuantity(),
+                    message.hasQuoteBudget(),
+                )
+            }
             AdmissionCommandPayload(
                 AdmissionMessageFormat.text(message.requestId),
                 OrderAdmissionInput(
@@ -99,8 +114,9 @@ class AdmissionCommandCodec {
                     Side.valueOf(message.side.name),
                     OrderType.valueOf(message.orderType.name),
                     TimeInForce.valueOf(message.timeInForce.name),
-                    Price(message.price),
-                    Quantity(message.quantity),
+                    if (message.hasPrice()) Price(message.price) else null,
+                    if (message.hasQuantity()) Quantity(message.quantity) else null,
+                    if (message.hasQuoteBudget()) Amount(message.quoteBudget) else null,
                 ),
                 marketDefinition(message),
                 TradingFeePolicySnapshot(
@@ -122,11 +138,13 @@ class AdmissionCommandCodec {
         val scale = message.baseAssetScale
         val priceTick = if (message.hasPriceTick()) message.priceTick else 1L
         val quantityStep = if (message.hasQuantityStep()) message.quantityStep else legacyQuantitySteps.getOrNull(scale)
+        val protectionBps = if (message.hasMarketOrderProtectionBps()) message.marketOrderProtectionBps else null
         val previous = marketDefinitions
         for (definition in previous) {
             if (definition.marketId.value == marketId && definition.baseAssetId.value == baseAssetId &&
                 definition.quoteAssetId.value == quoteAssetId && definition.baseAssetScale == scale &&
-                definition.priceTick == priceTick && definition.quantityStep == quantityStep
+                definition.priceTick == priceTick && definition.quantityStep == quantityStep &&
+                definition.marketOrderProtectionBps == protectionBps
             ) {
                 return definition
             }
@@ -141,9 +159,16 @@ class AdmissionCommandCodec {
                     scale,
                     priceTick = message.priceTick,
                     quantityStep = message.quantityStep,
+                    marketOrderProtectionBps = protectionBps,
                 )
             } else {
-                MarketDefinition(MarketId(marketId), AssetId(baseAssetId), AssetId(quoteAssetId), scale)
+                MarketDefinition(
+                    MarketId(marketId),
+                    AssetId(baseAssetId),
+                    AssetId(quoteAssetId),
+                    scale,
+                    marketOrderProtectionBps = protectionBps,
+                )
             }
         if (previous.size < MARKET_DEFINITION_CACHE_CAPACITY) marketDefinitions = previous + definition
         return definition

@@ -63,6 +63,36 @@ class BoundedTradingStateCodecTest {
         )
 
     @Test
+    fun `시장가 원문의 생략 수량과 예산은 최초 거절 응답과 함께 복원된다`() {
+        val original = state()
+        original.initialize(manifest)
+        val user = UserId("U1")
+        original.rotateEpoch(user, 0, 0)
+        val token = RequestToken(user, 0, 1, 1)
+        val intent =
+            OrderIntent(
+                MarketId("BTC-USDT"),
+                1,
+                Side.BUY,
+                OrderType.MARKET,
+                TimeInForce.IOC,
+                null,
+                null,
+                Amount(300),
+            )
+        val first = assertIs<AdmissionReply.Recorded>(original.admit(token, intent, Instant.EPOCH)).receipt
+        val bytes = ByteArrayOutputStream()
+        codec.write(original.recoveryState(), 512, bytes)
+        val restored = state()
+        restored.restoreRecoveryState(codec.read(ByteArrayInputStream(bytes.toByteArray()), manifest, 512))
+        assertEquals(first, assertIs<AdmissionReply.Recorded>(restored.admit(token, intent, Instant.EPOCH)).receipt)
+        assertEquals(
+            "REQUEST_CONTENT_CONFLICT",
+            assertIs<AdmissionReply.Refused>(restored.admit(token, intent.copy(quoteBudget = Amount(301)), Instant.EPOCH)).reason,
+        )
+    }
+
+    @Test
     fun `manifest and minimal snapshot restore pending reservation without a history index`() {
         assertEquals(manifest, codec.decodeManifest(codec.encodeManifest(manifest)))
         val state = state()

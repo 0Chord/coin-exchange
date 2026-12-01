@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.application
 
 import com.exchange.core.common.MarketId
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -146,6 +147,85 @@ class OrderQueryModelTest {
         assertFailsWith<IllegalArgumentException> { progress(2, 1) }
         assertEquals(OrderQueryFreshness.CAUGHT_UP, progress(1, 1).freshness)
         assertEquals(OrderQueryFreshness.LAGGING, progress(1, 2).freshness)
+    }
+
+    @Test
+    fun `시장가 매수는 요청 수량을 만들지 않고 미사용 예산과 반환 대기를 구분한다`() {
+        val pending =
+            pending().copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                initialQuantity = null,
+                quoteBudget = 300,
+            )
+        val terminated =
+            pending.copy(
+                state = OrderQueryOrderState.TERMINATED,
+                filledQuantity = 2,
+                resultStream = STREAM,
+                lastAffectedResultSequence = 7,
+                financialThrough = 0,
+                executedQuoteAmount = 210,
+                actualFee = 2,
+                unusedQuoteBudget = 88,
+                terminationReason = MarketOrderTerminationReason.NO_LIQUIDITY,
+                referencePrice = 100,
+            )
+        terminated.requireSuccessorOf(pending)
+        assertNull(terminated.initialQuantity)
+        assertNull(terminated.remainingQuantity)
+        assertEquals(OrderQueryPendingReason.RELEASE, terminated.pendingReason)
+        assertEquals(OrderQueryFinancialStatus.PENDING, terminated.financialStatus)
+        val applied = terminated.copy(financialThrough = 7)
+        applied.requireSuccessorOf(terminated)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, applied.financialStatus)
+        assertFailsWith<IllegalArgumentException> { terminated.copy(unusedQuoteBudget = 89) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(state = OrderQueryOrderState.FILLED) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(initialQuantity = 2) }
+        assertFailsWith<IllegalArgumentException> {
+            terminated.copy(executedQuoteAmount = 209, actualFee = 3).requireSuccessorOf(terminated)
+        }
+        val exhausted =
+            terminated.copy(
+                quoteBudget = 212,
+                unusedQuoteBudget = 0,
+                terminationReason = MarketOrderTerminationReason.BUDGET_EXHAUSTED,
+            )
+        assertEquals(OrderQueryPendingReason.SETTLEMENT, exhausted.pendingReason)
+    }
+
+    @Test
+    fun `시장가 매도는 전량 달성과 잔량 종료를 구분하고 수량을 보존한다`() {
+        val pending = pending().copy(side = Side.SELL, orderType = OrderType.MARKET, timeInForce = TimeInForce.IOC, price = null)
+        val terminated =
+            pending.copy(
+                state = OrderQueryOrderState.TERMINATED,
+                filledQuantity = 2,
+                remainingQuantity = 0,
+                cancelledQuantity = 1,
+                resultStream = STREAM,
+                lastAffectedResultSequence = 7,
+                financialThrough = 0,
+                executedQuoteAmount = 199,
+                actualFee = 0,
+                terminationReason = MarketOrderTerminationReason.NO_LIQUIDITY,
+                referencePrice = 100,
+            )
+        terminated.requireSuccessorOf(pending)
+        assertEquals(listOf(3L, 2L, 0L, 1L, 0L), terminated.quantities())
+        assertFailsWith<IllegalArgumentException> { terminated.copy(state = OrderQueryOrderState.FILLED) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(cancelledQuantity = 0) }
+        val filled =
+            terminated.copy(
+                state = OrderQueryOrderState.FILLED,
+                filledQuantity = 3,
+                cancelledQuantity = 0,
+                executedQuoteAmount = 298,
+                terminationReason = MarketOrderTerminationReason.QUANTITY_FILLED,
+            )
+        filled.requireSuccessorOf(pending)
+        assertEquals(OrderQueryOrderState.FILLED, filled.state)
     }
 
     private fun pending(): OrderQueryRecord =

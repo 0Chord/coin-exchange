@@ -138,7 +138,7 @@ class DevelopmentFundingContextRetentionTest {
                 )
 
             assertEquals(AdmissionResultPayload.from(original, first), admit(f, retry))
-            val conflict = retry.copy(order = retry.order.copy(price = Price(retry.order.price.value + 1)))
+            val conflict = retry.copy(order = retry.order.copy(price = Price(requireNotNull(retry.order.price).value + 1)))
             assertEquals(
                 AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT,
                 assertIs<AdmissionResultPayload.Rejected>(admit(f, conflict)).reason,

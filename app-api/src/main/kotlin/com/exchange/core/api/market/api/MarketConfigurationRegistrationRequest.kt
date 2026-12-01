@@ -24,6 +24,7 @@ data class MarketConfigurationMarketRequest(
     @field:Valid val feePolicy: MarketConfigurationFeePolicyRequest,
     @field:Positive @get:JsonInclude(JsonInclude.Include.NON_NULL) val priceTick: Long? = null,
     @field:Positive @get:JsonInclude(JsonInclude.Include.NON_NULL) val quantityStep: Long? = null,
+    @field:Min(0) @field:Max(9_999) @get:JsonInclude(JsonInclude.Include.NON_NULL) val marketOrderProtectionBps: Int? = null,
 ) {
     init {
         require((priceTick == null) == (quantityStep == null)) { "가격·수량 단위는 함께 지정해야 합니다" }

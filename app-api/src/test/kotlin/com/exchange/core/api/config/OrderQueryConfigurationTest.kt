@@ -39,6 +39,7 @@ import kotlin.test.assertTrue
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OrderQueryConfigurationTest {
     private lateinit var database: OrderQueryTestDatabase
+    private val expectedMigrationVersions = (1..19).map(Int::toString) + "21"
 
     @BeforeAll
     fun start() {
@@ -111,7 +112,7 @@ class OrderQueryConfigurationTest {
                 tables,
             )
             assertEquals(
-                (1..19).map(Int::toString),
+                expectedMigrationVersions,
                 database.jdbc().queryForList(
                     "select version from flyway_schema_history where success order by installed_rank",
                     String::class.java,
@@ -176,8 +177,11 @@ class OrderQueryConfigurationTest {
             queryContext(existing.properties).use { context ->
                 assertEquals(before, existing.jdbc().queryForMap("select * from market_configuration_release where config_version = 7"))
                 assertEquals(
-                    19,
-                    existing.jdbc().queryForObject("select count(*) from flyway_schema_history where success", Int::class.java),
+                    expectedMigrationVersions,
+                    existing.jdbc().queryForList(
+                        "select version from flyway_schema_history where success order by installed_rank",
+                        String::class.java,
+                    ),
                 )
                 val orderId = TradingIdentifiers.order(ClusterLineage(41, 42), 1).value
                 assertEquals(OrderQueryCode.QUERY_NOT_READY, context.getBean(OrderQueryUseCase::class.java).get("BTC-USDT", orderId).code)

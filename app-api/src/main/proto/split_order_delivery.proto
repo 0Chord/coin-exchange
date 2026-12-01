@@ -138,6 +138,7 @@ message SplitOrderInput {
   optional exchange.admission.TimeInForce time_in_force = 6;
   optional int64 price = 7;
   optional int64 quantity = 8;
+  optional int64 quote_budget = 9;
 }
 
 message SplitFeePolicy {
@@ -157,6 +158,7 @@ message SplitMarketContext {
   optional int64 quantity_step = 6;
   optional SplitFeePolicy fee_policy = 7;
   optional int32 ordinal = 8;
+  optional int32 market_order_protection_bps = 9;
 }
 
 enum SplitReservationStatus {
@@ -183,6 +185,8 @@ message SplitReservation {
   optional SplitReservationStatus status = 14;
   optional int64 fee_remainder = 15;
   optional int64 released_amount = 16;
+  optional exchange.admission.OrderType order_type = 17;
+  optional int64 quote_budget = 18;
 }
 
 message SplitAppliedAck {

@@ -1,5 +1,6 @@
 package com.exchange.core.matching
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
@@ -7,10 +8,12 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.calculateMarketOrderFee
+import com.exchange.core.order.calculateQuoteAmount
 import java.util.Collections
 
 /**
- * LIMIT/GTC 매칭 상태의 소유자. 한 실행자가 같은 마켓의 명령을 순차 호출해야 한다.
+ * LIMIT/GTC와 MARKET/IOC 매칭 상태의 소유자. 한 실행자가 같은 마켓의 명령을 순차 호출해야 한다.
  *
  * 새 주문은 [prepareSubmit]으로 읽기 전용 후보를 만들고 [apply]에서만 반영한다.
  * 취소도 [prepareCancel]로 후보를 만든 뒤 [apply]에서만 주문장과 순번을 변경한다.
@@ -159,9 +162,11 @@ class MatchingEngine {
         validateNewOrderId(command)
         val baseSequence = lastSequence(command.marketId)
         if (baseSequence == Long.MAX_VALUE) return BoundedSubmitPreparation.SequenceExhausted
+        if (command.orderType == OrderType.MARKET) return prepareMarket(command, maxEvents)
         val fills = mutableListOf<MakerFill>()
         val events = mutableListOf<MatchingEvent>()
-        var remaining = command.quantity
+        val limitPrice = requireNotNull(command.price)
+        var remaining = requireNotNull(command.quantity)
 
         // 다음 사건의 값 객체를 만들기 전에 검사해 임시 목록도 고정 한도를 넘지 않는다.
         fun cannotAppend(): BoundedSubmitPreparation? =
@@ -174,7 +179,7 @@ class MatchingEngine {
         // 없는 마켓을 읽을 때 getOrPut으로 빈 주문장을 만들지 않는다.
         val makers = orderBooks[command.marketId]?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
-            if (remaining.isZero() || !priceCrosses(command.side, command.price, maker.price)) break
+            if (remaining.isZero() || !priceCrosses(command.side, limitPrice, maker.price)) break
             cannotAppend()?.let { return it }
             val quantity = minOf(remaining, maker.remainingQuantity)
             fills +=
@@ -210,11 +215,122 @@ class MatchingEngine {
                     command.orderId,
                     command.userId,
                     command.side,
-                    command.price,
+                    limitPrice,
                     remaining,
                 )
         }
         return BoundedSubmitPreparation.Prepared(SubmitOrderPlan(planToken, baseSequence, command, fills, remaining, events))
+    }
+
+    private fun prepareMarket(
+        command: SubmitOrderCommand,
+        maxEvents: Int,
+    ): BoundedSubmitPreparation {
+        val market = requireNotNull(command.marketDefinition)
+        val feeRate = requireNotNull(command.takerFeePartsPerMillion)
+        val baseSequence = lastSequence(command.marketId)
+        val fills = mutableListOf<MakerFill>()
+        val events = mutableListOf<MatchingEvent>()
+        var remainingQuantity = command.quantity
+        var executedQuantity = 0L
+        var executedQuote = 0L
+        var actualFee = 0L
+        var referencePrice: Price? = null
+        val makers = (orderBooks[command.marketId]?.oppositeOrders(command.side) ?: emptySequence()).iterator()
+
+        fun appendFailure(): BoundedSubmitPreparation? =
+            when {
+                baseSequence > Long.MAX_VALUE - (events.size.toLong() + 1) -> BoundedSubmitPreparation.SequenceExhausted
+                events.size == maxEvents -> BoundedSubmitPreparation.TooLarge
+                else -> null
+            }
+
+        val reason: MarketOrderTerminationReason
+        while (true) {
+            if (remainingQuantity?.isZero() == true) {
+                reason = MarketOrderTerminationReason.QUANTITY_FILLED
+                break
+            }
+            val remainingBudget = command.quoteBudget?.let { budget -> budget.value - executedQuote - actualFee }
+            if (remainingBudget == 0L) {
+                reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
+                break
+            }
+            if (!makers.hasNext()) {
+                reason = MarketOrderTerminationReason.NO_LIQUIDITY
+                break
+            }
+            val maker = makers.next()
+            market.requireOrderUnits(maker.price, maker.remainingQuantity)
+            if (referencePrice == null) referencePrice = maker.price
+            if (!marketPriceProtected(command, referencePrice, maker.price)) {
+                reason = MarketOrderTerminationReason.PRICE_PROTECTION
+                break
+            }
+            val quantity =
+                if (command.side == Side.BUY) {
+                    affordableMarketQuantity(command, maker.price, maker.remainingQuantity, executedQuote)
+                } else {
+                    minOf(requireNotNull(remainingQuantity), maker.remainingQuantity)
+                }
+            if (quantity.isZero()) {
+                reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
+                break
+            }
+            val failure = appendFailure()
+            if (failure != null) return failure
+            val quoteAmount = calculateQuoteAmount(maker.price, quantity, market.baseAssetScale)
+            executedQuote = Math.addExact(executedQuote, quoteAmount.value)
+            executedQuantity = Math.addExact(executedQuantity, quantity.value)
+            actualFee = calculateMarketOrderFee(Amount(executedQuote), feeRate).value
+            fills +=
+                MakerFill(
+                    orderId = maker.orderId,
+                    userId = maker.userId,
+                    side = maker.side,
+                    price = maker.price,
+                    originalQuantity = maker.originalQuantity,
+                    remainingQuantity = maker.remainingQuantity,
+                    filledQuantity = quantity,
+                )
+            events +=
+                TradeExecuted(
+                    marketId = command.marketId,
+                    engineSequence = sequenceAt(baseSequence, events.size),
+                    makerOrderId = maker.orderId,
+                    takerOrderId = command.orderId,
+                    makerUserId = maker.userId,
+                    takerUserId = command.userId,
+                    side = command.side,
+                    price = maker.price,
+                    quantity = quantity,
+                )
+            remainingQuantity = remainingQuantity?.minus(quantity)
+            if (quantity < maker.remainingQuantity && command.side == Side.BUY) {
+                reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
+                break
+            }
+        }
+        val failure = appendFailure()
+        if (failure != null) return failure
+        events +=
+            MarketOrderTerminated(
+                marketId = command.marketId,
+                engineSequence = sequenceAt(baseSequence, events.size),
+                orderId = command.orderId,
+                userId = command.userId,
+                side = command.side,
+                reason = reason,
+                executedQuantity = Quantity(executedQuantity),
+                executedQuoteAmount = Amount(executedQuote),
+                actualFee = Amount(actualFee),
+                remainingQuantity = remainingQuantity,
+                unusedQuoteBudget = command.quoteBudget?.let { budget -> Amount(budget.value - executedQuote - actualFee) },
+                referencePrice = referencePrice,
+            )
+        return BoundedSubmitPreparation.Prepared(
+            SubmitOrderPlan(planToken, baseSequence, command, fills, Quantity.ZERO, events),
+        )
     }
 
     /** 후보 생성이 아닌 같은 마켓의 실제 처리가 기준 상태를 전진시킨다. */
@@ -227,6 +343,16 @@ class MatchingEngine {
         check(plan.events.isNotEmpty()) { "matching plan must contain an event" }
         check(plan.lastEngineSequence == Math.addExact(plan.baseSequence, plan.events.size.toLong())) { "invalid plan sequence range" }
 
+        if (command.orderType == OrderType.MARKET) {
+            val prepared = prepareMarket(command, plan.events.size)
+            check(prepared is BoundedSubmitPreparation.Prepared) { "invalid market matching plan" }
+            check(prepared.plan.fills == plan.fills && prepared.plan.events == plan.events && plan.restingQuantity.isZero()) {
+                "market matching plan differs from the complete current result"
+            }
+            return
+        }
+        val limitPrice = requireNotNull(command.price)
+        val initialQuantity = requireNotNull(command.quantity)
         val book = orderBooks[command.marketId]
         val makerCursor = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
         var filled = 0L
@@ -238,7 +364,7 @@ class MatchingEngine {
             check(book?.find(fill.orderId) === maker) { "matching plan maker index changed" }
             check((makers == null || makers.add(fill.orderId)) && fill.orderId != command.orderId) { "invalid matching plan maker" }
             check(
-                fill.side != command.side && priceCrosses(command.side, command.price, fill.price),
+                fill.side != command.side && priceCrosses(command.side, limitPrice, fill.price),
             ) { "invalid matching plan price or side" }
             check(fill.filledQuantity.value > 0 && fill.filledQuantity <= fill.remainingQuantity) { "invalid matching plan fill quantity" }
             filled = Math.addExact(filled, fill.filledQuantity.value)
@@ -251,12 +377,12 @@ class MatchingEngine {
                     event.side == command.side && event.price == fill.price && event.quantity == fill.filledQuantity,
             ) { "matching plan event does not match maker change" }
         }
-        check(Math.addExact(filled, plan.restingQuantity.value) == command.quantity.value) { "matching plan quantity is not conserved" }
+        check(Math.addExact(filled, plan.restingQuantity.value) == initialQuantity.value) { "matching plan quantity is not conserved" }
         val hasResting = !plan.restingQuantity.isZero()
         check(plan.events.size == plan.fills.size + if (hasResting) 1 else 0) { "invalid matching plan event count" }
         if (hasResting) {
             if (makerCursor.hasNext()) {
-                check(!priceCrosses(command.side, command.price, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
+                check(!priceCrosses(command.side, limitPrice, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
             }
             val event = plan.events.last()
             check(
@@ -276,7 +402,14 @@ class MatchingEngine {
             if (plan.restingQuantity.isZero()) {
                 null
             } else {
-                BookOrder(command.orderId, command.userId, command.side, command.price, command.quantity, plan.restingQuantity)
+                BookOrder(
+                    command.orderId,
+                    command.userId,
+                    command.side,
+                    requireNotNull(command.price),
+                    requireNotNull(command.quantity),
+                    plan.restingQuantity,
+                )
             }
         val book = orderBook(command.marketId)
         seenOrderIds.getOrPut(command.marketId) { HashSet() }.add(command.orderId)
@@ -328,8 +461,13 @@ class MatchingEngine {
     }
 
     private fun validateSupportedSubmit(command: SubmitOrderCommand) {
-        require(command.orderType == OrderType.LIMIT) { "only LIMIT order is supported" }
-        require(command.timeInForce == TimeInForce.GTC) { "only GTC order is supported" }
+        if (command.orderType == OrderType.MARKET) {
+            validateMarketCommand(command)
+            return
+        }
+        require(command.timeInForce == TimeInForce.GTC) { "LIMIT requires GTC" }
+        require(command.price != null && command.quantity != null) { "LIMIT requires price and quantity" }
+        require(command.quoteBudget == null) { "LIMIT cannot carry a market budget" }
     }
 
     private fun validateNewOrderId(command: SubmitOrderCommand) {

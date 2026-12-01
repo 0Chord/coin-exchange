@@ -157,7 +157,7 @@ internal class GtcFundsResultControl(
                         mapOf(
                             "orderId" to reservation.orderId.value,
                             "remainingAmount" to reservation.remainingAmount.value,
-                            "remainingQuantity" to reservation.remainingQuantity.value,
+                            "remainingQuantity" to requireNotNull(reservation.remainingQuantity).value,
                         )
                     }
                 Files.delete(fundsStateRequest)

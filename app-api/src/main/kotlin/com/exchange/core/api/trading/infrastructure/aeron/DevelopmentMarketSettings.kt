@@ -151,7 +151,16 @@ private fun readMarket(
 ): DevelopmentMarketContext {
     require(node.isObject) { "$location: 객체가 필요합니다" }
     val hasMarketUnits = marketUnitKeys.any(node::has)
-    requireFields(node, if (hasMarketUnits) marketKeys + marketUnitKeys else marketKeys, location)
+    val protectionKeys = if (node.has("marketOrderProtectionBps")) setOf("marketOrderProtectionBps") else emptySet()
+    requireFields(node, marketKeys + (if (hasMarketUnits) marketUnitKeys else emptySet()) + protectionKeys, location)
+    val protectionBps =
+        if (node.has("marketOrderProtectionBps")) {
+            val value = integer(node, "marketOrderProtectionBps", location)
+            require(value in 0..9_999) { "$location.marketOrderProtectionBps: 0~9999 정수가 필요합니다" }
+            value.toInt()
+        } else {
+            null
+        }
     val policy = node.path("feePolicy")
     val policyLocation = "$location.feePolicy"
     requireFields(policy, policyKeys, policyLocation)
@@ -167,6 +176,7 @@ private fun readMarket(
                     scale.toInt(),
                     priceTick = integer(node, "priceTick", location),
                     quantityStep = integer(node, "quantityStep", location),
+                    marketOrderProtectionBps = protectionBps,
                 )
             } else {
                 MarketDefinition(
@@ -174,6 +184,7 @@ private fun readMarket(
                     AssetId(text(node, "baseAssetId", location)),
                     AssetId(text(node, "quoteAssetId", location)),
                     scale.toInt(),
+                    marketOrderProtectionBps = protectionBps,
                 )
             }
         return DevelopmentMarketContext(

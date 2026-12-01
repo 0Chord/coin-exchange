@@ -377,18 +377,24 @@ internal fun fundsResultReleaseTransaction(
 ): com.exchange.core.ledger.LedgerTransaction {
     require(
         (result.outcome == MatchingOutcome.NOT_EXECUTED && result.events.isEmpty()) ||
-            (result.outcome == MatchingOutcome.CANCELLED && result.events.singleOrNull() is com.exchange.core.matching.OrderCancelled),
+            (result.outcome == MatchingOutcome.CANCELLED && result.events.singleOrNull() is com.exchange.core.matching.OrderCancelled) ||
+            (result.outcome == MatchingOutcome.MATCHED && result.events.lastOrNull() is com.exchange.core.matching.MarketOrderTerminated),
     )
+    val marketTermination = result.events.lastOrNull() is com.exchange.core.matching.MarketOrderTerminated
     val id =
         if (result.outcome == MatchingOutcome.CANCELLED) {
             "F4" + checkNotNull(result.input.cancel).cancelId.substring(2)
         } else {
-            "F3" +
+            (if (marketTermination) "F5" else "F3") +
                 TradingIdentifiers.settlement(result.stream.fundsLineage, result.input.context.ordinal, result.resultSequence).substring(2)
         }
     return com.exchange.core.ledger.LedgerTransaction(
         id,
-        if (result.outcome == MatchingOutcome.CANCELLED) "ORDER_CANCELLED:$id" else "MATCHING_NOT_EXECUTED:$id",
+        when {
+            marketTermination -> "MARKET_ORDER_TERMINATED:$id"
+            result.outcome == MatchingOutcome.CANCELLED -> "ORDER_CANCELLED:$id"
+            else -> "MATCHING_NOT_EXECUTED:$id"
+        },
         com.exchange.core.ledger.LedgerTransactionType.RELEASE,
         appliedAt,
         listOf(

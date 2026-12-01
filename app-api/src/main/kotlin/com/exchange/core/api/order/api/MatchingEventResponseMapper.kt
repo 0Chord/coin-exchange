@@ -1,5 +1,6 @@
 package com.exchange.core.api.order.api
 
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
@@ -62,6 +63,24 @@ fun MatchingEvent.toResponse(): MatchingEventResponse =
                 orderId = orderId.value,
                 userId = userId.value,
                 reason = reason,
+            )
+        }
+
+        is MarketOrderTerminated -> {
+            MatchingEventResponse(
+                type = "MARKET_ORDER_TERMINATED",
+                marketId = marketId.value,
+                engineSequence = engineSequence,
+                orderId = orderId.value,
+                userId = userId.value,
+                side = side.name,
+                reason = reason.name,
+                quantity = executedQuantity.value,
+                remainingQuantity = remainingQuantity?.value,
+                executedQuoteAmount = executedQuoteAmount.value,
+                actualFee = actualFee.value,
+                unusedQuoteBudget = unusedQuoteBudget?.value,
+                referencePrice = referencePrice?.value,
             )
         }
     }

@@ -561,7 +561,8 @@ internal class SplitOrderDeliveryCodec(
     }
 
     private fun order(value: OrderAdmissionInput): SplitOrderInput {
-        require(value.quantity.value > 0)
+        val requestedQuantity = value.quantity
+        require(requestedQuantity == null || requestedQuantity.value > 0)
         return SplitOrderInput
             .newBuilder()
             .setMarketId(text(value.marketId.value))
@@ -570,14 +571,23 @@ internal class SplitOrderDeliveryCodec(
             .setSide(WireSide.valueOf(value.side.name))
             .setOrderType(WireOrderType.valueOf(value.orderType.name))
             .setTimeInForce(WireTimeInForce.valueOf(value.timeInForce.name))
-            .setPrice(value.price.value)
-            .setQuantity(value.quantity.value)
-            .build()
+            .apply {
+                value.price?.let { price = it.value }
+                value.quantity?.let { quantity = it.value }
+                value.quoteBudget?.let { quoteBudget = it.value }
+            }.build()
     }
 
     private fun order(wire: SplitOrderInput): OrderAdmissionInput {
-        complete(wire)
-        require(wire.quantity > 0)
+        complete(wire, setOf("price", "quantity", "quote_budget"))
+        require(!wire.hasQuantity() || wire.quantity > 0)
+        requireOrderInputFields(
+            OrderType.valueOf(wire.orderType.name),
+            Side.valueOf(wire.side.name),
+            wire.hasPrice(),
+            wire.hasQuantity(),
+            wire.hasQuoteBudget(),
+        )
         return OrderAdmissionInput(
             MarketId(text(wire.marketId)),
             OrderId(text(wire.orderId)),
@@ -585,8 +595,9 @@ internal class SplitOrderDeliveryCodec(
             Side.valueOf(wire.side.name),
             OrderType.valueOf(wire.orderType.name),
             TimeInForce.valueOf(wire.timeInForce.name),
-            Price(wire.price),
-            Quantity(wire.quantity),
+            if (wire.hasPrice()) Price(wire.price) else null,
+            if (wire.hasQuantity()) Quantity(wire.quantity) else null,
+            if (wire.hasQuoteBudget()) Amount(wire.quoteBudget) else null,
         )
     }
 
@@ -623,11 +634,12 @@ internal class SplitOrderDeliveryCodec(
             .setQuantityStep(market.quantityStep)
             .setFeePolicy(fee(value.feePolicySnapshot))
             .setOrdinal(value.ordinal)
+            .apply { market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it } }
             .build()
     }
 
     internal fun context(wire: SplitMarketContext): TradingMarketContext {
-        complete(wire)
+        complete(wire, setOf("market_order_protection_bps"))
         require(wire.ordinal >= 0)
         return TradingMarketContext(
             MarketDefinition(
@@ -637,6 +649,7 @@ internal class SplitOrderDeliveryCodec(
                 wire.baseAssetScale,
                 wire.priceTick,
                 wire.quantityStep,
+                if (wire.hasMarketOrderProtectionBps()) wire.marketOrderProtectionBps else null,
             ),
             fee(wire.feePolicy),
             wire.ordinal,
@@ -652,9 +665,6 @@ internal class SplitOrderDeliveryCodec(
                 .setUserId(text(value.userId.value))
                 .setSide(WireSide.valueOf(value.side.name))
                 .setAssetId(text(value.assetId.value))
-                .setLimitPrice(value.limitPrice.value)
-                .setInitialQuantity(value.initialQuantity.value)
-                .setRemainingQuantity(value.remainingQuantity.value)
                 .setReservedAmount(value.reservedAmount.value)
                 .setRemainingAmount(value.remainingAmount.value)
                 .setFeePolicy(fee(value.feePolicySnapshot))
@@ -662,21 +672,26 @@ internal class SplitOrderDeliveryCodec(
                 .setRemainingFeeReserveAmount(value.remainingFeeReserveAmount.value)
                 .setStatus(SplitReservationStatus.valueOf("SPLIT_${value.status.name}"))
                 .setFeeRemainder(value.feeRemainder.numerator)
+        value.limitPrice?.let { builder.limitPrice = it.value }
+        value.initialQuantity?.let { builder.initialQuantity = it.value }
+        value.remainingQuantity?.let { builder.remainingQuantity = it.value }
+        if (value.orderType != OrderType.LIMIT) builder.orderType = WireOrderType.valueOf(value.orderType.name)
+        value.quoteBudget?.let { builder.quoteBudget = it.value }
         value.releasedAmount?.let { builder.releasedAmount = it.value }
         return builder.build()
     }
 
     private fun reservation(wire: SplitReservation): OrderReservation {
-        complete(wire, setOf("released_amount"))
+        complete(wire, setOf("released_amount", "limit_price", "initial_quantity", "remaining_quantity", "order_type", "quote_budget"))
         return OrderReservation(
             MarketId(text(wire.marketId)),
             OrderId(text(wire.orderId)),
             UserId(text(wire.userId)),
             Side.valueOf(wire.side.name),
             AssetId(text(wire.assetId)),
-            Price(wire.limitPrice),
-            Quantity(wire.initialQuantity),
-            Quantity(wire.remainingQuantity),
+            if (wire.hasLimitPrice()) Price(wire.limitPrice) else null,
+            if (wire.hasInitialQuantity()) Quantity(wire.initialQuantity) else null,
+            if (wire.hasRemainingQuantity()) Quantity(wire.remainingQuantity) else null,
             Amount(wire.reservedAmount),
             Amount(wire.remainingAmount),
             fee(wire.feePolicy),
@@ -685,6 +700,8 @@ internal class SplitOrderDeliveryCodec(
             OrderReservationStatus.valueOf(wire.status.name.removePrefix("SPLIT_")),
             FeeRemainder(wire.feeRemainder),
             if (wire.hasReleasedAmount()) Amount(wire.releasedAmount) else null,
+            if (wire.hasOrderType()) OrderType.valueOf(wire.orderType.name) else OrderType.LIMIT,
+            if (wire.hasQuoteBudget()) Amount(wire.quoteBudget) else null,
         )
     }
 

@@ -35,7 +35,7 @@ class FundsResultValidationRegressionTest {
                         trade.copy(
                             engineSequence = trade.engineSequence + 1,
                             makerOrderId = second.order.orderId,
-                            price = second.order.price,
+                            price = requireNotNull(second.order.price),
                             quantity = Quantity(1),
                         ),
                     ),

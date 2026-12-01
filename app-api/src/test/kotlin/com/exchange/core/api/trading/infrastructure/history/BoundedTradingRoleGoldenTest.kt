@@ -135,14 +135,14 @@ class BoundedTradingRoleGoldenTest {
     }
 
     @Test
-    fun `identity 형식은 실제 실행물 지문만 명시 치환하고 같은 실행물의 복구만 허용한다`() {
-        assertEquals(BASELINE_SCHEMA, BoundedExecutionIdentity.schemaSha256)
+    fun `identity 형식은 현재 실행물과 스키마 지문을 명시 치환하고 같은 실행물의 복구만 허용한다`() {
         val actualArtifact = BoundedExecutionIdentity.artifactSha256
-        val currentManifest = manifest(actualArtifact)
+        val actualSchema = BoundedExecutionIdentity.schemaSha256
+        val currentManifest = manifest(actualArtifact, actualSchema)
         val config =
             DevelopmentFundingSettings(directory.resolve("current-run"), boundedManifest = currentManifest, trustedBoundedControl = true)
-        // 변경된 금융 class 지문만 새 값으로 대조한다. 과거 identity를 새 실행물의 복구 자료로 승인하지 않는다.
-        val expectedIdentity = replaceArtifact(resource("recovery-identity.bin"), actualArtifact)
+        // 원본 형식은 유지하되 실행물 1곳과 스키마 2곳의 지문만 현재 값으로 대조한다.
+        val expectedIdentity = replaceIdentityFingerprints(resource("recovery-identity.bin"), actualArtifact, actualSchema)
         lateinit var snapshotIdentity: String
         DevelopmentFundingRun.open(config).use { run ->
             assertContentEquals(expectedIdentity, Files.readAllBytes(config.runRoot.resolve("recovery-identity.bin")))
@@ -167,10 +167,23 @@ class BoundedTradingRoleGoldenTest {
         assertTrue(differentArtifact != actualArtifact)
         val failure =
             assertFailsWith<IllegalArgumentException> {
-                DevelopmentFundingSettings(directory.resolve("different-run"), boundedManifest = manifest(differentArtifact))
+                DevelopmentFundingSettings(directory.resolve("different-run"), boundedManifest = manifest(differentArtifact, actualSchema))
             }
         assertTrue(failure.message.orEmpty().contains("financial artifact"))
         assertFalse(Files.exists(directory.resolve("different-run")))
+        assertContentEquals(expectedIdentity, Files.readAllBytes(config.runRoot.resolve("recovery-identity.bin")))
+
+        val differentSchema = if (actualSchema != BASELINE_SCHEMA) BASELINE_SCHEMA else "0".repeat(64)
+        assertTrue(differentSchema != actualSchema)
+        val schemaFailure =
+            assertFailsWith<IllegalArgumentException> {
+                DevelopmentFundingSettings(
+                    directory.resolve("different-schema-run"),
+                    boundedManifest = manifest(actualArtifact, differentSchema),
+                )
+            }
+        assertTrue(schemaFailure.message.orEmpty().contains("wire schema"))
+        assertFalse(Files.exists(directory.resolve("different-schema-run")))
         assertContentEquals(expectedIdentity, Files.readAllBytes(config.runRoot.resolve("recovery-identity.bin")))
     }
 
@@ -342,27 +355,29 @@ class BoundedTradingRoleGoldenTest {
         user: String,
     ) = current.liveOrders.single { it.order.userId == UserId(user) }
 
-    private fun manifest(artifact: String = BASELINE_ARTIFACT) =
-        TradingClusterManifest(
-            ClusterLineage(71, 72),
-            "snapshot-continuation-v1",
-            artifact,
-            BASELINE_SCHEMA,
-            7,
-            listOf(
-                TradingMarketContext(
-                    market,
-                    TradingFeePolicySnapshot(
-                        FeeProductType.SPOT,
-                        FeeTier.NORMAL,
-                        1,
-                        MakerTakerFeeRates(FeeRate(4_000), FeeRate(7_000)),
-                    ),
-                    0,
+    private fun manifest(
+        artifact: String = BASELINE_ARTIFACT,
+        schema: String = BASELINE_SCHEMA,
+    ) = TradingClusterManifest(
+        ClusterLineage(71, 72),
+        "snapshot-continuation-v1",
+        artifact,
+        schema,
+        7,
+        listOf(
+            TradingMarketContext(
+                market,
+                TradingFeePolicySnapshot(
+                    FeeProductType.SPOT,
+                    FeeTier.NORMAL,
+                    1,
+                    MakerTakerFeeRates(FeeRate(4_000), FeeRate(7_000)),
                 ),
+                0,
             ),
-            TradingResourceLimits(),
-        )
+        ),
+        TradingResourceLimits(),
+    )
 
     private fun state(): TradingState {
         val fees = TradingFeeReserveCalculator()
@@ -440,14 +455,28 @@ class BoundedTradingRoleGoldenTest {
                 codec.write(current, SNAPSHOT_POSITION, it)
             }.toByteArray()
 
-    private fun replaceArtifact(
+    private fun replaceIdentityFingerprints(
         identity: ByteArray,
         actualArtifact: String,
+        actualSchema: String,
     ): ByteArray {
-        val old = BASELINE_ARTIFACT.toByteArray(Charsets.US_ASCII)
+        val withArtifact = replaceFingerprint(identity, BASELINE_ARTIFACT, actualArtifact, expectedOccurrences = 1)
+        return replaceFingerprint(withArtifact, BASELINE_SCHEMA, actualSchema, expectedOccurrences = 2)
+    }
+
+    private fun replaceFingerprint(
+        identity: ByteArray,
+        baseline: String,
+        actual: String,
+        expectedOccurrences: Int,
+    ): ByteArray {
+        assertEquals(baseline.length, actual.length, "치환할 지문의 바이트 수는 같아야 한다")
+        val old = baseline.toByteArray(Charsets.US_ASCII)
         val offsets = (0..identity.size - old.size).filter { offset -> old.indices.all { identity[offset + it] == old[it] } }
-        assertEquals(1, offsets.size, "원본 실행물 지문 위치가 유일해야 한다")
-        return identity.copyOf().also { actualArtifact.toByteArray(Charsets.US_ASCII).copyInto(it, offsets.single()) }
+        assertEquals(expectedOccurrences, offsets.size, "원본 지문 위치 수가 같아야 한다")
+        val replaced = identity.copyOf()
+        for (offset in offsets) actual.toByteArray(Charsets.US_ASCII).copyInto(replaced, offset)
+        return replaced
     }
 
     private fun resource(name: String): ByteArray =

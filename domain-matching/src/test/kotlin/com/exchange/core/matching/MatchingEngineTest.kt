@@ -701,7 +701,7 @@ class MatchingEngineTest {
     }
 
     @Test
-    fun `지원하지 않는 시장가 주문은 event 생성 전에 실패한다`() {
+    fun `MARKET GTC 주문은 event 생성 전에 실패한다`() {
         val engine = MatchingEngine()
 
         val exception =
@@ -717,7 +717,7 @@ class MatchingEngineTest {
                 )
             }
 
-        assertEquals("only LIMIT order is supported", exception.message)
+        assertEquals("MARKET requires IOC", exception.message)
         assertEquals(
             listOf(entered(seq = 1, orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
             engine.process(submit(orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
@@ -725,7 +725,7 @@ class MatchingEngineTest {
     }
 
     @Test
-    fun `지원하지 않는 IOC 주문은 event 생성 전에 실패한다`() {
+    fun `지원하지 않는 LIMIT IOC 주문은 event 생성 전에 실패한다`() {
         val engine = MatchingEngine()
 
         val exception =
@@ -741,7 +741,7 @@ class MatchingEngineTest {
                 )
             }
 
-        assertEquals("only GTC order is supported", exception.message)
+        assertEquals("LIMIT requires GTC", exception.message)
         assertEquals(
             listOf(entered(seq = 1, orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
             engine.process(submit(orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),

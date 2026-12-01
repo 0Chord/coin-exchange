@@ -138,9 +138,11 @@ class BoundedTradingCodec {
                         .setSide(WireSide.valueOf(i.side.name))
                         .setOrderType(WireOrderType.valueOf(i.orderType.name))
                         .setTimeInForce(WireTimeInForce.valueOf(i.timeInForce.name))
-                        .setPrice(i.price.value)
-                        .setQuantity(i.quantity.value)
-                        .build()
+                        .apply {
+                            i.price?.let { price = it.value }
+                            i.quantity?.let { quantity = it.value }
+                            i.quoteBudget?.let { quoteBudget = it.value }
+                        }.build()
             }
 
             is BoundedTradingCommand.Acknowledge -> {
@@ -235,8 +237,14 @@ class BoundedTradingCodec {
                         known(w)
                         require(
                             w.hasUserId() && w.hasChannel() && w.hasEpoch() && w.hasSequence() && w.hasMarketId() &&
-                                w.hasConfigurationVersion() && w.hasSide() && w.hasOrderType() && w.hasTimeInForce() && w.hasPrice() &&
-                                w.hasQuantity(),
+                                w.hasConfigurationVersion() && w.hasSide() && w.hasOrderType() && w.hasTimeInForce(),
+                        )
+                        requireOrderInputFields(
+                            OrderType.valueOf(w.orderType.name),
+                            Side.valueOf(w.side.name),
+                            w.hasPrice(),
+                            w.hasQuantity(),
+                            w.hasQuoteBudget(),
                         )
                         BoundedTradingCommand.Admit(
                             RequestToken(UserId(text(w.userId)), w.channel, w.epoch, w.sequence),
@@ -246,8 +254,9 @@ class BoundedTradingCodec {
                                 Side.valueOf(w.side.name),
                                 OrderType.valueOf(w.orderType.name),
                                 TimeInForce.valueOf(w.timeInForce.name),
-                                Price(w.price),
-                                Quantity(w.quantity),
+                                if (w.hasPrice()) Price(w.price) else null,
+                                if (w.hasQuantity()) Quantity(w.quantity) else null,
+                                if (w.hasQuoteBudget()) Amount(w.quoteBudget) else null,
                             ),
                         )
                     }

@@ -1,5 +1,6 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
@@ -17,6 +18,35 @@ class TradingRequestInboxTest {
     private val intent = OrderIntent(MarketId("BTC-USDT"), 7, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(3))
     private val receipt = AdmissionReceipt(AdmissionCode.ACCEPTED, TradingIdentifiers.order(lineage, 1), 1, 1)
     private val limits = TradingResourceLimits(requestWindow = 4, maxInboxEntries = 4)
+
+    @Test
+    fun `시장가 예산 원본의 기록과 ACK는 같은 보관 크기를 사용한다`() {
+        val budgetIntent = OrderIntent(MarketId("BTC-USDT"), 7, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(300))
+        val bytes = TradingRequestInbox.canonicalEntryBytes(user, budgetIntent)
+        val inbox = opened(limits.copy(maxInboxBytes = bytes))
+        repeat(8) { index ->
+            val sequence = index + 1L
+            assertEquals(InboxLookup.Ready, inbox.lookup(token(sequence), budgetIntent))
+            inbox.remember(token(sequence), budgetIntent, receipt)
+            assertEquals(bytes, inbox.canonicalBytes)
+            assertEquals(InboxLookup.Rejected(InboxRejection.RETRYABLE_CAPACITY), inbox.lookup(token(sequence + 1), budgetIntent))
+            assertEquals(AckStatus.ACKNOWLEDGED, inbox.acknowledge(user, 0, 1, sequence).status)
+            assertEquals(0L, inbox.canonicalBytes)
+            assertEquals(0, inbox.entryCount)
+        }
+    }
+
+    @Test
+    fun `시장가 예산 원본은 세대 변경 뒤에도 보관량이 남거나 음수가 되지 않는다`() {
+        val budgetIntent = OrderIntent(MarketId("BTC-USDT"), 7, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(300))
+        val inbox = opened()
+        inbox.remember(token(1), budgetIntent, receipt)
+        assertEquals(TradingRequestInbox.canonicalEntryBytes(user, budgetIntent), inbox.canonicalBytes)
+        inbox.rotateEpoch(user, 0, 1)
+        assertEquals(0L, inbox.canonicalBytes)
+        assertEquals(0, inbox.entryCount)
+        assertEquals(InboxLookup.Rejected(InboxRejection.FENCED_EPOCH), inbox.lookup(token(1), budgetIntent))
+    }
 
     @Test
     fun `데이터 요청은 channel을 발급하지 않는다`() {

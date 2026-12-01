@@ -513,7 +513,7 @@ private fun largestNormalMakerCount(first: MatchingResultEnvelope): Int {
                     maker.order.userId,
                     taker.order.userId,
                     Side.BUY,
-                    maker.order.price,
+                    requireNotNull(maker.order.price),
                     Quantity(1),
                 )
             },

@@ -3,6 +3,7 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.MarketDefinition
 import java.util.Collections
@@ -100,6 +101,13 @@ class SettlementFact(
                 val postingBytes = POSTING_HEADER_BYTES + 20L + 2L * assetBytes
                 bytes += tradeBytes(event) + TRANSACTION_ID_BYTES + SOURCE_EVENT_FIXED_BYTES + marketBytes +
                     10 * postingBytes + 4L * userBytes
+            }
+            val termination = result.events.lastOrNull() as? MarketOrderTerminated
+            val returned = termination?.unusedQuoteBudget?.value ?: termination?.remainingQuantity?.value ?: 0L
+            if (returned > 0) {
+                // 같은 시장가 결과의 원장에는 정산 뒤 잔여 예약 반환 한 건이 추가된다.
+                val userBytes = tradingTextBytes(result.input.order.userId.value)
+                bytes += 192L + 2L * (48L + userBytes + 2L * assetBytes)
             }
             return bytes
         }

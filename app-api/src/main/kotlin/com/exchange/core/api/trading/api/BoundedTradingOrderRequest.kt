@@ -20,9 +20,28 @@ data class BoundedTradingOrderRequest(
     val side: Side,
     val orderType: OrderType,
     val timeInForce: TimeInForce,
-    @field:Positive val price: Long,
-    @field:Positive val quantity: Long,
+    @field:Positive val price: Long? = null,
+    @field:Positive val quantity: Long? = null,
+    @field:Positive val quoteBudget: Long? = null,
 ) {
+    init {
+        val validFields =
+            when (orderType) {
+                OrderType.LIMIT -> {
+                    price != null && quantity != null && quoteBudget == null
+                }
+
+                OrderType.MARKET -> {
+                    price == null &&
+                        when (side) {
+                            Side.BUY -> quantity == null && quoteBudget != null
+                            Side.SELL -> quantity != null && quoteBudget == null
+                        }
+                }
+            }
+        require(validFields) { "주문 방식과 방향에 맞는 가격·수량·예산이 필요합니다" }
+    }
+
     fun toSubmission(marketId: String) =
         BoundedTradingOrderSubmission(
             userId,
@@ -36,6 +55,7 @@ data class BoundedTradingOrderRequest(
             timeInForce,
             price,
             quantity,
+            quoteBudget,
         )
 }
 

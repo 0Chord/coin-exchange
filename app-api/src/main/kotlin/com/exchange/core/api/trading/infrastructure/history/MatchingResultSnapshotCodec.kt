@@ -1,14 +1,20 @@
 package com.exchange.core.api.trading.infrastructure.history
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.FundsCancelDispatch
 import com.exchange.core.trading.FundsDispatchStream
 import com.exchange.core.trading.FundsOrderDispatch
@@ -108,13 +114,28 @@ internal class MatchingResultSnapshotCodec {
                     text(event.userId.value)
                     text(event.reason)
                 }
+
+                is MarketOrderTerminated -> {
+                    writeInt(5)
+                    writeLong(event.engineSequence)
+                    text(event.orderId.value)
+                    text(event.userId.value)
+                    writeInt(event.side.ordinal)
+                    writeInt(event.reason.ordinal)
+                    writeLong(event.executedQuantity.value)
+                    writeLong(event.executedQuoteAmount.value)
+                    writeLong(event.actualFee.value)
+                    nullableLong(event.remainingQuantity?.value)
+                    nullableLong(event.unusedQuoteBudget?.value)
+                    nullableLong(event.referencePrice?.value)
+                }
             }
         }
         writeInt(value.effects.size)
         for (effect in value.effects) {
             dispatch(effect.origin, version)
-            writeLong(effect.beforeQuantity.value)
-            writeLong(effect.afterQuantity.value)
+            writeLong(effect.beforeQuantity?.value ?: -1L)
+            writeLong(effect.afterQuantity?.value ?: -1L)
             writeInt(effect.disposition.ordinal)
         }
     }
@@ -186,6 +207,23 @@ internal class MatchingResultSnapshotCodec {
                         OrderCancelRejected(market, readLong(), OrderId(text()), UserId(text()), text())
                     }
 
+                    5 -> {
+                        MarketOrderTerminated(
+                            market,
+                            readLong(),
+                            OrderId(text()),
+                            UserId(text()),
+                            enum(),
+                            enum<MarketOrderTerminationReason>(),
+                            Quantity(readLong()),
+                            Amount(readLong()),
+                            Amount(readLong()),
+                            nullableLong()?.let(::Quantity),
+                            nullableLong()?.let(::Amount),
+                            nullableLong()?.let(::Price),
+                        )
+                    }
+
                     else -> {
                         throw IllegalArgumentException("invalid matching event type")
                     }
@@ -193,7 +231,12 @@ internal class MatchingResultSnapshotCodec {
             }
         val effects =
             List(count(Math.addExact(maximumEvents, 1))) {
-                MatchingOrderEffect(dispatch(::expectedStream, { context }, version), Quantity(readLong()), Quantity(readLong()), enum())
+                MatchingOrderEffect(
+                    dispatch(::expectedStream, { context }, version),
+                    readLong().takeIf { it != -1L }?.let(::Quantity),
+                    readLong().takeIf { it != -1L }?.let(::Quantity),
+                    enum(),
+                )
             }
         return MatchingResultEnvelope(
             MatchingResultStream(stream.matchingLineage, stream.fundsLineage, market, stream.ownershipEpoch, stream.configurationVersion),
@@ -229,8 +272,9 @@ internal class MatchingResultSnapshotCodec {
         writeInt(order.side.ordinal)
         writeInt(order.orderType.ordinal)
         writeInt(order.timeInForce.ordinal)
-        writeLong(order.price.value)
-        writeLong(order.quantity.value)
+        writeLong(order.price?.value ?: -1L)
+        writeLong(order.quantity?.value ?: -1L)
+        if (order.orderType == OrderType.MARKET) nullableLong(order.quoteBudget?.value)
         blob(reservations.encodeReservation(value.reservation), MAX_RESERVATION_BYTES)
         if (version == 2) {
             value.cancel?.let {
@@ -263,16 +307,26 @@ internal class MatchingResultSnapshotCodec {
         val dispatch = readLong()
         val admission = readLong()
         val marketAdmission = readLong()
+        val orderMarketId = MarketId(text())
+        val orderId = OrderId(text())
+        val userId = UserId(text())
+        val side = enum<Side>()
+        val orderType = enum<OrderType>()
+        val timeInForce = enum<TimeInForce>()
+        val price = readLong()
+        val quantity = readLong()
+        val budget = if (orderType == OrderType.MARKET) nullableLong()?.let(::Amount) else null
         val order =
             OrderAdmissionInput(
-                MarketId(text()),
-                OrderId(text()),
-                UserId(text()),
-                enum(),
-                enum(),
-                enum(),
-                Price(readLong()),
-                Quantity(readLong()),
+                orderMarketId,
+                orderId,
+                userId,
+                side,
+                orderType,
+                timeInForce,
+                price.takeIf { it != -1L }?.let(::Price),
+                quantity.takeIf { it != -1L }?.let(::Quantity),
+                budget,
             )
         val reservation = reservations.decodeReservation(blob(MAX_RESERVATION_BYTES))
         val cancel =
@@ -287,6 +341,17 @@ internal class MatchingResultSnapshotCodec {
                 null
             }
         return FundsOrderDispatch(stream, dispatch, admission, marketAdmission, order, reservation, contextFor(market), cancel, version)
+    }
+
+    private fun DataOutputStream.nullableLong(value: Long?) {
+        writeBoolean(value != null)
+        if (value != null) writeLong(value)
+    }
+
+    private fun DataInputStream.nullableLong(): Long? {
+        val presence = readUnsignedByte()
+        require(presence in 0..1) { "invalid optional number presence" }
+        return if (presence == 1) readLong() else null
     }
 
     private inline fun <reified E : Enum<E>> DataInputStream.enum(): E =

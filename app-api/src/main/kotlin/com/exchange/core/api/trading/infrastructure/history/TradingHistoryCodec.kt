@@ -21,6 +21,8 @@ import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceResult
 import com.exchange.core.matching.CancelOrderCommand
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingCommand
 import com.exchange.core.matching.MatchingCommandResult
 import com.exchange.core.matching.MatchingEvent
@@ -65,7 +67,7 @@ internal class TradingHistoryCodec(
     fun decodeRequest(bytes: ByteArray): OrderAdmissionState.RequestRecord = decode(bytes, 1) { request() }
 
     fun encodeReferencedRequest(value: OrderAdmissionState.RequestRecord): ByteArray =
-        encode(7) {
+        encode(7, 1) {
             val accepted = value.result as? OrderAdmissionState.Result.Accepted ?: error("referenced request must be accepted")
             val candidate = accepted.record.candidate
             check(accepted.record.sequence > 0)
@@ -136,15 +138,16 @@ internal class TradingHistoryCodec(
             else -> error("unsupported stored completion frame")
         }
 
-    fun encodePreparation(value: OrderAdmissionState.PreparationRecord): ByteArray = encode(4) { preparation(value) }
+    fun encodePreparation(value: OrderAdmissionState.PreparationRecord): ByteArray = encode(4, 1) { preparation(value) }
 
     fun decodePreparation(bytes: ByteArray): OrderAdmissionState.PreparationRecord = decode(bytes, 4) { preparation() }
 
-    fun encodeReservation(value: OrderReservation): ByteArray = encode(5) { reservation(value) }
+    fun encodeReservation(value: OrderReservation): ByteArray =
+        encode(5, if (value.orderType == OrderType.LIMIT) 1 else VERSION) { reservation(value) }
 
     fun decodeReservation(bytes: ByteArray): OrderReservation = decode(bytes, 5) { reservation() }
 
-    fun encodeTransaction(value: LedgerTransaction): ByteArray = encode(6) { transaction(value) }
+    fun encodeTransaction(value: LedgerTransaction): ByteArray = encode(6, 1) { transaction(value) }
 
     fun decodeTransaction(bytes: ByteArray): LedgerTransaction = decode(bytes, 6) { transaction() }
 
@@ -156,11 +159,12 @@ internal class TradingHistoryCodec(
 
     private fun encode(
         kind: Int,
+        version: Int = VERSION,
         write: Writer.() -> Unit,
     ): ByteArray {
         val frame = FrameBuffer(maximumValueBytes)
-        Writer(DataOutputStream(frame)).write()
-        return frame.finish(kind)
+        Writer(DataOutputStream(frame), version).write()
+        return frame.finish(kind, version)
     }
 
     /** 인코딩마다 버퍼를 따로 소유한다. 헤더 자리를 남겨 두고 완성된 frame만 복사한다. */
@@ -195,12 +199,15 @@ internal class TradingHistoryCodec(
             }
         }
 
-        fun finish(kind: Int): ByteArray {
+        fun finish(
+            kind: Int,
+            version: Int,
+        ): ByteArray {
             val bodyLength = position - HEADER_BYTES
             val checksum = CRC32C().apply { update(bytes, HEADER_BYTES, bodyLength) }.value.toInt()
             val frame = bytes.copyOf(position + Int.SIZE_BYTES)
             putInt(frame, 0, MAGIC)
-            putInt(frame, 4, VERSION)
+            putInt(frame, 4, version)
             putInt(frame, 8, kind)
             putInt(frame, 12, bodyLength)
             putInt(frame, position, checksum)
@@ -227,14 +234,17 @@ internal class TradingHistoryCodec(
         check(bytes.size in FRAME_BYTES..maximumValueBytes) { "invalid history value length" }
         try {
             val input = DataInputStream(ByteArrayInputStream(bytes))
-            check(input.readInt() == MAGIC && input.readInt() == VERSION && input.readInt() == kind) { "unsupported history frame" }
+            check(input.readInt() == MAGIC) { "unsupported history frame" }
+            val version = input.readInt()
+            check(version in 1..VERSION && input.readInt() == kind) { "unsupported history frame" }
+            if (kind == 4 || kind == 6 || kind == 7) check(version == 1) { "unsupported history frame version for its kind" }
             val length = input.readInt()
             check(length == bytes.size - FRAME_BYTES) { "invalid history payload length" }
             val crc = CRC32C().apply { update(bytes, HEADER_BYTES, length) }.value.toInt()
             input.skipNBytes(length.toLong())
             check(input.readInt() == crc) { "history payload checksum mismatch" }
             val body = ByteArrayInputStream(bytes, HEADER_BYTES, length)
-            val result = Reader(DataInputStream(body)).read()
+            val result = Reader(DataInputStream(body), version).read()
             check(body.available() == 0) { "history payload has trailing fields" }
             return result
         } catch (error: Exception) {
@@ -244,6 +254,7 @@ internal class TradingHistoryCodec(
 
     private class Writer(
         val out: DataOutputStream,
+        private val version: Int,
     ) {
         private val textBuffer = ByteArray(1_024)
 
@@ -303,6 +314,7 @@ internal class TradingHistoryCodec(
             out.writeInt(value.baseAssetScale)
             out.writeLong(value.priceTick)
             out.writeLong(value.quantityStep)
+            if (version >= 2) out.writeInt(value.marketOrderProtectionBps ?: -1)
         }
 
         fun order(value: OrderAdmissionInput) {
@@ -312,8 +324,19 @@ internal class TradingHistoryCodec(
             enum(value.side)
             enum(value.orderType)
             enum(value.timeInForce)
-            out.writeLong(value.price.value)
-            out.writeLong(value.quantity.value)
+            if (version >= 2) {
+                nullableLong(value.price?.value)
+                nullableLong(value.quantity?.value)
+                nullableLong(value.quoteBudget?.value)
+            } else {
+                out.writeLong(requireNotNull(value.price).value)
+                out.writeLong(requireNotNull(value.quantity).value)
+            }
+        }
+
+        fun nullableLong(value: Long?) {
+            out.writeBoolean(value != null)
+            if (value != null) out.writeLong(value)
         }
 
         fun reservation(value: OrderReservation) {
@@ -322,9 +345,16 @@ internal class TradingHistoryCodec(
             text(value.userId.value)
             enum(value.side)
             text(value.assetId.value)
-            out.writeLong(value.limitPrice.value)
-            out.writeLong(value.initialQuantity.value)
-            out.writeLong(value.remainingQuantity.value)
+            if (version >= 2) {
+                nullableLong(value.limitPrice?.value)
+                nullableLong(value.initialQuantity?.value)
+                nullableLong(value.remainingQuantity?.value)
+            } else {
+                require(value.orderType == OrderType.LIMIT) { "legacy history cannot store a market reservation" }
+                out.writeLong(requireNotNull(value.limitPrice).value)
+                out.writeLong(requireNotNull(value.initialQuantity).value)
+                out.writeLong(requireNotNull(value.remainingQuantity).value)
+            }
             amount(value.reservedAmount)
             amount(value.remainingAmount)
             policy(value.feePolicySnapshot)
@@ -334,6 +364,10 @@ internal class TradingHistoryCodec(
             out.writeLong(value.feeRemainder.numerator)
             out.writeBoolean(value.releasedAmount != null)
             value.releasedAmount?.let(::amount)
+            if (version >= 2) {
+                enum(value.orderType)
+                nullableLong(value.quoteBudget?.value)
+            }
         }
 
         fun transaction(value: LedgerTransaction) {
@@ -466,8 +500,14 @@ internal class TradingHistoryCodec(
                             value.timeInForce,
                             value.price,
                             value.quantity,
+                            value.quoteBudget,
                         ),
                     )
+                    if (value.orderType == OrderType.MARKET) {
+                        out.writeBoolean(value.marketDefinition != null)
+                        value.marketDefinition?.let(::market)
+                        nullableLong(value.takerFeePartsPerMillion)
+                    }
                 }
 
                 is CancelOrderCommand -> {
@@ -486,6 +526,7 @@ internal class TradingHistoryCodec(
                     is OrderEnteredBook -> 2
                     is OrderCancelled -> 3
                     is OrderCancelRejected -> 4
+                    is MarketOrderTerminated -> 5
                 },
             )
             text(value.marketId.value)
@@ -520,6 +561,19 @@ internal class TradingHistoryCodec(
                     text(value.userId.value)
                     text(value.reason)
                 }
+
+                is MarketOrderTerminated -> {
+                    text(value.orderId.value)
+                    text(value.userId.value)
+                    enum(value.side)
+                    enum(value.reason)
+                    out.writeLong(value.executedQuantity.value)
+                    amount(value.executedQuoteAmount)
+                    amount(value.actualFee)
+                    nullableLong(value.remainingQuantity?.value)
+                    nullableLong(value.unusedQuoteBudget?.value)
+                    nullableLong(value.referencePrice?.value)
+                }
             }
         }
 
@@ -547,6 +601,7 @@ internal class TradingHistoryCodec(
 
     private class Reader(
         val input: DataInputStream,
+        private val version: Int,
     ) {
         fun text(): String {
             val count = input.readInt()
@@ -591,7 +646,17 @@ internal class TradingHistoryCodec(
             )
 
         fun market() =
-            MarketDefinition(MarketId(text()), AssetId(text()), AssetId(text()), input.readInt(), input.readLong(), input.readLong())
+            MarketDefinition(
+                MarketId(text()),
+                AssetId(text()),
+                AssetId(text()),
+                input.readInt(),
+                input.readLong(),
+                input.readLong(),
+                if (version >= 2) input.readInt().also { require(it >= -1) }.takeIf { it >= 0 } else null,
+            )
+
+        fun nullableLong(): Long? = if (flag()) input.readLong() else null
 
         fun order() =
             OrderAdmissionInput(
@@ -601,8 +666,9 @@ internal class TradingHistoryCodec(
                 enum<Side>(),
                 enum<OrderType>(),
                 enum<TimeInForce>(),
-                Price(input.readLong()),
-                Quantity(input.readLong()),
+                if (version >= 2) nullableLong()?.let(::Price) else Price(input.readLong()),
+                if (version >= 2) nullableLong()?.let(::Quantity) else Quantity(input.readLong()),
+                if (version >= 2) nullableLong()?.let(::Amount) else null,
             )
 
         fun reservation() =
@@ -612,9 +678,9 @@ internal class TradingHistoryCodec(
                 UserId(text()),
                 enum<Side>(),
                 AssetId(text()),
-                Price(input.readLong()),
-                Quantity(input.readLong()),
-                Quantity(input.readLong()),
+                if (version >= 2) nullableLong()?.let(::Price) else Price(input.readLong()),
+                if (version >= 2) nullableLong()?.let(::Quantity) else Quantity(input.readLong()),
+                if (version >= 2) nullableLong()?.let(::Quantity) else Quantity(input.readLong()),
                 amount(),
                 amount(),
                 policy(),
@@ -623,6 +689,8 @@ internal class TradingHistoryCodec(
                 enum<OrderReservationStatus>(),
                 FeeRemainder(input.readLong()),
                 if (flag()) amount() else null,
+                if (version >= 2) enum<OrderType>() else OrderType.LIMIT,
+                if (version >= 2) nullableLong()?.let(::Amount) else null,
             )
 
         fun transaction() =
@@ -706,6 +774,9 @@ internal class TradingHistoryCodec(
                             it.timeInForce,
                             it.price,
                             it.quantity,
+                            it.quoteBudget,
+                            if (it.orderType == OrderType.MARKET && flag()) market() else null,
+                            if (it.orderType == OrderType.MARKET) nullableLong() else null,
                         )
                     }
                 }
@@ -758,6 +829,24 @@ internal class TradingHistoryCodec(
                     OrderCancelRejected(market, sequence, OrderId(text()), UserId(text()), text())
                 }
 
+                5 -> {
+                    check(version >= 2) { "market termination in legacy history" }
+                    MarketOrderTerminated(
+                        market,
+                        sequence,
+                        OrderId(text()),
+                        UserId(text()),
+                        enum<Side>(),
+                        enum<MarketOrderTerminationReason>(),
+                        Quantity(input.readLong()),
+                        amount(),
+                        amount(),
+                        nullableLong()?.let(::Quantity),
+                        nullableLong()?.let(::Amount),
+                        nullableLong()?.let(::Price),
+                    )
+                }
+
                 else -> {
                     error("unknown matching event")
                 }
@@ -781,7 +870,7 @@ internal class TradingHistoryCodec(
 
     private companion object {
         const val MAGIC = 0x54484831
-        const val VERSION = 1
+        const val VERSION = 2
         const val HEADER_BYTES = 16
         const val FRAME_BYTES = HEADER_BYTES + Int.SIZE_BYTES
     }

@@ -18,6 +18,40 @@ import kotlin.test.assertTrue
 
 class FundsLedgerTest {
     @Test
+    fun `시장가 정산 뒤 최종 반환 한 건만 같은 원장 묶음에 보존한다`() {
+        val lineage = ClusterLineage(1, 2)
+        val asset = AssetId("USDT")
+
+        fun transaction(
+            id: String,
+            type: LedgerTransactionType,
+            source: String,
+        ) = LedgerTransaction(
+            id,
+            source,
+            type,
+            Instant.EPOCH,
+            listOf(
+                LedgerPosting("USER:buyer:USDT:HOLD", asset, LedgerPostingSide.DEBIT, Amount(1)),
+                LedgerPosting("USER:seller:USDT:AVAILABLE", asset, LedgerPostingSide.CREDIT, Amount(1)),
+            ),
+        )
+        val settlement = transaction("settlement", LedgerTransactionType.SETTLEMENT, "MATCHING:BTC-USDT:1")
+        val release = transaction("F5-release", LedgerTransactionType.RELEASE, "MARKET_ORDER_TERMINATED:F5-release")
+        val batch = FundsLedgerBatch(lineage, 1, 64, listOf(settlement, release))
+        val ledger = FundsLedger(lineage)
+        ledger.record(batch)
+        val restored = FundsLedger(lineage)
+        restored.restore(ledger.snapshot())
+        assertEquals(listOf(settlement, release), assertNotNull(restored.read(1)).transactions)
+        assertEquals(ledger.progress(), restored.progress())
+        assertFailsWith<IllegalArgumentException> { FundsLedgerBatch(lineage, 1, 64, listOf(release, settlement)) }
+        assertFailsWith<IllegalArgumentException> { FundsLedgerBatch(lineage, 1, 64, listOf(settlement, release, settlement)) }
+        val ordinaryRelease = transaction("ordinary-release", LedgerTransactionType.RELEASE, "ORDER_CANCELLED:ordinary-release")
+        assertFailsWith<IllegalArgumentException> { FundsLedgerBatch(lineage, 1, 64, listOf(settlement, ordinaryRelease)) }
+    }
+
+    @Test
     fun `같은 정산 로그 위치의 일부를 확인해도 남은 원장 순번을 복원한다`() {
         val lineage = ClusterLineage(1, 2)
         val ledger = FundsLedger(lineage)

@@ -11,6 +11,19 @@ import kotlin.test.assertTrue
 
 class DevelopmentMarketSettingsTest {
     @Test
+    fun `시장가 보호 비율은 마켓 설정에 명시할 때만 활성화한다`() {
+        assertNull(read("[${market()}]").single().market.marketOrderProtectionBps)
+        for (protection in listOf(0, 1_000, 9_999)) {
+            val configured = market().replace("\"feePolicy\":", "\"marketOrderProtectionBps\":$protection,\"feePolicy\":")
+            assertEquals(protection, read("[$configured]").single().market.marketOrderProtectionBps)
+        }
+        for (invalid in listOf("-1", "10000", "null", "0.1", "\"1000\"")) {
+            val configured = market().replace("\"feePolicy\":", "\"marketOrderProtectionBps\":$invalid,\"feePolicy\":")
+            assertInvalid("[$configured]")
+        }
+    }
+
+    @Test
     fun `미설정만 기존 BTC를 사용하고 DB 문서는 순서에 상관없이 원래 값을 보존한다`() {
         assertEquals(DevelopmentMarketContext.BTC_USDT, readDevelopmentMarkets(emptyMap()).single())
         val btc = market()

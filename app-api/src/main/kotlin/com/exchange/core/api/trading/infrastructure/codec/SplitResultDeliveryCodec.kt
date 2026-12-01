@@ -2,6 +2,8 @@ package com.exchange.core.api.trading.infrastructure.codec
 
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitFundsSettledAck
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketOrderTerminated
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketTerminationReason
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEffect
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEvent
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingOutcome
@@ -18,16 +20,20 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultR
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitSettlementProgress
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchStream
@@ -365,6 +371,26 @@ internal class SplitResultDeliveryCodec(
                         .setReason(text(value.reason))
                         .build()
             }
+
+            is MarketOrderTerminated -> {
+                builder.marketTerminated =
+                    SplitMarketOrderTerminated
+                        .newBuilder()
+                        .setMarketId(text(value.marketId.value))
+                        .setEngineSequence(value.engineSequence)
+                        .setOrderId(text(value.orderId.value))
+                        .setUserId(text(value.userId.value))
+                        .setSide(WireSide.valueOf(value.side.name))
+                        .setReason(SplitMarketTerminationReason.valueOf("SPLIT_${value.reason.name}"))
+                        .setExecutedQuantity(value.executedQuantity.value)
+                        .setExecutedQuoteAmount(value.executedQuoteAmount.value)
+                        .setActualFee(value.actualFee.value)
+                        .apply {
+                            value.remainingQuantity?.let { remainingQuantity = it.value }
+                            value.unusedQuoteBudget?.let { unusedQuoteBudget = it.value }
+                            value.referencePrice?.let { referencePrice = it.value }
+                        }.build()
+            }
         }
         return builder.build()
     }
@@ -431,6 +457,25 @@ internal class SplitResultDeliveryCodec(
                 }
             }
 
+            SplitMatchingEvent.BodyCase.MARKET_TERMINATED -> {
+                val event = wire.marketTerminated
+                complete(event, setOf("remaining_quantity", "unused_quote_budget", "reference_price"))
+                MarketOrderTerminated(
+                    MarketId(text(event.marketId)),
+                    event.engineSequence,
+                    OrderId(text(event.orderId)),
+                    UserId(text(event.userId)),
+                    Side.valueOf(event.side.name),
+                    MarketOrderTerminationReason.valueOf(event.reason.name.removePrefix("SPLIT_")),
+                    Quantity(event.executedQuantity),
+                    Amount(event.executedQuoteAmount),
+                    Amount(event.actualFee),
+                    if (event.hasRemainingQuantity()) Quantity(event.remainingQuantity) else null,
+                    if (event.hasUnusedQuoteBudget()) Amount(event.unusedQuoteBudget) else null,
+                    if (event.hasReferencePrice()) Price(event.referencePrice) else null,
+                )
+            }
+
             else -> {
                 throw IllegalArgumentException("missing result event body")
             }
@@ -441,9 +486,10 @@ internal class SplitResultDeliveryCodec(
             .newBuilder()
             .setOrigin(
                 fields.dispatch(value.origin),
-            ).setBeforeQuantity(value.beforeQuantity.value)
-            .setAfterQuantity(value.afterQuantity.value)
-            .setDisposition(
+            ).apply {
+                value.beforeQuantity?.let { beforeQuantity = it.value }
+                value.afterQuantity?.let { afterQuantity = it.value }
+            }.setDisposition(
                 when (value.disposition) {
                     MatchingOrderDisposition.RESTING -> {
                         SplitOrderDisposition.SPLIT_RESTING
@@ -457,6 +503,10 @@ internal class SplitResultDeliveryCodec(
                         SplitOrderDisposition.SPLIT_ORDER_NOT_EXECUTED
                     }
 
+                    MatchingOrderDisposition.MARKET_TERMINATED -> {
+                        SplitOrderDisposition.SPLIT_MARKET_TERMINATED
+                    }
+
                     MatchingOrderDisposition.CANCELLED -> {
                         require(inputContractVersion == 2)
                         SplitOrderDisposition.SPLIT_ORDER_CANCELLED
@@ -465,11 +515,11 @@ internal class SplitResultDeliveryCodec(
             ).build()
 
     private fun effect(wire: SplitMatchingEffect): MatchingOrderEffect {
-        complete(wire)
+        complete(wire, setOf("before_quantity", "after_quantity"))
         return MatchingOrderEffect(
             fields.dispatch(wire.origin),
-            Quantity(wire.beforeQuantity),
-            Quantity(wire.afterQuantity),
+            if (wire.hasBeforeQuantity()) Quantity(wire.beforeQuantity) else null,
+            if (wire.hasAfterQuantity()) Quantity(wire.afterQuantity) else null,
             when (wire.disposition) {
                 SplitOrderDisposition.SPLIT_RESTING -> {
                     MatchingOrderDisposition.RESTING
@@ -481,6 +531,10 @@ internal class SplitResultDeliveryCodec(
 
                 SplitOrderDisposition.SPLIT_ORDER_NOT_EXECUTED -> {
                     MatchingOrderDisposition.NOT_EXECUTED
+                }
+
+                SplitOrderDisposition.SPLIT_MARKET_TERMINATED -> {
+                    MatchingOrderDisposition.MARKET_TERMINATED
                 }
 
                 SplitOrderDisposition.SPLIT_ORDER_CANCELLED -> {
@@ -521,8 +575,15 @@ internal class SplitResultDeliveryCodec(
         value.effects.forEach {
             original(it.origin)
             require(!it.origin.isCancellation) { "result effect must contain an admission origin" }
-            require(it.beforeQuantity.value > 0 && it.beforeQuantity <= it.origin.order.quantity)
-            require(it.afterQuantity.value >= 0 && it.afterQuantity <= it.beforeQuantity)
+            val before = it.beforeQuantity
+            val after = it.afterQuantity
+            val initial = it.origin.order.quantity
+            if (initial == null) {
+                require(before == null && after == null && it.origin.order.orderType == OrderType.MARKET)
+            } else {
+                require(before != null && after != null && before.value > 0 && before <= initial)
+                require(after.value >= 0 && after <= before)
+            }
         }
         value.events.forEach {
             require(it.marketId == value.stream.marketId && it.engineSequence > 0)
@@ -541,9 +602,23 @@ internal class SplitResultDeliveryCodec(
         )
         value.events.forEach {
             when (it) {
-                is TradeExecuted -> require(it.quantity.value > 0)
-                is OrderEnteredBook -> require(it.remainingQuantity.value > 0)
-                else -> throw IllegalArgumentException("unsupported result event")
+                is TradeExecuted -> {
+                    require(it.quantity.value > 0)
+                }
+
+                is OrderEnteredBook -> {
+                    require(it.remainingQuantity.value > 0)
+                }
+
+                is MarketOrderTerminated -> {
+                    require(value.input.order.orderType == OrderType.MARKET && it === value.events.last())
+                    require(it.orderId == value.input.order.orderId && it.userId == value.input.order.userId)
+                    require(value.effects.first().disposition == MatchingOrderDisposition.MARKET_TERMINATED)
+                }
+
+                else -> {
+                    throw IllegalArgumentException("unsupported result event")
+                }
             }
         }
         when (value.outcome) {
@@ -865,11 +940,11 @@ internal class SplitResultDeliveryCodec(
             // FundsDispatchCharge의 고정245 + 길이12×4. wire에는 문자열11개, charge에는 원본ID 한 번이 더 있다.
             if (inputContractVersion == 1) {
                 check(strings(dispatch.descriptorForType) == 11)
-                check(dispatch.serializedSize - 11 * 256 - 293 <= 256)
+                check(dispatch.serializedSize - 11 * 256 - (293 + 72) <= 256)
             } else {
                 // v2의 추가96바이트가 취소 ID·요청·대상 순번을, 별도 문자열이 요청 사용자를 센다.
                 check(strings(dispatch.descriptorForType) == 13)
-                check(dispatch.serializedSize - 12 * 256 - (293 + 96) <= 256)
+                check(dispatch.serializedSize - 12 * 256 - (293 + 96 + 72) <= 256)
             }
             val trade = maximum(SplitTradeExecuted.getDefaultInstance()) as SplitTradeExecuted
             val entered = maximum(SplitOrderEnteredBook.getDefaultInstance()) as SplitOrderEnteredBook
@@ -877,6 +952,9 @@ internal class SplitResultDeliveryCodec(
             // 사건의 oneof와 반복 wrapper는 최대 각각4바이트로 함께 센다.
             check(trade.serializedSize - 5 * 256 + 8 - (36 + 5 * 4) <= 32)
             check(entered.serializedSize - 3 * 256 + 8 - (32 + 3 * 4) <= 32)
+            val terminated = maximum(SplitMarketOrderTerminated.getDefaultInstance())
+            check(strings(terminated.descriptorForType) == 3)
+            check(terminated.serializedSize - 3 * 256 + 8 - (88 + 3 * 4) <= 32)
             if (inputContractVersion == 2) {
                 val cancelled = maximum(SplitOrderCancelled.getDefaultInstance())
                 val rejected = maximum(SplitOrderCancelRejected.getDefaultInstance())

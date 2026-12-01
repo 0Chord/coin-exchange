@@ -1,10 +1,13 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import java.util.Collections
 
 /** 자금 역할에서만 적용하는 전달 및 정산 전 원본의 독립 보존 예산이다. */
@@ -108,8 +111,8 @@ class FundsDispatchConfiguration(
                     com.exchange.core.common
                         .UserId("u"),
                     Side.BUY,
-                    com.exchange.core.order.OrderType.LIMIT,
-                    com.exchange.core.order.TimeInForce.GTC,
+                    OrderType.LIMIT,
+                    TimeInForce.GTC,
                     com.exchange.core.common
                         .Price(context.market.priceTick),
                     com.exchange.core.common
@@ -122,11 +125,27 @@ class FundsDispatchConfiguration(
                             com.exchange.core.common
                                 .UserId("u".repeat(manifest.limits.maxIdentifierBytes)),
                     )
-                val maximumCharge =
-                    maxOf(
-                        FundsDispatchCharge.dispatch(maximal, context),
-                        FundsDispatchCharge.dispatch(maximal.copy(side = Side.SELL), context),
+                val maximalInputs = mutableListOf(maximal, maximal.copy(side = Side.SELL))
+                if (context.market.marketOrderProtectionBps != null) {
+                    maximalInputs.add(
+                        maximal.copy(
+                            orderType = OrderType.MARKET,
+                            timeInForce = TimeInForce.IOC,
+                            price = null,
+                            quantity = null,
+                            quoteBudget = Amount(1),
+                        ),
                     )
+                    maximalInputs.add(
+                        maximal.copy(
+                            side = Side.SELL,
+                            orderType = OrderType.MARKET,
+                            timeInForce = TimeInForce.IOC,
+                            price = null,
+                        ),
+                    )
+                }
+                val maximumCharge = maximalInputs.maxOf { order -> FundsDispatchCharge.dispatch(order, context) }
                 require(maximumCharge <= minOf(query.maxBytes, query.marketLimits.getValue(context.market.marketId).maxBytes)) {
                     "query admission budget cannot retain the largest admission"
                 }
@@ -284,9 +303,11 @@ object FundsDispatchCharge {
         val quoteBytes = text(market.quoteAssetId.value)
         val reserveAssetBytes = if (order.side == Side.BUY) quoteBytes else baseBytes
         val contextMarketBytes = if (market.marketId == order.marketId) orderMarketBytes else text(market.marketId.value)
-        val orderBytes = 28L + orderIdentifiers
+        val orderBytes = 28L + orderIdentifiers + if (order.orderType == OrderType.MARKET) 64L else 0L
         val reservationBytes = 81L + orderIdentifiers + reserveAssetBytes
-        val contextBytes = 56L + contextMarketBytes + baseBytes + quoteBytes
+        val contextBytes =
+            56L + contextMarketBytes + baseBytes + quoteBytes +
+                if (market.marketOrderProtectionBps == null) 0L else 8L
         val entryBytes = if (dispatch) 80L + orderKeyBytes else 24L
         return entryBytes + orderBytes + reservationBytes + contextBytes
     }

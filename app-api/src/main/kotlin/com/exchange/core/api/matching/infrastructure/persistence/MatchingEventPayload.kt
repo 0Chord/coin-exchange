@@ -1,5 +1,6 @@
 package com.exchange.core.api.matching.infrastructure.persistence
 
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
@@ -42,6 +43,10 @@ data class MatchingEventPayload(
     val quantity: Long? = null,
     val remainingQuantity: Long? = null,
     val reason: String? = null,
+    val executedQuoteAmount: Long? = null,
+    val actualFee: Long? = null,
+    val unusedQuoteBudget: Long? = null,
+    val referencePrice: Long? = null,
 )
 
 /**
@@ -56,6 +61,7 @@ fun MatchingEvent.toEventType(): MatchingEventType =
         is OrderEnteredBook -> MatchingEventType.ORDER_ENTERED_BOOK
         is OrderCancelled -> MatchingEventType.ORDER_CANCELLED
         is OrderCancelRejected -> MatchingEventType.ORDER_CANCEL_REJECTED
+        is MarketOrderTerminated -> MatchingEventType.MARKET_ORDER_TERMINATED
     }
 
 /**
@@ -113,6 +119,24 @@ fun MatchingEvent.toPayload(): MatchingEventPayload =
                 orderId = orderId.value,
                 userId = userId.value,
                 reason = reason,
+            )
+        }
+
+        is MarketOrderTerminated -> {
+            MatchingEventPayload(
+                type = MatchingEventType.MARKET_ORDER_TERMINATED,
+                marketId = marketId.value,
+                engineSequence = engineSequence,
+                orderId = orderId.value,
+                userId = userId.value,
+                side = side.name,
+                reason = reason.name,
+                quantity = executedQuantity.value,
+                remainingQuantity = remainingQuantity?.value,
+                executedQuoteAmount = executedQuoteAmount.value,
+                actualFee = actualFee.value,
+                unusedQuoteBudget = unusedQuoteBudget?.value,
+                referencePrice = referencePrice?.value,
             )
         }
     }

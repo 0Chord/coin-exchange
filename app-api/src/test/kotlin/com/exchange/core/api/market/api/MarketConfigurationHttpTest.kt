@@ -42,6 +42,30 @@ class MarketConfigurationHttpTest {
     }
 
     @Test
+    fun `시장가 보호 비율은 관리 HTTP 버전 등록과 저장 원문 및 노드 복원에서 유지된다`() {
+        val configured = REQUEST.replace("\"feePolicy\":", "\"marketOrderProtectionBps\":1000,\"feePolicy\":")
+        val created = server.put("5800", configured)
+        assertEquals(200, created.statusCode(), created.body())
+        val detail = json(server.get("/5800"))
+        val document = detail.path("document").asString()
+        assertEquals(
+            1_000,
+            mapper
+                .readTree(document)
+                .first()
+                .path("marketOrderProtectionBps")
+                .asInt(),
+        )
+        assertEquals(1_000, readDevelopmentMarkets(database.environment(5800, document)).single().market.marketOrderProtectionBps)
+        assertEquals(json(created).path("sha256"), detail.path("sha256"))
+        assertEquals(1, rowCount(5800))
+        assertEquals(200, server.put("5800", configured).statusCode())
+        assertEquals(409, server.put("5800", configured.replace("1000", "2000")).statusCode())
+        assertEquals(detail, json(server.get("/5800")))
+        assertInvalidRequest(5801, configured.replace("1000", "10000").toByteArray())
+    }
+
+    @Test
     fun `관리 DTO의 가격 수량 단위는 DB와 노드에서 그대로 읽고 예전 문서의 기본 단위 재등록은 원문을 유지한다`() {
         val configured = REQUEST.replace("\"feePolicy\":", "\"priceTick\":25,\"quantityStep\":4000000,\"feePolicy\":")
         val created = server.put("5400", configured)

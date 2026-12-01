@@ -11,10 +11,13 @@ import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.OrderQueryFinancialStatus
 import com.exchange.core.api.trading.application.OrderQueryFreshness
 import com.exchange.core.api.trading.application.OrderQueryOrderState
+import com.exchange.core.api.trading.application.OrderQueryRecord
 import com.exchange.core.api.trading.application.OrderQueryResult
 import com.exchange.core.api.trading.application.OrderQueryUseCase
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
@@ -82,7 +85,18 @@ internal class OrderQueryController(
                     initialQuantity = order.initialQuantity,
                     filledQuantity = order.filledQuantity,
                     remainingQuantity = order.remainingQuantity,
+                    cancelledQuantity = order.cancelledQuantity,
+                    notExecutedQuantity = order.notExecutedQuantity,
                     admissionSequence = order.admissionSequence,
+                    orderType = order.orderType,
+                    timeInForce = order.timeInForce,
+                    quoteBudget = order.quoteBudget,
+                    executedQuoteAmount = order.executedQuoteAmount,
+                    actualFee = if (order.financialStatus == OrderQueryFinancialStatus.APPLIED) order.actualFee else null,
+                    unusedQuoteBudget = order.unusedQuoteBudget,
+                    releasedAmount = releasedMarketAmount(order),
+                    terminationReason = order.terminationReason?.name,
+                    referencePrice = order.referencePrice,
                 )
             }
         val response =
@@ -237,7 +251,20 @@ internal class OrderQueryController(
             lifecycle = progress?.lifecycle?.name,
             freshness = result.freshness?.name,
             updatedAt = progress?.updatedAt,
+            quoteBudget = record?.quoteBudget,
+            executedQuoteAmount = record?.executedQuoteAmount,
+            actualFee = if (record?.financialStatus == OrderQueryFinancialStatus.APPLIED) record.actualFee else null,
+            unusedQuoteBudget = record?.unusedQuoteBudget,
+            releasedAmount = record?.let(::releasedMarketAmount),
+            terminationReason = record?.terminationReason?.name,
+            referencePrice = record?.referencePrice,
         )
+    }
+
+    /** 매칭의 미사용분과 금융 반영이 끝난 반환액을 구분한다. */
+    private fun releasedMarketAmount(order: OrderQueryRecord): Long? {
+        if (order.orderType != OrderType.MARKET || order.financialStatus != OrderQueryFinancialStatus.APPLIED) return null
+        return if (order.side == Side.BUY) order.unusedQuoteBudget else Math.addExact(order.cancelledQuantity, order.notExecutedQuantity)
     }
 }
 
@@ -253,11 +280,22 @@ internal data class OrderListItemResponse(
     val orderId: String,
     val marketId: String,
     val side: Side,
-    val price: Long,
+    val price: Long?,
     val state: OrderQueryOrderState,
     val financialStatus: OrderQueryFinancialStatus,
-    val initialQuantity: Long,
+    val initialQuantity: Long?,
     val filledQuantity: Long,
     val remainingQuantity: Long?,
+    val cancelledQuantity: Long,
+    val notExecutedQuantity: Long,
     val admissionSequence: Long,
+    val orderType: OrderType,
+    val timeInForce: TimeInForce,
+    val quoteBudget: Long?,
+    val executedQuoteAmount: Long?,
+    val actualFee: Long?,
+    val unusedQuoteBudget: Long?,
+    val releasedAmount: Long?,
+    val terminationReason: String?,
+    val referencePrice: Long?,
 )

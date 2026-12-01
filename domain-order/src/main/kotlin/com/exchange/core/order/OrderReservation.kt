@@ -26,6 +26,7 @@ import java.math.BigInteger
  * @property priceTick 허용 가격의 간격. 가격은 이 값의 배수여야 한다
  * @property quantityStep 허용 수량의 간격. 최소 체결 수량도 이 값의 배수여야 한다.
  * 생략하면 base 자산 1단위로 제한한다. 소수 수량을 허용하려면 가격 간격과 함께 명시한다
+ * @property marketOrderProtectionBps 매칭 시작 시 최우선 반대 호가에 적용할 보호 비율. null이면 시장가는 비활성이다.
  */
 data class MarketDefinition(
     val marketId: MarketId,
@@ -34,6 +35,7 @@ data class MarketDefinition(
     val baseAssetScale: Int,
     val priceTick: Long = 1,
     val quantityStep: Long = defaultQuantityStep(baseAssetScale),
+    val marketOrderProtectionBps: Int? = null,
 ) {
     init {
         require(baseAssetId != quoteAssetId) {
@@ -46,6 +48,9 @@ data class MarketDefinition(
 
         require(priceTick > 0) { "priceTick must be positive" }
         require(quantityStep > 0) { "quantityStep must be positive" }
+        require(marketOrderProtectionBps == null || marketOrderProtectionBps in 0..9_999) {
+            "market order protection must be between 0 and 9999 basis points"
+        }
 
         // 모든 허용 가격과 부분 체결 수량의 곱이 quote 최소 단위로 정확히 나뉘어야 한다.
         val minimumQuoteNumerator = BigInteger.valueOf(priceTick).multiply(BigInteger.valueOf(quantityStep))
@@ -60,6 +65,10 @@ data class MarketDefinition(
         quantity: Quantity,
     ) {
         require(price.value % priceTick == 0L) { "order price must align with market price tick" }
+        requireQuantityUnits(quantity)
+    }
+
+    fun requireQuantityUnits(quantity: Quantity) {
         require(quantity.value % quantityStep == 0L) { "order quantity must align with market quantity step" }
     }
 }
@@ -76,7 +85,7 @@ private fun defaultQuantityStep(baseAssetScale: Int): Long {
  * SELL은 base 자산 수량만 동결하고 수수료 예약액은 0으로 둔다.
  *
  * @property assetId Balance에서 hold할 자산
- * @property tradeReserveAmount 주문 대금 또는 SELL 수량을 위해 예약할 금액
+ * @property tradeReserveAmount 지정가 주문 대금, 시장가 BUY 총예산 또는 SELL 수량을 위해 예약할 금액
  * @property feeReserveAmount BUY 수수료를 위해 추가로 예약할 금액
  */
 data class ReservationRequirement(
@@ -152,9 +161,9 @@ enum class OrderReservationStatus {
  * @property userId 주문 소유자
  * @property side 주문 방향. BUY 또는 SELL
  * @property assetId 이 주문 때문에 hold된 자산
- * @property limitPrice 주문자가 허용한 지정가
- * @property initialQuantity 주문 생성 시점의 최초 수량
- * @property remainingQuantity 아직 체결되지 않은 수량
+ * @property limitPrice 주문자가 허용한 지정가. 시장가는 null이다.
+ * @property initialQuantity 주문 생성 시점의 최초 수량. 금액형 시장가 BUY는 null이다.
+ * @property remainingQuantity 아직 체결되지 않은 수량. 금액형 시장가 BUY는 null이다.
  * @property reservedAmount 거래 금액과 수수료 예약액을 합한 주문 생성 시점의 최초 예약 금액
  * @property remainingAmount 체결이나 취소 후에도 이 주문이 잡고 있는 거래·수수료 예약
  * 금액의 합
@@ -168,6 +177,7 @@ enum class OrderReservationStatus {
  * @property feeRemainder 이 주문의 수수료 계산에서 다음 체결로 넘길 소수 나머지.
  * 수수료 자산의 최소 금액 단위 미만을 나타내며, 실제로 동결한 수수료 예약액과는 다르다.
  * @property releasedAmount 취소 직전의 실제 반환액. 과거 RELEASED 기록의 null은 금액을 알 수 없다는 뜻이다.
+ * @property quoteBudget 시장가 BUY의 수수료 포함 총지출 한도. 다른 주문은 null이다.
  * @throws IllegalArgumentException 최초/남은 수량, 거래·수수료 예약 금액 또는 [status]의 조합이
  * 유효하지 않은 경우
  */
@@ -177,9 +187,9 @@ data class OrderReservation(
     val userId: UserId,
     val side: Side,
     val assetId: AssetId,
-    val limitPrice: Price,
-    val initialQuantity: Quantity,
-    val remainingQuantity: Quantity,
+    val limitPrice: Price?,
+    val initialQuantity: Quantity?,
+    val remainingQuantity: Quantity?,
     val reservedAmount: Amount,
     val remainingAmount: Amount,
     val feePolicySnapshot: TradingFeePolicySnapshot,
@@ -188,14 +198,29 @@ data class OrderReservation(
     val status: OrderReservationStatus,
     val feeRemainder: FeeRemainder = FeeRemainder.ZERO,
     val releasedAmount: Amount? = null,
+    val orderType: OrderType = OrderType.LIMIT,
+    val quoteBudget: Amount? = null,
 ) {
     init {
-        require(initialQuantity.value > 0) {
-            "initialQuantity must be positive"
-        }
-
-        require(remainingQuantity <= initialQuantity) {
-            "remaining quantity must not exceed initial quantity"
+        if (orderType == OrderType.MARKET && side == Side.BUY) {
+            require(limitPrice == null && initialQuantity == null && remainingQuantity == null) {
+                "market BUY has a quote budget instead of a limit price or requested quantity"
+            }
+            require(quoteBudget != null && quoteBudget.value > 0 && reservedAmount == quoteBudget) {
+                "market BUY must reserve its complete quote budget"
+            }
+            require(initialFeeReserveAmount.isZero() && remainingFeeReserveAmount.isZero()) {
+                "market BUY fees are consumed from its total quote budget"
+            }
+        } else {
+            require(initialQuantity != null && initialQuantity.value > 0) { "initialQuantity must be positive" }
+            require(remainingQuantity != null && remainingQuantity <= initialQuantity) {
+                "remaining quantity must not exceed initial quantity"
+            }
+            require(quoteBudget == null) { "quantity orders cannot carry a quote budget" }
+            require((orderType == OrderType.LIMIT) == (limitPrice != null)) {
+                "only LIMIT orders have a limit price"
+            }
         }
         require(reservedAmount.value > 0) {
             "reserved amount must be positive"
@@ -226,7 +251,7 @@ data class OrderReservation(
 
         when (status) {
             OrderReservationStatus.ACTIVE -> {
-                require(!remainingQuantity.isZero()) {
+                require(remainingQuantity == null || !remainingQuantity.isZero()) {
                     "active reservation must have remaining quantity"
                 }
 
@@ -236,7 +261,7 @@ data class OrderReservation(
             }
 
             OrderReservationStatus.SETTLED -> {
-                require(remainingQuantity.isZero()) {
+                require(remainingQuantity == null || remainingQuantity.isZero()) {
                     "settled reservation must not have remaining quantity"
                 }
 
@@ -259,10 +284,12 @@ data class OrderReservation(
         orderId: OrderId,
         userId: UserId,
         side: Side,
-        limitPrice: Price,
-        quantity: Quantity,
+        limitPrice: Price?,
+        quantity: Quantity?,
         requirement: ReservationRequirement,
         feePolicySnapshot: TradingFeePolicySnapshot,
+        orderType: OrderType = OrderType.LIMIT,
+        quoteBudget: Amount? = null,
     ): Boolean =
         this.marketId == marketId && this.orderId == orderId && this.userId == userId &&
             this.side == side && assetId == requirement.assetId && this.limitPrice == limitPrice &&
@@ -270,7 +297,8 @@ data class OrderReservation(
             reservedAmount == requirement.totalReserveAmount && remainingAmount == requirement.totalReserveAmount &&
             this.feePolicySnapshot == feePolicySnapshot && initialFeeReserveAmount == requirement.feeReserveAmount &&
             remainingFeeReserveAmount == requirement.feeReserveAmount && status == OrderReservationStatus.ACTIVE &&
-            feeRemainder == FeeRemainder.ZERO && releasedAmount == null
+            feeRemainder == FeeRemainder.ZERO && releasedAmount == null &&
+            this.orderType == orderType && this.quoteBudget == quoteBudget
 
     /**
      * 활성 주문의 남은 예약 금액을 모두 반환한 상태로 전환한다.
@@ -331,7 +359,8 @@ data class OrderReservation(
             "filled quantity must be positive"
         }
 
-        require(filledQuantity <= remainingQuantity) {
+        val currentRemainingQuantity = requireNotNull(remainingQuantity) { "quantity fill requires a quantity order" }
+        require(filledQuantity <= currentRemainingQuantity) {
             "filled quantity must not exceed remaining quantity"
         }
 
@@ -365,7 +394,7 @@ data class OrderReservation(
             )
 
         val nextRemainingQuantity =
-            remainingQuantity - filledQuantity
+            currentRemainingQuantity - filledQuantity
 
         val nextRemainingAmount =
             Amount(
@@ -394,6 +423,22 @@ data class OrderReservation(
         )
     }
 
+    /** 시장가 매수의 실제 대금과 수수료만 총예산에서 소비한다. 종료 후 남은 예산은 별도로 반환한다. */
+    fun applyMarketBuyFill(
+        totalSpend: Amount,
+        nextFeeRemainder: FeeRemainder,
+    ): OrderReservation {
+        check(status == OrderReservationStatus.ACTIVE) { "only active reservation can be filled" }
+        require(orderType == OrderType.MARKET && side == Side.BUY) { "quote budget fill requires a market BUY" }
+        require(totalSpend.value > 0 && totalSpend <= remainingAmount) { "market BUY spend exceeds remaining quote budget" }
+        val nextRemainingAmount = Amount(remainingAmount.value - totalSpend.value)
+        return copy(
+            remainingAmount = nextRemainingAmount,
+            status = if (nextRemainingAmount.isZero()) OrderReservationStatus.SETTLED else OrderReservationStatus.ACTIVE,
+            feeRemainder = nextFeeRemainder,
+        )
+    }
+
     companion object {
         /**
          * 주문 자금 예약 결과로 새로운 ACTIVE 주문 예약을 생성한다.
@@ -418,10 +463,12 @@ data class OrderReservation(
             orderId: OrderId,
             userId: UserId,
             side: Side,
-            limitPrice: Price,
-            quantity: Quantity,
+            limitPrice: Price?,
+            quantity: Quantity?,
             requirement: ReservationRequirement,
             feePolicySnapshot: TradingFeePolicySnapshot,
+            orderType: OrderType = OrderType.LIMIT,
+            quoteBudget: Amount? = null,
         ): OrderReservation =
             OrderReservation(
                 marketId = marketId,
@@ -439,6 +486,8 @@ data class OrderReservation(
                 remainingFeeReserveAmount = requirement.feeReserveAmount,
                 status = OrderReservationStatus.ACTIVE,
                 feeRemainder = FeeRemainder.ZERO,
+                orderType = orderType,
+                quoteBudget = quoteBudget,
             )
     }
 }
@@ -470,17 +519,23 @@ class OrderReservationCalculator(
     fun calculate(
         market: MarketDefinition,
         side: Side,
-        price: Price,
-        quantity: Quantity,
+        price: Price?,
+        quantity: Quantity?,
         feePolicySnapshot: TradingFeePolicySnapshot,
+        orderType: OrderType = OrderType.LIMIT,
+        quoteBudget: Amount? = null,
     ): ReservationRequirement {
-        require(quantity.value > 0) {
+        if (orderType == OrderType.MARKET) return calculateMarket(market, side, price, quantity, quoteBudget)
+        require(quoteBudget == null) { "LIMIT orders cannot carry a quote budget" }
+        val limitPrice = requireNotNull(price) { "LIMIT price is required" }
+        val requestedQuantity = requireNotNull(quantity) { "LIMIT quantity is required" }
+        require(requestedQuantity.value > 0) {
             "reservation quantity must be positive"
         }
-        market.requireOrderUnits(price, quantity)
+        market.requireOrderUnits(limitPrice, requestedQuantity)
 
         // SELL도 이후 정산할 전체 quote 대금의 범위를 먼저 확인하되 base 수량만 예약한다.
-        val quoteAmount = calculateQuoteAmount(price, quantity, market.baseAssetScale)
+        val quoteAmount = calculateQuoteAmount(limitPrice, requestedQuantity, market.baseAssetScale)
 
         return when (side) {
             Side.BUY -> {
@@ -501,9 +556,36 @@ class OrderReservationCalculator(
             Side.SELL -> {
                 ReservationRequirement(
                     assetId = market.baseAssetId,
-                    tradeReserveAmount = Amount(quantity.value),
+                    tradeReserveAmount = Amount(requestedQuantity.value),
                     feeReserveAmount = Amount.ZERO,
                 )
+            }
+        }
+    }
+
+    private fun calculateMarket(
+        market: MarketDefinition,
+        side: Side,
+        price: Price?,
+        quantity: Quantity?,
+        quoteBudget: Amount?,
+    ): ReservationRequirement {
+        require(market.marketOrderProtectionBps != null) { "market orders require configured price protection" }
+        require(price == null) { "market orders cannot carry a limit price" }
+        return when (side) {
+            Side.BUY -> {
+                require(quantity == null) { "market BUY cannot carry a requested quantity" }
+                val budget = requireNotNull(quoteBudget) { "market BUY quote budget is required" }
+                require(budget.value > 0) { "market BUY quote budget must be positive" }
+                ReservationRequirement(market.quoteAssetId, budget, Amount.ZERO)
+            }
+
+            Side.SELL -> {
+                require(quoteBudget == null) { "market SELL cannot carry a quote budget" }
+                val requestedQuantity = requireNotNull(quantity) { "market SELL quantity is required" }
+                require(requestedQuantity.value > 0) { "market SELL quantity must be positive" }
+                market.requireQuantityUnits(requestedQuantity)
+                ReservationRequirement(market.baseAssetId, Amount(requestedQuantity.value), Amount.ZERO)
             }
         }
     }

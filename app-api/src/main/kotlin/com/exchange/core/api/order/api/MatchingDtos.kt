@@ -71,4 +71,8 @@ data class MatchingEventResponse(
     val quantity: Long? = null,
     val remainingQuantity: Long? = null,
     val reason: String? = null,
+    val executedQuoteAmount: Long? = null,
+    val actualFee: Long? = null,
+    val unusedQuoteBudget: Long? = null,
+    val referencePrice: Long? = null,
 )

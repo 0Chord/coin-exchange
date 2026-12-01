@@ -10,6 +10,7 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
 import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
@@ -187,8 +188,9 @@ internal class BoundedAeronGateway(
                     submission.side,
                     submission.orderType,
                     submission.timeInForce,
-                    Price(submission.price),
-                    Quantity(submission.quantity),
+                    submission.price?.let(::Price),
+                    submission.quantity?.let(::Quantity),
+                    submission.quoteBudget?.let(::Amount),
                 ),
             ),
         ).handle(::applicationResult)

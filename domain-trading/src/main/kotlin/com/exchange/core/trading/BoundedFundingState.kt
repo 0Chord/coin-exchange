@@ -10,10 +10,12 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import java.time.Instant
 
@@ -191,6 +193,7 @@ class BoundedFundingState(
                 intent.timeInForce,
                 intent.price,
                 intent.quantity,
+                intent.quoteBudget,
             )
         if (queryAdmissions?.canRecord(input.marketId, FundsDispatchCharge.dispatch(input, context)) == false) {
             return AdmissionReply.Refused("RETRYABLE_CAPACITY")
@@ -202,12 +205,16 @@ class BoundedFundingState(
         val currentBalance = if (isBuy) quoteBalance else baseBalance
         val balance = currentBalance ?: Balance(token.userId, reservedKey.assetId, Amount.ZERO, Amount.ZERO)
         val calculation =
-            admissionCalculator.calculateTransition(
-                input,
-                context.market,
-                context.feePolicySnapshot,
-                balance,
-            )
+            if (intent.orderType == OrderType.MARKET && dispatchConfiguration == null) {
+                AdmissionTransitionResult.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
+            } else {
+                admissionCalculator.calculateTransition(
+                    input,
+                    context.market,
+                    context.feePolicySnapshot,
+                    balance,
+                )
+            }
         if (calculation is AdmissionTransitionResult.Rejected) {
             val receipt =
                 AdmissionReceipt(AdmissionCode.REJECTED, reason = calculation.reason, insufficientBalance = calculation.insufficientBalance)
@@ -693,10 +700,12 @@ class BoundedFundingState(
                         require(effect.beforeQuantity == live.reservation.remainingQuantity) { "financial quantity differs" }
                         live
                     }
-                val directSingleFill = tradeCount == 1 && participants.size == 2 && participants[1].order.userId != taker.order.userId
+                val directSingleFill =
+                    taker.order.orderType == OrderType.LIMIT && tradeCount == 1 &&
+                        participants.size == 2 && participants[1].order.userId != taker.order.userId
                 var releaseTransaction: LedgerTransaction? = null
                 var singleFillFee: Long? = null
-                val settlement =
+                var settlement =
                     if (result.outcome == MatchingOutcome.NOT_EXECUTED) {
                         val previous = taker.reservation
                         require(
@@ -770,6 +779,41 @@ class BoundedFundingState(
                             }
                         }
                     }
+                val termination = result.events.lastOrNull() as? MarketOrderTerminated
+                if (termination != null) {
+                    val takerChange = settlement.reservationChanges.singleOrNull { it.next.orderId == taker.order.orderId }
+                    val afterFills = takerChange?.next ?: taker.reservation
+                    val actualFee =
+                        settlement.settlements.fold(0L) { total, fill ->
+                            Math.addExact(total, fill.takerPlan.actualFeeAmount.value)
+                        }
+                    require(termination.actualFee.value == actualFee) { "market fee proof differs" }
+                    if (taker.order.side == Side.BUY) {
+                        require(termination.unusedQuoteBudget == afterFills.remainingAmount) { "market budget proof differs" }
+                    }
+                    if (afterFills.status == OrderReservationStatus.ACTIVE) {
+                        val released = afterFills.release()
+                        val key = TradingBalanceKey(afterFills.userId, afterFills.assetId)
+                        val balanceChange =
+                            settlement.balanceChanges.singleOrNull {
+                                it.next.userId == key.userId && it.next.assetId == key.assetId
+                            }
+                        val previousBalance = balanceChange?.previous ?: requireNotNull(current.balances[key])
+                        val balanceAfterFills = balanceChange?.next ?: previousBalance
+                        val releasedBalance = balanceAfterFills.release(afterFills.remainingAmount)
+                        releaseTransaction = fundsResultReleaseTransaction(result, afterFills, appliedAt)
+                        settlement =
+                            OrderSettlementCandidate(
+                                taker.order,
+                                context.market,
+                                settlement.settlements,
+                                settlement.balanceChanges.filterNot { it.next.userId == key.userId && it.next.assetId == key.assetId } +
+                                    OrderSettlementCandidate.BalanceChange(previousBalance, releasedBalance),
+                                settlement.reservationChanges.filterNot { it.next.orderId == taker.order.orderId } +
+                                    OrderSettlementCandidate.ReservationChange(taker.reservation, released),
+                            )
+                    }
+                }
                 val reservationChanges = settlement.reservationChanges
                 val changesByOrder = if (directSingleFill) null else reservationChanges.associateBy { it.next.orderId }
                 if (directSingleFill) check(reservationChanges.size == participants.size)
@@ -786,10 +830,27 @@ class BoundedFundingState(
                         }
                     require(after.remainingQuantity == effect.afterQuantity)
                     when (effect.disposition) {
-                        MatchingOrderDisposition.RESTING -> require(after.status == OrderReservationStatus.ACTIVE)
-                        MatchingOrderDisposition.TERMINAL -> require(after.status == OrderReservationStatus.SETTLED)
-                        MatchingOrderDisposition.NOT_EXECUTED -> require(after.status == OrderReservationStatus.RELEASED)
-                        MatchingOrderDisposition.CANCELLED -> error("cancellation effect in a submit result")
+                        MatchingOrderDisposition.RESTING -> {
+                            require(after.status == OrderReservationStatus.ACTIVE)
+                        }
+
+                        MatchingOrderDisposition.TERMINAL -> {
+                            require(after.status == OrderReservationStatus.SETTLED)
+                        }
+
+                        MatchingOrderDisposition.NOT_EXECUTED -> {
+                            require(after.status == OrderReservationStatus.RELEASED)
+                        }
+
+                        MatchingOrderDisposition.CANCELLED -> {
+                            error("cancellation effect in a submit result")
+                        }
+
+                        MatchingOrderDisposition.MARKET_TERMINATED -> {
+                            require(
+                                after.status == OrderReservationStatus.SETTLED || after.status == OrderReservationStatus.RELEASED,
+                            )
+                        }
                     }
                 }
                 if (!directSingleFill) validateSettlementCurrent(settlement)
@@ -817,8 +878,7 @@ class BoundedFundingState(
                 val ledgerTransactions =
                     when {
                         ledger == null && archiveFacts == null -> emptyList()
-                        releaseTransaction != null -> listOf(releaseTransaction)
-                        else -> settlement.settlements.map { it.transaction }
+                        else -> settlement.settlements.map { it.transaction } + listOfNotNull(releaseTransaction)
                     }
                 val ledgerBatch =
                     ledger?.let { journal ->
@@ -933,7 +993,7 @@ class BoundedFundingState(
                     require(effect.origin == approvalInputs[live.admissionSequence])
                     requireFundsOriginal(effect.origin, live.snapshot())
                     require(effect.beforeQuantity == live.reservation.remainingQuantity)
-                    require(effect.afterQuantity.value == 0L && effect.disposition == MatchingOrderDisposition.CANCELLED)
+                    require(requireNotNull(effect.afterQuantity).value == 0L && effect.disposition == MatchingOrderDisposition.CANCELLED)
                     require(live.reservation.status == OrderReservationStatus.ACTIVE)
                     val previous = live.reservation
                     val balance = requireNotNull(current.balances[TradingBalanceKey(previous.userId, previous.assetId)])
@@ -1380,6 +1440,13 @@ class BoundedFundingState(
                         retainedTerminals[effect.origin.admissionSequence] = OrderReservationStatus.RELEASED
                     }
 
+                    MatchingOrderDisposition.MARKET_TERMINATED -> {
+                        val terminal = result.events.last() as MarketOrderTerminated
+                        val unused = terminal.unusedQuoteBudget?.value ?: terminal.remainingQuantity?.value ?: 0L
+                        retainedTerminals[effect.origin.admissionSequence] =
+                            if (unused == 0L) OrderReservationStatus.SETTLED else OrderReservationStatus.RELEASED
+                    }
+
                     MatchingOrderDisposition.RESTING -> {
                         Unit
                     }
@@ -1426,6 +1493,7 @@ class BoundedFundingState(
                             sourceOrder.timeInForce,
                             sourceOrder.price,
                             sourceOrder.quantity,
+                            sourceOrder.quoteBudget,
                         ),
                 ) {
                     "cancellation origin differs from retained admission"
@@ -1991,6 +2059,7 @@ class BoundedFundingState(
                                 entry.intent.timeInForce,
                                 entry.intent.price,
                                 entry.intent.quantity,
+                                entry.intent.quoteBudget,
                             ),
                             context.market,
                             context.feePolicySnapshot,
@@ -2001,7 +2070,8 @@ class BoundedFundingState(
                                     live.marketAdmissionSequence == receipt.marketAdmissionSequence &&
                                     live.order.side == entry.intent.side &&
                                     live.order.orderType == entry.intent.orderType && live.order.timeInForce == entry.intent.timeInForce &&
-                                    live.order.price == entry.intent.price && live.order.quantity == entry.intent.quantity,
+                                    live.order.price == entry.intent.price && live.order.quantity == entry.intent.quantity &&
+                                    live.order.quoteBudget == entry.intent.quoteBudget,
                             )
                         }
                     }

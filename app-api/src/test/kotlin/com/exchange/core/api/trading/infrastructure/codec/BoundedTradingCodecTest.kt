@@ -27,6 +27,23 @@ class BoundedTradingCodecTest {
     private val intent = OrderIntent(MarketId("BTC-USDT"), 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(200_000_000))
 
     @Test
+    fun `시장가 매수 예산과 매도 수량은 생략 필드를 채우지 않고 보존한다`() {
+        val marketIntents =
+            listOf(
+                OrderIntent(intent.marketId, 1, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(300)),
+                OrderIntent(intent.marketId, 1, Side.SELL, OrderType.MARKET, TimeInForce.IOC, null, Quantity(3)),
+            )
+        for (marketIntent in marketIntents) {
+            val command = BoundedTradingCommand.Admit(token, marketIntent)
+            assertEquals(BoundedCommandEnvelope(17, command), codec.decode(codec.encode(17, command)))
+        }
+        val conflicting = marketIntents.first().copy(quantity = Quantity(3))
+        assertFailsWith<AdmissionMessageException> {
+            codec.decode(codec.encode(17, BoundedTradingCommand.Admit(token, conflicting)))
+        }
+    }
+
+    @Test
     fun `version3 preserves request token intent and internal execution identity`() {
         val commands =
             listOf(

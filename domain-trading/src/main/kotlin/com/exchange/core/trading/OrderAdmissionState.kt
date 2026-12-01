@@ -15,6 +15,7 @@ import com.exchange.core.matching.MatchingCheckpoint
 import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import java.time.Instant
 import java.util.Collections
@@ -452,6 +453,9 @@ class OrderAdmissionState(
         ) {
             return Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER)
         }
+
+        // 기존 통합 실행은 시장가 종료·반환 결과를 처리하지 않으므로 예약 전에 거절한다.
+        if (order.orderType == OrderType.MARKET) return Result.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
 
         val assetId = if (order.side == Side.BUY) market.quoteAssetId else market.baseAssetId
         val balanceKey = BalanceKey(order.userId, assetId)
