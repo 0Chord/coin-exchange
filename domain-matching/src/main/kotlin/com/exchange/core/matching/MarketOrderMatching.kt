@@ -58,24 +58,21 @@ internal fun affordableMarketQuantity(
     val market = requireNotNull(command.marketDefinition)
     val budget = requireNotNull(command.quoteBudget).value
     val feeRate = requireNotNull(command.takerFeePartsPerMillion)
+    val quotePerStep =
+        try {
+            calculateQuoteAmount(makerPrice, Quantity(market.quantityStep), market.baseAssetScale).value
+        } catch (_: IllegalArgumentException) {
+            // 한 step부터 Long 대금을 넘으면 현재 예산으로는 어떤 양수 수량도 살 수 없다.
+            return Quantity.ZERO
+        }
     var lowerSteps = 0L
-    var upperSteps = makerQuantity.value / market.quantityStep
+    // 수수료를 제외해도 살 수 없는 범위는 탐색하지 않는다. 실제 선택은 아래 누적 수수료로 판단한다.
+    var upperSteps = minOf(makerQuantity.value / market.quantityStep, (budget - previousQuote) / quotePerStep)
     while (lowerSteps < upperSteps) {
         val distance = upperSteps - lowerSteps
         val candidateSteps = lowerSteps + distance / 2 + distance % 2
-        val quantity = Quantity(candidateSteps * market.quantityStep)
-        val candidateQuote =
-            try {
-                calculateQuoteAmount(makerPrice, quantity, market.baseAssetScale).value
-            } catch (_: IllegalArgumentException) {
-                // 마켓 tick/step은 검증됐다. Long 대금 범위를 넘는 후보는 예산에 들어갈 수 없다.
-                upperSteps = candidateSteps - 1
-                continue
-            }
-        if (candidateQuote > budget - previousQuote) {
-            upperSteps = candidateSteps - 1
-            continue
-        }
+        // tick/step은 quote 단위로 정확히 나뉜다. 위 상한 때문에 이 곱도 남은 예산 이하로 안전하다.
+        val candidateQuote = candidateSteps * quotePerStep
         val totalQuote = previousQuote + candidateQuote
         val totalFee = calculateMarketOrderFee(Amount(totalQuote), feeRate).value
         if (totalFee <= budget - totalQuote) {

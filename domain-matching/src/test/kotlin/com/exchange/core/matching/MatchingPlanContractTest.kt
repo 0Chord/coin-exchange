@@ -1,10 +1,13 @@
 package com.exchange.core.matching
 
+import com.exchange.core.common.Amount
+import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -519,6 +522,183 @@ class MatchingPlanContractTest {
         assertFailsWith<ArithmeticException> { engine.process(cancel("missing")) }
         assertEquals(before, snapshot(engine))
     }
+
+    @Test
+    fun `시장가도 같은 순번의 maker 잔량 변경과 FIFO 변경과 우선 호가 삽입을 거절한다`() {
+        for (side in Side.entries) {
+            for (change in listOf("quantity", "fifo", "better-price")) {
+                val engine = MatchingEngine()
+                val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+                engine.process(submit("M1", makerSide, 100, 2))
+                engine.process(submit("M2", makerSide, 100, 2))
+                val plan = engine.prepareSubmit(marketSubmit(side, quantity = 1, budget = 101))
+                val book = engineBooks(engine).getValue(market)
+                when (change) {
+                    "quantity" -> {
+                        book.find(OrderId("M1"))!!.fill(Quantity(1))
+                    }
+
+                    "fifo" -> {
+                        book.addRestingOrder(book.cancel(OrderId("M1"))!!)
+                    }
+
+                    "better-price" -> {
+                        book.addRestingOrder(
+                            BookOrder(
+                                OrderId("M3"),
+                                UserId("user-M3"),
+                                makerSide,
+                                Price(if (side == Side.BUY) 90 else 110),
+                                Quantity(1),
+                                Quantity(1),
+                            ),
+                        )
+                    }
+                }
+                assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+            }
+        }
+    }
+
+    @Test
+    fun `시장가의 뒤쪽 maker 인덱스가 손상돼도 앞쪽 maker를 쓰기 전에 거절한다`() {
+        for (side in Side.entries) {
+            val engine = MatchingEngine()
+            val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+            engine.process(submit("M1", makerSide, 100, 1))
+            engine.process(submit("M2", makerSide, 100, 1))
+            val plan = engine.prepareSubmit(marketSubmit(side, quantity = 3, budget = 300))
+            val book = engineBooks(engine).getValue(market)
+            readField<MutableMap<OrderId, Any>>(book, "orderIndex").remove(OrderId("M2"))
+
+            assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+        }
+    }
+
+    @Test
+    fun `시장가 유동성 없음 후보에 새 상대가 생기면 빈 주문장과 체결 뒤 모두 거절한다`() {
+        for (side in Side.entries) {
+            for (withFill in listOf(false, true)) {
+                val engine = MatchingEngine()
+                val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+                // 빈 마켓의 book을 얻되 매칭 순번을 추가로 바꾸지 않는다.
+                engine.process(submit("M1", makerSide, 100, 1))
+                val book = engineBooks(engine).getValue(market)
+                if (!withFill) book.cancel(OrderId("M1"))
+                val plan = engine.prepareSubmit(marketSubmit(side, quantity = 3, budget = 300))
+                book.addRestingOrder(BookOrder(OrderId("M2"), UserId("user-M2"), makerSide, Price(100), Quantity(1), Quantity(1)))
+
+                assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+            }
+        }
+    }
+
+    @Test
+    fun `시장가 가격 보호 밖 경계가 안으로 이동하거나 사라지면 종료 후보를 거절한다`() {
+        for (side in Side.entries) {
+            for (removeBoundary in listOf(false, true)) {
+                val engine = MatchingEngine()
+                val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+                engine.process(submit("M1", makerSide, 100, 1))
+                engine.process(submit("M2", makerSide, if (side == Side.BUY) 111 else 89, 1))
+                val plan = engine.prepareSubmit(marketSubmit(side, quantity = 3, budget = 500))
+                val book = engineBooks(engine).getValue(market)
+                book.cancel(OrderId("M2"))
+                if (!removeBoundary) {
+                    book.addRestingOrder(
+                        BookOrder(
+                            OrderId("M2"),
+                            UserId("user-M2"),
+                            makerSide,
+                            Price(if (side == Side.BUY) 110 else 90),
+                            Quantity(1),
+                            Quantity(1),
+                        ),
+                    )
+                }
+                assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+            }
+        }
+    }
+
+    @Test
+    fun `시장가 매수의 미체결 다음 호가가 예산에 들어오거나 사라지면 종료 후보를 거절한다`() {
+        for (removeBoundary in listOf(false, true)) {
+            val engine = MatchingEngine()
+            engine.process(submit("M1", Side.SELL, 100, 1))
+            engine.process(submit("M2", Side.SELL, 110, 1))
+            val plan = engine.prepareSubmit(marketSubmit(Side.BUY, budget = 205))
+            val book = engineBooks(engine).getValue(market)
+            book.cancel(OrderId("M2"))
+            if (!removeBoundary) {
+                book.addRestingOrder(BookOrder(OrderId("M2"), UserId("user-M2"), Side.SELL, Price(100), Quantity(1), Quantity(1)))
+            }
+            assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+        }
+    }
+
+    @Test
+    fun `시장가의 수량 완료와 예산 소진과 부분 maker 경계는 사전 검증 뒤 그대로 적용한다`() {
+        val commands =
+            listOf(
+                marketSubmit(Side.BUY, budget = 101),
+                marketSubmit(Side.BUY, budget = 302),
+                marketSubmit(Side.BUY, budget = 100),
+                marketSubmit(Side.SELL, quantity = 1),
+            )
+        for (command in commands) {
+            val engine = MatchingEngine()
+            val makerSide = if (command.side == Side.BUY) Side.SELL else Side.BUY
+            engine.process(submit("M1", makerSide, 100, 10))
+            engine.process(submit("M2", makerSide, 100, 1))
+            val before = snapshot(engine)
+            val plan = engine.prepareSubmit(command)
+
+            engine.validate(plan)
+            assertEquals(before, snapshot(engine))
+            assertEquals(plan.events, engine.apply(plan))
+            assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+        }
+    }
+
+    @Test
+    fun `미체결 가격 보호 경계의 신원과 잔량만 바뀌면 같은 시장가 결과를 허용한다`() {
+        for (side in Side.entries) {
+            val engine = MatchingEngine()
+            val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+            val boundaryPrice = if (side == Side.BUY) 111L else 89L
+            engine.process(submit("M1", makerSide, 100, 1))
+            engine.process(submit("M2", makerSide, boundaryPrice, 1))
+            val plan = engine.prepareSubmit(marketSubmit(side, quantity = 3, budget = 500))
+            val book = engineBooks(engine).getValue(market)
+            book.cancel(OrderId("M2"))
+            book.addRestingOrder(BookOrder(OrderId("M3"), UserId("user-M3"), makerSide, Price(boundaryPrice), Quantity(2), Quantity(2)))
+            val before = snapshot(engine)
+
+            engine.validate(plan)
+            assertEquals(before, snapshot(engine))
+            assertEquals(plan.events, engine.apply(plan))
+        }
+    }
+
+    private fun marketSubmit(
+        side: Side,
+        quantity: Long = 1,
+        budget: Long = 101,
+    ): SubmitOrderCommand =
+        SubmitOrderCommand(
+            marketId = market,
+            orderId = OrderId("T1"),
+            userId = UserId("user-T1"),
+            side = side,
+            orderType = OrderType.MARKET,
+            timeInForce = TimeInForce.IOC,
+            price = null,
+            quantity = if (side == Side.SELL) Quantity(quantity) else null,
+            quoteBudget = if (side == Side.BUY) Amount(budget) else null,
+            marketDefinition = MarketDefinition(market, AssetId("BTC"), AssetId("USDT"), 0, marketOrderProtectionBps = 1_000),
+            takerFeePartsPerMillion = 10_000,
+        )
 
     private fun assertRejectedWithoutChanges(
         engine: MatchingEngine,
