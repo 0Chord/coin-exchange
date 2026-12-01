@@ -728,28 +728,28 @@ class BoundedFundingState(
                             validateNoFillBalances(taker.snapshot(), context)
                             settlementCalculator.calculateEmpty(taker.order, context.market)
                         } else {
-                            val executions =
-                                List(tradeCount) { index ->
-                                    val trade = result.events[index] as TradeExecuted
-                                    SettlementExecution(
-                                        trade.marketId,
-                                        trade.engineSequence,
-                                        trade.makerOrderId,
-                                        trade.takerOrderId,
-                                        trade.makerUserId,
-                                        trade.takerUserId,
-                                        trade.side,
-                                        trade.price,
-                                        trade.quantity,
-                                        TradingIdentifiers.settlement(current.manifest.lineage, context.ordinal, trade.engineSequence),
-                                        appliedAt,
-                                    )
-                                }
+                            fun execution(index: Int): SettlementExecution {
+                                val trade = result.events[index] as TradeExecuted
+                                return SettlementExecution(
+                                    trade.marketId,
+                                    trade.engineSequence,
+                                    trade.makerOrderId,
+                                    trade.takerOrderId,
+                                    trade.makerUserId,
+                                    trade.takerUserId,
+                                    trade.side,
+                                    trade.price,
+                                    trade.quantity,
+                                    TradingIdentifiers.settlement(current.manifest.lineage, context.ordinal, trade.engineSequence),
+                                    appliedAt,
+                                )
+                            }
+
                             if (directSingleFill) {
                                 settlementCalculator.calculateSingleFill(
                                     taker.order,
                                     context.market,
-                                    executions.single(),
+                                    execution(0),
                                     participants[1].reservation,
                                     taker.reservation,
                                     recordFeeProof =
@@ -767,6 +767,7 @@ class BoundedFundingState(
                                     }
                                 }
                             } else {
+                                val executions = List(tradeCount) { execution(it) }
                                 validateNoFillBalances(taker.snapshot(), context)
                                 val reservations = participants.map { it.reservation }
                                 settlementCalculator.calculate(

@@ -86,12 +86,15 @@ class AdmissionIdentifiers internal constructor(
 /** 고정 길이 숫자를 그대로 encode한다. 시장 문자열 hash나 로컬 시각에 의존하지 않는다. */
 object TradingIdentifiers {
     private const val ORDER_BODY_BYTES = 32
-    private val orderIdEncoder = Base64.getUrlEncoder().withoutPadding()
-    private val orderIdBuffers = ThreadLocal.withInitial(::OrderIdBuffers)
+    private const val SETTLEMENT_BODY_BYTES = 38
+    private val idEncoder = Base64.getUrlEncoder().withoutPadding()
+    private val idBuffers = ThreadLocal.withInitial(::IdBuffers)
 
-    private class OrderIdBuffers {
-        val source = ByteArray(3 * Long.SIZE_BYTES)
-        val encoded = ByteArray(ORDER_BODY_BYTES)
+    private class IdBuffers {
+        val orderSource = ByteArray(3 * Long.SIZE_BYTES)
+        val orderEncoded = ByteArray(ORDER_BODY_BYTES)
+        val settlementSource = ByteArray(3 * Long.SIZE_BYTES + Int.SIZE_BYTES)
+        val settlementEncoded = ByteArray(2 + SETTLEMENT_BODY_BYTES)
     }
 
     /** source lineage와 전역 취소 순번의 192-bit 고정폭 표현이다. */
@@ -147,13 +150,13 @@ object TradingIdentifiers {
     ): Boolean {
         val value = orderId.value
         if (sequence <= 0 || value.length != 2 + ORDER_BODY_BYTES || !value.startsWith("O2")) return false
-        val buffers = orderIdBuffers.get()
-        writeLong(buffers.source, 0, lineage.high)
-        writeLong(buffers.source, 8, lineage.low)
-        writeLong(buffers.source, 16, sequence)
-        orderIdEncoder.encode(buffers.source, buffers.encoded)
-        for (index in buffers.encoded.indices) {
-            if (value[index + 2].code != buffers.encoded[index].toInt()) return false
+        val buffers = idBuffers.get()
+        writeLong(buffers.orderSource, 0, lineage.high)
+        writeLong(buffers.orderSource, 8, lineage.low)
+        writeLong(buffers.orderSource, 16, sequence)
+        idEncoder.encode(buffers.orderSource, buffers.orderEncoded)
+        for (index in buffers.orderEncoded.indices) {
+            if (value[index + 2].code != buffers.orderEncoded[index].toInt()) return false
         }
         return true
     }
@@ -182,12 +185,19 @@ object TradingIdentifiers {
         engineSequence: Long,
     ): String {
         require(marketOrdinal >= 0 && engineSequence > 0)
-        val bytes = ByteArray(28)
-        writeLong(bytes, 0, lineage.high)
-        writeLong(bytes, 8, lineage.low)
-        for (index in 0..3) bytes[16 + index] = (marketOrdinal ushr (24 - index * 8)).toByte()
-        writeLong(bytes, 20, engineSequence)
-        return "S2" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val buffers = idBuffers.get()
+        val source = buffers.settlementSource
+        writeLong(source, 0, lineage.high)
+        writeLong(source, 8, lineage.low)
+        for (index in 0..3) source[16 + index] = (marketOrdinal ushr (24 - index * 8)).toByte()
+        writeLong(source, 20, engineSequence)
+
+        val encoded = buffers.settlementEncoded
+        val bodyBytes = idEncoder.encode(source, encoded)
+        encoded.copyInto(encoded, destinationOffset = 2, endIndex = bodyBytes)
+        encoded[0] = 'S'.code.toByte()
+        encoded[1] = '2'.code.toByte()
+        return String(encoded, 0, 2 + bodyBytes, Charsets.US_ASCII)
     }
 
     private fun id(
