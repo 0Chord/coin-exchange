@@ -1,0 +1,48 @@
+{
+  "baseline": {
+    "sourceCommit": "ec235cc800f15f0267160801892848ef8f3a6485",
+    "matchingSourceSha256": "6077f206547dd450281ba123bf4b8e0004ccbdf5539a05174351c3c8b77f2908",
+    "runtimeSha256": "550c465e8e3f78948f8159d82aa4c457eb8dafd2142c9d151e6ce92329fe005b",
+    "productionRuntimeSha256": "1b56f2006155209fa7f13d0e312ae8f3926d75abaf8c2a6277f92eccdf0b0c1d",
+    "harnessSourceSha256": "851595e332fe25a1d6c66838a69752784af2d451f786168f3f0540cfd6ec0d6a",
+    "harnessBytecodeSha256": "cf70a4453d083a8d3ccc40e43039a541aeed03e8f826928f2d18db70592ad830",
+    "harnessClasses": {
+      "ComparisonAccepted.class": "ebeae53c412b928136161c2a4b25f6167bf5cb77774ad8bf80b2b9396c91b450",
+      "ComparisonAttempt.class": "3e7bb6233d83a99c8b9c44d63bba400119acd4a53fd09825b4050249b83bb692",
+      "ComparisonHistogram.class": "9fdbd00d11d0a33390e9a60f662b272468ed2ee077d1a63e73721f409642e03c",
+      "ComparisonService.class": "1744956834e7f6be4ebf892a249c2918b4ea63d8e5321737c131ea383a570cb8",
+      "MarketOrderComparisonToolKt.class": "ad477d5248ab444e8e4daa55e7e1a7ba18380b6589a07ffd1d32fbf324119689"
+    },
+    "imageVerifiedHarnessClasses": {
+      "ComparisonAccepted.class": "ebeae53c412b928136161c2a4b25f6167bf5cb77774ad8bf80b2b9396c91b450",
+      "ComparisonAttempt.class": "3e7bb6233d83a99c8b9c44d63bba400119acd4a53fd09825b4050249b83bb692",
+      "ComparisonHistogram.class": "9fdbd00d11d0a33390e9a60f662b272468ed2ee077d1a63e73721f409642e03c",
+      "ComparisonService.class": "1744956834e7f6be4ebf892a249c2918b4ea63d8e5321737c131ea383a570cb8",
+      "MarketOrderComparisonToolKt.class": "ad477d5248ab444e8e4daa55e7e1a7ba18380b6589a07ffd1d32fbf324119689"
+    },
+    "imageId": "sha256:055a2a8b7d63d4765384eb29c6b80cb5b6df0ff0344e2a2db7ed8a785e931b59"
+  },
+  "optimized": {
+    "sourceCommit": "ec235cc800f15f0267160801892848ef8f3a6485",
+    "matchingSourceSha256": "da9fb4bde1a4d8674d0426191598474365941c9976cbe96795b2649bfc2f0d9f",
+    "runtimeSha256": "2d4a41c4052934ac553f0ae4ee56079687f1b1474e5a404bb8a433642c8fe21c",
+    "productionRuntimeSha256": "6c49a1402717b84a21a1965ef19510d4d9aa6fe98984b51a3ab4dbe033837c6d",
+    "harnessSourceSha256": "851595e332fe25a1d6c66838a69752784af2d451f786168f3f0540cfd6ec0d6a",
+    "harnessBytecodeSha256": "cf70a4453d083a8d3ccc40e43039a541aeed03e8f826928f2d18db70592ad830",
+    "harnessClasses": {
+      "ComparisonAccepted.class": "ebeae53c412b928136161c2a4b25f6167bf5cb77774ad8bf80b2b9396c91b450",
+      "ComparisonAttempt.class": "3e7bb6233d83a99c8b9c44d63bba400119acd4a53fd09825b4050249b83bb692",
+      "ComparisonHistogram.class": "9fdbd00d11d0a33390e9a60f662b272468ed2ee077d1a63e73721f409642e03c",
+      "ComparisonService.class": "1744956834e7f6be4ebf892a249c2918b4ea63d8e5321737c131ea383a570cb8",
+      "MarketOrderComparisonToolKt.class": "ad477d5248ab444e8e4daa55e7e1a7ba18380b6589a07ffd1d32fbf324119689"
+    },
+    "imageVerifiedHarnessClasses": {
+      "ComparisonAccepted.class": "ebeae53c412b928136161c2a4b25f6167bf5cb77774ad8bf80b2b9396c91b450",
+      "ComparisonAttempt.class": "3e7bb6233d83a99c8b9c44d63bba400119acd4a53fd09825b4050249b83bb692",
+      "ComparisonHistogram.class": "9fdbd00d11d0a33390e9a60f662b272468ed2ee077d1a63e73721f409642e03c",
+      "ComparisonService.class": "1744956834e7f6be4ebf892a249c2918b4ea63d8e5321737c131ea383a570cb8",
+      "MarketOrderComparisonToolKt.class": "ad477d5248ab444e8e4daa55e7e1a7ba18380b6589a07ffd1d32fbf324119689"
+    },
+    "imageId": "sha256:09d69d341e240453a115c4c69fc963ac24d747cbb8bb2afbb38bd821de16cdcb"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "baseCommit": "ec235cc800f15f0267160801892848ef8f3a6485",
+  "harnessSourceSha256": "39d35bbf6736aa6d55beb981b8242d2fa79fa2acdf5dba26b3abbecde9814d9b",
+  "harnessBytecodeSha256": "e7c6305f29021c90d7591ebb05beb7573f7b3c729ed07cc89267f31874de1304",
+  "harnessClasses": {
+    "ComparisonAccepted.class": "da03d903c005e7d0f6aff3cb759f4d45973cfe5b295359798fd75a01ea3e4163",
+    "ComparisonAttempt.class": "8604b5143dc1c644f0025a04b156eca98e361068bca3385a9167f2cd51453192",
+    "ComparisonHistogram.class": "84c04dc7a951adbffecef8246032d14ef5195799bee640e394e905a7ae6d9e51",
+    "ComparisonHttpCompletion.class": "1d56e247becab30be7201ebd8bcd25fa8deff400f518d00ac900c182eb738e2c",
+    "ComparisonService.class": "d7af7926d8e370a6d2541da24ad4e8d985a4ebc5080a865a2b735b6abc0a4739",
+    "MarketOrderComparisonToolKt$comparisonLoad$1$2.class": "a0fa37f773953959faaa89f38ba55edd17e677ffc5c4d1c5ee401c6a0b7a5223",
+    "MarketOrderComparisonToolKt.class": "f71de37beb49dba741e45c1b960f9253e14ff4548c70f0bca6f994a5dfd0190b"
+  },
+  "engineSourceSha256Map": {
+    "domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingEngine.kt": "da9fb4bde1a4d8674d0426191598474365941c9976cbe96795b2649bfc2f0d9f",
+    "domain-matching/src/main/kotlin/com/exchange/core/matching/MarketOrderMatching.kt": "a7dbb6c90c61b81dd077dd7024a7ee1cb0f45bce4c3e188d28b25466af65a6e6"
+  },
+  "engineJarSha256": "cdc62285c01fef96c5bf64327b00349d84a077124ff70a61aa0cb7aa0083d7e4",
+  "runtimeSha256": "47f069860f7199582a4fce61c1b98abd2aa3f87f4c6cd5b4e875cdbb849c9581",
+  "productionRuntimeSha256": "5c556cb17760a0c5fb14798f3c8754adcf3e840bd0d63812c70de3877bd5a5d9",
+  "image": "exchange-was-comparison:current-226",
+  "imageVerifiedHarnessClasses": {
+    "ComparisonAccepted.class": "da03d903c005e7d0f6aff3cb759f4d45973cfe5b295359798fd75a01ea3e4163",
+    "ComparisonAttempt.class": "8604b5143dc1c644f0025a04b156eca98e361068bca3385a9167f2cd51453192",
+    "ComparisonHistogram.class": "84c04dc7a951adbffecef8246032d14ef5195799bee640e394e905a7ae6d9e51",
+    "ComparisonHttpCompletion.class": "1d56e247becab30be7201ebd8bcd25fa8deff400f518d00ac900c182eb738e2c",
+    "ComparisonService.class": "d7af7926d8e370a6d2541da24ad4e8d985a4ebc5080a865a2b735b6abc0a4739",
+    "MarketOrderComparisonToolKt$comparisonLoad$1$2.class": "a0fa37f773953959faaa89f38ba55edd17e677ffc5c4d1c5ee401c6a0b7a5223",
+    "MarketOrderComparisonToolKt.class": "f71de37beb49dba741e45c1b960f9253e14ff4548c70f0bca6f994a5dfd0190b"
+  },
+  "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+  "buildJdk": "25.0.2-amzn",
+  "nodeJdk": "openjdk version \"25.0.4.1\" 2026-08-18 LTS\nOpenJDK Runtime Environment Corretto-25.0.4.11.1 (build 25.0.4.1+11-LTS)\nOpenJDK 64-Bit Server VM Corretto-25.0.4.11.1 (build 25.0.4.1+11-LTS, mixed mode, sharing)\n"
+}
