@@ -1,0 +1,210 @@
+{
+  "method": "one fixed-count pair per type, interleaved baseline then optimized; saturation1024; warmup2000+measurement10000; one fill per accepted order",
+  "rows": [
+    {
+      "kind": "GTC",
+      "ordersPerMeasurement": 10000,
+      "baseline": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 9.466481795,
+        "settlementSeconds": 10.075887128,
+        "admissionTps": 1056.3586574773526,
+        "settledTps": 992.4684420303681,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 80.6,
+          "p99UpperMs": 144.9,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1396.1,
+          "p99UpperMs": 1644.6,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 8,
+        "settlementBacklogAtStop": 1016,
+        "drainMs": 619.070958,
+        "settledFrontier": 12001
+      },
+      "optimized": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 10.508485547,
+        "settlementSeconds": 11.18224738,
+        "admissionTps": 951.6119097537166,
+        "settledTps": 894.2746176305751,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 115.2,
+          "p99UpperMs": 217.7,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1500.0,
+          "p99UpperMs": 1565.1,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 8,
+        "settlementBacklogAtStop": 1016,
+        "drainMs": 693.256042,
+        "settledFrontier": 12001
+      },
+      "settledTpsDeltaPercent": -9.89389891318967
+    },
+    {
+      "kind": "MARKET_BUY",
+      "ordersPerMeasurement": 10000,
+      "baseline": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 10.961324339,
+        "settlementSeconds": 11.698668464,
+        "admissionTps": 912.2985225809218,
+        "settledTps": 854.7981362812984,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 110.2,
+          "p99UpperMs": 182.2,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1554.6,
+          "p99UpperMs": 1700.8,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 16,
+        "settlementBacklogAtStop": 1008,
+        "drainMs": 759.779375,
+        "settledFrontier": 12001
+      },
+      "optimized": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 9.283882671,
+        "settlementSeconds": 9.898010462,
+        "admissionTps": 1077.1355427871715,
+        "settledTps": 1010.304044271478,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 30.1,
+          "p99UpperMs": 67.3,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1388.5,
+          "p99UpperMs": 1508.6,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 8,
+        "settlementBacklogAtStop": 1016,
+        "drainMs": 618.290959,
+        "settledFrontier": 12001
+      },
+      "settledTpsDeltaPercent": 18.19212061770399
+    },
+    {
+      "kind": "MARKET_SELL",
+      "ordersPerMeasurement": 10000,
+      "baseline": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 9.370939379,
+        "settlementSeconds": 9.995847879,
+        "admissionTps": 1067.1288752982125,
+        "settledTps": 1000.4153845727008,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 58.2,
+          "p99UpperMs": 70.3,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1392.0,
+          "p99UpperMs": 1544.4,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 16,
+        "settlementBacklogAtStop": 1008,
+        "drainMs": 645.072209,
+        "settledFrontier": 12001
+      },
+      "optimized": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 9.978849671,
+        "settlementSeconds": 10.594485422,
+        "admissionTps": 1002.1195157455338,
+        "settledTps": 943.8872773598309,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 35.6,
+          "p99UpperMs": 46.2,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1456.5,
+          "p99UpperMs": 1590.6,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 8,
+        "settlementBacklogAtStop": 1016,
+        "drainMs": 633.408292,
+        "settledFrontier": 12001
+      },
+      "settledTpsDeltaPercent": -5.650463605876499
+    }
+  ],
+  "allSixFinancialChecksAndCleanupPassed": true,
+  "measuredAcceptedOrders": 60000,
+  "measuredSettledOrders": 60000,
+  "warmupFills": 12000
+}

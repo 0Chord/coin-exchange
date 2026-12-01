@@ -1,6 +1,8 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.OrderId
+import java.nio.ByteBuffer
+import java.util.Base64
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,6 +38,31 @@ class TradingIdentifiersTest {
         assertEquals("O2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB", TradingIdentifiers.order(ClusterLineage(0, 0), 1).value)
         assertFailsWith<IllegalArgumentException> { TradingIdentifiers.order(ClusterLineage(0, 0), 0) }
         assertFailsWith<IllegalArgumentException> { TradingIdentifiers.settlement(ClusterLineage(0, 0), -1, 1) }
+    }
+
+    @Test
+    fun `정산 ID 버퍼를 반복 사용해도 기존 big endian 형식과 반환 문자열을 유지한다`() {
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val first = TradingIdentifiers.settlement(ClusterLineage(0, 0), 0, 1)
+        for (lineage in listOf(ClusterLineage(0, 0), ClusterLineage(-1, -1), ClusterLineage(Long.MIN_VALUE, Long.MAX_VALUE))) {
+            for (ordinal in listOf(0, 1, 255, 256, Int.MAX_VALUE)) {
+                for (sequence in listOf(1L, 255L, 256L, Long.MAX_VALUE)) {
+                    val bytes =
+                        ByteBuffer
+                            .allocate(28)
+                            .putLong(lineage.high)
+                            .putLong(lineage.low)
+                            .putInt(ordinal)
+                            .putLong(sequence)
+                            .array()
+                    val orderId = TradingIdentifiers.order(lineage, sequence)
+                    assertEquals("S2" + encoder.encodeToString(bytes), TradingIdentifiers.settlement(lineage, ordinal, sequence))
+                    assertTrue(TradingIdentifiers.matchesOrder(orderId, lineage, sequence))
+                }
+            }
+        }
+        assertEquals("S2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ", first)
+        assertFailsWith<IllegalArgumentException> { TradingIdentifiers.settlement(ClusterLineage(0, 0), 0, 0) }
     }
 
     @Test

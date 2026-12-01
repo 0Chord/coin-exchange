@@ -701,8 +701,8 @@ class BoundedFundingState(
                         live
                     }
                 val directSingleFill =
-                    taker.order.orderType == OrderType.LIMIT && tradeCount == 1 &&
-                        participants.size == 2 && participants[1].order.userId != taker.order.userId
+                    tradeCount == 1 && participants.size == 2 && participants[1].order.userId != taker.order.userId
+                val termination = result.events.lastOrNull() as? MarketOrderTerminated
                 var releaseTransaction: LedgerTransaction? = null
                 var singleFillFee: Long? = null
                 var settlement =
@@ -728,28 +728,28 @@ class BoundedFundingState(
                             validateNoFillBalances(taker.snapshot(), context)
                             settlementCalculator.calculateEmpty(taker.order, context.market)
                         } else {
-                            val executions =
-                                List(tradeCount) { index ->
-                                    val trade = result.events[index] as TradeExecuted
-                                    SettlementExecution(
-                                        trade.marketId,
-                                        trade.engineSequence,
-                                        trade.makerOrderId,
-                                        trade.takerOrderId,
-                                        trade.makerUserId,
-                                        trade.takerUserId,
-                                        trade.side,
-                                        trade.price,
-                                        trade.quantity,
-                                        TradingIdentifiers.settlement(current.manifest.lineage, context.ordinal, trade.engineSequence),
-                                        appliedAt,
-                                    )
-                                }
+                            fun execution(index: Int): SettlementExecution {
+                                val trade = result.events[index] as TradeExecuted
+                                return SettlementExecution(
+                                    trade.marketId,
+                                    trade.engineSequence,
+                                    trade.makerOrderId,
+                                    trade.takerOrderId,
+                                    trade.makerUserId,
+                                    trade.takerUserId,
+                                    trade.side,
+                                    trade.price,
+                                    trade.quantity,
+                                    TradingIdentifiers.settlement(current.manifest.lineage, context.ordinal, trade.engineSequence),
+                                    appliedAt,
+                                )
+                            }
+
                             if (directSingleFill) {
                                 settlementCalculator.calculateSingleFill(
                                     taker.order,
                                     context.market,
-                                    executions.single(),
+                                    execution(0),
                                     participants[1].reservation,
                                     taker.reservation,
                                     recordFeeProof =
@@ -761,12 +761,14 @@ class BoundedFundingState(
                                         } else {
                                             null
                                         },
+                                    expectedTakerFee = termination?.actualFee,
                                 ) { user, asset ->
                                     checkNotNull(current.balances[TradingBalanceKey(user, asset)]) {
                                         "participant balance capacity was not reserved"
                                     }
                                 }
                             } else {
+                                val executions = List(tradeCount) { execution(it) }
                                 validateNoFillBalances(taker.snapshot(), context)
                                 val reservations = participants.map { it.reservation }
                                 settlementCalculator.calculate(
@@ -779,15 +781,16 @@ class BoundedFundingState(
                             }
                         }
                     }
-                val termination = result.events.lastOrNull() as? MarketOrderTerminated
                 if (termination != null) {
                     val takerChange = settlement.reservationChanges.singleOrNull { it.next.orderId == taker.order.orderId }
                     val afterFills = takerChange?.next ?: taker.reservation
-                    val actualFee =
-                        settlement.settlements.fold(0L) { total, fill ->
-                            Math.addExact(total, fill.takerPlan.actualFeeAmount.value)
-                        }
-                    require(termination.actualFee.value == actualFee) { "market fee proof differs" }
+                    if (!directSingleFill) {
+                        val actualFee =
+                            settlement.settlements.fold(0L) { total, fill ->
+                                Math.addExact(total, fill.takerPlan.actualFeeAmount.value)
+                            }
+                        require(termination.actualFee.value == actualFee) { "market fee proof differs" }
+                    }
                     if (taker.order.side == Side.BUY) {
                         require(termination.unusedQuoteBudget == afterFills.remainingAmount) { "market budget proof differs" }
                     }

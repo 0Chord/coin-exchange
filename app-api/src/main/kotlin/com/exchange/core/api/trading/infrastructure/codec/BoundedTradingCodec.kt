@@ -115,7 +115,12 @@ class BoundedTradingCodec {
     fun encode(
         correlationId: Long,
         command: BoundedTradingCommand,
-    ): ByteArray {
+    ): ByteArray = frame(COMMAND_KIND, encodeCommandBody(correlationId, command))
+
+    internal fun encodeCommandBody(
+        correlationId: Long,
+        command: BoundedTradingCommand,
+    ): WireCommand {
         val builder = WireCommand.newBuilder().setCorrelationId(correlationId)
         when (command) {
             is BoundedTradingCommand.Initialize -> {
@@ -209,7 +214,7 @@ class BoundedTradingCodec {
                 builder.progress = true
             }
         }
-        return frame(COMMAND_KIND, builder.build())
+        return builder.build()
     }
 
     fun decode(
@@ -220,6 +225,12 @@ class BoundedTradingCodec {
         AdmissionMessageFormat.readValues {
             validate(bytes, offset, length, COMMAND_KIND)
             val wire = WireCommand.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
+            decodeCommandBody(wire)
+        }
+
+    internal fun decodeCommandBody(wire: WireCommand): BoundedCommandEnvelope =
+        AdmissionMessageFormat.readValues {
+            require(wire.serializedSize in 1..MAX_BODY_BYTES)
             known(wire)
             require(wire.hasCorrelationId()) { "missing correlation" }
             val command: BoundedTradingCommand =
@@ -329,7 +340,9 @@ class BoundedTradingCodec {
             BoundedCommandEnvelope(wire.correlationId, command)
         }
 
-    fun encode(response: BoundedTradingReply): ByteArray {
+    fun encode(response: BoundedTradingReply): ByteArray = frame(RESPONSE_KIND, encodeResponseBody(response))
+
+    internal fun encodeResponseBody(response: BoundedTradingReply): WireResponse {
         val b =
             WireResponse
                 .newBuilder()
@@ -388,7 +401,7 @@ class BoundedTradingCodec {
                     .setExecutedThrough(p.executedThrough),
             )
         }
-        return frame(RESPONSE_KIND, b.build())
+        return b.build()
     }
 
     fun decodeResponse(
@@ -399,6 +412,12 @@ class BoundedTradingCodec {
         AdmissionMessageFormat.readValues {
             validate(bytes, offset, length, RESPONSE_KIND)
             val w = WireResponse.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
+            decodeResponseBody(w)
+        }
+
+    internal fun decodeResponseBody(w: WireResponse): BoundedTradingReply =
+        AdmissionMessageFormat.readValues {
+            require(w.serializedSize in 1..MAX_BODY_BYTES)
             known(w)
             require(w.hasCorrelationId() && w.hasCode() && w.hasAppliedLogPosition())
             require(w.hasLineageHigh() == w.hasLineageLow()) { "incomplete response lineage" }

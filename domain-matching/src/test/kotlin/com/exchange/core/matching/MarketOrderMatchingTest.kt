@@ -11,6 +11,9 @@ import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.calculateMarketOrderFee
+import com.exchange.core.order.calculateQuoteAmount
+import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -21,6 +24,28 @@ import kotlin.test.assertTrue
 class MarketOrderMatchingTest {
     private val marketId = MarketId("BTC-USDT")
     private val market = MarketDefinition(marketId, AssetId("BTC"), AssetId("USDT"), 0, marketOrderProtectionBps = 1_000)
+
+    @Test
+    fun `시장가 가격 보호 비교는 Long 범위 안팎에서 정확한 경계와 같다`() {
+        val maximum = Long.MAX_VALUE
+        val prices = listOf(1L, 89L, 90L, 100L, 110L, 111L, maximum / 10_000, maximum / 10_000 + 1, maximum - 1, maximum)
+        for (side in Side.entries) {
+            for (basisPoints in listOf(0, 1, 1_000, 9_999)) {
+                val command =
+                    (if (side == Side.BUY) marketOrder(side, budget = 300) else marketOrder(side, quantity = 1))
+                        .copy(marketDefinition = market.copy(marketOrderProtectionBps = basisPoints))
+                val factor = if (side == Side.BUY) 10_000L + basisPoints else 10_000L - basisPoints
+                for (reference in prices) {
+                    val boundary = BigInteger.valueOf(reference).multiply(BigInteger.valueOf(factor))
+                    for (maker in prices) {
+                        val compare = BigInteger.valueOf(maker).multiply(BigInteger.valueOf(10_000L)).compareTo(boundary)
+                        val expected = if (side == Side.BUY) compare <= 0 else compare >= 0
+                        assertEquals(expected, marketPriceProtected(command, Price(reference), Price(maker)))
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun `시장가 매도는 즉시 체결한 뒤 잔량을 종료하고 지정가는 대기한다`() {
@@ -233,6 +258,87 @@ class MarketOrderMatchingTest {
         assertEquals(MarketOrderTerminationReason.PRICE_PROTECTION, assertIs<MarketOrderTerminated>(sellEvents.last()).reason)
         validate(buyEvents, buy)
         validate(sellEvents, sell)
+    }
+
+    @Test
+    fun `예산으로 좁힌 탐색은 scale과 step과 누적 수수료에 관계없이 완전 탐색과 같다`() {
+        val markets =
+            listOf(
+                market,
+                market.copy(baseAssetScale = 2, priceTick = 4, quantityStep = 25),
+                market.copy(baseAssetScale = 8, priceTick = 100, quantityStep = 1_000_000),
+                market.copy(baseAssetScale = 18, priceTick = 1_000_000_000_000_000_000, quantityStep = 1),
+            )
+        for (definition in markets) {
+            for (priceMultiplier in listOf(1L, 3L, 7L)) {
+                val price = Price(definition.priceTick * priceMultiplier)
+                for (makerSteps in listOf(1L, 2L, 7L, 25L)) {
+                    val makerQuantity = Quantity(makerSteps * definition.quantityStep)
+                    for (feeRate in listOf(0L, 1L, 9_999L, 10_000L, 500_000L, 1_000_000L)) {
+                        for (previousQuote in listOf(0L, 1L, 99L)) {
+                            val previousFee = calculateMarketOrderFee(Amount(previousQuote), feeRate).value
+                            for (extraBudget in listOf(0L, 1L, 25L, 101L)) {
+                                val budget = previousQuote + previousFee + extraBudget
+                                if (budget == 0L) continue
+                                val command = marketOrder(Side.BUY, budget = budget, feeRate = feeRate).copy(marketDefinition = definition)
+                                var expectedSteps = 0L
+                                for (steps in 1..makerSteps) {
+                                    val quantity = Quantity(steps * definition.quantityStep)
+                                    val totalQuote = previousQuote + calculateQuoteAmount(price, quantity, definition.baseAssetScale).value
+                                    val totalFee = calculateMarketOrderFee(Amount(totalQuote), feeRate).value
+                                    if (totalQuote + totalFee <= budget) expectedSteps = steps
+                                }
+
+                                assertEquals(
+                                    Quantity(expectedSteps * definition.quantityStep),
+                                    affordableMarketQuantity(command, price, makerQuantity, previousQuote),
+                                    "scale=${definition.baseAssetScale}, step=${definition.quantityStep}, price=$price, " +
+                                        "makerSteps=$makerSteps, fee=$feeRate, previous=$previousQuote, budget=$budget",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `최소 step의 대금부터 Long 범위를 넘으면 매수하지 않고 예산을 반환한다`() {
+        val engine = engineWithAsks(Long.MAX_VALUE to 2L)
+        val command = marketOrder(Side.BUY, budget = Long.MAX_VALUE).copy(marketDefinition = market.copy(quantityStep = 2))
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.single())
+        assertEquals(Quantity.ZERO, ended.executedQuantity)
+        assertEquals(Amount(Long.MAX_VALUE), ended.unusedQuoteBudget)
+        assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, ended.reason)
+        assertEquals(Quantity(2), engine.restingOrders(marketId).single().remainingQuantity)
+        validate(events, command)
+    }
+
+    @Test
+    fun `Long 최대 예산과 누적 대금에서도 수수료 포함 상한을 넘지 않는다`() {
+        val maximum = Long.MAX_VALUE
+        val fullFeeCommand = marketOrder(Side.BUY, budget = maximum, feeRate = 1_000_000)
+        for ((previousQuote, expectedQuantity) in listOf(0L to maximum / 2, maximum / 2 to 0L, maximum / 2 - 1 to 1L)) {
+            assertEquals(
+                Quantity(expectedQuantity),
+                affordableMarketQuantity(fullFeeCommand, Price(1), Quantity(maximum), previousQuote),
+            )
+        }
+        val zeroFeeCommand = marketOrder(Side.BUY, budget = maximum)
+        assertEquals(Quantity(1), affordableMarketQuantity(zeroFeeCommand, Price(1), Quantity(maximum), maximum - 1))
+
+        val scaledCommand =
+            zeroFeeCommand.copy(
+                marketDefinition = market.copy(baseAssetScale = 18, priceTick = 1_000_000_000_000_000_000, quantityStep = 1),
+            )
+        assertEquals(
+            Quantity(maximum),
+            affordableMarketQuantity(scaledCommand, Price(1_000_000_000_000_000_000), Quantity(maximum), 0),
+        )
     }
 
     private fun engineWithAsks(vararg orders: Pair<Long, Long>): MatchingEngine = engineWithMakers(Side.SELL, orders)

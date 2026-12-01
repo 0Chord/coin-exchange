@@ -1,0 +1,39 @@
+{
+  "suites": 10,
+  "tests": 191,
+  "failures": 0,
+  "errors": 0,
+  "httpTestNames": [
+    "같은 지정가 매수 주문이 첫 체결 뒤 남은 수량까지 실제 HTTP로 체결된다()",
+    "시장가 매도는 가격 보호 밖 호가를 남기고 잔량을 한 번 반환한다()",
+    "시장가 매수는 수수료 포함 예산과 반환을 HTTP에서 확인하고 같은 기록으로 복원한다()"
+  ],
+  "suiteCounts": {
+    "com.exchange.core.api.trading.infrastructure.aeron.SplitFundsTradingHttpTest": 3,
+    "com.exchange.core.api.trading.infrastructure.aeron.SplitTradingClusterAdapterTest": 28,
+    "com.exchange.core.api.trading.infrastructure.codec.SharedAdmissionBatchCodecTest": 5,
+    "com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodecTest": 32,
+    "com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodecTest": 33,
+    "com.exchange.core.api.trading.infrastructure.aeron.SplitTradingRoleStartupTest": 25,
+    "com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodecTest": 7,
+    "com.exchange.core.api.trading.infrastructure.aeron.MatchingResultDeliveryAgentTest": 29,
+    "com.exchange.core.api.trading.infrastructure.aeron.SplitOrderDeliveryClientTest": 6,
+    "com.exchange.core.api.trading.infrastructure.aeron.FundsOrderDeliveryAgentTest": 23
+  },
+  "mainSourceSha256": {
+    "app-api/build.gradle.kts": "6dff92ffc45887e8ffd1b2885369e2430649dbdda4b7850fd4079f88e214c21e",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt": "60ed45789e12deb647970c41eb145ae5a70c1c395b8c410e84feab66f03f2965",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt": "77aa632673b71d003662ea8983e2b74ea5d6e811a010b71948fe3f9f1bdd7742",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt": "7c68c877dcdb4c03b9a231bc69ac5e2f8e155bbf91013fd7cb29fc649442ce41",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitOrderDeliveryClient.kt": "7de73852d30ecce7c3eb710981cf18624a92c66f53273e99a5d8d355e1053d21",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitResultDeliveryClient.kt": "491264abf9ca0048d45465e8351ac879c264a7346c4fdface9e25a2a04d903a7",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt": "434be0c3a40ae81bcec54a44ac39229ce2546cd5e9d4597a4e08720962882cf8",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingConfiguration.kt": "1cb9ec024ccfc95f509705f66c6258a36680df38b21d1799de5b7b80ef4d237c",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/BoundedTradingCodec.kt": "e25df6944cee5b25af2a19ef6401e7e499cdd1d081a77f5284fbc4689837c850",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitOrderDeliveryCodec.kt": "8bbb2088e53400d7ca07bfca65c69c78fcbb663bacdf7e852a175872586bbc42",
+    "app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodec.kt": "b3baffa26f3c34a4770b86880825d72e0b8910b8de5f1710084b511b84639f74"
+  },
+  "rootKtlintPassed": true,
+  "benchmarksUseImage": "sha256:e165017e1460c73a61eec1d200c24fd68e2f1bd52fa29ff254db67aebdfd245b",
+  "originalArtifactSha256": "bc69f48aab87bc5c916658d32c106565c00c62045f09aa15b6ceb9725c7643f9"
+}

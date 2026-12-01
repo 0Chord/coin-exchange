@@ -17,14 +17,96 @@ import com.exchange.core.trading.ExecuteAdmission
 import com.exchange.core.trading.OrderAdmissionResult
 import com.exchange.core.trading.OrderIntent
 import com.exchange.core.trading.RequestToken
+import com.google.protobuf.Message
+import com.google.protobuf.UnknownFieldSet
 import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import com.exchange.core.api.trading.infrastructure.codec.generated.BoundedTradingCommand as WireCommand
+import com.exchange.core.api.trading.infrastructure.codec.generated.BoundedTradingReply as WireResponse
 
 class BoundedTradingCodecTest {
     private val codec = BoundedTradingCodec()
     private val token = RequestToken(UserId("U1"), 0, 1, 7)
     private val intent = OrderIntent(MarketId("BTC-USDT"), 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(200_000_000))
+
+    @Test
+    fun `body 매핑과 공개 v3 wrapper는 같은 원본과 golden 바이트를 유지한다`() {
+        val progress = codec.encode(17, BoundedTradingCommand.Progress)
+        assertContentEquals(byteArrayOf(5, 0, 20, 0, 87, 0, 3, 0, 8, 17, 0x80.toByte(), 1, 1), progress)
+        val response = BoundedTradingReply(17, "OK", 0)
+        assertContentEquals(byteArrayOf(8, 0, 21, 0, 87, 0, 3, 0, 8, 17, 18, 2, 79, 75, 24, 0), codec.encode(response))
+        val intents =
+            listOf(
+                intent,
+                OrderIntent(intent.marketId, 1, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(300)),
+                OrderIntent(intent.marketId, 1, Side.SELL, OrderType.MARKET, TimeInForce.IOC, null, Quantity(3)),
+            )
+        for (value in intents) {
+            val command = BoundedTradingCommand.Admit(token, value)
+            val body = codec.encodeCommandBody(17, command)
+            val framed = codec.encode(17, command)
+            assertContentEquals(body.toByteArray(), framed.copyOfRange(8, framed.size))
+            assertEquals(codec.decode(framed), codec.decodeCommandBody(body))
+        }
+        val receipt = AdmissionReceipt(AdmissionCode.ACCEPTED, OrderId("O2example"), 4, 2)
+        for (reply in listOf(response, BoundedTradingReply(17, "ACCEPTED", 640, receipt, lineage = ClusterLineage(1, 2)))) {
+            val body = codec.encodeResponseBody(reply)
+            val framed = codec.encode(reply)
+            assertContentEquals(body.toByteArray(), framed.copyOfRange(8, framed.size))
+            assertEquals(codec.decodeResponse(framed), codec.decodeResponseBody(body))
+            assertFailsWith<AdmissionMessageException> { codec.decodeResponse(framed.copyOf(framed.size - 1)) }
+        }
+    }
+
+    @Test
+    fun `body reader도 unknown 필드와 필수값 누락을 공개 wrapper와 같이 거절한다`() {
+        val unknown =
+            UnknownFieldSet
+                .newBuilder()
+                .addField(
+                    127,
+                    UnknownFieldSet.Field
+                        .newBuilder()
+                        .addVarint(1)
+                        .build(),
+                ).build()
+        val command = codec.encodeCommandBody(17, BoundedTradingCommand.Admit(token, intent))
+        val badCommands = mutableListOf(command.toBuilder().setUnknownFields(unknown).build(), WireCommand.getDefaultInstance())
+        badCommands += command.toBuilder().setAdmission(command.admission.toBuilder().setUnknownFields(unknown)).build()
+        badCommands += command.toBuilder().setAdmission(command.admission.toBuilder().setSideValue(99)).build()
+        badCommands += command.toBuilder().clearCorrelationId().build()
+        for ((field, _) in command.admission.allFields) {
+            val incomplete =
+                command.admission
+                    .toBuilder()
+                    .clearField(field)
+                    .build()
+            badCommands += command.toBuilder().setAdmission(incomplete).build()
+        }
+        for (body in badCommands) {
+            assertFailsWith<AdmissionMessageException> { codec.decodeCommandBody(body) }
+            assertFailsWith<AdmissionMessageException> { codec.decode(boundedFrame(20, body)) }
+        }
+        val receipt = AdmissionReceipt(AdmissionCode.ACCEPTED, OrderId("O2example"), 4, 2)
+        val reply = codec.encodeResponseBody(BoundedTradingReply(17, "ACCEPTED", 640, receipt))
+        val badReplies =
+            mutableListOf(
+                reply.toBuilder().setUnknownFields(unknown).build(),
+                reply.toBuilder().setAdmission(reply.admission.toBuilder().setUnknownFields(unknown)).build(),
+                WireResponse.getDefaultInstance(),
+            )
+        for (name in listOf("correlation_id", "code", "applied_log_position")) {
+            badReplies += reply.toBuilder().clearField(reply.descriptorForType.findFieldByName(name)).build()
+        }
+        for (body in badReplies) {
+            assertFailsWith<AdmissionMessageException> { codec.decodeResponseBody(body) }
+            assertFailsWith<AdmissionMessageException> { codec.decodeResponse(boundedFrame(21, body)) }
+        }
+    }
 
     @Test
     fun `시장가 매수 예산과 매도 수량은 생략 필드를 채우지 않고 보존한다`() {
@@ -116,5 +198,21 @@ class BoundedTradingCodecTest {
                 .BoundedTradingStateCodec()
                 .decodeManifest(maximum + byteArrayOf(1))
         }
+    }
+
+    private fun boundedFrame(
+        kind: Int,
+        body: Message,
+    ): ByteArray {
+        val bytes = ByteArray(BoundedTradingCodec.HEADER_BYTES + body.serializedSize)
+        ByteBuffer
+            .wrap(bytes)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(body.serializedSize.toShort())
+            .putShort(kind.toShort())
+            .putShort(87)
+            .putShort(3)
+        body.toByteArray().copyInto(bytes, BoundedTradingCodec.HEADER_BYTES)
+        return bytes
     }
 }

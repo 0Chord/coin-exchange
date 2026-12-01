@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCod
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
 import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.TradingLifecycle
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Publication
@@ -143,7 +144,7 @@ internal class MatchingResultDeliveryTransport(
         var accepted: Boolean = false,
     )
 
-    private val codec = SplitResultDeliveryCodec(configuration.inputContractVersion)
+    private val codec = SplitResultDeliveryCodec(configuration.inputContractVersion, configuration.resultBatchCompressionEnabled)
     private val funds = Peer(fundsEndpoint, TradingServiceRole.FUNDS, configuration.fundsLineage)
     private val matching = Peer(matchingEndpoint, TradingServiceRole.MATCHING, configuration.matchingLineage)
     private var nextCorrelation = 1L
@@ -277,6 +278,18 @@ internal class MatchingResultDeliveryTransport(
         check(nextCorrelation < Long.MAX_VALUE) { "split result correlation sequence exhausted" }
         val correlation = nextCorrelation++
         return Frame(correlation, codec.encode(correlation, command), now)
+    }
+
+    fun newCompactFrame(
+        results: List<MatchingResultEnvelope>,
+        byteLimit: Int,
+        now: Long,
+    ): Frame? {
+        check(nextCorrelation < Long.MAX_VALUE) { "split result correlation sequence exhausted" }
+        val bytes =
+            codec.tryEncodeCompactBatch(nextCorrelation, results, byteLimit, allowMarket = configuration.compactMarketBatchesEnabled)
+                ?: return null
+        return Frame(nextCorrelation++, bytes, now)
     }
 
     override fun close() {

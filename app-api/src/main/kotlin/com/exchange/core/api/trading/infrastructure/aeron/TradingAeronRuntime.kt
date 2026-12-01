@@ -23,5 +23,7 @@ internal object TradingAeronRuntime {
 
     // Agrona 기본값은 최대 1 ms를 park한다. 여러 agent를 지나는 주문의 대기를 줄이기 위해
     // 100 us로 제한한다. spin/yield를 무한 반복하지 않으며 agent마다 상태를 따로 소유한다.
+    const val FOLLOWER_RECHECK_NS = 100_000_000L
+
     fun idleStrategy(): BackoffIdleStrategy = BackoffIdleStrategy(10, 5, 1_000, 100_000)
 }

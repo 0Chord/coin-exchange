@@ -924,6 +924,19 @@ private fun multiCommand(args: Array<String>) {
                         }
                     }
 
+                    "quorum-replay-admissions" -> {
+                        require(env["SPLIT_MULTI_CASE"] == "quorum")
+                        val requests = args.drop(1).chunked(5)
+                        require(requests.size in 1..6 && requests.all { it.size == 5 })
+                        val orders =
+                            requests.map { (who, market, sequence, quantity, side) ->
+                                order(who, market, sequence.toLong(), quantity.toLong(), Side.valueOf(side))
+                            }
+                        client().use { funds ->
+                            mapOf("replies" to orders.map { multiReply(funds.request(it)) })
+                        }
+                    }
+
                     "quorum-client" -> {
                         require(env["SPLIT_MULTI_CASE"] == "quorum")
                         require(args[2] in setOf("baseline", "pending"))

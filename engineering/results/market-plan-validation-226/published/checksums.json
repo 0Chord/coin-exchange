@@ -1,0 +1,40 @@
+{
+  "baseline.json.gz": {
+    "publishedSha256": "26b5937355923ad6b7a15cb832db822a6d5f1e6142158253a27fb5c3dbd32da6",
+    "publishedUncompressedSha256": "e43c9c699f423a8af17bc0e1d37fe4b4565c4ae6ddd8ef93e829e8ec3677b150",
+    "originalFileSha256": "e29495d90311c095c05f9172796388b8ad17d2dfd6ed6739fc205642a656cca3"
+  },
+  "optimized.json.gz": {
+    "publishedSha256": "de9707b9790ff8833c3b9c39b054104c2771a6bfd71708fc00d9b5ae6e5bfb28",
+    "publishedUncompressedSha256": "640a321eaca18f100b611be9d827b0f44c7d0ea33e9256020e0cdedac16993a1",
+    "originalFileSha256": "a8feeb1283001d1f811e635f0591ea7c69bfda60fe4cd6854cf2be8101f8f4d1"
+  },
+  "artifact-manifest.json": {
+    "publishedSha256": "02ecc5d5fbe50a7b198b00cd551feecca464f965867d839d164707d162250f2a",
+    "originalFileSha256": "0540460522ba6bf1e0f61d956ae39ef7f1191074a4b8adce48dd62b484c15e2f"
+  },
+  "comparison.json": {
+    "publishedSha256": "c2f9305a1276bbb68353bfb82fbafcd1ffa67b47a1cee5cf684fad5970b8b59d",
+    "originalFileSha256": "05db4d5418deb28d12caf8a6c9082be7ec6fddebbfc480b731555342ab266b1e"
+  },
+  "correctness.json": {
+    "publishedSha256": "edd2f52fb7c9e54556b523df822e83a84e638049e3a4ee7eade22ac93f4f14ca",
+    "originalFileSha256": "edd2f52fb7c9e54556b523df822e83a84e638049e3a4ee7eade22ac93f4f14ca"
+  },
+  "production-artifact-differences.json": {
+    "publishedSha256": "bd333ee421b39d9a5218f4815ca5c937a2428f327519df5b3944662f2a590f42",
+    "originalFileSha256": "89013e3d9836c2425f845eeb6f9f380120fa8f6a420bb4dcb641d788c2c39e3b"
+  },
+  "MarketOrderComparisonTool.kt.gz": {
+    "publishedSha256": "0584ec3ab44c23d1338e749e1421ce33295832f03add34e7a92d4d840782a43a",
+    "publishedUncompressedSha256": "851595e332fe25a1d6c66838a69752784af2d451f786168f3f0540cfd6ec0d6a",
+    "originalFileSha256": "0584ec3ab44c23d1338e749e1421ce33295832f03add34e7a92d4d840782a43a",
+    "originalUncompressedSha256": "851595e332fe25a1d6c66838a69752784af2d451f786168f3f0540cfd6ec0d6a"
+  },
+  "market-order-comparison.py.gz": {
+    "publishedSha256": "ad13417123f0a1a40e3ad74fada79c9b5a6530c6a6ed0a69704d05e4ba0c242b",
+    "publishedUncompressedSha256": "071ca0404e6ad715d1c887880cec563ccc2d55f317790bb915b973d9ea9bb599",
+    "originalFileSha256": "ad13417123f0a1a40e3ad74fada79c9b5a6530c6a6ed0a69704d05e4ba0c242b",
+    "originalUncompressedSha256": "071ca0404e6ad715d1c887880cec563ccc2d55f317790bb915b973d9ea9bb599"
+  }
+}

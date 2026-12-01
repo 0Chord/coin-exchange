@@ -22,6 +22,7 @@ import io.aeron.driver.ThreadingMode
 import io.aeron.driver.exceptions.InvalidChannelException
 import io.aeron.exceptions.AeronException
 import org.agrona.ErrorHandler
+import org.agrona.SemanticVersion
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.DatagramSocket
@@ -50,6 +51,7 @@ internal data class SplitTradingNodeSettings(
     val matchingIngressEndpoints: String,
     val mode: String = "DISABLED",
     val matchingTargets: List<SplitMatchingTarget> = emptyList(),
+    val fundsFragmentLimit: Int = TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT,
 ) {
     private val explicitTargets = matchingTargets.isNotEmpty()
     val targets: List<SplitMatchingTarget> =
@@ -63,6 +65,7 @@ internal data class SplitTradingNodeSettings(
     val lastPortOffset: Int get() = 6 + 2 * targets.size
 
     init {
+        require(fundsFragmentLimit == TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT || fundsFragmentLimit == 24)
         configuration.requireTransportCompatible(resultDeliveryEnabled)
         require(mode == "ORDER_DELIVERY_DEV" || resultDeliveryEnabled) { "분리 역할은 명시한 개발 모드에서만 실행합니다" }
         if (resultDeliveryEnabled) configuration.requireResultDeliveryCompatible()
@@ -261,6 +264,11 @@ internal class SplitTradingDeliveryTasks(
         }
     }
 
+    fun wake() {
+        orders.forEach { it.wake() }
+        result?.wake()
+    }
+
     internal fun doWork(): Int = orders.sumOf { it.doWork() } + (result?.doWork() ?: 0)
 
     override fun close() {
@@ -293,7 +301,8 @@ internal class DevelopmentSplitTradingNode private constructor(
     private var consensus: ConsensusModule? = null
     private var container: ClusteredServiceContainer? = null
     private var run: SplitTradingRun? = null
-    private var tasks: SplitTradingDeliveryTasks? = null
+
+    @Volatile private var tasks: SplitTradingDeliveryTasks? = null
     private var archiveProgressClient: Aeron? = null
     private var archiveApplied: Counter? = null
     private val service =
@@ -303,6 +312,7 @@ internal class DevelopmentSplitTradingNode private constructor(
             ::fail,
             settings.resultDeliveryEnabled,
             onArchiveApplied = if (settings.configuration.archiveQueryEnabled) ::publishArchiveApplied else null,
+            onDeliveryGeneration = { tasks?.wake() },
         )
     val error: Throwable? get() = failure.get() ?: tasks?.failure
     val isClosed: Boolean get() = stopped.get()
@@ -408,15 +418,29 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .clusterDir(config.clusterDirectory.toFile())
                     .deleteDirOnStart(false)
                     .ingressChannel(TradingAeronRuntime.UDP_CHANNEL)
-                    .ingressFragmentLimit(TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT)
-                    .logChannel("${TradingAeronRuntime.LOG_CHANNEL}|control-mode=manual|control=${config.endpoint(2)}")
+                    .ingressFragmentLimit(
+                        if (settings.role ==
+                            TradingServiceRole.FUNDS
+                        ) {
+                            settings.fundsFragmentLimit
+                        } else {
+                            TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT
+                        },
+                    ).logChannel("${TradingAeronRuntime.LOG_CHANNEL}|control-mode=manual|control=${config.endpoint(2)}")
                     .replicationChannel(config.udp(6))
                     .archiveContext(config.archiveClient())
                     .snapshotChannel("aeron:ipc?term-length=64k|alias=split-snapshot")
                     .maxConcurrentSessions(16)
                     .sessionTimeoutNs(TimeUnit.MILLISECONDS.toNanos(config.sessionTimeoutMs))
                     .fileSyncLevel(2)
-                    .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
+                    .apply {
+                        if (settings.configuration.compactMarketBatchesEnabled) appVersion(SemanticVersion.compose(1, 0, 0))
+                        if (settings.role == TradingServiceRole.FUNDS && settings.fundsFragmentLimit == 24 &&
+                            System.getProperty(ClusteredServiceContainer.Configuration.LOG_FRAGMENT_LIMIT_PROP_NAME) == null
+                        ) {
+                            logFragmentLimit(settings.fundsFragmentLimit)
+                        }
+                    }.idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors)
                     .terminationHook { fail(IllegalStateException("분리 consensus가 종료됐습니다")) },
             )
@@ -431,7 +455,9 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .archiveContext(config.archiveClient())
                     .snapshotChannel("aeron:ipc?term-length=64k|alias=split-snapshot")
                     .clusteredService(serviceDecorator(service))
-                    .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
+                    .apply {
+                        if (settings.configuration.compactMarketBatchesEnabled) appVersion(SemanticVersion.compose(1, 0, 0))
+                    }.idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors)
                     .terminationHook { fail(IllegalStateException("분리 서비스가 종료됐습니다")) },
             )

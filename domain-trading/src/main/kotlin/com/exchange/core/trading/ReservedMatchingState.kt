@@ -12,12 +12,16 @@ import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.RestingOrderSnapshot
 import com.exchange.core.matching.SubmitOrderPlan
 import com.exchange.core.order.Side
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 /** 단일 서비스 스레드에서 입력 prefix·주문장·결과 전달 의무를 함께 변경하는 매칭 소유자다. */
 class ReservedMatchingState(
     val configuration: MatchingIntakeConfiguration,
+    directResultReads: Boolean = false,
 ) {
-    private class Progress {
+    private class Progress(
+        ringCapacity: Int,
+    ) {
         var appliedThrough = 0L
         var lastSourceAdmissionSequence = 0L
         var lastSourceMarketAdmissionSequence = 0L
@@ -27,14 +31,57 @@ class ReservedMatchingState(
         var resultBytes = 0L
         var activeOrders = 0
         var activeBytes = 0L
-        val outstanding: MutableMap<Long, MatchingResultEnvelope> = linkedMapOf()
+        private val ring = if (ringCapacity > 0) AtomicReferenceArray<MatchingResultEnvelope>(ringCapacity) else null
+        private val outstanding = if (ring == null) linkedMapOf<Long, MatchingResultEnvelope>() else null
+        val outstandingCount: Long get() = resultIssued - fundsSettledThrough
+
+        fun resultAt(sequence: Long): MatchingResultEnvelope? {
+            val slots = ring ?: return checkNotNull(outstanding)[sequence]
+            if (sequence <= 0) return null
+            val result = slots.get(slot(sequence, slots.length()))
+            return result?.takeIf { it.resultSequence == sequence }
+        }
+
+        fun retain(result: MatchingResultEnvelope) {
+            val slots = ring
+            if (slots == null) {
+                check(checkNotNull(outstanding).put(result.resultSequence, result) == null)
+            } else {
+                val index = slot(result.resultSequence, slots.length())
+                check(slots.get(index) == null)
+                slots.lazySet(index, result)
+            }
+        }
+
+        fun retire(result: MatchingResultEnvelope) {
+            val slots = ring
+            if (slots == null) {
+                check(checkNotNull(outstanding).remove(result.resultSequence) === result)
+            } else {
+                val index = slot(result.resultSequence, slots.length())
+                check(slots.get(index) === result)
+                slots.lazySet(index, null)
+            }
+        }
+
+        fun outstandingThrough(through: Long): List<MatchingResultEnvelope> {
+            outstanding?.let { return it.values.takeWhile { result -> result.resultSequence <= through } }
+            val count = Math.toIntExact(through - fundsSettledThrough)
+            return List(count) { offset -> checkNotNull(resultAt(fundsSettledThrough + offset + 1)) }
+        }
+
+        private fun slot(
+            sequence: Long,
+            capacity: Int,
+        ): Int = ((sequence - 1) % capacity).toInt()
     }
 
     private class Data(
         configuration: MatchingIntakeConfiguration,
+        ringCapacity: Int,
     ) {
         val engine = MatchingEngine()
-        val markets = configuration.markets.associate { it.market.marketId to Progress() }
+        val markets = configuration.markets.associate { it.market.marketId to Progress(ringCapacity) }
         val active = linkedMapOf<Pair<MarketId, OrderId>, FundsOrderDispatch>()
         val queryResults =
             configuration.queryRetention?.let {
@@ -50,6 +97,37 @@ class ReservedMatchingState(
         var resultBytes = 0L
         var activeBytes = 0L
     }
+
+    private class PublishedResults(
+        val progress: Progress,
+        val settled: Long,
+        val issued: Long,
+    )
+
+    private val directMarket =
+        if (directResultReads) {
+            configuration.markets
+                .singleOrNull()
+                ?.market
+                ?.marketId
+        } else {
+            null
+        }
+    private val ringCapacity =
+        directMarket?.let { market ->
+            val limits = configuration.limits
+            val local = limits.marketLimits.getValue(market)
+            minOf(
+                limits.maxResultEntries.toLong(),
+                local.maxResultEntries.toLong(),
+                limits.maxResultBytes / MatchingResultCharge.RESULT_FIXED_BYTES,
+                local.maxResultBytes / MatchingResultCharge.RESULT_FIXED_BYTES,
+            ).toInt()
+        } ?: 0
+    private val directStream = if (ringCapacity > 0) configuration.resultStream(checkNotNull(directMarket)) else null
+
+    @Volatile
+    private var publishedResults: PublishedResults? = null
 
     private var data: Data? = null
     var isBlocked: Boolean = false
@@ -68,7 +146,7 @@ class ReservedMatchingState(
     fun initialize(): InitializationReceipt {
         check(!isBlocked) { "matching owner is blocked" }
         if (data != null) return InitializationReceipt.ALREADY_INITIALIZED
-        data = Data(configuration)
+        data = Data(configuration, ringCapacity)
         return InitializationReceipt.INITIALIZED
     }
 
@@ -83,7 +161,7 @@ class ReservedMatchingState(
 
         fun ack() = FundsMatchingAppliedAck(input.stream, progress.appliedThrough, configuration.context(input.stream.marketId))
         if (input.dispatchSequence <= progress.appliedThrough) {
-            val old = progress.outstanding[input.dispatchSequence]
+            val old = progress.resultAt(input.dispatchSequence)
             return when {
                 old == null -> MatchingIntakeReply(MatchingIntakeStatus.PRUNED, ack = ack())
                 old.input != input -> MatchingIntakeReply(MatchingIntakeStatus.CONTENT_CONFLICT)
@@ -99,7 +177,7 @@ class ReservedMatchingState(
                 require(input.admissionSequence <= progress.lastSourceAdmissionSequence) { "cancellation precedes its admission" }
                 require(input.marketAdmissionSequence <= progress.lastSourceMarketAdmissionSequence)
                 val target = requireNotNull(input.cancel).targetInputSequence
-                val known = state.active[input.stream.marketId to input.order.orderId] ?: progress.outstanding[target]?.input
+                val known = state.active[input.stream.marketId to input.order.orderId] ?: progress.resultAt(target)?.input
                 known?.let { MatchingInputValidation.requireCancellationOrigin(input, it) }
             } else {
                 require(input.admissionSequence > progress.lastSourceAdmissionSequence) { "source admission does not advance" }
@@ -167,7 +245,7 @@ class ReservedMatchingState(
             add = false
         }
         val bytes = result.canonicalBytes
-        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstanding.size >= local.maxResultEntries ||
+        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstandingCount >= local.maxResultEntries ||
             bytes > configuration.limits.maxResultBytes - state.resultBytes || bytes > local.maxResultBytes - progress.resultBytes
         ) {
             return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
@@ -187,7 +265,7 @@ class ReservedMatchingState(
             if (plan != null) state.engine.apply(plan)
             for (effect in removed) state.active.remove(input.stream.marketId to effect.orderId)
             if (add) check(state.active.put(input.stream.marketId to input.order.orderId, input) == null)
-            check(progress.outstanding.put(result.resultSequence, result) == null)
+            progress.retain(result)
             state.queryResults?.record(result)
             progress.appliedThrough = input.dispatchSequence
             progress.lastSourceAdmissionSequence = input.admissionSequence
@@ -245,7 +323,7 @@ class ReservedMatchingState(
         MatchingInputValidation.requireResult(configuration, result)
         val bytes = result.canonicalBytes
         val local = configuration.limits.marketLimits.getValue(input.stream.marketId)
-        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstanding.size >= local.maxResultEntries ||
+        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstandingCount >= local.maxResultEntries ||
             bytes > configuration.limits.maxResultBytes - state.resultBytes || bytes > local.maxResultBytes - progress.resultBytes
         ) {
             return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
@@ -266,7 +344,7 @@ class ReservedMatchingState(
                 progress.activeOrders--
                 state.engine.releaseTerminalOrderIdentity(input.stream.marketId, input.order.orderId)
             }
-            check(progress.outstanding.put(result.resultSequence, result) == null)
+            progress.retain(result)
             state.queryResults?.record(result)
             progress.appliedThrough = input.dispatchSequence
             progress.resultIssued = result.resultSequence
@@ -326,7 +404,62 @@ class ReservedMatchingState(
         if (!configuration.matches(stream)) return MatchingResultRead(MatchingResultReadStatus.INVALID_STREAM)
         if (fromSequence <= 0 || maxEntries <= 0 || maxBytes <= 0) return MatchingResultRead(MatchingResultReadStatus.INVALID_QUERY)
         val progress = state.markets.getValue(stream.marketId)
+        return checkNotNull(
+            readResultPage(progress, fromSequence, maxEntries, maxBytes, progress.fundsSettledThrough, progress.resultIssued),
+        )
+    }
 
+    /** 매칭 소유 스레드가 단일 적용이나 배치 적용을 끝낸 뒤에만 호출한다. */
+    fun publishCommittedResults() {
+        val stream = directStream ?: return
+        val progress = usable().markets.getValue(stream.marketId)
+        val previous = publishedResults
+        if (previous != null && previous.progress === progress && previous.settled == progress.fundsSettledThrough &&
+            previous.issued == progress.resultIssued
+        ) {
+            return
+        }
+        publishedResults = PublishedResults(progress, progress.fundsSettledThrough, progress.resultIssued)
+    }
+
+    fun invalidateCommittedResults() {
+        publishedResults = null
+    }
+
+    fun hasCommittedResultAt(
+        stream: MatchingResultStream,
+        sequence: Long,
+    ): Boolean {
+        if (stream != directStream) return false
+        val published = publishedResults ?: return false
+        return sequence > published.settled && sequence <= published.issued
+    }
+
+    /** 공개 순번이나 슬롯 변경과 읽기가 겹치면 한 번 더 읽고, 계속 겹치면 소유 스레드 조회로 넘긴다. */
+    fun readCommittedResults(
+        stream: MatchingResultStream,
+        fromSequence: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+    ): MatchingResultRead? {
+        if (stream != directStream || fromSequence <= 0 || maxEntries <= 0 || maxBytes <= 0) return null
+        repeat(2) {
+            val published = publishedResults ?: return null
+            if (fromSequence > published.issued && fromSequence != next(published.issued)) return null
+            val page = readResultPage(published.progress, fromSequence, maxEntries, maxBytes, published.settled, published.issued)
+            if (page != null && publishedResults === published) return page
+        }
+        return null
+    }
+
+    private fun readResultPage(
+        progress: Progress,
+        fromSequence: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+        settled: Long,
+        issued: Long,
+    ): MatchingResultRead? {
         fun reply(
             status: MatchingResultReadStatus,
             rows: List<MatchingResultEnvelope> = emptyList(),
@@ -335,20 +468,16 @@ class ReservedMatchingState(
             val cursor =
                 when {
                     rows.isNotEmpty() -> next(rows.last().resultSequence)
-                    status == MatchingResultReadStatus.PRUNED -> next(progress.fundsSettledThrough)
+                    status == MatchingResultReadStatus.PRUNED -> next(settled)
                     status == MatchingResultReadStatus.BATCH || status == MatchingResultReadStatus.BATCH_TOO_SMALL -> fromSequence
                     else -> null
                 }
-            return MatchingResultRead(status, rows, progress.fundsSettledThrough, progress.resultIssued, required, cursor)
+            return MatchingResultRead(status, rows, settled, issued, required, cursor)
         }
-        if (fromSequence <= progress.fundsSettledThrough) return reply(MatchingResultReadStatus.PRUNED)
-        if (fromSequence >
-            progress.resultIssued
-        ) {
+        if (fromSequence <= settled) return reply(MatchingResultReadStatus.PRUNED)
+        if (fromSequence > issued) {
             return reply(
-                if (fromSequence ==
-                    next(progress.resultIssued)
-                ) {
+                if (fromSequence == next(issued)) {
                     MatchingResultReadStatus.BATCH
                 } else {
                     MatchingResultReadStatus.INVALID_QUERY
@@ -358,8 +487,8 @@ class ReservedMatchingState(
         val rows = ArrayList<MatchingResultEnvelope>()
         var bytes = 0L
         var sequence: Long? = fromSequence
-        while (sequence != null && sequence <= progress.resultIssued && rows.size < maxEntries) {
-            val result = checkNotNull(progress.outstanding[sequence])
+        while (sequence != null && sequence <= issued && rows.size < maxEntries) {
+            val result = progress.resultAt(sequence) ?: return null
             val charge = result.canonicalBytes
             if (charge >
                 maxBytes - bytes
@@ -390,7 +519,7 @@ class ReservedMatchingState(
         if (ack.through < 0) return reply(MatchingResultAckStatus.INVALID_SEQUENCE)
         if (ack.through > progress.resultIssued) return reply(MatchingResultAckStatus.FUTURE_ACK)
         if (ack.through <= progress.fundsSettledThrough) return reply(MatchingResultAckStatus.ACKNOWLEDGED)
-        val retired = progress.outstanding.values.takeWhile { it.resultSequence <= ack.through }
+        val retired = progress.outstandingThrough(ack.through)
         check(
             retired.isNotEmpty() && retired.first().resultSequence == Math.addExact(progress.fundsSettledThrough, 1) &&
                 retired.last().resultSequence == ack.through,
@@ -406,7 +535,7 @@ class ReservedMatchingState(
         val totalBytes = Math.subtractExact(state.resultBytes, bytes)
         val count = Math.subtractExact(state.resultEntries, retired.size)
         mutate {
-            for (result in retired) check(progress.outstanding.remove(result.resultSequence) === result)
+            for (result in retired) progress.retire(result)
             progress.fundsSettledThrough = ack.through
             progress.settledEngineSequence = retired.last().engineSequenceAfter
             progress.resultBytes = remainingBytes
@@ -464,7 +593,7 @@ class ReservedMatchingState(
                     progress.resultIssued,
                     progress.fundsSettledThrough,
                     progress.settledEngineSequence,
-                    progress.outstanding.values.toList(),
+                    progress.outstandingThrough(progress.resultIssued),
                     progress.resultBytes,
                     progress.activeOrders,
                     progress.activeBytes,
@@ -488,7 +617,7 @@ class ReservedMatchingState(
             require(saved.configuration == configuration && saved.lifecycle == TradingLifecycle.RUNNING) {
                 "matching recovery configuration or lifecycle differs"
             }
-            val restored = Data(configuration)
+            val restored = Data(configuration, ringCapacity)
             validateRecovery(saved, restored)
             restoreQueryResults(saved, restored)
             data = restored
@@ -621,6 +750,7 @@ class ReservedMatchingState(
             }
             require(
                 row.outstanding.size <= local.maxResultEntries &&
+                    (ringCapacity == 0 || row.outstanding.size <= ringCapacity) &&
                     row.outstanding.size.toLong() == row.resultIssued - row.fundsSettledThrough,
             )
             var previous = row.fundsSettledThrough
@@ -654,7 +784,7 @@ class ReservedMatchingState(
                 previous = result.resultSequence
                 engine = result.engineSequenceAfter
                 bytes = Math.addExact(bytes, result.canonicalBytes)
-                progress.outstanding[result.resultSequence] = result
+                progress.retain(result)
             }
             require(engine == restored.engine.lastEngineSequence(row.stream.marketId)) { "matching recovery event frontier differs" }
             require(source == 0L || source == row.lastSourceAdmissionSequence)
@@ -676,7 +806,7 @@ class ReservedMatchingState(
             require(input.dispatchSequence <= progress.appliedThrough && input.admissionSequence <= progress.lastSourceAdmissionSequence)
             require(input.marketAdmissionSequence <= progress.lastSourceMarketAdmissionSequence)
             require(restored.active.put(input.stream.marketId to input.order.orderId, input) == null)
-            progress.outstanding[input.dispatchSequence]?.let { require(it.input == input) }
+            progress.resultAt(input.dispatchSequence)?.let { require(it.input == input) }
             val charge = MatchingResultCharge.active(input)
             progress.activeOrders = Math.addExact(progress.activeOrders, 1)
             progress.activeBytes = Math.addExact(progress.activeBytes, charge)
@@ -1008,6 +1138,7 @@ class ReservedMatchingState(
             block()
         } catch (failure: Throwable) {
             isBlocked = true
+            invalidateCommittedResults()
             throw failure
         }
     }

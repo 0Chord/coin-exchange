@@ -344,11 +344,7 @@ class MatchingEngine {
         check(plan.lastEngineSequence == Math.addExact(plan.baseSequence, plan.events.size.toLong())) { "invalid plan sequence range" }
 
         if (command.orderType == OrderType.MARKET) {
-            val prepared = prepareMarket(command, plan.events.size)
-            check(prepared is BoundedSubmitPreparation.Prepared) { "invalid market matching plan" }
-            check(prepared.plan.fills == plan.fills && prepared.plan.events == plan.events && plan.restingQuantity.isZero()) {
-                "market matching plan differs from the complete current result"
-            }
+            validateMarketPlan(plan)
             return
         }
         val limitPrice = requireNotNull(command.price)
@@ -392,6 +388,89 @@ class MatchingEngine {
                     event.side == command.side && event.price == command.price && event.remainingQuantity == plan.restingQuantity,
             ) { "matching plan resting event does not match remaining quantity" }
         }
+    }
+
+    /** 준비한 체결·합계는 직접 대조하고, 마지막 경계에서만 추가 체결 가능성을 확인한다. */
+    private fun validateMarketPlan(plan: SubmitOrderPlan) {
+        val command = plan.command
+        check(plan.restingQuantity.isZero() && plan.events.size == plan.fills.size + 1) { "invalid market matching event count" }
+        MatchingResultState.validateCompleteEvents(
+            command,
+            plan.events.size,
+            plan.firstEngineSequence,
+            plan.lastEngineSequence,
+            plan.events,
+        )
+        val ended = plan.events.last() as MarketOrderTerminated
+        val book = orderBooks[command.marketId]
+        val makerCursor = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
+        val makers = if (plan.fills.size > 1) hashSetOf<OrderId>() else null
+        var filledQuantity = 0L
+        var referencePrice: Price? = null
+        var partialMaker: BookOrder? = null
+        for ((index, fill) in plan.fills.withIndex()) {
+            check(makerCursor.hasNext()) { "matching plan maker is missing" }
+            val maker = makerCursor.next()
+            check(fill.matches(maker)) { "matching plan maker or price/FIFO position changed" }
+            check(book?.find(fill.orderId) === maker) { "matching plan maker index changed" }
+            check((makers == null || makers.add(fill.orderId)) && fill.orderId != command.orderId) { "invalid matching plan maker" }
+            check(fill.side != command.side && fill.filledQuantity.value > 0 && fill.filledQuantity <= fill.remainingQuantity) {
+                "invalid market matching fill"
+            }
+            if (command.side == Side.SELL) {
+                val remaining = requireNotNull(command.quantity).value - filledQuantity
+                check(fill.filledQuantity.value == minOf(remaining, fill.remainingQuantity.value)) { "invalid market sell quantity" }
+            }
+            if (fill.filledQuantity < fill.remainingQuantity) {
+                check(index == plan.fills.lastIndex) { "matching plan skips a partially filled maker" }
+                partialMaker = maker
+            }
+            if (referencePrice == null) referencePrice = maker.price
+            filledQuantity = Math.addExact(filledQuantity, fill.filledQuantity.value)
+            val event = plan.events[index] as TradeExecuted
+            check(
+                event.makerOrderId == fill.orderId && event.makerUserId == fill.userId &&
+                    event.price == fill.price && event.quantity == fill.filledQuantity,
+            ) { "matching plan event does not match maker change" }
+        }
+        if (ended.remainingQuantity?.isZero() == true) return
+        if (ended.unusedQuoteBudget?.isZero() == true) {
+            check(ended.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) { "invalid exhausted market budget reason" }
+            return
+        }
+
+        // 부분 매수의 다음 한 단위는 다음 주문이 아니라 같은 maker에 남아 있다.
+        val boundaryMaker = partialMaker ?: if (makerCursor.hasNext()) makerCursor.next() else null
+        if (boundaryMaker == null) {
+            check(ended.reason == MarketOrderTerminationReason.NO_LIQUIDITY && ended.referencePrice == referencePrice) {
+                "market matching liquidity boundary changed"
+            }
+            return
+        }
+        val market = requireNotNull(command.marketDefinition)
+        market.requireOrderUnits(boundaryMaker.price, boundaryMaker.remainingQuantity)
+        if (referencePrice == null) referencePrice = boundaryMaker.price
+        check(ended.referencePrice == referencePrice) { "market matching reference price changed" }
+        if (!marketPriceProtected(command, referencePrice, boundaryMaker.price)) {
+            check(ended.reason == MarketOrderTerminationReason.PRICE_PROTECTION) { "market matching protection boundary changed" }
+            return
+        }
+        check(command.side == Side.BUY && ended.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
+            "market matching plan leaves an executable maker"
+        }
+        // 최대 수량을 다시 탐색하지 않는다. 한 step도 추가할 수 없으면 준비한 수량이 최대다.
+        val nextQuote =
+            try {
+                calculateQuoteAmount(boundaryMaker.price, Quantity(market.quantityStep), market.baseAssetScale).value
+            } catch (_: IllegalArgumentException) {
+                return // 한 step의 대금부터 Long 범위를 넘으면 현재 예산으로 살 수 없다.
+            }
+        val budget = requireNotNull(command.quoteBudget).value
+        val executedQuote = ended.executedQuoteAmount.value
+        if (nextQuote > budget - executedQuote) return
+        val candidateQuote = executedQuote + nextQuote
+        val candidateFee = calculateMarketOrderFee(Amount(candidateQuote), requireNotNull(command.takerFeePartsPerMillion)).value
+        check(candidateFee > budget - candidateQuote) { "market matching plan leaves an affordable quantity step" }
     }
 
     /** 전체 검증 뒤에만 쓴다. 예상 밖 JVM 오류의 SQL식 원상복구를 제공하지 않는다. */

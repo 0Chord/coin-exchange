@@ -3,11 +3,15 @@ package com.exchange.core.api.trading.infrastructure.codec
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEffect
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEvent
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingOutcome
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingResult
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingResultBatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderDisposition
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultReply
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitRole
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
@@ -19,6 +23,8 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
@@ -55,21 +61,26 @@ import com.exchange.core.trading.TradingResourceLimits
 import com.exchange.core.trading.TradingRoleDeclaration
 import com.exchange.core.trading.TradingRoleTopology
 import com.exchange.core.trading.TradingServiceRole
+import com.google.protobuf.CodedInputStream
 import com.google.protobuf.Message
 import com.google.protobuf.UnknownFieldSet
+import net.jpountz.lz4.LZ4Factory
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Random
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SplitResultDeliveryCodecTest {
     private val codec = SplitResultDeliveryCodec()
     private val cancellationCodec = SplitResultDeliveryCodec(inputContractVersion = 2)
+    private val compressedCodec = SplitResultDeliveryCodec(inputContractVersion = 2, batchCompressionEnabled = true)
     private val funds = ClusterLineage(1, 2)
     private val matching = ClusterLineage(3, 4)
     private val policy =
@@ -77,6 +88,49 @@ class SplitResultDeliveryCodecTest {
     private val context = TradingMarketContext(MarketDefinition(MarketId("X-Q"), AssetId("X"), AssetId("Q"), 0), policy, 7)
     private val stream = MatchingResultStream(matching, funds, context.market.marketId, 13, 19)
     private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val resultFieldPresence =
+        mapOf(
+            SplitMatchingResult.getDescriptor() to
+                (
+                    setOf(
+                        "format_version",
+                        "stream",
+                        "result_sequence",
+                        "input",
+                        "outcome",
+                        "engine_sequence_before",
+                        "engine_sequence_after",
+                        "event_count",
+                    ) to setOf("reason", "events", "effects")
+                ),
+            SplitResultStream.getDescriptor() to
+                (
+                    setOf(
+                        "matching_lineage",
+                        "funds_lineage",
+                        "market_id",
+                        "direction",
+                        "ownership_epoch",
+                        "configuration_version",
+                    ) to emptySet()
+                ),
+            SplitMatchingEffect.getDescriptor() to
+                (setOf("origin", "disposition") to setOf("before_quantity", "after_quantity")),
+            SplitTradeExecuted.getDescriptor() to
+                (
+                    setOf(
+                        "market_id",
+                        "engine_sequence",
+                        "maker_order_id",
+                        "taker_order_id",
+                        "maker_user_id",
+                        "taker_user_id",
+                        "side",
+                        "price",
+                        "quantity",
+                    ) to emptySet()
+                ),
+        )
 
     @Test
     fun `배치는 전체 결과를 순번대로 보존하고 간격이 있는 결과를 거절한다`() {
@@ -94,11 +148,406 @@ class SplitResultDeliveryCodecTest {
         val one = wire.applyBatch.getResults(0)
         val two = wire.applyBatch.getResults(1)
         val skipped = wire.applyBatch.toBuilder().setResults(1, two.toBuilder().setResultSequence(3))
-        val oversized = SplitMatchingResultBatch.newBuilder().addAllResults(List(9) { one })
+        val oversized = SplitMatchingResultBatch.newBuilder().addAllResults(List(65) { one })
         for (invalid in listOf(skipped, oversized)) {
             val bad = frame(1, wire.toBuilder().setApplyBatch(invalid).build(), 2)
             assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(bad) }
         }
+    }
+
+    @Test
+    fun `64건 배치를 보존하고 65건은 송신과 wire 경계에서 거절한다`() {
+        val results = List(64) { versionTwo(result(it)) }
+        val batch = SplitResultDeliveryCommand.ApplyBatch(results)
+        val bytes = cancellationCodec.encode(91, batch)
+        assertEquals(SplitResultDeliveryEnvelope(91, batch), cancellationCodec.decode(bytes))
+        assertTrue(bytes.size <= SplitResultDeliveryCodec.MAX_MESSAGE_BYTES)
+
+        val excessive = results + versionTwo(result(64))
+        assertFailsWith<IllegalArgumentException> { cancellationCodec.encode(91, SplitResultDeliveryCommand.ApplyBatch(excessive)) }
+        val wire = command(bytes)
+        val next = command(cancellationCodec.encode(92, SplitResultDeliveryCommand.Apply(excessive.last()))).apply
+        val invalid = wire.toBuilder().setApplyBatch(wire.applyBatch.toBuilder().addResults(next)).build()
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(frame(1, invalid, 2)) }
+    }
+
+    @Test
+    fun `압축은 opt in 한 8건부터 적용하고 기본 프레임과 7건 bytes는 보존한다`() {
+        for (count in listOf(7, 8)) {
+            val batch = SplitResultDeliveryCommand.ApplyBatch(List(count) { versionTwo(result(it)) })
+            val plain = cancellationCodec.encode(91, batch)
+            val encoded = compressedCodec.encode(91, batch)
+            assertEquals(0, flags(plain))
+            if (count == 7) {
+                assertEquals(0, flags(encoded))
+                assertContentEquals(plain, encoded)
+            } else {
+                assertEquals(3, flags(encoded))
+                assertTrue(encoded.size < plain.size)
+                val header = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN)
+                assertEquals(encoded.size - 12, header.getInt(8))
+                assertEquals(plain.size - 12, header.getInt(12))
+            }
+            val expected = SplitResultDeliveryEnvelope(91, batch)
+            assertEquals(expected, compressedCodec.decode(encoded))
+            assertEquals(expected, cancellationCodec.decode(encoded))
+            assertContentEquals(encoded, compressedCodec.encode(91, cancellationCodec.decode(encoded).command))
+        }
+    }
+
+    @Test
+    fun `동일 지정가 전량 체결 64건과 96건은 최초 예약과 maker 잔량을 그대로 복원한다`() {
+        for (count in listOf(64, 96)) {
+            val results = compactResults(count)
+            val command = SplitResultDeliveryCommand.ApplyBatch(results)
+            val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+            assertEquals(11, flags(encoded))
+            val expected = SplitResultDeliveryEnvelope(91, command)
+            val padded = byteArrayOf(1, 2, 3) + encoded + byteArrayOf(4)
+            assertEquals(expected, cancellationCodec.decode(padded, 3, encoded.size))
+            assertEquals(expected, cancellationCodec.decode(uncompressedCompactFrame(encoded)))
+            assertContentEquals(encoded, cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size))
+            assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1))
+            assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+            if (count == 64) {
+                assertEquals(0, flags(cancellationCodec.encode(91, command)))
+                assertTrue(encoded.size < compressedCodec.encode(91, command).size)
+            } else {
+                assertFailsWith<IllegalArgumentException> { cancellationCodec.encode(91, command) }
+            }
+        }
+    }
+
+    @Test
+    fun `시장가 한 번 체결 묶음은 실제 주문장 결과와 예산·수수료·남은 maker를 복원한다`() {
+        for (side in Side.entries) {
+            for (count in listOf(64, 96)) {
+                val results = compactMarketResults(count, side)
+                val command = SplitResultDeliveryCommand.ApplyBatch(results)
+                assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+                val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700, allowMarket = true))
+                assertEquals(13, flags(encoded))
+                assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(encoded))
+                assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(uncompressedCompactFrame(encoded)))
+                assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1, allowMarket = true))
+                assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+                if (count == 64) assertTrue(encoded.size < compressedCodec.encode(91, command).size)
+                val last = results.last()
+                val termination = last.events.last() as MarketOrderTerminated
+                assertEquals(Quantity(1), last.effects[1].afterQuantity)
+                assertEquals(Amount(3), termination.actualFee)
+                if (side == Side.BUY) {
+                    assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, termination.reason)
+                    assertEquals(Amount(1), termination.unusedQuoteBudget)
+                    assertNull(termination.remainingQuantity)
+                } else {
+                    assertEquals(MarketOrderTerminationReason.QUANTITY_FILLED, termination.reason)
+                    assertEquals(Quantity.ZERO, termination.remainingQuantity)
+                    assertNull(termination.unusedQuoteBudget)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `시장가 짧은 묶음이 표현할 수 없는 종료나 예산 불일치는 조용히 축약하지 않는다`() {
+        val results = compactMarketResults(64, Side.BUY)
+        val last = results.last()
+        val termination = last.events[1] as MarketOrderTerminated
+        val altered =
+            MatchingResultEnvelope(
+                last.stream,
+                last.resultSequence,
+                last.input,
+                last.outcome,
+                last.reason,
+                last.engineSequenceBefore,
+                last.engineSequenceAfter,
+                listOf(last.events[0], termination.copy(unusedQuoteBudget = Amount(2))),
+                last.effects,
+            )
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, results.dropLast(1) + altered, 2_700, allowMarket = true))
+        val noFills = List(64) { marketTerminationResult(it + 1L, Side.BUY) }
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, noFills, 2_700, allowMarket = true))
+
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700, allowMarket = true))
+        val plain = uncompressedCompactFrame(encoded)
+        assertEquals(12, flags(plain))
+        // 마지막 행의 수수료 3을 남은 예산보다 큰 값으로 바꿔도 일부 행을 반환하면 안 된다.
+        plain[plain.lastIndex] = 127
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain) }
+    }
+
+    @Test
+    fun `시장가 취소 연속하지 않은 엔진 순번과 다른 매수 원본은 기존 프레임을 사용한다`() {
+        val candidates =
+            listOf(
+                List(64) { marketTerminationResult(it + 1L, Side.BUY) },
+                List(64) { cancellationResult(sequence = it + 2L) },
+                compactResults(64).let { it.take(63) + compactResults(1, firstSequence = 1_063L, firstEngine = 1_064L) },
+                compactResults(64).let { it.take(63) + compactResults(1, admissionOffset = 1, firstSequence = 1_063L) },
+            )
+        for (results in candidates) {
+            assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+        }
+        for (results in candidates) {
+            val command = SplitResultDeliveryCommand.ApplyBatch(results)
+            val encoded = compressedCodec.encode(91, command)
+            assertEquals(3, flags(encoded))
+            assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(encoded))
+        }
+    }
+
+    @Test
+    fun `짧은 프레임의 과대 본문 길이 순번 overflow와 trailing data를 거절한다`() {
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, compactResults(64), 2_700))
+        val oversized = encoded.copyOf()
+        ByteBuffer.wrap(oversized).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 72 * 1_024 + 1)
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(oversized) }
+
+        val plain = uncompressedCompactFrame(encoded)
+        val body = CodedInputStream.newInstance(plain, 12, plain.size - 12)
+        body.readUInt64()
+        body.readUInt32()
+        val sequenceOffset = 12 + body.totalBytesRead
+        body.readUInt64()
+        val afterSequence = 12 + body.totalBytesRead
+        val maxSequence = ByteArray(9) { index -> if (index == 8) 0x7F.toByte() else 0xFF.toByte() }
+        val overflow = plain.copyOfRange(0, sequenceOffset) + maxSequence + plain.copyOfRange(afterSequence, plain.size)
+        ByteBuffer.wrap(overflow).order(ByteOrder.LITTLE_ENDIAN).putInt(8, overflow.size - 12)
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(overflow) }
+
+        val trailing = plain + byteArrayOf(0)
+        ByteBuffer.wrap(trailing).order(ByteOrder.LITTLE_ENDIAN).putInt(8, trailing.size - 12)
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(trailing) }
+    }
+
+    @Test
+    fun `압축 64건은 지정가 시장가 종료와 취소 전체 원문을 기본 decoder에서도 복원한다`() {
+        val batches =
+            listOf(
+                List(64) { versionTwo(result(it)) },
+                List(64) { marketTerminationResult(it + 1L, if (it % 2 == 0) Side.BUY else Side.SELL) },
+                List(64) { cancellationResult(rejected = it % 2 == 1, sequence = it + 2L) },
+            )
+        for (results in batches) {
+            val batch = SplitResultDeliveryCommand.ApplyBatch(results)
+            val encoded = compressedCodec.encode(91, batch)
+            assertEquals(3, flags(encoded))
+            assertTrue(encoded.size < cancellationCodec.encode(91, batch).size)
+            val expected = SplitResultDeliveryEnvelope(91, batch)
+            assertEquals(expected, compressedCodec.decode(encoded))
+            assertEquals(expected, cancellationCodec.decode(encoded))
+            val padded = ByteArray(encoded.size + 8).also { encoded.copyInto(it, 4) }
+            assertEquals(expected, cancellationCodec.decode(padded, 4, encoded.size))
+            assertContentEquals(encoded, compressedCodec.encode(91, cancellationCodec.decode(encoded).command))
+        }
+    }
+
+    @Test
+    fun `압축 배치의 8건 하한과 64건 상한은 수신에도 적용한다`() {
+        val results = List(65) { versionTwo(result(it)) }
+        assertFailsWith<IllegalArgumentException> {
+            compressedCodec.encode(91, SplitResultDeliveryCommand.ApplyBatch(results))
+        }
+        val wire = command(cancellationCodec.encode(91, SplitResultDeliveryCommand.ApplyBatch(results.take(64))))
+        val next = command(cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(results.last()))).apply
+        for (invalid in listOf(
+            wire
+                .toBuilder()
+                .setApplyBatch(
+                    wire.applyBatch
+                        .toBuilder()
+                        .clearResults()
+                        .addAllResults(wire.applyBatch.resultsList.take(7)),
+                ).build(),
+            wire.toBuilder().setApplyBatch(wire.applyBatch.toBuilder().addResults(next)).build(),
+        )) {
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(compressedFrameBody(1, invalid.toByteArray())) }
+        }
+    }
+
+    @Test
+    fun `압축 길이 상계와 LZ4 잘림 잉여 bytes 및 header 길이 모순을 거절한다`() {
+        val batch = SplitResultDeliveryCommand.ApplyBatch(List(8) { versionTwo(result(it)) })
+        val encoded = compressedCodec.encode(91, batch)
+        val plainLength = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        for (invalidLength in listOf(
+            Int.MIN_VALUE,
+            -1,
+            0,
+            encoded.size - 12,
+            plainLength - 1,
+            plainLength + 1,
+            SplitResultDeliveryCodec.MAX_BODY_BYTES + 1,
+            Int.MAX_VALUE,
+        )) {
+            val invalid = encoded.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, invalidLength) }
+            assertFailsWith<AdmissionMessageException>("expanded length $invalidLength") { cancellationCodec.decode(invalid) }
+        }
+        for (invalid in listOf(
+            encoded.copyOf(16),
+            encoded.copyOf(encoded.size - 1),
+            encoded + 0,
+        )) {
+            ByteBuffer.wrap(invalid).order(ByteOrder.LITTLE_ENDIAN).putInt(8, invalid.size - 12)
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(invalid) }
+        }
+        for (declared in listOf(encoded.size - 13, encoded.size - 11)) {
+            val invalid = encoded.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(8, declared) }
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(invalid) }
+        }
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded.copyOf(encoded.size - 1)) }
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded + 0) }
+    }
+
+    @Test
+    fun `압축 flag는 v2 배치에만 허용하고 v1 unknown flag 단일 명령과 응답을 거절한다`() {
+        val batch = SplitResultDeliveryCommand.ApplyBatch(List(8) { versionTwo(result(it)) })
+        val encoded = compressedCodec.encode(91, batch)
+        for (invalidFlag in listOf(1, 2, 4, 7, 65_535)) {
+            val invalid = encoded.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putShort(6, invalidFlag.toShort()) }
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(invalid) }
+        }
+        val oldVersion = encoded.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putShort(2, 1) }
+        assertFailsWith<AdmissionMessageException> { codec.decode(oldVersion) }
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(oldVersion) }
+        assertFailsWith<IllegalArgumentException> { SplitResultDeliveryCodec(inputContractVersion = 1, batchCompressionEnabled = true) }
+        for (value in listOf(
+            SplitResultDeliveryCommand.DescribePeer,
+            SplitResultDeliveryCommand.Apply(versionTwo(result(8))),
+            SplitResultDeliveryCommand.Progress(stream, context),
+            SplitResultDeliveryCommand.RecordAck(MatchingFundsSettledAck(stream, 8, context)),
+        )) {
+            val plain = cancellationCodec.encode(91, value)
+            assertFailsWith<AdmissionMessageException> {
+                cancellationCodec.decode(compressedFrameBody(1, plain.copyOfRange(12, plain.size)))
+            }
+        }
+        val plainReply = cancellationCodec.encodeReply(reply())
+        assertFailsWith<AdmissionMessageException> {
+            cancellationCodec.decodeReply(compressedFrameBody(2, plainReply.copyOfRange(12, plainReply.size)))
+        }
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decodeReply(encoded) }
+    }
+
+    @Test
+    fun `압축 해제 뒤에도 protobuf 중복 unknown 문자열 enum과 repeated 상한을 검사한다`() {
+        val batch = SplitResultDeliveryCommand.ApplyBatch(List(8) { versionTwo(result(it)) })
+        val wire = command(cancellationCodec.encode(91, batch))
+        val first = wire.applyBatch.getResults(0)
+        val unknown =
+            UnknownFieldSet
+                .newBuilder()
+                .addField(
+                    127,
+                    UnknownFieldSet.Field
+                        .newBuilder()
+                        .addVarint(1)
+                        .build(),
+                ).build()
+        val overflowEnum =
+            UnknownFieldSet
+                .newBuilder()
+                .addField(
+                    5,
+                    UnknownFieldSet.Field
+                        .newBuilder()
+                        .addVarint((1L shl 32) + SplitMatchingOutcome.SPLIT_MATCHED.number)
+                        .build(),
+                ).build()
+        val invalid =
+            listOf(
+                "duplicate field" to (wire.toByteArray() + byteArrayOf(8, 91)),
+                "duplicate oneof" to (wire.toByteArray() + byteArrayOf(80, 1)),
+                "unknown field" to
+                    wire
+                        .toBuilder()
+                        .setUnknownFields(unknown)
+                        .build()
+                        .toByteArray(),
+                "nested unknown field" to
+                    withFirstResult(wire, first.toBuilder().setInput(first.input.toBuilder().setUnknownFields(unknown))).toByteArray(),
+                "oversized string" to
+                    withFirstResult(
+                        wire,
+                        first.toBuilder().setInput(
+                            first.input.toBuilder().setOrder(
+                                first.input.order
+                                    .toBuilder()
+                                    .setUserId("x".repeat(257)),
+                            ),
+                        ),
+                    ).toByteArray(),
+                "enum overflow" to withFirstResult(wire, first.toBuilder().clearOutcome().setUnknownFields(overflowEnum)).toByteArray(),
+                "repeated overflow" to
+                    withFirstResult(
+                        wire,
+                        first.toBuilder().clearEvents().addAllEvents(
+                            List(SplitResultDeliveryCodec.MAX_RESULT_EVENTS + 1) { first.getEvents(0) },
+                        ),
+                    ).toByteArray(),
+                "truncated protobuf" to wire.toByteArray().let { it.copyOf(it.size - 1) },
+            )
+        for ((label, body) in invalid) {
+            val error = assertFailsWith<AdmissionMessageException>(label) { cancellationCodec.decode(compressedFrameBody(1, body)) }
+            val cause =
+                when (label) {
+                    "duplicate field" -> "duplicate result field"
+                    "duplicate oneof" -> "duplicate result oneof"
+                    "unknown field", "nested unknown field" -> "unknown result field"
+                    "enum overflow" -> "result enum exceeds int32"
+                    "repeated overflow" -> "result repeated field exceeds bound"
+                    else -> null
+                }
+            if (cause != null) assertEquals(cause, error.cause?.message)
+        }
+    }
+
+    @Test
+    fun `압축 해제한 결과도 필수 원본 profile 사건 수와 연속 순번을 검증한다`() {
+        val batch = SplitResultDeliveryCommand.ApplyBatch(List(8) { versionTwo(result(it)) })
+        val wire = command(cancellationCodec.encode(91, batch))
+        val first = wire.applyBatch.getResults(0)
+        for (invalid in listOf(
+            first.toBuilder().clearInput(),
+            first.toBuilder().setFormatVersion(1),
+            first.toBuilder().setEventCount(first.eventCount + 1),
+            first.toBuilder().setResultSequence(first.resultSequence + 1),
+            first.toBuilder().setInput(first.input.toBuilder().setDispatchSequence(99)),
+        )) {
+            val body = withFirstResult(wire, invalid).toByteArray()
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(compressedFrameBody(1, body)) }
+        }
+        val skipped = wire.toBuilder().setApplyBatch(wire.applyBatch.toBuilder().setResults(1, wire.applyBatch.getResults(2))).build()
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(compressedFrameBody(1, skipped.toByteArray())) }
+    }
+
+    @Test
+    fun `압축을 켜도 단일 결과 제어 명령과 응답 bytes는 그대로다`() {
+        for (value in listOf(
+            SplitResultDeliveryCommand.DescribePeer,
+            SplitResultDeliveryCommand.Apply(versionTwo(result(8))),
+            SplitResultDeliveryCommand.Apply(cancellationResult()),
+            SplitResultDeliveryCommand.Progress(stream, context),
+            SplitResultDeliveryCommand.RecordAck(MatchingFundsSettledAck(stream, Long.MAX_VALUE, context)),
+        )) {
+            val bytes = compressedCodec.encode(91, value)
+            assertEquals(0, flags(bytes))
+            assertContentEquals(cancellationCodec.encode(91, value), bytes)
+            assertEquals(SplitResultDeliveryEnvelope(91, value), cancellationCodec.decode(bytes))
+        }
+        val value = reply().copy(ack = MatchingFundsSettledAck(stream, Long.MAX_VALUE, context), expectedSequence = Long.MAX_VALUE)
+        val bytes = compressedCodec.encodeReply(value)
+        assertEquals(0, flags(bytes))
+        assertContentEquals(cancellationCodec.encodeReply(value), bytes)
+        assertEquals(value, cancellationCodec.decodeReply(bytes))
+    }
+
+    @Test
+    fun `LZ4와 길이 prefix가 원문보다 작지 않으면 압축을 선택하지 않는다`() {
+        val bytes = ByteArray(12 + 32_768).also { Random(91).nextBytes(it) }
+        assertNull(SplitBatchCompression.compress(bytes, 12, bytes.size - 12, Int.SIZE_BYTES))
     }
 
     @Test
@@ -556,6 +1005,84 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
+    fun `typed 결과 필드의 필수와 선택 계약이 descriptor 전체를 빠짐없이 나눈다`() {
+        for ((descriptor, presence) in resultFieldPresence) {
+            val (required, optional) = presence
+            assertTrue(required.intersect(optional).isEmpty(), descriptor.fullName)
+            assertEquals(descriptor.fields.map { it.name }.toSet(), required + optional, descriptor.fullName)
+        }
+    }
+
+    @Test
+    fun `v1과 v2의 모든 typed 결과 노드에서 각 필수 필드 누락을 거절한다`() {
+        val nodePaths =
+            mapOf(
+                SplitMatchingResult.getDescriptor() to listOf("SplitResultCommand.apply"),
+                SplitResultStream.getDescriptor() to listOf("SplitResultCommand.apply.stream"),
+                SplitMatchingEffect.getDescriptor() to
+                    listOf(
+                        "SplitResultCommand.apply.effects[0]",
+                        "SplitResultCommand.apply.effects[1]",
+                        "SplitResultCommand.apply.effects[2]",
+                    ),
+                SplitTradeExecuted.getDescriptor() to
+                    listOf(
+                        "SplitResultCommand.apply.events[0].trade",
+                        "SplitResultCommand.apply.events[1].trade",
+                    ),
+            )
+        val expectedPaths =
+            resultFieldPresence
+                .flatMap { (descriptor, presence) ->
+                    nodePaths.getValue(descriptor).flatMap { path -> presence.first.map { "$path/${descriptor.name}.$it" } }
+                }.toSet()
+        for ((version, decoder, value) in listOf(
+            Triple(1, codec, result(2)),
+            Triple(2, cancellationCodec, versionTwo(result(2))),
+        )) {
+            val apply = SplitResultDeliveryCommand.Apply(value)
+            val bytes = decoder.encode(1, apply)
+            assertEquals(SplitResultDeliveryEnvelope(1, apply), decoder.decode(bytes), "profile $version")
+            val missingFields = missingRequiredResultFields(command(bytes))
+            assertEquals(expectedPaths, missingFields.map { it.first }.toSet(), "profile $version")
+            assertEquals(expectedPaths.size, missingFields.size, "profile $version")
+            for ((path, missing) in missingFields) {
+                val failure =
+                    assertFailsWith<AdmissionMessageException>("profile $version $path") {
+                        decoder.decode(frame(1, missing, version))
+                    }
+                val messageType = path.substringAfterLast('/').substringBefore('.')
+                assertEquals("missing result $messageType field", failure.cause?.message, "profile $version $path")
+            }
+        }
+    }
+
+    @Test
+    fun `v1과 v2의 명시한 0 engine frontier는 필드 누락이 아니다`() {
+        for ((decoder, value) in listOf(codec to result(0), cancellationCodec to versionTwo(result(0)))) {
+            val apply = SplitResultDeliveryCommand.Apply(value)
+            val bytes = decoder.encode(1, apply)
+            val wire = command(bytes).apply
+            assertTrue(wire.hasEngineSequenceBefore())
+            assertEquals(0L, wire.engineSequenceBefore)
+            assertEquals(SplitResultDeliveryEnvelope(1, apply), decoder.decode(bytes))
+        }
+    }
+
+    @Test
+    fun `시장가 BUY 효과의 before와 after 수량은 생략할 수 있다`() {
+        val value = marketTerminationResult(1, Side.BUY)
+        val bytes = cancellationCodec.encode(1, SplitResultDeliveryCommand.Apply(value))
+        val effect = command(bytes).apply.effectsList.single()
+        assertTrue(!effect.hasBeforeQuantity())
+        assertTrue(!effect.hasAfterQuantity())
+        val restored = (cancellationCodec.decode(bytes).command as SplitResultDeliveryCommand.Apply).result
+        assertEquals(value, restored)
+        assertNull(restored.effects.single().beforeQuantity)
+        assertNull(restored.effects.single().afterQuantity)
+    }
+
+    @Test
     fun `count 방향 enum context와 순번 모순은 거절한다`() {
         val wire = command(codec.encode(1, SplitResultDeliveryCommand.Apply(result(2))))
         val value = wire.apply
@@ -703,6 +1230,73 @@ class SplitResultDeliveryCodecTest {
         assertFailsWith<AdmissionMessageException> { codec.decodeReply(frame(2, response.toBuilder().setCode("x".repeat(257)).build())) }
     }
 
+    private fun compactResults(
+        count: Int,
+        admissionOffset: Long = 0,
+        firstSequence: Long = 1_000L,
+        firstEngine: Long = firstSequence,
+    ): List<MatchingResultEnvelope> {
+        val maker = input(100, Side.SELL, 192, "호가").copy(inputContractVersion = 2)
+        return List(count) { index ->
+            val sequence = firstSequence + index
+            val engine = firstEngine + index
+            val taker =
+                input(sequence + admissionOffset, Side.BUY, 2, "매수").copy(
+                    dispatchSequence = sequence,
+                    marketAdmissionSequence = sequence,
+                    inputContractVersion = 2,
+                )
+            val makerBefore = requireNotNull(maker.order.quantity) - Quantity(2L * index)
+            val makerAfter = makerBefore - Quantity(2)
+            MatchingResultEnvelope(
+                stream = stream,
+                resultSequence = sequence,
+                input = taker,
+                outcome = MatchingOutcome.MATCHED,
+                reason = null,
+                engineSequenceBefore = engine - 1,
+                engineSequenceAfter = engine,
+                events =
+                    listOf(
+                        TradeExecuted(
+                            taker.order.marketId,
+                            engine,
+                            maker.order.orderId,
+                            taker.order.orderId,
+                            maker.order.userId,
+                            taker.order.userId,
+                            taker.order.side,
+                            requireNotNull(maker.order.price),
+                            Quantity(2),
+                        ),
+                    ),
+                effects =
+                    listOf(
+                        MatchingOrderEffect(taker, Quantity(2), Quantity.ZERO, MatchingOrderDisposition.TERMINAL),
+                        MatchingOrderEffect(
+                            maker,
+                            makerBefore,
+                            makerAfter,
+                            if (makerAfter.isZero()) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING,
+                        ),
+                    ),
+            )
+        }
+    }
+
+    private fun uncompressedCompactFrame(encoded: ByteArray): ByteArray {
+        val header = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN)
+        val bodyLength = header.getInt(12)
+        val plain = encoded.copyOf(12 + bodyLength)
+        LZ4Factory.fastestJavaInstance().safeDecompressor().decompress(encoded, 16, encoded.size - 16, plain, 12, bodyLength)
+        ByteBuffer
+            .wrap(plain)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(6, (flags(encoded) - 1).toShort())
+            .putInt(8, bodyLength)
+        return plain
+    }
+
     private fun result(
         makers: Int,
         user: String = "buyer",
@@ -747,26 +1341,148 @@ class SplitResultDeliveryCodecTest {
         )
     }
 
-    private fun cancellationResult(rejected: Boolean = false): MatchingResultEnvelope {
-        val origin = input(1).copy(inputContractVersion = 2)
-        val cancellation =
-            origin.copy(
-                dispatchSequence = 2,
-                cancel = FundsCancelDispatch(TradingIdentifiers.cancel(funds, 7), RequestToken(origin.order.userId, 3, 11, 5), 7, 1),
+    private fun marketTerminationResult(
+        sequence: Long,
+        side: Side,
+    ): MatchingResultEnvelope {
+        val fixed = context.copy(market = context.market.copy(marketOrderProtectionBps = 1_000))
+        val quantity = if (side == Side.SELL) Quantity(3) else null
+        val budget = if (side == Side.BUY) Amount(300) else null
+        val dispatch = marketInput(sequence, side, quantity, budget, fixed)
+        val order = dispatch.order
+        val terminated =
+            MarketOrderTerminated(
+                fixed.market.marketId,
+                sequence,
+                order.orderId,
+                order.userId,
+                side,
+                MarketOrderTerminationReason.NO_LIQUIDITY,
+                Quantity.ZERO,
+                Amount.ZERO,
+                Amount.ZERO,
+                quantity,
+                budget,
+                null,
             )
         return MatchingResultEnvelope(
             stream,
-            2,
+            sequence,
+            dispatch,
+            MatchingOutcome.MATCHED,
+            null,
+            sequence - 1,
+            sequence,
+            listOf(terminated),
+            listOf(MatchingOrderEffect(dispatch, quantity, quantity, MatchingOrderDisposition.MARKET_TERMINATED)),
+        )
+    }
+
+    private fun compactMarketResults(
+        count: Int,
+        side: Side,
+    ): List<MatchingResultEnvelope> {
+        val fixed = context.copy(market = context.market.copy(marketOrderProtectionBps = 1_000))
+        val configuration =
+            MatchingIntakeConfiguration(
+                TradingRoleTopology(
+                    TradingClusterManifest(
+                        funds,
+                        "result-wire-market",
+                        "0".repeat(64),
+                        "1".repeat(64),
+                        19,
+                        listOf(fixed),
+                        TradingResourceLimits(),
+                    ),
+                    listOf(TradingMarketAssignment(fixed.market.marketId, matching, 13)),
+                ),
+                TradingRoleDeclaration(TradingServiceRole.MATCHING, matching, 19, listOf(fixed), mapOf(fixed.market.marketId to 13L)),
+                inputContractVersion = 2,
+            )
+        val owner = ReservedMatchingState(configuration).also { it.initialize() }
+        val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+        val maker = input(1, makerSide, 2L * count + 1, "공급자", fixed).copy(inputContractVersion = 2)
+        assertEquals(MatchingIntakeStatus.APPLIED, owner.apply(maker).status)
+        return List(count) { index ->
+            val sequence = index + 2L
+            val quantity = if (side == Side.SELL) Quantity(2) else null
+            val budget = if (side == Side.BUY) Amount(204) else null
+            val applied = owner.apply(marketInput(sequence, side, quantity, budget, fixed))
+            assertEquals(MatchingIntakeStatus.APPLIED, applied.status)
+            assertNotNull(applied.result)
+        }
+    }
+
+    private fun marketInput(
+        sequence: Long,
+        side: Side,
+        quantity: Quantity?,
+        budget: Amount?,
+        fixed: TradingMarketContext,
+    ): FundsOrderDispatch {
+        val order =
+            input(sequence, side, fixed = fixed).order.copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                quantity = quantity,
+                quoteBudget = budget,
+            )
+        val reservation =
+            OrderReservation.create(
+                order.marketId,
+                order.orderId,
+                order.userId,
+                side,
+                null,
+                quantity,
+                reservations.calculate(fixed.market, side, null, quantity, policy, OrderType.MARKET, budget),
+                policy,
+                OrderType.MARKET,
+                budget,
+            )
+        return FundsOrderDispatch(
+            FundsDispatchStream(funds, matching, fixed.market.marketId, 13, 19),
+            sequence,
+            sequence,
+            sequence,
+            order,
+            reservation,
+            fixed,
+            inputContractVersion = 2,
+        )
+    }
+
+    private fun cancellationResult(
+        rejected: Boolean = false,
+        sequence: Long = 2,
+    ): MatchingResultEnvelope {
+        val origin = input(sequence - 1).copy(inputContractVersion = 2)
+        val cancellation =
+            origin.copy(
+                dispatchSequence = sequence,
+                cancel =
+                    FundsCancelDispatch(
+                        TradingIdentifiers.cancel(funds, sequence + 5),
+                        RequestToken(origin.order.userId, 3, 11, 5),
+                        sequence + 5,
+                        sequence - 1,
+                    ),
+            )
+        return MatchingResultEnvelope(
+            stream,
+            sequence,
             cancellation,
             if (rejected) MatchingOutcome.CANCEL_REJECTED else MatchingOutcome.CANCELLED,
             null,
-            1,
-            2,
+            sequence - 1,
+            sequence,
             listOf(
                 if (rejected) {
-                    OrderCancelRejected(context.market.marketId, 2, origin.order.orderId, origin.order.userId, "order not found")
+                    OrderCancelRejected(context.market.marketId, sequence, origin.order.orderId, origin.order.userId, "order not found")
                 } else {
-                    OrderCancelled(context.market.marketId, 2, origin.order.orderId, origin.order.userId, Quantity(2))
+                    OrderCancelled(context.market.marketId, sequence, origin.order.orderId, origin.order.userId, Quantity(2))
                 },
             ),
             if (rejected) {
@@ -849,6 +1565,29 @@ class SplitResultDeliveryCodecTest {
 
     private fun response(bytes: ByteArray): SplitResultReply = SplitResultReply.parser().parseFrom(bytes, 12, bytes.size - 12)
 
+    private fun flags(bytes: ByteArray): Int =
+        ByteBuffer
+            .wrap(bytes)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .getShort(6)
+            .toInt() and 65_535
+
+    private fun withFirstResult(
+        wire: SplitResultCommand,
+        result: SplitMatchingResult.Builder,
+    ): SplitResultCommand = wire.toBuilder().setApplyBatch(wire.applyBatch.toBuilder().setResults(0, result)).build()
+
+    private fun compressedFrameBody(
+        kind: Int,
+        body: ByteArray,
+    ): ByteArray {
+        val compressed = LZ4Factory.fastestJavaInstance().fastCompressor().compress(body)
+        val payload = ByteArray(Int.SIZE_BYTES + compressed.size)
+        ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).putInt(body.size)
+        compressed.copyInto(payload, Int.SIZE_BYTES)
+        return frameBody(kind, payload, 2).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 3) }
+    }
+
     private fun frame(
         kind: Int,
         message: Message,
@@ -899,6 +1638,33 @@ class SplitResultDeliveryCodecTest {
                     if (row is Message) {
                         for ((path, nested) in mutations(row, unknown)) {
                             result += path to message.toBuilder().setRepeatedField(field, index, nested).build()
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun missingRequiredResultFields(
+        message: Message,
+        path: String = message.descriptorForType.name,
+    ): List<Pair<String, Message>> {
+        val result = mutableListOf<Pair<String, Message>>()
+        val required = resultFieldPresence[message.descriptorForType]?.first.orEmpty()
+        for ((field, value) in message.allFields) {
+            if (field.name in required) {
+                result += "$path/${message.descriptorForType.name}.${field.name}" to message.toBuilder().clearField(field).build()
+            }
+            if (value is Message) {
+                for ((nestedPath, nested) in missingRequiredResultFields(value, "$path.${field.name}")) {
+                    result += nestedPath to message.toBuilder().setField(field, nested).build()
+                }
+            } else if (value is List<*>) {
+                value.forEachIndexed { index, row ->
+                    if (row is Message) {
+                        for ((nestedPath, nested) in missingRequiredResultFields(row, "$path.${field.name}[$index]")) {
+                            result += nestedPath to message.toBuilder().setRepeatedField(field, index, nested).build()
                         }
                     }
                 }

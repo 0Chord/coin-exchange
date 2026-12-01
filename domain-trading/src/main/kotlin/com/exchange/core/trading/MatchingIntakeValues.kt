@@ -460,6 +460,7 @@ class MatchingResultEnvelope(
 
 /** 원본을 공유해도 보존 의무마다 같은 논리 바이트를 따로 센다. 기존 v1 charge는 유지한다. */
 object MatchingResultCharge {
+    internal const val RESULT_FIXED_BYTES = 104L
     private const val EFFECT_FIXED_BYTES = 20L
 
     fun active(input: FundsOrderDispatch): Long = input.dispatchCanonicalBytes
@@ -468,7 +469,7 @@ object MatchingResultCharge {
 
     fun result(result: MatchingResultEnvelope): Long {
         // format/stream(두 lineage·epoch·version·direction)/seq/outcome/reason/범위/count/list 길이.
-        val headerBytes = 104L + text(result.stream.marketId.value) + text(result.resultId)
+        val headerBytes = RESULT_FIXED_BYTES + text(result.stream.marketId.value) + text(result.resultId)
         val inputBytes = result.input.dispatchCanonicalBytes
         var bytes = Math.addExact(headerBytes, inputBytes)
         for (event in result.events) bytes = Math.addExact(bytes, event(event))

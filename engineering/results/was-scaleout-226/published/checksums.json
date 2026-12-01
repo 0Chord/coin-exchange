@@ -1,0 +1,47 @@
+{
+  "direct.json.gz": {
+    "publishedSha256": "aa6c196b6692b409a598fb4fd4f32da9510b2f2a1db8c28d3f3501df11556018",
+    "publishedUncompressedSha256": "df9dcc7f92bb64e14899e6c173b996e956c0ca50619d10613a710804e99e9226",
+    "originalFileSha256": "b71753b91f144f786d3c20a69f12c9783c4d3619a2e06fd4dd2cd9f946498b73"
+  },
+  "lb1.json.gz": {
+    "publishedSha256": "a1dcdfcef114df701847187544403f9b2527b4b03543e9416603d8784b39e629",
+    "publishedUncompressedSha256": "1c181d4048f0ffa5b4a0fb95f777b51260a8cde2475ee48ef1272ad40a75c7a4",
+    "originalFileSha256": "82904299fd9be7ef06cf35eccd15a88d2e9cd276fa388560827d5a13fa3c602f"
+  },
+  "lb2.json.gz": {
+    "publishedSha256": "e8a4830aa5f82fcf5c2ce24d61d0f6eac07d045fb4ad65087770e8cb37b5a7c0",
+    "publishedUncompressedSha256": "6e2dc6cdd2b675f6e55027be497a39c0f68189d8ce423a5684feab60df0e5784",
+    "originalFileSha256": "4b51bd9da09cbcc21189a5dc8ab4565b6148d79a88b9c90e4c07e23b5d17eb5d"
+  },
+  "failed-start.json.gz": {
+    "publishedSha256": "e775514d9f5485bd2fde911d7886200d90889f60bd01a78503f30e4aed5ee498",
+    "publishedUncompressedSha256": "f10b69d75846fed937139989c952f708f8648ca49e41cb5efdea9b6371115058",
+    "originalFileSha256": "23a0cc1e6e3d301cbb7147fafd5f4187e571cf6b037b1f254b7523fde436ca72"
+  },
+  "verified-smoke.json.gz": {
+    "publishedSha256": "4d64d0a4aa4ac9fcce37bf90ab45f5b0f7e8aa6bb0b5e53c740f496713238f4b",
+    "publishedUncompressedSha256": "1791fec3b085e74258220a5a9905aa6b684355d87f009112395e52606fee9cee",
+    "originalFileSha256": "ef67611b25255cbdb8f0c0152645aee3d4b343a5334ef9ae36292ac718586816"
+  },
+  "artifact-manifest.json": {
+    "publishedSha256": "53dd8e0ac1d240bcd98b017c835400900f75a15942311ea48638ad962ff48598",
+    "originalFileSha256": "685d75bbc840f8190513c5dda9f7d53d48258973a9be0c7448436277fbb12499"
+  },
+  "comparison.json": {
+    "publishedSha256": "eeb6be4b61a67a470469f7acf7426dabedc122c452a81e1baf0b714827fe536e",
+    "originalFileSha256": "eeb6be4b61a67a470469f7acf7426dabedc122c452a81e1baf0b714827fe536e"
+  },
+  "MarketOrderComparisonTool.kt.gz": {
+    "publishedSha256": "f1e3a25f8e9416b2e8f7fc73ed47d49bd69b3344c4e9092f6ddec6495ab8034c",
+    "publishedUncompressedSha256": "39d35bbf6736aa6d55beb981b8242d2fa79fa2acdf5dba26b3abbecde9814d9b",
+    "originalFileSha256": "f1e3a25f8e9416b2e8f7fc73ed47d49bd69b3344c4e9092f6ddec6495ab8034c",
+    "originalUncompressedSha256": "39d35bbf6736aa6d55beb981b8242d2fa79fa2acdf5dba26b3abbecde9814d9b"
+  },
+  "was-scaleout-comparison.py.gz": {
+    "publishedSha256": "6292a3776fefaa3019381cb253ccaf01e98b5ce7e43d2717885439a0788cfdb8",
+    "publishedUncompressedSha256": "282ece33fdf01f7cea93cba093c9122a84caf9499e00bafc97a5a8a6c73e2634",
+    "originalFileSha256": "40fb90454e47bde4dec024d4ed3d36563ec1689ac32985c51b5604f683cddb52",
+    "originalUncompressedSha256": "2a5df2e18ff15440700fad3ddfa7b9e45ca52c00bd3b9994bc7c7ad4294c8f92"
+  }
+}
