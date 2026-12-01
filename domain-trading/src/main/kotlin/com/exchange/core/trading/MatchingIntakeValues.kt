@@ -1,15 +1,20 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingCheckpoint
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import java.util.Collections
 
 /** 매칭 전달 의무와 활성 승인 원본은 서로 다른 수명과 예산을 가진다. */
@@ -175,66 +180,76 @@ class MatchingIntakeConfiguration(
         for (context in markets) {
             val local = limits.marketLimits.getValue(context.market.marketId)
             require(limits.maxSingleResultBytes <= minOf(limits.maxResultBytes, local.maxResultBytes))
-            for (side in com.exchange.core.order.Side.entries) {
-                val maximal = maximumInput(context, side)
-                val rejected =
-                    MatchingResultEnvelope(
-                        resultStream(context.market.marketId),
-                        Long.MAX_VALUE,
-                        maximal,
-                        MatchingOutcome.NOT_EXECUTED,
-                        MatchingNotExecutedReason.RESULT_TOO_LARGE,
-                        Long.MAX_VALUE,
-                        Long.MAX_VALUE,
-                        emptyList(),
-                        listOf(
-                            MatchingOrderEffect(
-                                maximal,
-                                maximal.order.quantity,
-                                maximal.order.quantity,
-                                MatchingOrderDisposition.NOT_EXECUTED,
-                            ),
-                        ),
-                    )
-                require(
-                    rejected.canonicalBytes <= limits.maxSingleResultBytes,
-                ) { "matching result budget cannot retain the largest input rejection" }
-                require(!exceedsResultBudget(rejected)) { "settlement query budget cannot retain an empty result" }
-                if (inputContractVersion == 2) {
-                    val target = maximal.copy(dispatchSequence = Long.MAX_VALUE - 1, marketAdmissionSequence = Long.MAX_VALUE - 1)
-                    val cancellation =
-                        target.copy(
-                            dispatchSequence = Long.MAX_VALUE,
-                            cancel =
-                                FundsCancelDispatch(
-                                    TradingIdentifiers.cancel(manifest.lineage, Long.MAX_VALUE),
-                                    RequestToken(target.order.userId, Int.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE),
-                                    Long.MAX_VALUE,
-                                    target.dispatchSequence,
-                                ),
-                        )
-                    val cancelled =
+            for (side in Side.entries) {
+                val orderTypes = if (context.market.marketOrderProtectionBps == null) listOf(OrderType.LIMIT) else OrderType.entries
+                for (orderType in orderTypes) {
+                    val maximal = maximumInput(context, side, orderType)
+                    val rejected =
                         MatchingResultEnvelope(
                             resultStream(context.market.marketId),
                             Long.MAX_VALUE,
-                            cancellation,
-                            MatchingOutcome.CANCELLED,
-                            null,
-                            Long.MAX_VALUE - 1,
+                            maximal,
+                            MatchingOutcome.NOT_EXECUTED,
+                            MatchingNotExecutedReason.RESULT_TOO_LARGE,
                             Long.MAX_VALUE,
+                            Long.MAX_VALUE,
+                            emptyList(),
                             listOf(
-                                OrderCancelled(
-                                    target.order.marketId,
-                                    Long.MAX_VALUE,
-                                    target.order.orderId,
-                                    target.order.userId,
-                                    target.order.quantity,
+                                MatchingOrderEffect(
+                                    maximal,
+                                    maximal.order.quantity,
+                                    maximal.order.quantity,
+                                    MatchingOrderDisposition.NOT_EXECUTED,
                                 ),
                             ),
-                            listOf(MatchingOrderEffect(target, target.order.quantity, Quantity.ZERO, MatchingOrderDisposition.CANCELLED)),
                         )
-                    require(cancelled.canonicalBytes <= limits.maxSingleResultBytes) {
-                        "matching result budget cannot retain the largest cancellation"
+                    require(
+                        rejected.canonicalBytes <= limits.maxSingleResultBytes,
+                    ) { "matching result budget cannot retain the largest input rejection" }
+                    require(!exceedsResultBudget(rejected)) { "settlement query budget cannot retain an empty result" }
+                    if (inputContractVersion == 2 && orderType == OrderType.LIMIT) {
+                        val target = maximal.copy(dispatchSequence = Long.MAX_VALUE - 1, marketAdmissionSequence = Long.MAX_VALUE - 1)
+                        val cancellation =
+                            target.copy(
+                                dispatchSequence = Long.MAX_VALUE,
+                                cancel =
+                                    FundsCancelDispatch(
+                                        TradingIdentifiers.cancel(manifest.lineage, Long.MAX_VALUE),
+                                        RequestToken(target.order.userId, Int.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE),
+                                        Long.MAX_VALUE,
+                                        target.dispatchSequence,
+                                    ),
+                            )
+                        val cancelled =
+                            MatchingResultEnvelope(
+                                resultStream(context.market.marketId),
+                                Long.MAX_VALUE,
+                                cancellation,
+                                MatchingOutcome.CANCELLED,
+                                null,
+                                Long.MAX_VALUE - 1,
+                                Long.MAX_VALUE,
+                                listOf(
+                                    OrderCancelled(
+                                        target.order.marketId,
+                                        Long.MAX_VALUE,
+                                        target.order.orderId,
+                                        target.order.userId,
+                                        requireNotNull(target.order.quantity),
+                                    ),
+                                ),
+                                listOf(
+                                    MatchingOrderEffect(
+                                        target,
+                                        target.order.quantity,
+                                        Quantity.ZERO,
+                                        MatchingOrderDisposition.CANCELLED,
+                                    ),
+                                ),
+                            )
+                        require(cancelled.canonicalBytes <= limits.maxSingleResultBytes) {
+                            "matching result budget cannot retain the largest cancellation"
+                        }
                     }
                 }
             }
@@ -283,7 +298,8 @@ class MatchingIntakeConfiguration(
 
     private fun maximumInput(
         context: TradingMarketContext,
-        side: com.exchange.core.order.Side,
+        side: Side,
+        orderType: OrderType = OrderType.LIMIT,
     ): FundsOrderDispatch {
         val order =
             OrderAdmissionInput(
@@ -291,16 +307,29 @@ class MatchingIntakeConfiguration(
                 TradingIdentifiers.order(manifest.lineage, Long.MAX_VALUE),
                 UserId("u".repeat(manifest.limits.maxIdentifierBytes)),
                 side,
-                com.exchange.core.order.OrderType.LIMIT,
-                com.exchange.core.order.TimeInForce.GTC,
-                com.exchange.core.common
-                    .Price(context.market.priceTick),
-                Quantity(context.market.quantityStep),
+                orderType,
+                if (orderType == OrderType.LIMIT) TimeInForce.GTC else TimeInForce.IOC,
+                if (orderType == OrderType.LIMIT) {
+                    com.exchange.core.common
+                        .Price(context.market.priceTick)
+                } else {
+                    null
+                },
+                if (orderType == OrderType.MARKET && side == Side.BUY) null else Quantity(context.market.quantityStep),
+                if (orderType == OrderType.MARKET && side == Side.BUY) Amount(1) else null,
             )
         // charge는 값의 폭만 보므로 합법 숫자 중 가장 작은 예약으로 최대 문자열 원본을 구성한다.
         val requirement =
             MatchingInputValidation.reservationCalculator
-                .calculate(context.market, order.side, order.price, order.quantity, context.feePolicySnapshot)
+                .calculate(
+                    context.market,
+                    order.side,
+                    order.price,
+                    order.quantity,
+                    context.feePolicySnapshot,
+                    order.orderType,
+                    order.quoteBudget,
+                )
         val reservation =
             com.exchange.core.order.OrderReservation.create(
                 order.marketId,
@@ -311,6 +340,8 @@ class MatchingIntakeConfiguration(
                 order.quantity,
                 requirement,
                 context.feePolicySnapshot,
+                orderType = order.orderType,
+                quoteBudget = order.quoteBudget,
             )
         return FundsOrderDispatch(
             stream(order.marketId),
@@ -370,12 +401,12 @@ enum class MatchingOutcome { MATCHED, NOT_EXECUTED, CANCELLED, CANCEL_REJECTED }
 
 enum class MatchingNotExecutedReason { ACTIVE_ORDER_LIMIT, RESULT_TOO_LARGE }
 
-enum class MatchingOrderDisposition { RESTING, TERMINAL, NOT_EXECUTED, CANCELLED }
+enum class MatchingOrderDisposition { RESTING, TERMINAL, NOT_EXECUTED, CANCELLED, MARKET_TERMINATED }
 
 data class MatchingOrderEffect(
     val origin: FundsOrderDispatch,
-    val beforeQuantity: Quantity,
-    val afterQuantity: Quantity,
+    val beforeQuantity: Quantity?,
+    val afterQuantity: Quantity?,
     val disposition: MatchingOrderDisposition,
 ) {
     val orderId: OrderId get() = origin.order.orderId
@@ -462,6 +493,10 @@ object MatchingResultCharge {
 
             is OrderCancelled -> {
                 20L + text(event.marketId.value) + text(event.orderId.value) + text(event.userId.value)
+            }
+
+            is MarketOrderTerminated -> {
+                88L + text(event.marketId.value) + text(event.orderId.value) + text(event.userId.value)
             }
 
             is OrderCancelRejected -> {

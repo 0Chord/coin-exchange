@@ -110,11 +110,22 @@ class OrderAdmissionCalculator(
         feePolicySnapshot: TradingFeePolicySnapshot,
         balance: Balance,
     ): AdmissionTransitionResult {
+        if (order.orderType == OrderType.MARKET && market.marketOrderProtectionBps == null) {
+            return AdmissionTransitionResult.Rejected(Reason.UNSUPPORTED_ORDER_CONDITION)
+        }
         // 수량·정책 문맥을 먼저 확인했으므로 이 단계의 알려진 실패는 금액 표현 거절이다.
         // 뒤의 잔고·예약·원장 오류까지 같은 거절로 바꾸지 않는다.
         val requirement =
             try {
-                reservationCalculator.calculate(market, order.side, order.price, order.quantity, feePolicySnapshot)
+                reservationCalculator.calculate(
+                    market,
+                    order.side,
+                    order.price,
+                    order.quantity,
+                    feePolicySnapshot,
+                    order.orderType,
+                    order.quoteBudget,
+                )
             } catch (_: IllegalArgumentException) {
                 return AdmissionTransitionResult.Rejected(Reason.UNREPRESENTABLE_RESERVATION)
             }
@@ -143,6 +154,8 @@ class OrderAdmissionCalculator(
                 quantity = order.quantity,
                 requirement = requirement,
                 feePolicySnapshot = feePolicySnapshot,
+                orderType = order.orderType,
+                quoteBudget = order.quoteBudget,
             )
         return AdmissionTransitionResult.Calculated(order, market, feePolicySnapshot, balance, nextBalance, reservation)
     }
@@ -150,7 +163,9 @@ class OrderAdmissionCalculator(
     internal fun supports(
         orderType: OrderType,
         timeInForce: TimeInForce,
-    ): Boolean = orderType == OrderType.LIMIT && timeInForce == TimeInForce.GTC
+    ): Boolean =
+        (orderType == OrderType.LIMIT && timeInForce == TimeInForce.GTC) ||
+            (orderType == OrderType.MARKET && timeInForce == TimeInForce.IOC)
 
     /**
      * 과거 승인 원문의 정적 조건만 대조한다. 현재 잔고로 재승인하거나 예약/원장을 만들지 않는다.
@@ -166,15 +181,47 @@ class OrderAdmissionCalculator(
         require(validIdentifier(market.baseAssetId.value, accountPart = true))
         require(validIdentifier(market.quoteAssetId.value, accountPart = true))
         require(feePolicySnapshot.productType == FeeProductType.SPOT)
-        reservationCalculator.calculate(market, order.side, order.price, order.quantity, feePolicySnapshot)
+        reservationCalculator.calculate(
+            market,
+            order.side,
+            order.price,
+            order.quantity,
+            feePolicySnapshot,
+            order.orderType,
+            order.quoteBudget,
+        )
     }
 
     private fun staticRejectionReason(order: OrderAdmissionInput): Reason? =
         when {
-            !validOrderIdentifiers(order) -> Reason.INVALID_ORDER_IDENTIFIER
-            !supports(order.orderType, order.timeInForce) -> Reason.UNSUPPORTED_ORDER_CONDITION
-            order.quantity.value == 0L -> Reason.INVALID_QUANTITY
-            else -> null
+            !validOrderIdentifiers(order) -> {
+                Reason.INVALID_ORDER_IDENTIFIER
+            }
+
+            !supports(order.orderType, order.timeInForce) -> {
+                Reason.UNSUPPORTED_ORDER_CONDITION
+            }
+
+            order.orderType == OrderType.LIMIT && (order.price == null || order.quantity == null || order.quoteBudget != null) -> {
+                Reason.UNSUPPORTED_ORDER_CONDITION
+            }
+
+            order.orderType == OrderType.MARKET &&
+                (
+                    order.price != null ||
+                        (order.side == Side.BUY && (order.quantity != null || order.quoteBudget == null)) ||
+                        (order.side == Side.SELL && (order.quantity == null || order.quoteBudget != null))
+                ) -> {
+                Reason.UNSUPPORTED_ORDER_CONDITION
+            }
+
+            order.quantity?.value == 0L || order.quoteBudget?.value == 0L -> {
+                Reason.INVALID_QUANTITY
+            }
+
+            else -> {
+                null
+            }
         }
 
     internal fun validOrderIdentifiers(order: OrderAdmissionInput): Boolean =

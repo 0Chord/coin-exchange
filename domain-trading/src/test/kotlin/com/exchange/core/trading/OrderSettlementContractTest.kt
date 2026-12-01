@@ -714,8 +714,8 @@ class OrderSettlementContractTest {
         for (side in Side.entries) {
             val maker = if (side == Side.BUY) seller else buyer
             val taker = if (side == Side.BUY) buyer else seller
-            val input = order(taker.orderId.value, taker.userId.value, side, taker.limitPrice.value, 3)
-            val trade = execution(10, maker, taker, maker.limitPrice.value)
+            val input = order(taker.orderId.value, taker.userId.value, side, requireNotNull(taker.limitPrice).value, 3)
+            val trade = execution(10, maker, taker, requireNotNull(maker.limitPrice).value)
             val expected = calculator.calculate(input, market, listOf(trade), listOf(maker, taker), balances.values.toList())
             val reads = mutableListOf<Pair<UserId, AssetId>>()
             val actual =
@@ -790,8 +790,8 @@ class OrderSettlementContractTest {
             val taker = if (side == Side.BUY) buyer else seller
             val f =
                 Fixture(
-                    order(taker.orderId.value, "owner", side, taker.limitPrice.value, 2),
-                    listOf(execution(10, maker, taker, maker.limitPrice.value)),
+                    order(taker.orderId.value, "owner", side, requireNotNull(taker.limitPrice).value, 2),
+                    listOf(execution(10, maker, taker, requireNotNull(maker.limitPrice).value)),
                     listOf(buyer, seller),
                     listOf(balance("owner", usdt, 800, 250), balance("owner", btc, 5, 5)),
                 )

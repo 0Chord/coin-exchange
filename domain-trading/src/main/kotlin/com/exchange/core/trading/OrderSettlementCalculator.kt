@@ -161,8 +161,18 @@ class OrderSettlementCalculator(
         order: OrderAdmissionInput,
         market: MarketDefinition,
     ) {
-        require(order.marketId == market.marketId && order.quantity.value > 0)
-        require(order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC)
+        require(order.marketId == market.marketId)
+        if (order.orderType == OrderType.LIMIT) {
+            require(order.timeInForce == TimeInForce.GTC && order.price != null && order.quoteBudget == null)
+            require(requireNotNull(order.quantity).value > 0)
+        } else {
+            require(order.timeInForce == TimeInForce.IOC && order.price == null && market.marketOrderProtectionBps != null)
+            if (order.side == Side.BUY) {
+                require(order.quantity == null && requireNotNull(order.quoteBudget).value > 0)
+            } else {
+                require(order.quoteBudget == null && requireNotNull(order.quantity).value > 0)
+            }
+        }
     }
 
     private fun emptyCandidate(
@@ -470,6 +480,7 @@ class OrderSettlementCalculator(
         reservation: OrderReservation,
     ) {
         require(reservation.marketId == order.marketId && reservation.orderId == order.orderId && reservation.userId == order.userId)
+        require(reservation.orderType == order.orderType && reservation.quoteBudget == order.quoteBudget)
         require(reservation.side == order.side && reservation.limitPrice == order.price && reservation.initialQuantity == order.quantity) {
             "settlement reservation must match original order"
         }
@@ -500,6 +511,8 @@ class OrderSettlementCalculator(
                 reservation.limitPrice,
                 reservation.initialQuantity,
                 reservation.feePolicySnapshot,
+                reservation.orderType,
+                reservation.quoteBudget,
             )
         require(reservation.assetId == initial.assetId)
         require(
@@ -509,6 +522,15 @@ class OrderSettlementCalculator(
         }
         if (reservation.status == OrderReservationStatus.SETTLED) {
             require(reservation.remainingFeeReserveAmount == Amount.ZERO)
+            return
+        }
+        if (reservation.orderType == OrderType.MARKET) {
+            require(reservation.remainingFeeReserveAmount == Amount.ZERO)
+            if (reservation.side == Side.SELL) {
+                require(reservation.remainingAmount.value == requireNotNull(reservation.remainingQuantity).value)
+            } else {
+                require(reservation.remainingQuantity == null && reservation.remainingAmount <= requireNotNull(reservation.quoteBudget))
+            }
             return
         }
         val unchangedQuantity = reservation.remainingQuantity == reservation.initialQuantity

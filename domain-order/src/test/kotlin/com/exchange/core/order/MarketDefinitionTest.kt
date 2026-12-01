@@ -77,6 +77,17 @@ class MarketDefinitionTest {
         market.requireOrderUnits(Price(20), Quantity(1))
     }
 
+    @Test
+    fun `시장가 보호는 생략할 수 있고 0 이상 100퍼센트 미만만 허용한다`() {
+        val market = market(scale = 0, tick = 1, step = 1)
+
+        assertEquals(null, market.marketOrderProtectionBps)
+        assertEquals(0, market.copy(marketOrderProtectionBps = 0).marketOrderProtectionBps)
+        assertEquals(9_999, market.copy(marketOrderProtectionBps = 9_999).marketOrderProtectionBps)
+        assertFailsWith<IllegalArgumentException> { market.copy(marketOrderProtectionBps = -1) }
+        assertFailsWith<IllegalArgumentException> { market.copy(marketOrderProtectionBps = 10_000) }
+    }
+
     private fun market(
         scale: Int = 1,
         tick: Long,

@@ -4,6 +4,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.BoundedSubmitPreparation
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingCheckpoint
 import com.exchange.core.matching.MatchingEngine
 import com.exchange.core.matching.OrderCancelRejected
@@ -199,8 +200,8 @@ class ReservedMatchingState(
             state.resultBytes = newResultBytes
             state.resultEntries = newResultCount
             for (effect in result.effects) {
-                if (effect.disposition ==
-                    MatchingOrderDisposition.TERMINAL
+                if (effect.disposition == MatchingOrderDisposition.TERMINAL ||
+                    effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED
                 ) {
                     state.engine.releaseTerminalOrderIdentity(input.stream.marketId, effect.orderId)
                 }
@@ -734,7 +735,7 @@ class ReservedMatchingState(
                 require(result.input.order.orderId !in remaining) { "cancelled or rejected target remains active" }
                 if (result.outcome == MatchingOutcome.CANCELLED) {
                     val effect = result.effects.single()
-                    remaining[effect.orderId] = effect.beforeQuantity
+                    remaining[effect.orderId] = requireNotNull(effect.beforeQuantity)
                     origins[effect.orderId] = effect.origin
                 }
                 continue
@@ -756,7 +757,7 @@ class ReservedMatchingState(
             remaining.remove(taker.orderId)
             origins.remove(taker.orderId)
             for (effect in result.effects.drop(1)) {
-                remaining[effect.orderId] = effect.beforeQuantity
+                remaining[effect.orderId] = requireNotNull(effect.beforeQuantity)
                 origins[effect.orderId] = effect.origin
             }
         }
@@ -777,9 +778,9 @@ class ReservedMatchingState(
                             if (left.order.side ==
                                 Side.BUY
                             ) {
-                                right.order.price.compareTo(left.order.price)
+                                requireNotNull(right.order.price).compareTo(requireNotNull(left.order.price))
                             } else {
-                                left.order.price.compareTo(right.order.price)
+                                requireNotNull(left.order.price).compareTo(requireNotNull(right.order.price))
                             }
                         }.thenBy { it.marketAdmissionSequence },
                 ).map { origin ->
@@ -789,8 +790,8 @@ class ReservedMatchingState(
                         origin.order.orderId,
                         origin.order.userId,
                         origin.order.side,
-                        origin.order.price,
-                        origin.order.quantity,
+                        requireNotNull(origin.order.price),
+                        requireNotNull(origin.order.quantity),
                         remaining.getValue(origin.order.orderId),
                     )
                 }
@@ -838,8 +839,8 @@ class ReservedMatchingState(
                 } else {
                     origins.remove(effect.orderId)
                 }
-                if (effect.disposition ==
-                    MatchingOrderDisposition.TERMINAL
+                if (effect.disposition == MatchingOrderDisposition.TERMINAL ||
+                    effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED
                 ) {
                     engine.releaseTerminalOrderIdentity(row.stream.marketId, effect.orderId)
                 }
@@ -938,7 +939,7 @@ class ReservedMatchingState(
         plan: SubmitOrderPlan,
         originFor: (OrderId) -> FundsOrderDispatch?,
     ): List<MatchingOrderEffect> {
-        var remaining = input.order.quantity.value
+        var remaining = input.order.quantity?.value
         val makers =
             plan.fills.map { fill ->
                 val origin = checkNotNull(originFor(fill.orderId))
@@ -946,7 +947,7 @@ class ReservedMatchingState(
                     origin.order.userId == fill.userId && origin.order.side == fill.side && origin.order.price == fill.price &&
                         origin.order.quantity == fill.originalQuantity,
                 )
-                remaining = Math.subtractExact(remaining, fill.filledQuantity.value)
+                remaining = remaining?.let { quantity -> Math.subtractExact(quantity, fill.filledQuantity.value) }
                 val after = Math.subtractExact(fill.remainingQuantity.value, fill.filledQuantity.value)
                 MatchingOrderEffect(
                     origin,
@@ -965,8 +966,10 @@ class ReservedMatchingState(
             MatchingOrderEffect(
                 input,
                 input.order.quantity,
-                Quantity(remaining),
-                if (remaining ==
+                remaining?.let(::Quantity),
+                if (plan.events.lastOrNull() is MarketOrderTerminated) {
+                    MatchingOrderDisposition.MARKET_TERMINATED
+                } else if (remaining ==
                     0L
                 ) {
                     MatchingOrderDisposition.TERMINAL

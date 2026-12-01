@@ -27,8 +27,13 @@ class FundsLedgerBatch(
         require(kind in SUPPORTED_TYPES)
         require(this.transactions.size == 1 || kind == LedgerTransactionType.SETTLEMENT)
         var bytes = 64L
-        for (transaction in this.transactions) {
-            require(transaction.transactionType == kind && transaction.postings.size <= 10)
+        for ((index, transaction) in this.transactions.withIndex()) {
+            val finalMarketRelease =
+                kind == LedgerTransactionType.SETTLEMENT && index == this.transactions.lastIndex &&
+                    transaction.transactionType == LedgerTransactionType.RELEASE &&
+                    transaction.ledgerTransactionId.startsWith("F5") &&
+                    transaction.sourceEventId == "MARKET_ORDER_TERMINATED:${transaction.ledgerTransactionId}"
+            require((transaction.transactionType == kind || finalMarketRelease) && transaction.postings.size <= 10)
             bytes += 64L + tradingTextBytes(transaction.ledgerTransactionId) + tradingTextBytes(transaction.sourceEventId)
             for (posting in transaction.postings) {
                 bytes += 32L + tradingTextBytes(posting.accountId) + tradingTextBytes(posting.assetId.value)

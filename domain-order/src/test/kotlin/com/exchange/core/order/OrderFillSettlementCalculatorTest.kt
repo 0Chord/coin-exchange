@@ -857,6 +857,140 @@ class OrderFillSettlementCalculatorTest {
         assertEquals(original, reservation)
     }
 
+    @Test
+    fun `시장가 BUY는 총예산 안에서 누적 수수료를 소비하고 남은 금액만 반환한다`() {
+        val reservation = marketReservation(Side.BUY, quoteBudget = Amount(300), feePartsPerMillion = 10_000)
+        val firstFill = calculator.calculate(market, reservation, Price(100), Quantity(1), LiquidityRole.TAKER)
+        val secondFill = calculator.calculate(market, firstFill.updatedReservation, Price(110), Quantity(1), LiquidityRole.TAKER)
+        val completedReservation = secondFill.updatedReservation.release()
+
+        assertEquals(Amount(101), firstFill.holdAmountToConsume)
+        assertEquals(Amount(111), secondFill.holdAmountToConsume)
+        assertEquals(Amount(1), firstFill.actualFeeAmount)
+        assertEquals(Amount(1), secondFill.actualFeeAmount)
+        assertEquals(Amount(88), completedReservation.releasedAmount)
+        assertEquals(Amount.ZERO, completedReservation.remainingAmount)
+        assertEquals(FeeRemainder(100_000), completedReservation.feeRemainder)
+        assertEquals(OrderReservationStatus.RELEASED, completedReservation.status)
+        assertEquals(null, completedReservation.initialQuantity)
+        assertEquals(null, completedReservation.remainingQuantity)
+        assertEquals(null, completedReservation.limitPrice)
+        assertEquals(Amount(300), reservation.remainingAmount)
+    }
+
+    @Test
+    fun `시장가 BUY의 두 체결은 수수료 소수 나머지를 이어서 정확히 예산을 소진한다`() {
+        val reservation = marketReservation(Side.BUY, quoteBudget = Amount(101), feePartsPerMillion = 10_000)
+        val firstFill = calculator.calculate(market, reservation, Price(50), Quantity(1), LiquidityRole.TAKER)
+        val secondFill = calculator.calculate(market, firstFill.updatedReservation, Price(50), Quantity(1), LiquidityRole.TAKER)
+
+        assertEquals(Amount.ZERO, firstFill.actualFeeAmount)
+        assertEquals(FeeRemainder(500_000), firstFill.updatedReservation.feeRemainder)
+        assertEquals(Amount(1), secondFill.actualFeeAmount)
+        assertEquals(Amount(51), secondFill.holdAmountToConsume)
+        assertEquals(Amount.ZERO, secondFill.updatedReservation.remainingAmount)
+        assertEquals(OrderReservationStatus.SETTLED, secondFill.updatedReservation.status)
+        assertEquals(FeeRemainder.ZERO, secondFill.updatedReservation.feeRemainder)
+        assertEquals(Amount(1), calculateMarketOrderFee(Amount(100), 10_000))
+        assertFailsWith<IllegalStateException> { secondFill.updatedReservation.release() }
+    }
+
+    @Test
+    fun `시장가 BUY는 대금이 맞아도 수수료를 합쳐 예산을 넘으면 원본 변경 없이 거절한다`() {
+        val reservation = marketReservation(Side.BUY, quoteBudget = Amount(100), feePartsPerMillion = 10_000)
+
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(market, reservation, Price(100), Quantity(1), LiquidityRole.TAKER)
+        }
+        assertEquals(Amount(100), reservation.remainingAmount)
+        assertEquals(FeeRemainder.ZERO, reservation.feeRemainder)
+        assertEquals(OrderReservationStatus.ACTIVE, reservation.status)
+    }
+
+    @Test
+    fun `시장가 SELL은 실제 가격의 대금에서 수수료를 빼고 미체결 코인을 반환한다`() {
+        val reservation = marketReservation(Side.SELL, quantity = Quantity(3), feePartsPerMillion = 10_000)
+        val firstFill = calculator.calculate(market, reservation, Price(100), Quantity(1), LiquidityRole.TAKER)
+        val secondFill = calculator.calculate(market, firstFill.updatedReservation, Price(99), Quantity(1), LiquidityRole.TAKER)
+        val completedReservation = secondFill.updatedReservation.release()
+
+        assertEquals(Amount(99), firstFill.creditAmount)
+        assertEquals(Amount(99), secondFill.creditAmount)
+        assertEquals(Amount(1), firstFill.actualFeeAmount)
+        assertEquals(Amount.ZERO, secondFill.actualFeeAmount)
+        assertEquals(FeeRemainder(990_000), completedReservation.feeRemainder)
+        assertEquals(Quantity(1), completedReservation.remainingQuantity)
+        assertEquals(Amount(1), completedReservation.releasedAmount)
+        assertEquals(Amount.ZERO, completedReservation.remainingAmount)
+        assertEquals(OrderReservationStatus.RELEASED, completedReservation.status)
+    }
+
+    @Test
+    fun `시장가 체결은 기존 수량 간격과 정확한 대금 단위를 지킨다`() {
+        val scaledMarket = market.copy(baseAssetScale = 1, priceTick = 10, quantityStep = 1)
+        val reservation = marketReservation(Side.BUY, quoteBudget = Amount(100))
+        val fill = calculator.calculate(scaledMarket, reservation, Price(50), Quantity(3), LiquidityRole.TAKER)
+
+        assertEquals(Amount(15), fill.holdAmountToConsume)
+        assertEquals(Amount(3), fill.creditAmount)
+        assertEquals(Amount(85), fill.updatedReservation.remainingAmount)
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(scaledMarket, reservation, Price(51), Quantity(1), LiquidityRole.TAKER)
+        }
+    }
+
+    @Test
+    fun `시장가 예약은 maker 체결로 바뀌지 않는다`() {
+        for (side in Side.entries) {
+            val reservation =
+                if (side == Side.BUY) {
+                    marketReservation(side, quoteBudget = Amount(100))
+                } else {
+                    marketReservation(side, quantity = Quantity(1))
+                }
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculate(market, reservation, Price(100), Quantity(1), LiquidityRole.MAKER)
+            }
+        }
+    }
+
+    private fun marketReservation(
+        side: Side,
+        quantity: Quantity? = null,
+        quoteBudget: Amount? = null,
+        feePartsPerMillion: Long = 0,
+    ): OrderReservation {
+        val marketWithProtection = market.copy(marketOrderProtectionBps = 1_000)
+        val feePolicy =
+            feeFreePolicySnapshot.copy(
+                feeRates = MakerTakerFeeRates(FeeRate.ZERO, FeeRate(feePartsPerMillion)),
+            )
+        val reservationCalculator =
+            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val requirement =
+            reservationCalculator.calculate(
+                market = marketWithProtection,
+                side = side,
+                price = null,
+                quantity = quantity,
+                feePolicySnapshot = feePolicy,
+                orderType = OrderType.MARKET,
+                quoteBudget = quoteBudget,
+            )
+        return OrderReservation.create(
+            marketId = market.marketId,
+            orderId = OrderId("market-order"),
+            userId = UserId("market-user"),
+            side = side,
+            limitPrice = null,
+            quantity = quantity,
+            requirement = requirement,
+            feePolicySnapshot = feePolicy,
+            orderType = OrderType.MARKET,
+            quoteBudget = quoteBudget,
+        )
+    }
+
     private fun buyReservation(): OrderReservation =
         OrderReservation.create(
             marketId = market.marketId,

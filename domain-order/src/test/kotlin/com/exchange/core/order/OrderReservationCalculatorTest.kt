@@ -177,4 +177,66 @@ class OrderReservationCalculatorTest {
             assertEquals("reservation amount overflow", error.message)
         }
     }
+
+    @Test
+    fun `시장가 BUY는 구매대금과 수수료를 합한 입력 예산만 예약한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0, marketOrderProtectionBps = 1_000)
+        val requirement =
+            calculator.calculate(
+                market = market,
+                side = Side.BUY,
+                price = null,
+                quantity = null,
+                feePolicySnapshot = feePolicySnapshot,
+                orderType = OrderType.MARKET,
+                quoteBudget = Amount(300),
+            )
+
+        assertEquals(Amount(300), requirement.totalReserveAmount)
+        assertEquals(Amount(300), requirement.tradeReserveAmount)
+        assertEquals(Amount.ZERO, requirement.feeReserveAmount)
+        assertEquals(market.quoteAssetId, requirement.assetId)
+    }
+
+    @Test
+    fun `시장가 SELL은 가격 없이 수량 단위를 검사하고 코인만 예약한다`() {
+        val market =
+            MarketDefinition(
+                MarketId("BTC-KRW"),
+                AssetId("BTC"),
+                AssetId("KRW"),
+                1,
+                priceTick = 10,
+                quantityStep = 2,
+                marketOrderProtectionBps = 1_000,
+            )
+        val requirement =
+            calculator.calculate(market, Side.SELL, null, Quantity(4), feePolicySnapshot, OrderType.MARKET)
+
+        assertEquals(ReservationRequirement(market.baseAssetId, Amount(4), Amount.ZERO), requirement)
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(market, Side.SELL, null, Quantity(3), feePolicySnapshot, OrderType.MARKET)
+        }
+    }
+
+    @Test
+    fun `시장가 예약은 비활성 설정과 서로 충돌하는 입력을 거절한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(market, Side.BUY, null, null, feePolicySnapshot, OrderType.MARKET, Amount(100))
+        }
+        val enabledMarket = market.copy(marketOrderProtectionBps = 1_000)
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(enabledMarket, Side.BUY, Price(100), null, feePolicySnapshot, OrderType.MARKET, Amount(100))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(enabledMarket, Side.BUY, null, Quantity(1), feePolicySnapshot, OrderType.MARKET, Amount(100))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(enabledMarket, Side.BUY, null, null, feePolicySnapshot, OrderType.MARKET, Amount.ZERO)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            calculator.calculate(enabledMarket, Side.SELL, null, Quantity(1), feePolicySnapshot, OrderType.MARKET, Amount(100))
+        }
+    }
 }

@@ -168,7 +168,7 @@ class CompactSettlementBalanceHistoryTest {
                     maker.userId,
                     buy.userId,
                     Side.BUY,
-                    Price(maker.price.value),
+                    Price(requireNotNull(maker.price).value),
                     Quantity(1),
                     "settlement-$index",
                     time.plusNanos(index + 1L),

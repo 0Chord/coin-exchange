@@ -33,6 +33,8 @@ internal class FundsResultTestFixture(
     takerPpm: Long = 0,
     val resultLimits: FundsResultLimits = FundsResultLimits(),
     limits: TradingResourceLimits = TradingResourceLimits(),
+    marketProtectionBps: Int? = null,
+    private val inputContractVersion: Int = 1,
 ) {
     val buyer = UserId("buyer")
     val seller = UserId("seller")
@@ -44,6 +46,7 @@ internal class FundsResultTestFixture(
             AssetId("A"),
             quote,
             0,
+            marketOrderProtectionBps = marketProtectionBps,
         )
     val b =
         MarketDefinition(
@@ -52,6 +55,7 @@ internal class FundsResultTestFixture(
             AssetId("B"),
             quote,
             0,
+            marketOrderProtectionBps = marketProtectionBps,
         )
     val at: Instant = Instant.parse("2026-11-02T00:00:00Z")
     val fees =
@@ -66,7 +70,17 @@ internal class FundsResultTestFixture(
         TradingClusterManifest(ClusterLineage(1, 2), "funds-result-test", "0".repeat(64), "1".repeat(64), 7, contexts, limits)
     val topology =
         TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, ClusterLineage(3, 4), 1) })
-    val configuration = FundsDispatchConfiguration(topology)
+    private val dispatchLimits =
+        if (inputContractVersion == 2) {
+            FundsDispatchLimits(
+                contexts.associate { it.market.marketId to MarketFundsDispatchLimits(maxDispatchBytes = 65_536, maxActiveBytes = 65_536) },
+                maxDispatchBytes = 65_536,
+                maxActiveBytes = 65_536,
+            )
+        } else {
+            FundsDispatchLimits.defaults(manifest)
+        }
+    val configuration = FundsDispatchConfiguration(topology, dispatchLimits, inputContractVersion)
     private val fundsDeclaration =
         TradingRoleDeclaration(
             TradingServiceRole.FUNDS,
@@ -83,7 +97,7 @@ internal class FundsResultTestFixture(
             contexts,
             contexts.associate { it.market.marketId to 1L },
         )
-    val matchingConfiguration = MatchingIntakeConfiguration(topology, matchingDeclaration)
+    val matchingConfiguration = MatchingIntakeConfiguration(topology, matchingDeclaration, inputContractVersion = inputContractVersion)
     val calculator: OrderSettlementCalculator
         get() {
             val feeReserve = TradingFeeReserveCalculator()
@@ -101,11 +115,15 @@ internal class FundsResultTestFixture(
                 topology,
                 fundsDeclaration,
                 OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+                dispatchLimits = dispatchLimits,
                 resultLimits = resultLimits,
+                inputContractVersion = inputContractVersion,
             ).also { if (initialize) it.initialize(manifest) }
 
     fun matching(limits: MatchingIntakeLimits = matchingConfiguration.limits): ReservedMatchingState =
-        ReservedMatchingState(MatchingIntakeConfiguration(topology, matchingDeclaration, limits)).also { it.initialize() }
+        ReservedMatchingState(
+            MatchingIntakeConfiguration(topology, matchingDeclaration, limits, inputContractVersion),
+        ).also { it.initialize() }
 
     fun fund(
         owner: BoundedFundingState,

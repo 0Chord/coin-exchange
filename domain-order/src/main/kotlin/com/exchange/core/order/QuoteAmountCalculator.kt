@@ -29,7 +29,7 @@ private val quoteBaseUnits =
  * @return quote 자산의 최소 단위 기준 금액
  * @throws IllegalArgumentException 계산 결과가 scale에 정확히 맞지 않거나 Long 범위를 초과할 경우
  */
-internal fun calculateQuoteAmount(
+fun calculateQuoteAmount(
     price: Price,
     quantity: Quantity,
     baseAssetScale: Int,

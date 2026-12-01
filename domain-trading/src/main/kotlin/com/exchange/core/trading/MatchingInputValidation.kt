@@ -1,7 +1,13 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.Amount
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
+import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.CancelOrderCommand
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingResultState
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
@@ -13,6 +19,8 @@ import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.calculateMarketOrderFee
+import com.exchange.core.order.calculateQuoteAmount
 
 /** 자금 잔고를 읽지 않고 승인 원본의 수학적 관계만 검사한다. 실제 발신자 인증은 relay의 책임이다. */
 internal object MatchingInputValidation {
@@ -73,7 +81,10 @@ internal object MatchingInputValidation {
                 "matching cancellation must follow its target input"
             }
         }
-        require(order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC)
+        require(
+            (order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC) ||
+                (order.orderType == OrderType.MARKET && order.timeInForce == TimeInForce.IOC),
+        )
         val requirement =
             reservationCalculator.calculate(
                 context.market,
@@ -81,6 +92,8 @@ internal object MatchingInputValidation {
                 order.price,
                 order.quantity,
                 context.feePolicySnapshot,
+                order.orderType,
+                order.quoteBudget,
             )
         require(
             input.reservation.matchesInitial(
@@ -92,15 +105,38 @@ internal object MatchingInputValidation {
                 quantity = order.quantity,
                 requirement = requirement,
                 feePolicySnapshot = context.feePolicySnapshot,
+                orderType = order.orderType,
+                quoteBudget = order.quoteBudget,
             ),
         ) { "matching initial reservation differs" }
     }
 
-    fun command(input: FundsOrderDispatch): SubmitOrderCommand =
-        input.order.let {
-            require(!input.isCancellation) { "cancellation is not a submit command" }
-            SubmitOrderCommand(it.marketId, it.orderId, it.userId, it.side, it.orderType, it.timeInForce, it.price, it.quantity)
-        }
+    fun command(input: FundsOrderDispatch): SubmitOrderCommand {
+        require(!input.isCancellation) { "cancellation is not a submit command" }
+        val order = input.order
+        val isMarket = order.orderType == OrderType.MARKET
+        val takerFeeRate =
+            if (isMarket) {
+                input.context.feePolicySnapshot
+                    .rateFor(LiquidityRole.TAKER)
+                    .partsPerMillion
+            } else {
+                null
+            }
+        return SubmitOrderCommand(
+            marketId = order.marketId,
+            orderId = order.orderId,
+            userId = order.userId,
+            side = order.side,
+            orderType = order.orderType,
+            timeInForce = order.timeInForce,
+            price = order.price,
+            quantity = order.quantity,
+            quoteBudget = order.quoteBudget,
+            marketDefinition = if (isMarket) input.context.market else null,
+            takerFeePartsPerMillion = takerFeeRate,
+        )
+    }
 
     fun cancelCommand(input: FundsOrderDispatch): CancelOrderCommand {
         require(input.isCancellation)
@@ -174,8 +210,16 @@ internal object MatchingInputValidation {
             require(!effect.origin.isCancellation) { "submit effect must contain an admission origin" }
             if (effect.origin != result.input) requireValid(manifest, context, inputStream, effect.origin, inputContractVersion)
             require(effect.origin.stream == result.input.stream)
-            require(effect.beforeQuantity.value > 0 && effect.beforeQuantity <= effect.origin.order.quantity)
-            require(effect.afterQuantity.value >= 0 && effect.afterQuantity <= effect.beforeQuantity)
+            val before = effect.beforeQuantity
+            val after = effect.afterQuantity
+            if (effect.origin.order.quantity == null) {
+                require(before == null && after == null && effect.origin.order.side == Side.BUY)
+            } else {
+                require(before != null && after != null && before.value > 0 && before <= requireNotNull(effect.origin.order.quantity))
+                require(after <= before)
+                context.market.requireQuantityUnits(before)
+                context.market.requireQuantityUnits(after)
+            }
         }
         val taker = result.effects.first()
         require(taker.beforeQuantity == result.input.order.quantity)
@@ -199,14 +243,20 @@ internal object MatchingInputValidation {
                     result.engineSequenceAfter,
                     result.events,
                 )
-                // 검증된 제출 결과는 순서대로 이어진 체결과 마지막의 잔량 대기 한 건으로만 구성된다.
+                // 체결 목록 뒤에는 지정가 잔량 대기 또는 시장가 종료 사건이 올 수 있다.
                 val enteredBook = result.events.last() is OrderEnteredBook
-                val tradeCount = if (enteredBook) result.eventCount - 1 else result.eventCount
+                val terminated = result.events.last() as? MarketOrderTerminated
+                val tradeCount = if (enteredBook || terminated != null) result.eventCount - 1 else result.eventCount
                 require(result.effects.size == tradeCount + 1)
-                var takerRemaining = taker.beforeQuantity.value
+                var takerRemaining = taker.beforeQuantity?.value
+                var executedQuantity = 0L
+                var executedQuote = 0L
+                val isMarketBuy = result.input.order.orderType == OrderType.MARKET && result.input.order.side == Side.BUY
                 for (index in 0 until tradeCount) {
                     val trade = result.events[index] as TradeExecuted
                     val maker = result.effects[index + 1]
+                    val makerBefore = requireNotNull(maker.beforeQuantity)
+                    val makerAfter = requireNotNull(maker.afterQuantity)
                     require(
                         maker.origin.dispatchSequence < result.input.dispatchSequence &&
                             maker.origin.admissionSequence < result.input.admissionSequence,
@@ -214,18 +264,41 @@ internal object MatchingInputValidation {
                     require(
                         maker.orderId == trade.makerOrderId && maker.userId == trade.makerUserId && maker.side != result.input.order.side,
                     )
-                    require(trade.price == maker.origin.order.price && trade.quantity.value <= maker.beforeQuantity.value)
+                    require(maker.origin.order.orderType == OrderType.LIMIT && maker.origin.order.timeInForce == TimeInForce.GTC) {
+                        "a market order cannot be a resting maker"
+                    }
+                    require(trade.price == maker.origin.order.price && trade.quantity <= makerBefore)
                     // 보이는 maker의 잔량을 두고 다음 maker로 건너뛰는 결과는 정상 매칭이 만들 수 없다.
-                    require(trade.quantity.value == minOf(takerRemaining, maker.beforeQuantity.value)) {
-                        "result skips visible maker quantity"
+                    if (takerRemaining != null) {
+                        require(trade.quantity.value == minOf(takerRemaining, makerBefore.value)) {
+                            "result skips visible maker quantity"
+                        }
                     }
                     context.market.requireOrderUnits(trade.price, trade.quantity)
-                    require(maker.afterQuantity.value == Math.subtractExact(maker.beforeQuantity.value, trade.quantity.value))
+                    require(makerAfter.value == Math.subtractExact(makerBefore.value, trade.quantity.value))
                     require(
                         maker.disposition ==
-                            if (maker.afterQuantity.value == 0L) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING,
+                            if (makerAfter.isZero()) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING,
                     )
-                    takerRemaining = Math.subtractExact(takerRemaining, trade.quantity.value)
+                    if (index < tradeCount - 1) {
+                        require(makerAfter.isZero()) { "result skips visible maker quantity" }
+                    }
+                    if (isMarketBuy && !makerAfter.isZero()) {
+                        require(terminated?.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
+                            "market buy with remaining maker quantity must exhaust its budget"
+                        }
+                        val oneMoreStep = Quantity(Math.addExact(trade.quantity.value, context.market.quantityStep))
+                        requireMarketBuyCannotAfford(result.input, trade.price, oneMoreStep, executedQuote)
+                    }
+                    if (isMarketBuy) {
+                        executedQuote =
+                            Math.addExact(
+                                executedQuote,
+                                calculateQuoteAmount(trade.price, trade.quantity, context.market.baseAssetScale).value,
+                            )
+                    }
+                    takerRemaining = takerRemaining?.let { remaining -> Math.subtractExact(remaining, trade.quantity.value) }
+                    executedQuantity = Math.addExact(executedQuantity, trade.quantity.value)
                     if (index > 0) {
                         val previous = result.effects[index]
                         if (previous.origin.order.price ==
@@ -237,14 +310,61 @@ internal object MatchingInputValidation {
                         }
                     }
                 }
-                require(taker.afterQuantity.value == takerRemaining)
-                require(
-                    taker.disposition == if (takerRemaining == 0L) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING,
-                )
-                require(enteredBook == (takerRemaining > 0))
+                require(taker.afterQuantity?.value == takerRemaining)
+                if (terminated != null) {
+                    require(result.input.order.orderType == OrderType.MARKET && !enteredBook)
+                    require(taker.disposition == MatchingOrderDisposition.MARKET_TERMINATED)
+                    require(terminated.executedQuantity.value == executedQuantity && terminated.remainingQuantity?.value == takerRemaining)
+                    if (isMarketBuy && tradeCount == 0 && terminated.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
+                        requireMarketBuyCannotAfford(
+                            result.input,
+                            requireNotNull(terminated.referencePrice),
+                            Quantity(context.market.quantityStep),
+                            previousQuote = 0,
+                        )
+                    }
+                } else {
+                    require(result.input.order.orderType == OrderType.LIMIT)
+                    val expectedDisposition =
+                        if (takerRemaining ==
+                            0L
+                        ) {
+                            MatchingOrderDisposition.TERMINAL
+                        } else {
+                            MatchingOrderDisposition.RESTING
+                        }
+                    require(taker.disposition == expectedDisposition)
+                    require(enteredBook == (requireNotNull(takerRemaining) > 0))
+                }
                 tradeCount
             }
         }
+    }
+
+    /** 마지막 maker의 수량이 남으면 한 step을 더 살 예산이 없는지 확인한다. */
+    private fun requireMarketBuyCannotAfford(
+        input: FundsOrderDispatch,
+        price: Price,
+        quantity: Quantity,
+        previousQuote: Long,
+    ) {
+        val market = input.context.market
+        val budget = requireNotNull(input.order.quoteBudget).value
+        val quoteAmount =
+            try {
+                calculateQuoteAmount(price, quantity, market.baseAssetScale).value
+            } catch (_: IllegalArgumentException) {
+                // 검증된 tick/step이므로 Long 범위를 넘는 대금은 예산에 들어갈 수 없다.
+                return
+            }
+        if (quoteAmount > budget - previousQuote) return
+        val totalQuote = previousQuote + quoteAmount
+        val feeRate =
+            input.context.feePolicySnapshot
+                .rateFor(LiquidityRole.TAKER)
+                .partsPerMillion
+        val totalFee = calculateMarketOrderFee(Amount(totalQuote), feeRate).value
+        require(totalFee > budget - totalQuote) { "market buy leaves an affordable maker quantity" }
     }
 
     private fun requireCancellationResult(
@@ -270,10 +390,12 @@ internal object MatchingInputValidation {
                 val effect = result.effects.single()
                 requireValid(manifest, context, inputStream, effect.origin, inputContractVersion)
                 requireCancellationOrigin(result.input, effect.origin)
-                require(effect.beforeQuantity == event.remainingQuantity && effect.beforeQuantity.value > 0)
-                require(effect.beforeQuantity <= effect.origin.order.quantity && effect.afterQuantity.value == 0L)
+                val before = requireNotNull(effect.beforeQuantity)
+                val after = requireNotNull(effect.afterQuantity)
+                require(before == event.remainingQuantity && before.value > 0)
+                require(before <= requireNotNull(effect.origin.order.quantity) && after.isZero())
                 require(effect.disposition == MatchingOrderDisposition.CANCELLED)
-                context.market.requireOrderUnits(effect.origin.order.price, effect.beforeQuantity)
+                context.market.requireOrderUnits(requireNotNull(effect.origin.order.price), before)
             }
 
             MatchingOutcome.CANCEL_REJECTED -> {

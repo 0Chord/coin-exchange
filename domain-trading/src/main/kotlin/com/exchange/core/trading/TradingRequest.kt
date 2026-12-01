@@ -1,5 +1,6 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
@@ -34,8 +35,9 @@ data class OrderIntent(
     val side: Side,
     val orderType: OrderType,
     val timeInForce: TimeInForce,
-    val price: Price,
-    val quantity: Quantity,
+    val price: Price?,
+    val quantity: Quantity?,
+    val quoteBudget: Amount? = null,
 ) {
     init {
         require(expectedConfigurationVersion > 0)

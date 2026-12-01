@@ -1,0 +1,302 @@
+package com.exchange.core.matching
+
+import com.exchange.core.common.Amount
+import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
+import com.exchange.core.common.OrderId
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
+import com.exchange.core.common.UserId
+import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class MarketOrderMatchingTest {
+    private val marketId = MarketId("BTC-USDT")
+    private val market = MarketDefinition(marketId, AssetId("BTC"), AssetId("USDT"), 0, marketOrderProtectionBps = 1_000)
+
+    @Test
+    fun `시장가 매도는 즉시 체결한 뒤 잔량을 종료하고 지정가는 대기한다`() {
+        val marketEngine = engineWithBids(100L to 1L, 99L to 1L)
+        val limitEngine = engineWithBids(100L to 1L, 99L to 1L)
+
+        val events = marketEngine.process(marketOrder(Side.SELL, quantity = 3))
+        val limitEvents = limitEngine.process(limit("seller", Side.SELL, 90, 3))
+
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(listOf(100L, 99L), events.filterIsInstance<TradeExecuted>().map { it.price.value })
+        assertEquals(Quantity(2), ended.executedQuantity)
+        assertEquals(Amount(199), ended.executedQuoteAmount)
+        assertEquals(Quantity(1), ended.remainingQuantity)
+        assertNull(ended.unusedQuoteBudget)
+        assertEquals(MarketOrderTerminationReason.NO_LIQUIDITY, ended.reason)
+        assertTrue(marketEngine.restingOrders(marketId).isEmpty())
+        assertIs<OrderEnteredBook>(limitEvents.last())
+        assertEquals(Quantity(1), limitEngine.restingOrders(marketId).single().remainingQuantity)
+        validate(events, marketOrder(Side.SELL, quantity = 3))
+    }
+
+    @Test
+    fun `수수료 포함 예산과 여러 체결의 소수 나머지를 보존한다`() {
+        val engine = engineWithAsks(50L to 1L, 50L to 1L)
+        val command = marketOrder(Side.BUY, budget = 101, feeRate = 10_000)
+
+        val events = engine.process(command)
+
+        val trades = events.filterIsInstance<TradeExecuted>()
+        assertEquals(listOf(OrderId("maker-0"), OrderId("maker-1")), trades.map { it.makerOrderId })
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(Quantity(2), ended.executedQuantity)
+        assertEquals(Amount(100), ended.executedQuoteAmount)
+        assertEquals(Amount(1), ended.actualFee)
+        assertEquals(Amount.ZERO, ended.unusedQuoteBudget)
+        assertNull(ended.remainingQuantity)
+        assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, ended.reason)
+        assertTrue(engine.restingOrders(marketId).isEmpty())
+        validate(events, command)
+    }
+
+    @Test
+    fun `대금만 예산에 맞아도 수수료를 낼 수 없으면 maker를 보존한다`() {
+        val engine = engineWithAsks(100L to 1L)
+        val before = engine.restingOrders(marketId)
+        val command = marketOrder(Side.BUY, budget = 100, feeRate = 10_000)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.single())
+        assertEquals(Quantity.ZERO, ended.executedQuantity)
+        assertEquals(Amount.ZERO, ended.actualFee)
+        assertEquals(Amount(100), ended.unusedQuoteBudget)
+        assertEquals(Price(100), ended.referencePrice)
+        assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, ended.reason)
+        assertEquals(before, engine.restingOrders(marketId))
+        validate(events, command)
+    }
+
+    @Test
+    fun `시장가 매수는 고정된 시작 호가의 포함 경계까지만 체결한다`() {
+        val engine = engineWithAsks(100L to 1L, 110L to 1L, 111L to 1L)
+        val command = marketOrder(Side.BUY, budget = 500)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(listOf(100L, 110L), events.filterIsInstance<TradeExecuted>().map { it.price.value })
+        assertEquals(Price(100), ended.referencePrice)
+        assertEquals(Amount(290), ended.unusedQuoteBudget)
+        assertEquals(MarketOrderTerminationReason.PRICE_PROTECTION, ended.reason)
+        assertEquals(OrderId("maker-2"), engine.restingOrders(marketId).single().orderId)
+        validate(events, command)
+    }
+
+    @Test
+    fun `시장가 매도는 하단 보호 경계를 포함하고 전량 수량 달성을 구분한다`() {
+        val protectedEngine = engineWithBids(100L to 1L, 90L to 1L, 89L to 1L)
+        val completeEngine = engineWithBids(100L to 1L, 99L to 2L)
+        val command = marketOrder(Side.SELL, quantity = 3)
+
+        val protectedEvents = protectedEngine.process(command)
+        val completeEvents = completeEngine.process(command)
+
+        val protected = assertIs<MarketOrderTerminated>(protectedEvents.last())
+        assertEquals(Amount(190), protected.executedQuoteAmount)
+        assertEquals(Quantity(1), protected.remainingQuantity)
+        assertEquals(MarketOrderTerminationReason.PRICE_PROTECTION, protected.reason)
+        val complete = assertIs<MarketOrderTerminated>(completeEvents.last())
+        assertEquals(Amount(298), complete.executedQuoteAmount)
+        assertEquals(Quantity.ZERO, complete.remainingQuantity)
+        assertEquals(MarketOrderTerminationReason.QUANTITY_FILLED, complete.reason)
+        validate(protectedEvents, command)
+        validate(completeEvents, command)
+    }
+
+    @Test
+    fun `빈 주문장도 기준 가격 없이 종료 사건 하나를 보존한다`() {
+        val engine = MatchingEngine()
+        val command = marketOrder(Side.BUY, budget = 300)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.single())
+        assertNull(ended.referencePrice)
+        assertEquals(Amount(300), ended.unusedQuoteBudget)
+        assertEquals(MarketOrderTerminationReason.NO_LIQUIDITY, ended.reason)
+        assertTrue(engine.restingOrders(marketId).isEmpty())
+        validate(events, command)
+    }
+
+    @Test
+    fun `종료 사건까지 결과 한도에 들어가지 않으면 체결 후보 전체를 버린다`() {
+        val engine = engineWithAsks(100L to 1L, 110L to 1L)
+        val before = engine.restingOrders(marketId)
+        val sequence = engine.lastEngineSequence(marketId)
+        val command = marketOrder(Side.BUY, budget = 300)
+
+        assertIs<BoundedSubmitPreparation.TooLarge>(engine.prepareSubmitBounded(command, 2))
+        assertEquals(before, engine.restingOrders(marketId))
+        assertEquals(sequence, engine.lastEngineSequence(marketId))
+
+        val prepared = assertIs<BoundedSubmitPreparation.Prepared>(engine.prepareSubmitBounded(command, 3))
+        val events = engine.apply(prepared.plan)
+        assertEquals(3, events.size)
+        assertTrue(engine.restingOrders(marketId).isEmpty())
+        assertFailsWith<IllegalArgumentException> { engine.process(command) }
+    }
+
+    @Test
+    fun `예산이 maker 일부만 살 수 있으면 수량 step으로 선택한다`() {
+        val engine = engineWithAsks(100L to 10L)
+        val command = marketOrder(Side.BUY, budget = 302, feeRate = 10_000)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(Quantity(2), ended.executedQuantity)
+        assertEquals(Amount(200), ended.executedQuoteAmount)
+        assertEquals(Amount(2), ended.actualFee)
+        assertEquals(Amount(100), ended.unusedQuoteBudget)
+        assertEquals(Quantity(8), engine.restingOrders(marketId).single().remainingQuantity)
+        validate(events, command)
+    }
+
+    @Test
+    fun `역사 결과의 잘못된 예산 합계와 전량 체결 표시를 거절한다`() {
+        val engine = engineWithAsks(100L to 1L)
+        val command = marketOrder(Side.BUY, budget = 300)
+        val events = engine.process(command)
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+
+        assertFailsWith<MatchingResultException> {
+            validate(events.dropLast(1) + ended.copy(unusedQuoteBudget = Amount(201)), command)
+        }
+        assertFailsWith<MatchingResultException> {
+            validate(events.dropLast(1) + ended.copy(reason = MarketOrderTerminationReason.QUANTITY_FILLED), command)
+        }
+        assertFailsWith<MatchingResultException> { validate(events.dropLast(1), command) }
+    }
+
+    @Test
+    fun `시장가의 가격 위장과 잘못된 입력 조합은 효과 전에 거절한다`() {
+        val engine = engineWithAsks(100L to 1L)
+        val before = engine.restingOrders(marketId)
+        val command = marketOrder(Side.BUY, budget = 300)
+
+        for (invalid in listOf(
+            command.copy(price = Price(100)),
+            command.copy(quantity = Quantity(1)),
+            command.copy(timeInForce = TimeInForce.GTC),
+            command.copy(marketDefinition = market.copy(marketOrderProtectionBps = null)),
+        )) {
+            assertFailsWith<IllegalArgumentException> { engine.process(invalid) }
+            assertEquals(before, engine.restingOrders(marketId))
+        }
+        engine.process(command)
+    }
+
+    @Test
+    fun `큰 maker 수량의 중간 대금이 넘쳐도 예산으로 살 수 있는 최대 수량을 찾는다`() {
+        val engine = engineWithAsks(Long.MAX_VALUE to Long.MAX_VALUE)
+        val command = marketOrder(Side.BUY, budget = Long.MAX_VALUE)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(Quantity(1), ended.executedQuantity)
+        assertEquals(Amount(Long.MAX_VALUE), ended.executedQuoteAmount)
+        assertEquals(Amount.ZERO, ended.unusedQuoteBudget)
+        assertEquals(Quantity(Long.MAX_VALUE - 1), engine.restingOrders(marketId).single().remainingQuantity)
+        validate(events, command)
+    }
+
+    @Test
+    fun `가격 tick 사이의 보호 경계를 바깥으로 반올림하지 않는다`() {
+        val tickMarket = market.copy(priceTick = 3)
+        val buyEngine = engineWithAsks(99L to 1L, 108L to 1L, 111L to 1L)
+        val sellEngine = engineWithBids(99L to 1L, 90L to 1L, 87L to 1L)
+        val buy = marketOrder(Side.BUY, budget = 500).copy(marketDefinition = tickMarket)
+        val sell = marketOrder(Side.SELL, quantity = 3).copy(marketDefinition = tickMarket)
+
+        val buyEvents = buyEngine.process(buy)
+        val sellEvents = sellEngine.process(sell)
+
+        assertEquals(listOf(99L, 108L), buyEvents.filterIsInstance<TradeExecuted>().map { it.price.value })
+        assertEquals(listOf(99L, 90L), sellEvents.filterIsInstance<TradeExecuted>().map { it.price.value })
+        assertEquals(MarketOrderTerminationReason.PRICE_PROTECTION, assertIs<MarketOrderTerminated>(buyEvents.last()).reason)
+        assertEquals(MarketOrderTerminationReason.PRICE_PROTECTION, assertIs<MarketOrderTerminated>(sellEvents.last()).reason)
+        validate(buyEvents, buy)
+        validate(sellEvents, sell)
+    }
+
+    private fun engineWithAsks(vararg orders: Pair<Long, Long>): MatchingEngine = engineWithMakers(Side.SELL, orders)
+
+    private fun engineWithBids(vararg orders: Pair<Long, Long>): MatchingEngine = engineWithMakers(Side.BUY, orders)
+
+    private fun engineWithMakers(
+        side: Side,
+        orders: Array<out Pair<Long, Long>>,
+    ): MatchingEngine {
+        val engine = MatchingEngine()
+        orders.forEachIndexed { index, (price, quantity) ->
+            engine.process(limit("maker-$index", side, price, quantity))
+        }
+        return engine
+    }
+
+    private fun marketOrder(
+        side: Side,
+        quantity: Long? = null,
+        budget: Long? = null,
+        feeRate: Long = 0,
+    ): SubmitOrderCommand =
+        SubmitOrderCommand(
+            marketId = marketId,
+            orderId = OrderId("taker"),
+            userId = UserId("taker-user"),
+            side = side,
+            orderType = OrderType.MARKET,
+            timeInForce = TimeInForce.IOC,
+            price = null,
+            quantity = quantity?.let(::Quantity),
+            quoteBudget = budget?.let(::Amount),
+            marketDefinition = market,
+            takerFeePartsPerMillion = feeRate,
+        )
+
+    private fun limit(
+        id: String,
+        side: Side,
+        price: Long,
+        quantity: Long,
+    ): SubmitOrderCommand =
+        SubmitOrderCommand(
+            marketId,
+            OrderId(id),
+            UserId("user-$id"),
+            side,
+            OrderType.LIMIT,
+            TimeInForce.GTC,
+            Price(price),
+            Quantity(quantity),
+        )
+
+    private fun validate(
+        events: List<MatchingEvent>,
+        command: SubmitOrderCommand,
+    ) {
+        MatchingResultState.validateCompleteEvents(
+            command,
+            events.size,
+            events.first().engineSequence,
+            events.last().engineSequence,
+            events,
+        )
+    }
+}

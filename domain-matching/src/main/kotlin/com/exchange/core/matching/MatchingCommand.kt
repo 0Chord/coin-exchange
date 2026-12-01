@@ -1,10 +1,12 @@
 package com.exchange.core.matching
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -25,8 +27,8 @@ sealed interface MatchingCommand {
 /**
  * 새 주문을 넣는 command.
  *
- * 현재 엔진은 LIMIT + GTC 주문을 처리한다. 반대편 book과 먼저 매칭한 뒤
- * 미체결 잔량을 book에 넣으며, 지원하지 않는 주문 조건은 상태 변경 전에 거절한다.
+ * LIMIT/GTC는 미체결 잔량을 book에 넣고, MARKET/IOC는 즉시 체결 후 종료한다.
+ * 시장가 BUY는 수수료를 포함한 예산으로, SELL은 수량으로 입력한다.
  *
  * @property marketId 주문을 처리할 독립 마켓
  * @property orderId 새 주문 식별자. 같은 마켓에서 재사용할 수 없다
@@ -45,11 +47,14 @@ data class SubmitOrderCommand(
     val side: Side,
     val orderType: OrderType,
     val timeInForce: TimeInForce,
-    val price: Price,
-    val quantity: Quantity,
+    val price: Price?,
+    val quantity: Quantity?,
+    val quoteBudget: Amount? = null,
+    val marketDefinition: MarketDefinition? = null,
+    val takerFeePartsPerMillion: Long? = null,
 ) : MatchingCommand {
     init {
-        require(quantity.value > 0) {
+        require(quantity == null || quantity.value > 0) {
             "quantity must be positive"
         }
     }
