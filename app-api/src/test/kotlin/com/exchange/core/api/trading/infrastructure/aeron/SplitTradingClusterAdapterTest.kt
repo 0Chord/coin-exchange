@@ -42,6 +42,7 @@ import com.exchange.core.trading.CancelReceipt
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchLimits
 import com.exchange.core.trading.FundsDispatchReadStatus
+import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsMatchingAppliedAck
 import com.exchange.core.trading.FundsRoleRecoveryState
 import com.exchange.core.trading.InboxRejection
@@ -112,6 +113,20 @@ class SplitTradingClusterAdapterTest {
     private val configuration = configuration()
     private val stream = configuration.dispatchConfiguration.stream(market.marketId)
     private val timestamp = 1_793_664_000_000L
+
+    @Test
+    fun `압축 지원이 없는 자금 노드는 지정가 IOC 묶음만 거절한다`() {
+        val funds = fixture(TradingServiceRole.FUNDS, settings = configuration(inputContractVersion = 2))
+        prepare(funds, openingAmount = 10_000)
+        val before = funds.replies.size
+
+        funds.replayBytes(admissionBatch(timeInForce = TimeInForce.IOC))
+
+        assertEquals(List(32) { "LIMIT_IOC_BATCH_DISABLED" }, funds.replies.drop(before).map { it.code })
+        assertEquals(Balance(user, quote, Amount(10_000), Amount.ZERO), funds.funds().currentBalance(user, quote))
+        assertEquals("ACCEPTED", funds.command(admit(1, 1, TimeInForce.IOC)).code)
+        assertEquals(Balance(user, quote, Amount(9_900), Amount(100)), funds.funds().currentBalance(user, quote))
+    }
 
     @Test
     fun `접수 32건은 같은 확정 위치에서 개별 응답을 만들고 전체 재시도에도 예약을 늘리지 않는다`() {
@@ -906,6 +921,54 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `지정가 IOC 접수 묶음의 예약 32건을 복구 원장에 기록하고 재생한다`() {
+        val retention =
+            QueryRetentionConfiguration(
+                "ioc-admission-journal",
+                mapOf(market.marketId to QueryRetentionLimits()),
+                capabilityVersion = 2,
+            )
+        val settings = configuration(inputContractVersion = 2, queryRetention = retention, compactResultBatchEnabled = true)
+        val funds = fixture(TradingServiceRole.FUNDS, results = true, settings = settings)
+        prepare(funds, openingAmount = 10_000)
+        val snapshot = funds.snapshot()
+        val snapshotPosition = funds.position
+        val bytes = admissionBatch(timeInForce = TimeInForce.IOC)
+
+        funds.replayBytes(bytes)
+
+        val receipts = funds.replies.takeLast(32).map { assertNotNull(assertNotNull(it.control).admission) }
+        assertEquals((1L..32L).toList(), receipts.map { it.admissionSequence })
+        val reservations = (2L..33L).map { sequence -> assertNotNull(funds.funds().readLedgerBatch(sequence)) }
+        assertEquals(setOf(funds.position), reservations.map { it.logPosition }.toSet())
+        val balance = Balance(user, quote, Amount(6_800), Amount(3_200))
+        assertEquals(balance, funds.funds().currentBalance(user, quote))
+
+        val restored = fixture(TradingServiceRole.FUNDS, start = false, position = snapshotPosition, results = true, settings = settings)
+        restored.service.onStart(restored.cluster, snapshotImage(snapshot))
+        restored.replayBytes(bytes)
+        assertEquals(funds.funds().ledgerProgress(), restored.funds().ledgerProgress())
+        for (expected in reservations) {
+            val saved = assertNotNull(restored.funds().readLedgerBatch(expected.sequence))
+            assertEquals(expected.logPosition, saved.logPosition)
+            assertEquals(
+                expected.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+                saved.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+            )
+        }
+
+        restored.role(Cluster.Role.LEADER)
+        val dispatch = restored.read(1).entries
+        assertEquals(funds.read(1).entries, dispatch)
+        assertEquals(List(32) { TimeInForce.IOC }, dispatch.map { it.order.timeInForce })
+        restored.replayBytes(bytes)
+        assertEquals(receipts, restored.replies.takeLast(32).map { assertNotNull(assertNotNull(it.control).admission) })
+        assertEquals(funds.funds().ledgerProgress(), restored.funds().ledgerProgress())
+        assertEquals(balance, restored.funds().currentBalance(user, quote))
+        assertTrue(funds.failures.isEmpty() && restored.failures.isEmpty())
+    }
+
+    @Test
     fun `공개 호가는 유효한 빈 화면을 열고 원본 확인이 오래 멈추면 닫는다`() {
         val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
         val bytes = SplitOrderDeliveryCodec(2).encode(1, SplitOrderDeliveryCommand.InitializeRole(settings.topologySha256))
@@ -1540,10 +1603,12 @@ class SplitTradingClusterAdapterTest {
     private fun admit(
         sequence: Long,
         quantity: Long,
+        timeInForce: TimeInForce = TimeInForce.GTC,
     ) = control(
         BoundedTradingCommand.Admit(
             RequestToken(user, 0, 1, sequence),
-            OrderIntent(market.marketId, 7, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(quantity)),
+            OrderIntent(market.marketId, 7, Side.BUY, OrderType.LIMIT, timeInForce, Price(100), Quantity(quantity)),
+            allowLimitIoc = timeInForce == TimeInForce.IOC,
         ),
     )
 
@@ -1552,9 +1617,10 @@ class SplitTradingClusterAdapterTest {
     private fun admissionBatch(
         batchAcceptedReplies: Boolean = false,
         includeSettlementProgress: Boolean = false,
+        timeInForce: TimeInForce = TimeInForce.GTC,
     ): ByteArray {
         val encoder = SplitOrderDeliveryCodec(inputContractVersion = 2, sharedAdmissionRequests = true)
-        val commands = (1L..32L).map { sequence -> admit(sequence, 1) }
+        val commands = (1L..32L).map { sequence -> admit(sequence, 1, timeInForce) }
         return assertNotNull(
             encoder.encodeSharedAdmissionBatch(
                 100,
@@ -1738,6 +1804,7 @@ class SplitTradingClusterAdapterTest {
         queryRetention: QueryRetentionConfiguration? = null,
         archiveQueryEnabled: Boolean = false,
         directResultReads: Boolean = false,
+        compactResultBatchEnabled: Boolean = false,
     ): SplitTradingConfiguration {
         val context =
             TradingMarketContext(
@@ -1796,6 +1863,8 @@ class SplitTradingClusterAdapterTest {
                 ),
             queryRetention = queryRetention,
             directResultReads = directResultReads,
+            transferBatchEnabled = compactResultBatchEnabled,
+            compactResultBatchEnabled = compactResultBatchEnabled,
         )
     }
 }

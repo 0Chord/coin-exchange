@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
@@ -197,8 +198,12 @@ internal class SplitOrderDeliveryClient(
         commands: List<SplitOrderDeliveryCommand>,
         batchAcceptedReplies: Boolean = false,
         includeSettlementProgress: Boolean = false,
+        allowLimitIocBatch: Boolean = false,
     ): Long? {
         val batchingCodec = sharedAdmissionCodec ?: return null
+        val first = commands.firstOrNull() as? SplitOrderDeliveryCommand.Control
+        val admission = first?.command as? BoundedTradingCommand.Admit
+        if (admission?.allowLimitIoc == true && !allowLimitIocBatch) return null
         val publication = connection.aeronCluster?.ingressPublication() ?: return null
         val maximumPayload =
             minOf(

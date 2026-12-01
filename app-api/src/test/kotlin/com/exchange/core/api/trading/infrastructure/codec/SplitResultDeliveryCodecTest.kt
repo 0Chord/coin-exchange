@@ -205,7 +205,7 @@ class SplitResultDeliveryCodecTest {
             assertEquals(11, flags(encoded))
             val expected = SplitResultDeliveryEnvelope(91, command)
             val padded = byteArrayOf(1, 2, 3) + encoded + byteArrayOf(4)
-            assertEquals(expected, cancellationCodec.decode(padded, 3, encoded.size))
+            assertEquals(expected, cancellationCodec.decode(padded, 3, encoded.size, allowLimitIocCompact = false))
             assertEquals(expected, cancellationCodec.decode(uncompressedCompactFrame(encoded)))
             assertContentEquals(encoded, cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size))
             assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1))
@@ -220,34 +220,81 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
-    fun `지정가 IOC의 가격과 주문 조건, 종료 수량을 일반 전송에서 보존한다`() {
-        val gtcResults = compactResults(64)
-        val last = gtcResults.last()
-        val ioc = last.input.copy(order = last.input.order.copy(timeInForce = TimeInForce.IOC))
-        val engineSequence = last.engineSequenceAfter + 1
-        val termination = LimitIocTerminated(stream.marketId, engineSequence, ioc.order.orderId, Quantity(2), Quantity.ZERO)
-        val takerEffect = last.effects.first().copy(origin = ioc, disposition = MatchingOrderDisposition.IOC_TERMINATED)
-        val iocResult =
-            MatchingResultEnvelope(
-                stream = stream,
-                resultSequence = last.resultSequence,
-                input = ioc,
-                outcome = last.outcome,
-                reason = last.reason,
-                engineSequenceBefore = last.engineSequenceBefore,
-                engineSequenceAfter = engineSequence,
-                events = last.events + termination,
-                effects = listOf(takerEffect, last.effects[1]),
-            )
-        val mixed = gtcResults.dropLast(1) + iocResult
-        val command = SplitResultDeliveryCommand.ApplyBatch(mixed.takeLast(2))
-        val encoded = cancellationCodec.encode(91, command)
-        val single = cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(iocResult))
+    fun `지정가 IOC와 혼합 묶음의 주문 조건 전체 체결 및 순번을 복원한다`() {
+        val patterns = listOf<(Int) -> Boolean>({ true }, { it % 2 == 0 }, { it % 2 != 0 })
+        for (side in Side.entries) {
+            for (count in listOf(64, 96)) {
+                for (limitIoc in patterns) {
+                    val results = compactResults(count, side = side, limitIoc = limitIoc)
+                    val command = SplitResultDeliveryCommand.ApplyBatch(results)
+                    val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+                    val expected = SplitResultDeliveryEnvelope(91, command)
+                    assertEquals(15, flags(encoded))
+                    assertEquals(expected, cancellationCodec.decode(encoded))
+                    val plain = uncompressedCompactFrame(encoded)
+                    assertEquals(expected, cancellationCodec.decode(plain))
+                    assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded, allowLimitIocCompact = false) }
+                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain, allowLimitIocCompact = false) }
+                    assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1))
+                    if (count == 64) {
+                        assertTrue(encoded.size < compressedCodec.encode(91, command).size)
+                    }
+                }
+            }
+        }
+    }
 
-        assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, gtcResults, 2_700, allowMarket = true))
-        assertNull(cancellationCodec.tryEncodeCompactBatch(91, mixed, 2_700, allowMarket = true))
+    @Test
+    fun `부분 체결한 지정가 IOC는 일반 묶음에서 취소 잔량을 보존한다`() {
+        val results = compactResults(64, limitIoc = { true }, partialLast = true)
+        val last = results.last()
+        val termination = last.events[1] as LimitIocTerminated
+        assertEquals(Quantity(2), termination.filledQuantity)
+        assertEquals(Quantity(1), termination.cancelledQuantity)
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+        val command = SplitResultDeliveryCommand.ApplyBatch(results)
+        val encoded = compressedCodec.encode(91, command)
+        assertEquals(3, flags(encoded))
         assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(encoded))
+
+        val single = cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(last))
         assertFailsWith<AdmissionMessageException> { codec.decode(single) }
+    }
+
+    @Test
+    fun `혼합 압축 묶음의 타입과 누적 사건 순번이 다르면 거절한다`() {
+        val results = compactResults(64, limitIoc = { it % 2 == 1 })
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+        val plain = uncompressedCompactFrame(encoded)
+        val gtcHeader = plain.copyOf()
+        ByteBuffer.wrap(gtcHeader).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 10.toShort())
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(gtcHeader) }
+
+        val gtc = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, compactResults(64), 2_700))
+        val falseIocHeader = uncompressedCompactFrame(gtc)
+        ByteBuffer.wrap(falseIocHeader).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 14.toShort())
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(falseIocHeader) }
+
+        val body = CodedInputStream.newInstance(plain, 12, plain.size - 12)
+        body.readUInt64()
+        body.readUInt32()
+        body.readUInt64()
+        val engineOffset = 12 + body.totalBytesRead
+        body.readUInt64()
+        val afterEngine = 12 + body.totalBytesRead
+        // 64개 단일 사건은 맞지만 IOC 종료 사건을 더하면 Long 범위를 넘는다.
+        val almostMax =
+            ByteArray(9) { index ->
+                when (index) {
+                    0 -> 0xBF.toByte()
+                    8 -> 0x7F.toByte()
+                    else -> 0xFF.toByte()
+                }
+            }
+        val overflow = plain.copyOfRange(0, engineOffset) + almostMax + plain.copyOfRange(afterEngine, plain.size)
+        ByteBuffer.wrap(overflow).order(ByteOrder.LITTLE_ENDIAN).putInt(8, overflow.size - 12)
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(overflow) }
     }
 
     @Test
@@ -880,6 +927,17 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
+    fun `여러 체결 효과에 같은 maker가 두 번 나오면 거절한다`() {
+        val wire = command(codec.encode(1, SplitResultDeliveryCommand.Apply(result(2))))
+        val value = wire.apply
+        val repeatedMaker = value.toBuilder().setEffects(2, value.getEffects(1)).build()
+
+        assertFailsWith<AdmissionMessageException> {
+            codec.decode(frame(1, wire.toBuilder().setApply(repeatedMaker).build()))
+        }
+    }
+
+    @Test
     fun `조회 확인 최종 거절과 typed 응답을 별도 명령으로 왕복한다`() {
         val input = input(3)
         val rejected =
@@ -1267,52 +1325,73 @@ class SplitResultDeliveryCodecTest {
         admissionOffset: Long = 0,
         firstSequence: Long = 1_000L,
         firstEngine: Long = firstSequence,
+        side: Side = Side.BUY,
+        limitIoc: (Int) -> Boolean = { false },
+        partialLast: Boolean = false,
     ): List<MatchingResultEnvelope> {
-        val maker = input(100, Side.SELL, 192, "호가").copy(inputContractVersion = 2)
+        val filled = Quantity(2)
+        val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
+        val makerQuantity = if (partialLast) 2L * count else 192L
+        val maker = input(100, makerSide, makerQuantity, "호가").copy(inputContractVersion = 2)
+        var engineBefore = firstEngine - 1L
         return List(count) { index ->
             val sequence = firstSequence + index
-            val engine = firstEngine + index
+            val immediate = limitIoc(index)
+            val cancelled = if (partialLast && index == count - 1) Quantity(1) else Quantity.ZERO
+            val initial = filled + cancelled
+            val admission = input(sequence + admissionOffset, side, initial.value, "매수")
             val taker =
-                input(sequence + admissionOffset, Side.BUY, 2, "매수").copy(
+                admission.copy(
+                    order = if (immediate) admission.order.copy(timeInForce = TimeInForce.IOC) else admission.order,
                     dispatchSequence = sequence,
                     marketAdmissionSequence = sequence,
                     inputContractVersion = 2,
                 )
             val makerBefore = requireNotNull(maker.order.quantity) - Quantity(2L * index)
-            val makerAfter = makerBefore - Quantity(2)
-            MatchingResultEnvelope(
-                stream = stream,
-                resultSequence = sequence,
-                input = taker,
-                outcome = MatchingOutcome.MATCHED,
-                reason = null,
-                engineSequenceBefore = engine - 1,
-                engineSequenceAfter = engine,
-                events =
-                    listOf(
-                        TradeExecuted(
-                            taker.order.marketId,
-                            engine,
-                            maker.order.orderId,
-                            taker.order.orderId,
-                            maker.order.userId,
-                            taker.order.userId,
-                            taker.order.side,
-                            requireNotNull(maker.order.price),
-                            Quantity(2),
+            val makerAfter = makerBefore - filled
+            val trade =
+                TradeExecuted(
+                    taker.order.marketId,
+                    engineBefore + 1,
+                    maker.order.orderId,
+                    taker.order.orderId,
+                    maker.order.userId,
+                    taker.order.userId,
+                    taker.order.side,
+                    requireNotNull(maker.order.price),
+                    filled,
+                )
+            val events =
+                if (immediate) {
+                    listOf(trade, LimitIocTerminated(stream.marketId, engineBefore + 2, taker.order.orderId, filled, cancelled))
+                } else {
+                    listOf(trade)
+                }
+            val engineAfter = engineBefore + events.size
+            val takerDisposition = if (immediate) MatchingOrderDisposition.IOC_TERMINATED else MatchingOrderDisposition.TERMINAL
+            val result =
+                MatchingResultEnvelope(
+                    stream = stream,
+                    resultSequence = sequence,
+                    input = taker,
+                    outcome = MatchingOutcome.MATCHED,
+                    reason = null,
+                    engineSequenceBefore = engineBefore,
+                    engineSequenceAfter = engineAfter,
+                    events = events,
+                    effects =
+                        listOf(
+                            MatchingOrderEffect(taker, initial, cancelled, takerDisposition),
+                            MatchingOrderEffect(
+                                maker,
+                                makerBefore,
+                                makerAfter,
+                                if (makerAfter.isZero()) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING,
+                            ),
                         ),
-                    ),
-                effects =
-                    listOf(
-                        MatchingOrderEffect(taker, Quantity(2), Quantity.ZERO, MatchingOrderDisposition.TERMINAL),
-                        MatchingOrderEffect(
-                            maker,
-                            makerBefore,
-                            makerAfter,
-                            if (makerAfter.isZero()) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING,
-                        ),
-                    ),
-            )
+                )
+            engineBefore = engineAfter
+            result
         }
     }
 

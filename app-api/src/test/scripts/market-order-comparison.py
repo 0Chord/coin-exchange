@@ -12,12 +12,14 @@ import uuid
 
 MAIN = 'com.exchange.core.api.trading.infrastructure.aeron.MarketOrderComparisonToolKt'
 SERVICES = [f'{role}{i}' for role in ('funds', 'matching') for i in range(3)]
+MARKET_KINDS = ('MARKET_BUY', 'MARKET_SELL')
+LIMIT_IOC_KINDS = ('LIMIT_IOC_BUY', 'LIMIT_IOC_SELL')
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--image', required=True)
     p.add_argument('--label', required=True)
-    p.add_argument('--kind', choices=['GTC', 'MARKET_BUY', 'MARKET_SELL'], required=True)
+    p.add_argument('--kind', choices=('GTC', 'GTC_SELL', *MARKET_KINDS, *LIMIT_IOC_KINDS, 'MIXED_LIMIT_BUY'), required=True)
     p.add_argument('--warmup-orders', type=int, default=2000)
     measurement = p.add_mutually_exclusive_group()
     measurement.add_argument('--measure-orders', type=int)
@@ -30,6 +32,8 @@ def main():
     p.add_argument('--admission-batch', action='store_true')
     p.add_argument('--batch-admission-replies', action='store_true')
     p.add_argument('--admission-settlement-progress', action='store_true')
+    p.add_argument('--progress-only-when-pending', action='store_true',
+                   help='poll settlement progress only while accepted orders await observation')
     p.add_argument('--producer-idle-backoff', action='store_true')
     p.add_argument('--pending-response-headroom', type=int, choices=[0, 128], default=0,
                    help='additional timed producer credits; funds pending limit stays 1024')
@@ -63,6 +67,11 @@ def main():
             p.error('measure orders must be positive')
     if not 0 <= a.target_rate <= 1_000_000 or (a.target_rate and not timed):
         p.error('target rate must be 0–1,000,000 in timed mode')
+    if a.kind == 'MIXED_LIMIT_BUY':
+        if a.warmup_orders < 2 or (not timed and a.measure_orders < 2):
+            p.error('mixed phases require at least two orders each')
+        if timed and a.target_rate and a.duration_seconds * a.target_rate < 2:
+            p.error('mixed measurement needs room for both order conditions')
     if a.batch_admission_replies and not a.admission_batch:
         p.error('batched admission replies require --admission-batch')
     if a.admission_settlement_progress and not a.batch_admission_replies:
@@ -73,8 +82,12 @@ def main():
         p.error('the settlement probe supports standard result frames; omit --compact-results')
     if a.compact_market_batches and not a.compact_results:
         p.error('compact market results require --compact-results')
-    if a.kind != 'GTC' and a.admission_batch and not a.compact_market_batches:
+    if a.kind in MARKET_KINDS and a.admission_batch and not a.compact_market_batches:
         p.error('market admission batches require --compact-market-batches')
+    if a.admission_settlement_progress and a.kind == 'MIXED_LIMIT_BUY':
+        p.error('mixed GTC and IOC orders do not share admission batches')
+    if a.admission_settlement_progress and a.kind in LIMIT_IOC_KINDS and not a.compact_results:
+        p.error('IOC admission settlement progress requires --compact-results')
     max_read_entries = 96 if a.compact_results else 64
     if not (1 <= a.result_read_entries <= max_read_entries and 1 <= a.result_in_flight_entries <= 1024):
         p.error('result limits exceed the supported window')
@@ -122,6 +135,7 @@ def main():
             'COMPARISON_ADMISSION_BATCH': str(a.admission_batch).lower(),
             'COMPARISON_BATCH_ADMISSION_REPLIES': str(a.batch_admission_replies).lower(),
             'COMPARISON_ADMISSION_SETTLEMENT_PROGRESS': str(a.admission_settlement_progress).lower(),
+            'COMPARISON_PROGRESS_ONLY_WHEN_PENDING': str(a.progress_only_when_pending).lower(),
             'COMPARISON_PRODUCER_IDLE_BACKOFF': str(a.producer_idle_backoff).lower(),
             'SPLIT_RESULT_BATCH_COMPRESSION': str(a.result_compression).lower(),
             'SPLIT_COMPACT_RESULT_BATCH': str(a.compact_results).lower(),
@@ -216,9 +230,10 @@ def main():
             tool('load', a.kind, str(a.warmup_orders), str(a.measure_orders), timeout=300)
         result = json.loads((control / 'result.json').read_text())
         assert [phase['phase'] for phase in result['phases']] == ['warmup', 'measurement'], result
+        assert result.get('progressOnlyWhenPending', False) == a.progress_only_when_pending, result
         if a.admission_settlement_progress:
             assert result['admissionSettlementProgress'], result
-            assert all(phase['pushedProgressReplies'] > 0 for phase in result['phases']), result
+            assert all(phase['pushedProgressReplies'] > 0 for phase in result['phases'] if phase['admissionBatches'] > 0), result
         for phase, target in zip(result['phases'], [a.warmup_orders] if timed else [a.warmup_orders, a.measure_orders]):
             assert phase['finalAccepted'] == phase['finalSettled'] == target, phase
             assert phase['admissionLatency']['samples'] == phase['settlementLatency']['samples'] == target, phase
@@ -260,7 +275,18 @@ def main():
         assert fills == sum(phase['finalSettled'] for phase in result['phases']) == sum(result['acceptedByUser']), result
         qty = result['makerQuantity']
         initial = result['takerOpening']
-        sell = a.kind == 'MARKET_SELL'
+        sell = a.kind in ('MARKET_SELL', 'GTC_SELL', 'LIMIT_IOC_SELL')
+        ioc_accepted = result['limitIocAccepted']
+        assert ioc_accepted == sum(phase['limitIocAccepted'] for phase in result['phases']), result
+        if a.kind in LIMIT_IOC_KINDS:
+            assert ioc_accepted == fills, result
+        elif a.kind == 'MIXED_LIMIT_BUY':
+            for phase in result['phases']:
+                assert 0 < phase['limitIocAccepted'] < phase['finalSettled'], phase
+            assert ioc_accepted == sum(result['acceptedByUser'][1::2]), result
+        else:
+            assert ioc_accepted == 0, result
+        last_engine_sequence = fills + 1 + (fills if a.kind in MARKET_KINDS else ioc_accepted)
         expected = {}
         for i, count in enumerate(result['acceptedByUser']):
             expected[(f'taker{i}', 'BTC')] = (initial - count, 0) if sell else (count, 0)
@@ -280,7 +306,7 @@ def main():
             else:
                 assert state['orders'] == [{'side': 'BUY' if sell else 'SELL', 'remainingQuantity': qty - fills}], state
                 assert state['appliedThrough'] == state['resultIssued'] == state['fundsSettledThrough'] == fills + 1, state
-                assert state['resultEntries'] == 0, state
+                assert state['resultEntries'] == 0 and state['lastEngineSequence'] == last_engine_sequence, state
         evidence['memoryCountersAfter'] = {s: run(['docker', 'exec', container, 'cat', '/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory.peak']).stdout for s, container in zip(SERVICES, ids)}
         evidence['cpuCountersAfter'] = {s: run(['docker', 'exec', container, 'cat', '/sys/fs/cgroup/cpu.stat']).stdout for s, container in zip(SERVICES, ids)}
         after = {s: json.loads((control / f'runtime-{s}.json').read_text()) for s in SERVICES}

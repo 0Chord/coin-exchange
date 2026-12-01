@@ -180,7 +180,7 @@ class MatchingEngine {
         // 없는 마켓을 읽을 때 getOrPut으로 빈 주문장을 만들지 않는다.
         val makers = orderBooks[command.marketId]?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
-            if (remaining.isZero() || !priceCrosses(command.side, limitPrice, maker.price)) break
+            if (!priceCrosses(command.side, limitPrice, maker.price)) break
             cannotAppend()?.let { return it }
             val quantity = minOf(remaining, maker.remainingQuantity)
             fills +=
@@ -206,6 +206,7 @@ class MatchingEngine {
                     quantity,
                 )
             remaining -= quantity
+            if (remaining.isZero()) break
         }
         val immediate = command.timeInForce == TimeInForce.IOC
         if (immediate) {

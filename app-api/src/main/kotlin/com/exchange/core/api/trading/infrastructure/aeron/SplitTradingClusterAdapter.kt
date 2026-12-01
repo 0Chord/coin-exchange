@@ -329,9 +329,23 @@ internal class SplitTradingClusterAdapter(
 
                     is SplitOrderDeliveryCommand.ControlBatch -> {
                         val first = command.commands.first().command as BoundedTradingCommand.Admit
-                        if (first.intent.orderType == OrderType.MARKET && !configuration.compactMarketBatchesEnabled) {
+                        val batchRefusal =
+                            when {
+                                first.intent.orderType == OrderType.MARKET && !configuration.compactMarketBatchesEnabled -> {
+                                    "MARKET_BATCH_DISABLED"
+                                }
+
+                                first.allowLimitIoc && !configuration.compactResultBatchEnabled -> {
+                                    "LIMIT_IOC_BATCH_DISABLED"
+                                }
+
+                                else -> {
+                                    null
+                                }
+                            }
+                        if (batchRefusal != null) {
                             for (entry in command.commands) {
-                                send(session, response(entry.correlationId, "MARKET_BATCH_DISABLED"))
+                                send(session, response(entry.correlationId, batchRefusal))
                             }
                             return
                         }
@@ -501,7 +515,7 @@ internal class SplitTradingClusterAdapter(
     ) {
         val envelope =
             try {
-                resultCodec.decode(bytes)
+                resultCodec.decode(bytes, allowLimitIocCompact = configuration.compactResultBatchEnabled)
             } catch (_: IllegalArgumentException) {
                 malformedMessages++
                 return

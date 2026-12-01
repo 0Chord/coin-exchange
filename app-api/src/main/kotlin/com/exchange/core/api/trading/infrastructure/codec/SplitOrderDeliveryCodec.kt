@@ -53,7 +53,6 @@ import com.exchange.core.trading.FundsDispatchStream
 import com.exchange.core.trading.FundsMatchingAppliedAck
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderIntent
 import com.exchange.core.trading.RequestToken
 import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingLifecycle
@@ -262,7 +261,7 @@ internal class SplitOrderDeliveryCodec(
         }
         val first = commands.first().command as? BoundedTradingCommand.Admit ?: return null
         val intent = first.intent
-        if (!canShareAdmissionIntent(intent)) return null
+        if (!canShareAdmission(first)) return null
         val replyVersion =
             when {
                 includeSettlementProgress -> SETTLEMENT_PROGRESS_REQUEST_VERSION
@@ -277,7 +276,11 @@ internal class SplitOrderDeliveryCodec(
         for (index in 1..commands.lastIndex) {
             val envelope = commands[index]
             val admission = envelope.command as? BoundedTradingCommand.Admit ?: return null
-            if (admission.intent != intent || envelope.correlationId <= previousCorrelation) return null
+            if (admission.intent != intent || admission.allowLimitIoc != first.allowLimitIoc ||
+                envelope.correlationId <= previousCorrelation
+            ) {
+                return null
+            }
             previousCorrelation = envelope.correlationId
             val user = text(admission.token.userId.value)
             length += SHARED_ROW_FIXED_BYTES + CodedOutputStream.computeStringSizeNoTag(user)
@@ -308,10 +311,12 @@ internal class SplitOrderDeliveryCodec(
         return bytes
     }
 
-    private fun canShareAdmissionIntent(intent: OrderIntent): Boolean =
-        when (intent.orderType) {
+    private fun canShareAdmission(admission: BoundedTradingCommand.Admit): Boolean {
+        val intent = admission.intent
+        return when (intent.orderType) {
             OrderType.LIMIT -> {
-                intent.timeInForce == TimeInForce.GTC && intent.quoteBudget == null
+                intent.quoteBudget == null &&
+                    (intent.timeInForce == TimeInForce.GTC || admission.allowLimitIoc)
             }
 
             OrderType.MARKET -> {
@@ -322,6 +327,7 @@ internal class SplitOrderDeliveryCodec(
                     }
             }
         }
+    }
 
     private fun sharedAdmissionVersion(
         bytes: ByteArray,
@@ -362,7 +368,7 @@ internal class SplitOrderDeliveryCodec(
         require(admission != null && first.correlationId > 0)
         val intent = admission.intent
         val marketBatch = version and MARKET_ADMISSION_VERSION_FLAG != 0
-        require(canShareAdmissionIntent(intent) && marketBatch == (intent.orderType == OrderType.MARKET))
+        require(canShareAdmission(admission) && marketBatch == (intent.orderType == OrderType.MARKET))
         val replyVersion = version and MARKET_ADMISSION_VERSION_FLAG.inv()
         val rowsOffset = prefix.position() + seedLength
         val input = CodedInputStream.newInstance(bytes, rowsOffset, offset + length - rowsOffset)
@@ -374,7 +380,7 @@ internal class SplitOrderDeliveryCodec(
             require(correlation > previousCorrelation) { "admission batch correlations must increase" }
             val user = UserId(readRowText(input, bytes, rowsOffset, offset + length))
             val token = RequestToken(user, input.readFixed32(), input.readFixed64(), input.readFixed64())
-            commands.add(BoundedCommandEnvelope(correlation, BoundedTradingCommand.Admit(token, intent)))
+            commands.add(BoundedCommandEnvelope(correlation, admission.copy(token = token)))
             previousCorrelation = correlation
         }
         require(input.isAtEnd) { "trailing common admission bytes" }

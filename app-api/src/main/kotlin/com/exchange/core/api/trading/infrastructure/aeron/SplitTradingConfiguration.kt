@@ -303,6 +303,7 @@ internal class SplitTradingConfiguration(
             if (archiveQueryEnabled) out.writeUTF("archive-query-v1")
             if (dispatchBatchCompressionEnabled) out.writeUTF("compressed-dispatch-batch-v1")
             if (compactMarketBatchesEnabled) out.writeUTF("market-transport-batches-v1")
+            if (compactResultBatchEnabled) out.writeUTF("limit-ioc-admission-batch-v1")
         }
     }
 
@@ -316,7 +317,7 @@ internal class SplitTradingConfiguration(
             writeResultDeliveryLimits(out)
             if (recoveryLedgerConfigured) out.writeUTF("funds-recovery-ledger-v1")
             if (resultBatchCompressionEnabled) out.writeUTF(SplitBatchCompression.WIRE_CAPABILITY)
-            if (compactResultBatchEnabled) out.writeUTF("compact-result-batch-v1")
+            if (compactResultBatchEnabled) out.writeUTF("compact-result-batch-v2")
         }
 
     private fun writeOrderDeliveryLimits(out: DataOutputStream) =

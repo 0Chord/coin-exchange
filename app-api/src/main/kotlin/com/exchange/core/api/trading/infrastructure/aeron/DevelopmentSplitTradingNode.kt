@@ -434,7 +434,7 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .sessionTimeoutNs(TimeUnit.MILLISECONDS.toNanos(config.sessionTimeoutMs))
                     .fileSyncLevel(2)
                     .apply {
-                        if (settings.configuration.compactMarketBatchesEnabled) appVersion(SemanticVersion.compose(1, 0, 0))
+                        if (settings.configuration.compactResultBatchEnabled) appVersion(SemanticVersion.compose(2, 0, 0))
                         if (settings.role == TradingServiceRole.FUNDS && settings.fundsFragmentLimit == 24 &&
                             System.getProperty(ClusteredServiceContainer.Configuration.LOG_FRAGMENT_LIMIT_PROP_NAME) == null
                         ) {
@@ -456,7 +456,7 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .snapshotChannel("aeron:ipc?term-length=64k|alias=split-snapshot")
                     .clusteredService(serviceDecorator(service))
                     .apply {
-                        if (settings.configuration.compactMarketBatchesEnabled) appVersion(SemanticVersion.compose(1, 0, 0))
+                        if (settings.configuration.compactResultBatchEnabled) appVersion(SemanticVersion.compose(2, 0, 0))
                     }.idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors)
                     .terminationHook { fail(IllegalStateException("분리 서비스가 종료됐습니다")) },

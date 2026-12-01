@@ -100,6 +100,32 @@ class SharedAdmissionBatchCodecTest {
     }
 
     @Test
+    fun `지정가 IOC 묶음은 모든 접수의 opt-in과 개별 token 및 correlation을 재생한다`() {
+        val replayCodec = SplitOrderDeliveryCodec(2)
+        for (side in listOf(Side.BUY, Side.SELL)) {
+            val immediate = intent.copy(side = side, timeInForce = TimeInForce.IOC)
+            val oldRequests = admissions(immediate)
+            val requests =
+                oldRequests.map { control ->
+                    val admission = assertIs<BoundedTradingCommand.Admit>(control.command)
+                    control.copy(command = admission.copy(allowLimitIoc = true))
+                }
+            val bytes =
+                assertNotNull(codec.encodeSharedAdmissionBatch(100, requests, 1_344, batchAcceptedReplies = true))
+            val expected = requests.mapIndexed { index, control -> BoundedCommandEnvelope(100L + index, control.command) }
+            val batch = SplitOrderDeliveryCommand.ControlBatch(expected, batchAcceptedReplies = true)
+            assertEquals(SplitOrderDeliveryEnvelope(100, batch), replayCodec.decode(bytes))
+            assertContentEquals(bytes, codec.encode(100, batch))
+            assertNull(codec.encodeSharedAdmissionBatch(100, oldRequests, 1_344))
+            assertNull(codec.encodeSharedAdmissionBatch(100, requests.dropLast(1) + oldRequests.last(), 1_344))
+            assertNull(codec.encodeSharedAdmissionBatch(100, requests.dropLast(1) + admissions().last(), 1_344))
+            val oldSeed = codec.encode(100, oldRequests.first())
+            assertFailsWith<AdmissionMessageException> { replayCodec.decode(replaceSeed(bytes, oldSeed)) }
+            assertEquals(SplitOrderDeliveryEnvelope(100, oldRequests.first()), replayCodec.decode(oldSeed))
+        }
+    }
+
+    @Test
     fun `원본이 다른 주문과 32건 외의 입력은 기존 단건 형식으로 돌아간다`() {
         val commands = admissions()
         val market = withIntent(commands[31], marketSellIntent())
