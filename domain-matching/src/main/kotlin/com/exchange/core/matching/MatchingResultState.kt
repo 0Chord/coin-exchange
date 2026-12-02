@@ -307,8 +307,8 @@ class MatchingResultState {
             requireResult(command.quoteBudget == null, "지정가에 시장가 예산이 포함됐습니다")
             val limitPrice = requireNotNull(command.price)
             val initialQuantity = requireNotNull(command.quantity)
-            val immediate = command.timeInForce == TimeInForce.IOC
-            requireResult(!immediate || events.last() is LimitIocTerminated, "지정가 IOC 결과에 종료 이벤트가 없습니다")
+            val immediate = command.timeInForce != TimeInForce.GTC
+            requireResult(!immediate || events.last() is LimitOrderTerminated, "지정가 즉시 주문 결과에 종료 이벤트가 없습니다")
             var totalQuantity = 0L
             events.forEachIndexed { index, event ->
                 when (event) {
@@ -335,11 +335,15 @@ class MatchingResultState {
                         totalQuantity = exactAdd(totalQuantity, event.remainingQuantity.value)
                     }
 
-                    is LimitIocTerminated -> {
+                    is LimitOrderTerminated -> {
                         requireResult(
-                            immediate && index == events.lastIndex && event.orderId == command.orderId &&
-                                event.filledQuantity.value == totalQuantity,
-                            "지정가 IOC 종료가 원본 제출·체결과 다릅니다",
+                            immediate && event.timeInForce == command.timeInForce && index == events.lastIndex &&
+                                event.orderId == command.orderId && event.filledQuantity.value == totalQuantity,
+                            "지정가 즉시 주문 종료가 원본 제출·체결과 다릅니다",
+                        )
+                        requireResult(
+                            event.timeInForce != TimeInForce.FOK || event.filledQuantity.isZero() || event.cancelledQuantity.isZero(),
+                            "지정가 FOK는 일부만 체결할 수 없습니다",
                         )
                         totalQuantity = exactAdd(totalQuantity, event.cancelledQuantity.value)
                     }

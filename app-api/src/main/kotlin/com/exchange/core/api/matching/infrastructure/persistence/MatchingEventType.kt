@@ -20,4 +20,5 @@ enum class MatchingEventType {
     MARKET_ORDER_TERMINATED,
 
     LIMIT_IOC_TERMINATED,
+    LIMIT_FOK_TERMINATED,
 }

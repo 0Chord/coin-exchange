@@ -126,6 +126,28 @@ class SharedAdmissionBatchCodecTest {
     }
 
     @Test
+    fun `지정가 FOK 묶음은 매수 매도 각각의 원본과 토큰을 보존하고 섞인 요청을 거절한다`() {
+        val replayCodec = SplitOrderDeliveryCodec(2)
+        for (side in Side.entries) {
+            val fok = intent.copy(side = side, timeInForce = TimeInForce.FOK)
+            val requests = admissions(fok, allowLimitFok = true)
+            val bytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, requests, 1_344, batchAcceptedReplies = true))
+            val expected = requests.mapIndexed { index, control -> BoundedCommandEnvelope(100L + index, control.command) }
+            val batch = SplitOrderDeliveryCommand.ControlBatch(expected, batchAcceptedReplies = true)
+
+            assertEquals(SplitOrderDeliveryEnvelope(100, batch), replayCodec.decode(bytes))
+            assertContentEquals(bytes, codec.encode(100, batch))
+            assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decode(bytes) }
+            assertNull(codec.encodeSharedAdmissionBatch(100, admissions(fok), 1_344))
+            assertNull(codec.encodeSharedAdmissionBatch(100, requests.dropLast(1) + admissions(fok).last(), 1_344))
+            assertNull(codec.encodeSharedAdmissionBatch(100, requests.dropLast(1) + admissions().last(), 1_344))
+            val differentPrice = withIntent(requests.last(), fok.copy(price = Price(101)))
+            assertNull(codec.encodeSharedAdmissionBatch(100, requests.dropLast(1) + differentPrice, 1_344))
+        }
+        assertNull(codec.encodeSharedAdmissionBatch(100, admissions(marketSellIntent().copy(timeInForce = TimeInForce.FOK)), 1_344))
+    }
+
+    @Test
     fun `원본이 다른 주문과 32건 외의 입력은 기존 단건 형식으로 돌아간다`() {
         val commands = admissions()
         val market = withIntent(commands[31], marketSellIntent())
@@ -335,10 +357,13 @@ class SharedAdmissionBatchCodecTest {
         return command.copy(command = admission.copy(intent = intent))
     }
 
-    private fun admissions(orderIntent: OrderIntent = intent): List<SplitOrderDeliveryCommand.Control> =
+    private fun admissions(
+        orderIntent: OrderIntent = intent,
+        allowLimitFok: Boolean = false,
+    ): List<SplitOrderDeliveryCommand.Control> =
         List(32) { index ->
             val token = RequestToken(UserId("u${index.toString().padStart(2, '0')}"), index, 1, index + 1L)
-            SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, orderIntent))
+            SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, orderIntent, allowLimitFok = allowLimitFok))
         }
 
     private fun buffer(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

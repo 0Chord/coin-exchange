@@ -7,6 +7,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 
 /**
  * 매칭 엔진 처리 결과.
@@ -137,11 +138,30 @@ data class MarketOrderTerminated(
     val referencePrice: Price?,
 ) : MatchingEvent
 
-/** 지정가 IOC의 체결과 자동 취소 수량을 기록한다. 예약 반환은 자금 쪽에서 처리한다. */
+/** 지정가 즉시 주문의 체결 및 취소 수량. 예약 반환은 자금 엔진이 처리한다. */
+sealed class LimitOrderTerminated : MatchingEvent {
+    abstract val orderId: OrderId
+    abstract val filledQuantity: Quantity
+    abstract val cancelledQuantity: Quantity
+    abstract val timeInForce: TimeInForce
+}
+
 data class LimitIocTerminated(
     override val marketId: MarketId,
     override val engineSequence: Long,
-    val orderId: OrderId,
-    val filledQuantity: Quantity,
-    val cancelledQuantity: Quantity,
-) : MatchingEvent
+    override val orderId: OrderId,
+    override val filledQuantity: Quantity,
+    override val cancelledQuantity: Quantity,
+) : LimitOrderTerminated() {
+    override val timeInForce: TimeInForce get() = TimeInForce.IOC
+}
+
+data class LimitFokTerminated(
+    override val marketId: MarketId,
+    override val engineSequence: Long,
+    override val orderId: OrderId,
+    override val filledQuantity: Quantity,
+    override val cancelledQuantity: Quantity,
+) : LimitOrderTerminated() {
+    override val timeInForce: TimeInForce get() = TimeInForce.FOK
+}

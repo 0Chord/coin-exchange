@@ -11,6 +11,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultR
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitRole
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
+import com.exchange.core.api.trading.infrastructure.history.MatchingResultSnapshotCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -23,6 +24,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
@@ -67,6 +69,10 @@ import com.google.protobuf.Message
 import com.google.protobuf.UnknownFieldSet
 import net.jpountz.lz4.LZ4Factory
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
@@ -205,7 +211,7 @@ class SplitResultDeliveryCodecTest {
             assertEquals(11, flags(encoded))
             val expected = SplitResultDeliveryEnvelope(91, command)
             val padded = byteArrayOf(1, 2, 3) + encoded + byteArrayOf(4)
-            assertEquals(expected, cancellationCodec.decode(padded, 3, encoded.size, allowLimitIocCompact = false))
+            assertEquals(expected, cancellationCodec.decode(padded, 3, encoded.size, allowImmediateLimitCompact = false))
             assertEquals(expected, cancellationCodec.decode(uncompressedCompactFrame(encoded)))
             assertContentEquals(encoded, cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size))
             assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1))
@@ -234,8 +240,8 @@ class SplitResultDeliveryCodecTest {
                     val plain = uncompressedCompactFrame(encoded)
                     assertEquals(expected, cancellationCodec.decode(plain))
                     assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
-                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded, allowLimitIocCompact = false) }
-                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain, allowLimitIocCompact = false) }
+                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded, allowImmediateLimitCompact = false) }
+                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain, allowImmediateLimitCompact = false) }
                     assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1))
                     if (count == 64) {
                         assertTrue(encoded.size < compressedCodec.encode(91, command).size)
@@ -260,6 +266,147 @@ class SplitResultDeliveryCodecTest {
 
         val single = cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(last))
         assertFailsWith<AdmissionMessageException> { codec.decode(single) }
+    }
+
+    @Test
+    fun `지정가 FOK 단일 체결 64건과 96건은 압축해도 원문과 종료를 복원한다`() {
+        for (side in Side.entries) {
+            for (count in listOf(64, 96)) {
+                val patterns = listOf<(Int) -> Boolean>({ true }, { it % 3 == 1 })
+                for (fok in patterns) {
+                    val baseline = compactResults(count, side = side, limitIoc = { fok(it) || it % 3 == 2 })
+                    val results = baseline.mapIndexed { index, result -> if (fok(index)) fokResult(result, filled = true) else result }
+                    val command = SplitResultDeliveryCommand.ApplyBatch(results)
+                    val expected = SplitResultDeliveryEnvelope(91, command)
+                    val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+                    val plain = uncompressedCompactFrame(encoded)
+                    assertEquals(17, flags(encoded))
+                    assertEquals(16, flags(plain))
+                    assertEquals(expected, cancellationCodec.decode(encoded))
+                    assertEquals(expected, cancellationCodec.decode(plain))
+                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded, allowImmediateLimitCompact = false) }
+                    assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1))
+                    if (count == 64) assertTrue(encoded.size < compressedCodec.encode(91, command).size)
+
+                    ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 14.toShort())
+                    assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain) }
+                }
+            }
+        }
+
+        val ioc = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, compactResults(64, limitIoc = { true }), 2_700))
+        val falseFokHeader = uncompressedCompactFrame(ioc)
+        ByteBuffer.wrap(falseFokHeader).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 16.toShort())
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(falseFokHeader) }
+    }
+
+    @Test
+    fun `지정가 FOK 전량 체결과 미체결은 wire와 스냅샷에서 그대로 복원한다`() {
+        val baseline = compactResults(64, limitIoc = { true })
+        assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, baseline, 2_700))
+        val full = baseline.map { fokResult(it, filled = true) }
+        val killed = fokResult(baseline.last(), filled = false)
+        val multi = twoMakerFokResult(full.last())
+        for (replacement in listOf(killed, multi)) {
+            val ordinary = full.dropLast(1) + replacement
+            assertNull(cancellationCodec.tryEncodeCompactBatch(91, ordinary, 2_700))
+            val batch = SplitResultDeliveryCommand.ApplyBatch(ordinary)
+            val wire = compressedCodec.encode(91, batch)
+            assertEquals(3, flags(wire))
+            assertEquals(SplitResultDeliveryEnvelope(91, batch), cancellationCodec.decode(wire))
+        }
+
+        val batch = SplitResultDeliveryCommand.ApplyBatch(full)
+        val ordinaryBytes = cancellationCodec.encode(91, batch)
+        assertEquals(0, flags(ordinaryBytes))
+        assertEquals(SplitResultDeliveryEnvelope(91, batch), cancellationCodec.decode(ordinaryBytes))
+
+        for (result in listOf(full.first(), killed)) {
+            val command = SplitResultDeliveryCommand.Apply(result)
+            val frame = cancellationCodec.encode(91, command)
+            assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(frame))
+            assertFailsWith<AdmissionMessageException> { codec.decode(frame) }
+        }
+
+        // 기존 지정가 원문의 스냅샷 순서와 종료 종류도 함께 확인한다.
+        assertEquals(0, TimeInForce.GTC.ordinal)
+        assertEquals(1, TimeInForce.IOC.ordinal)
+        val snapshots = MatchingResultSnapshotCodec()
+        val gtc = compactResults(64).first()
+        for (result in listOf(gtc, baseline.first(), full.first(), killed)) {
+            val bytes = ByteArrayOutputStream()
+            snapshots.writeResult(DataOutputStream(bytes), result, 2)
+            val restored =
+                snapshots.readResult(DataInputStream(ByteArrayInputStream(bytes.toByteArray())), result.input.stream, context, 2, 2)
+            assertEquals(result, restored)
+        }
+    }
+
+    @Test
+    fun `FOK 원문에서 체결량과 종료량이 다르면 거절한다`() {
+        val full = fokResult(compactResults(64, limitIoc = { true }).first(), filled = true)
+        val wire = command(cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(full)))
+        val trade = wire.apply.getEvents(0)
+        val partial = trade.toBuilder().setTrade(trade.trade.toBuilder().setQuantity(1))
+        val altered = wire.toBuilder().setApply(wire.apply.toBuilder().setEvents(0, partial)).build()
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(frame(1, altered, 2)) }
+    }
+
+    private fun fokResult(
+        original: MatchingResultEnvelope,
+        filled: Boolean,
+    ): MatchingResultEnvelope {
+        val input = original.input.copy(order = original.input.order.copy(timeInForce = TimeInForce.FOK))
+        val quantity = requireNotNull(input.order.quantity)
+        val filledQuantity = if (filled) quantity else Quantity.ZERO
+        val cancelledQuantity = quantity - filledQuantity
+        val terminalSequence = original.engineSequenceBefore + if (filled) 2 else 1
+        val terminal = LimitFokTerminated(stream.marketId, terminalSequence, input.order.orderId, filledQuantity, cancelledQuantity)
+        val events = if (filled) listOf(original.events.first(), terminal) else listOf(terminal)
+        val taker = MatchingOrderEffect(input, quantity, cancelledQuantity, MatchingOrderDisposition.FOK_TERMINATED)
+        val effects = if (filled) listOf(taker, original.effects[1]) else listOf(taker)
+        return MatchingResultEnvelope(
+            stream = stream,
+            resultSequence = original.resultSequence,
+            input = input,
+            outcome = MatchingOutcome.MATCHED,
+            reason = null,
+            engineSequenceBefore = original.engineSequenceBefore,
+            engineSequenceAfter = terminalSequence,
+            events = events,
+            effects = effects,
+        )
+    }
+
+    private fun twoMakerFokResult(singleMaker: MatchingResultEnvelope): MatchingResultEnvelope {
+        val trade = singleMaker.events.first() as TradeExecuted
+        val terminal = singleMaker.events.last() as LimitFokTerminated
+        val maker = singleMaker.effects[1]
+        val secondMaker = input(101, maker.side, 1, "추가 호가").copy(inputContractVersion = 2)
+        val firstTrade = trade.copy(quantity = Quantity(1))
+        val secondTrade =
+            trade.copy(
+                engineSequence = trade.engineSequence + 1,
+                makerOrderId = secondMaker.order.orderId,
+                makerUserId = secondMaker.order.userId,
+                quantity = Quantity(1),
+            )
+        val engineAfter = terminal.engineSequence + 1
+        return MatchingResultEnvelope(
+            singleMaker.stream,
+            singleMaker.resultSequence,
+            singleMaker.input,
+            MatchingOutcome.MATCHED,
+            null,
+            singleMaker.engineSequenceBefore,
+            engineAfter,
+            listOf(firstTrade, secondTrade, terminal.copy(engineSequence = engineAfter)),
+            listOf(
+                singleMaker.effects.first(),
+                maker.copy(afterQuantity = requireNotNull(maker.beforeQuantity) - Quantity(1)),
+                MatchingOrderEffect(secondMaker, Quantity(1), Quantity.ZERO, MatchingOrderDisposition.TERMINAL),
+            ),
+        )
     }
 
     @Test

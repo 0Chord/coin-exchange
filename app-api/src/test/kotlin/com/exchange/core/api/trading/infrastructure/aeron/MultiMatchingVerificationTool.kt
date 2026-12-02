@@ -16,7 +16,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
@@ -192,9 +192,9 @@ private fun multiResult(result: MatchingResultEnvelope): Map<String, Any?> {
                             )
                         }
 
-                        is LimitIocTerminated -> {
+                        is LimitOrderTerminated -> {
                             mapOf(
-                                "kind" to "LIMIT_IOC_TERMINATED",
+                                "kind" to "LIMIT_${event.timeInForce}_TERMINATED",
                                 "orderId" to event.orderId.value,
                                 "quantity" to event.filledQuantity.value,
                                 "cancelledQuantity" to event.cancelledQuantity.value,

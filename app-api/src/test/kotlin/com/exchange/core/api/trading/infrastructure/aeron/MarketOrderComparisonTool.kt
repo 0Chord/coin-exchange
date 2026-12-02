@@ -46,6 +46,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -84,6 +85,7 @@ private class ComparisonService(
     private lateinit var cluster: Cluster
     private var checkpoint: String? = null
     private var diagnosticCheckpoint: String? = null
+    private var compactFokResultBatches = 0L
 
     override fun onStart(
         cluster: Cluster,
@@ -102,6 +104,14 @@ private class ComparisonService(
         header: Header,
     ) {
         delegate.onSessionMessage(session, timestamp, buffer, offset, length, header)
+        if (settings.role == TradingServiceRole.FUNDS && settings.configuration.compactResultBatchEnabled && length >= 12 &&
+            buffer.getShort(offset, ByteOrder.LITTLE_ENDIAN).toInt() == 89 &&
+            buffer.getShort(offset + 4, ByteOrder.LITTLE_ENDIAN).toInt() == 1
+        ) {
+            // Decode only the schema 89 command header to count compact FOK frames without replaying each result.
+            val flags = buffer.getShort(offset + 6, ByteOrder.LITTLE_ENDIAN).toInt()
+            if (flags == 16 || flags == 17) compactFokResultBatches++
+        }
         val requested = comparisonCapture
         if (requested != null && requested != checkpoint && delegate.lifecycle == TradingLifecycle.RUNNING) {
             checkpoint = requested
@@ -158,6 +168,7 @@ private class ComparisonService(
             common["dispatchEntries"] = saved.dispatch.dispatchEntries
             common["activeOrders"] = saved.dispatch.activeOrders
             common["settledThrough"] = checkNotNull(saved.results).streams.single().resultThrough
+            common["compactFokResultBatches"] = compactFokResultBatches
         } else {
             val saved = (field.get(delegate) as ReservedMatchingState).recoveryState()
             common["orders"] =
@@ -320,7 +331,9 @@ private fun comparisonLoad(
     pendingResponseHeadroom: Int = 0,
 ) {
     require(outstanding in 1..1024)
-    require(kind in setOf("GTC", "GTC_SELL", "LIMIT_IOC_BUY", "LIMIT_IOC_SELL", "MIXED_LIMIT_BUY", "MARKET_BUY", "MARKET_SELL"))
+    val fokKinds = setOf("LIMIT_FOK_BUY", "LIMIT_FOK_SELL", "LIMIT_FOK_BUY_INSUFFICIENT")
+    val existingKinds = setOf("GTC", "GTC_SELL", "LIMIT_IOC_BUY", "LIMIT_IOC_SELL", "MIXED_LIMIT_BUY", "MARKET_BUY", "MARKET_SELL")
+    require(kind in existingKinds || kind in fokKinds)
     val env = System.getenv()
     val phaseTimeout = env["COMPARISON_TIMEOUT_SECONDS"]?.toLong() ?: 120L
     require(phaseTimeout in 1..120)
@@ -340,7 +353,11 @@ private fun comparisonLoad(
     val market = kind == "MARKET_BUY" || kind == "MARKET_SELL"
     val marketAdmissionBatch = market && admissionBatchEnabled
     require(!marketAdmissionBatch || configuration.compactMarketBatchesEnabled)
-    val sell = kind == "MARKET_SELL" || kind == "GTC_SELL" || kind == "LIMIT_IOC_SELL"
+    val sell = kind in setOf("MARKET_SELL", "GTC_SELL", "LIMIT_IOC_SELL", "LIMIT_FOK_SELL")
+    val limitFok = kind in fokKinds
+    val insufficient = kind == "LIMIT_FOK_BUY_INSUFFICIENT"
+    val makerQuantity = if (insufficient) 2L else MAKER_QUANTITY
+    val takerQuantity = if (insufficient) 3L else 1L
     val users = (0 until TAKER_COUNT).map { UserId("taker$it") }
     val maker = UserId("maker")
     MediaDriver
@@ -371,8 +388,8 @@ private fun comparisonLoad(
                 }
                 for ((index, user) in (users + maker).withIndex()) {
                     val asset = if ((user == maker) == sell) AssetId("USDT") else AssetId("BTC")
-                    // Buy takers reserve101 per fill; buy maker reserves101*MAKER_QUANTITY.
-                    val amount = if (user == maker && sell) 101 * MAKER_QUANTITY else TAKER_FUNDS
+                    // The buy maker reserves 101 units per coin including the fee limit.
+                    val amount = if (user == maker && sell) 101 * makerQuantity else TAKER_FUNDS
                     val funding =
                         DevelopmentBalanceCommandPayload(
                             OpeningBalance("opening-$index", user, asset, Amount(amount)),
@@ -390,7 +407,7 @@ private fun comparisonLoad(
                         OrderType.LIMIT,
                         TimeInForce.GTC,
                         Price(100),
-                        Quantity(MAKER_QUANTITY),
+                        Quantity(makerQuantity),
                     )
                 check(
                     control
@@ -429,9 +446,13 @@ private fun comparisonLoad(
                     1,
                     if (sell) Side.SELL else Side.BUY,
                     if (market) OrderType.MARKET else OrderType.LIMIT,
-                    if (market) TimeInForce.IOC else TimeInForce.GTC,
+                    when {
+                        market -> TimeInForce.IOC
+                        limitFok -> TimeInForce.FOK
+                        else -> TimeInForce.GTC
+                    },
                     if (market) null else Price(100),
-                    if (kind == "MARKET_BUY") null else Quantity(1),
+                    if (kind == "MARKET_BUY") null else Quantity(takerQuantity),
                     if (kind == "MARKET_BUY") Amount(101) else null,
                 )
             val limitIocIntent = if (market) null else standardIntent.copy(timeInForce = TimeInForce.IOC)
@@ -449,7 +470,7 @@ private fun comparisonLoad(
                     if (limitIocUsers[user]) {
                         BoundedTradingCommand.Admit(token, checkNotNull(limitIocIntent), allowLimitIoc = true)
                     } else {
-                        BoundedTradingCommand.Admit(token, standardIntent)
+                        BoundedTradingCommand.Admit(token, standardIntent, allowLimitFok = limitFok)
                     }
                 return SplitOrderDeliveryCommand.Control(command)
             }
@@ -936,13 +957,13 @@ private fun comparisonLoad(
                     "progressOnlyWhenPending" to progressOnlyWhenPending,
                     "phases" to allPhases,
                     "acceptedByUser" to totalByUser.toList(),
-                    "totalFills" to totalByUser.sum(),
+                    "totalFills" to if (insufficient) 0L else totalByUser.sum(),
                     "limitIocAccepted" to limitIocAccepted(),
-                    "makerQuantity" to MAKER_QUANTITY,
+                    "makerQuantity" to makerQuantity,
                     "takerOpening" to TAKER_FUNDS,
                     "configuredFundsPendingLimit" to manifest.limits.maxPendingOrders,
                     "price" to 100,
-                    "quantityPerOrder" to 1,
+                    "quantityPerOrder" to takerQuantity,
                     "makerFeePpm" to 10_000,
                     "takerFeePpm" to 10_000,
                     "admissionBoundary" to "order preparation for first offer to accepted reply; saturation retries retain original start",

@@ -21,7 +21,9 @@ import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceResult
 import com.exchange.core.matching.CancelOrderCommand
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingCommand
@@ -529,6 +531,7 @@ internal class TradingHistoryCodec(
                     is OrderCancelRejected -> 4
                     is MarketOrderTerminated -> 5
                     is LimitIocTerminated -> 6
+                    is LimitFokTerminated -> 7
                 },
             )
             text(value.marketId.value)
@@ -564,7 +567,7 @@ internal class TradingHistoryCodec(
                     text(value.reason)
                 }
 
-                is LimitIocTerminated -> {
+                is LimitOrderTerminated -> {
                     text(value.orderId.value)
                     out.writeLong(value.filledQuantity.value)
                     out.writeLong(value.cancelledQuantity.value)
@@ -855,15 +858,16 @@ internal class TradingHistoryCodec(
                     )
                 }
 
-                6 -> {
-                    check(version >= 2) { "limit IOC termination in legacy history" }
-                    LimitIocTerminated(
-                        marketId = market,
-                        engineSequence = sequence,
-                        orderId = OrderId(text()),
-                        filledQuantity = Quantity(input.readLong()),
-                        cancelledQuantity = Quantity(input.readLong()),
-                    )
+                6, 7 -> {
+                    check(version >= 2) { "limit termination in legacy history" }
+                    val orderId = OrderId(text())
+                    val filled = Quantity(input.readLong())
+                    val cancelled = Quantity(input.readLong())
+                    if (kind == 7) {
+                        LimitFokTerminated(market, sequence, orderId, filled, cancelled)
+                    } else {
+                        LimitIocTerminated(market, sequence, orderId, filled, cancelled)
+                    }
                 }
 
                 else -> {

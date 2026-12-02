@@ -79,6 +79,7 @@ enum TimeInForce {
   TIME_IN_FORCE_UNSPECIFIED = 0;
   GTC = 1;
   IOC = 2;
+  FOK = 3;
 }
 
 enum ProductType {
@@ -179,6 +180,7 @@ message BoundedOrderCommand {
   optional int64 quantity = 11;
   optional int64 quote_budget = 12;
   optional bool allow_limit_ioc = 13;
+  optional bool allow_limit_fok = 14;
 }
 
 message BoundedAcknowledge {

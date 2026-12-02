@@ -27,7 +27,8 @@ sealed interface MatchingCommand {
 /**
  * 새 주문을 넣는 command.
  *
- * LIMIT/GTC는 미체결 잔량을 book에 넣고, MARKET/IOC는 즉시 체결 후 종료한다.
+ * 지정가 GTC는 잔량을 book에 넣고, IOC는 체결 가능한 수량만 실행한다.
+ * 지정가 FOK는 즉시 전량을 채울 수 있을 때만 체결한다.
  * 시장가 BUY는 수수료를 포함한 예산으로, SELL은 수량으로 입력한다.
  *
  * @property marketId 주문을 처리할 독립 마켓

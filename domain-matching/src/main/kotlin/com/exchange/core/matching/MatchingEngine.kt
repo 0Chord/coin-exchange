@@ -167,7 +167,9 @@ class MatchingEngine {
         val events = mutableListOf<MatchingEvent>()
         val limitPrice = requireNotNull(command.price)
         val initialQuantity = requireNotNull(command.quantity)
+        val fillOrKill = command.timeInForce == TimeInForce.FOK
         var remaining = initialQuantity
+        var fillLimitFailure: BoundedSubmitPreparation? = null
 
         // 다음 사건의 값 객체를 만들기 전에 검사해 임시 목록도 고정 한도를 넘지 않는다.
         fun cannotAppend(): BoundedSubmitPreparation? =
@@ -181,8 +183,15 @@ class MatchingEngine {
         val makers = orderBooks[command.marketId]?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
             if (!priceCrosses(command.side, limitPrice, maker.price)) break
-            cannotAppend()?.let { return it }
             val quantity = minOf(remaining, maker.remainingQuantity)
+            remaining -= quantity
+            val failure = fillLimitFailure ?: cannotAppend()
+            if (failure != null) {
+                if (!fillOrKill || remaining.isZero()) return failure
+                // 전량 가능 여부를 끝까지 보되 이벤트 한도를 넘은 후보는 만들지 않는다.
+                fillLimitFailure = failure
+                continue
+            }
             fills +=
                 MakerFill(
                     maker.orderId,
@@ -205,20 +214,26 @@ class MatchingEngine {
                     maker.price,
                     quantity,
                 )
-            remaining -= quantity
             if (remaining.isZero()) break
         }
-        val immediate = command.timeInForce == TimeInForce.IOC
+        if (fillOrKill && !remaining.isZero()) {
+            // 수량 부족의 결과에는 체결 후보를 포함하지 않으므로 종료 한 건만 필요하다.
+            fills.clear()
+            events.clear()
+            remaining = initialQuantity
+        }
+        val immediate = command.timeInForce != TimeInForce.GTC
         if (immediate) {
             cannotAppend()?.let { return it }
-            events +=
-                LimitIocTerminated(
-                    marketId = command.marketId,
-                    engineSequence = sequenceAt(baseSequence, events.size),
-                    orderId = command.orderId,
-                    filledQuantity = initialQuantity - remaining,
-                    cancelledQuantity = remaining,
-                )
+            val engineSequence = sequenceAt(baseSequence, events.size)
+            val filled = initialQuantity - remaining
+            val termination =
+                if (fillOrKill) {
+                    LimitFokTerminated(command.marketId, engineSequence, command.orderId, filled, remaining)
+                } else {
+                    LimitIocTerminated(command.marketId, engineSequence, command.orderId, filled, remaining)
+                }
+            events += termination
         } else if (!remaining.isZero()) {
             cannotAppend()?.let { return it }
             events +=
@@ -363,7 +378,8 @@ class MatchingEngine {
         }
         val limitPrice = requireNotNull(command.price)
         val initialQuantity = requireNotNull(command.quantity)
-        val immediate = command.timeInForce == TimeInForce.IOC
+        val immediate = command.timeInForce != TimeInForce.GTC
+        val fillOrKill = command.timeInForce == TimeInForce.FOK
         val hasResting = !plan.restingQuantity.isZero()
         val hasEndEvent = immediate || hasResting
         check(plan.events.size == plan.fills.size + if (hasEndEvent) 1 else 0) { "invalid matching plan event count" }
@@ -393,16 +409,29 @@ class MatchingEngine {
             ) { "matching plan event does not match maker change" }
         }
         val remaining = Quantity(initialQuantity.value - filled)
-        if (!remaining.isZero() && makerCursor.hasNext()) {
+        if (fillOrKill) {
+            if (filled == 0L) {
+                // 종료만 하는 계획은 maker 체결 내역이 없으므로 현재 호가로 전량 불가를 대조한다.
+                var uncovered = remaining.value
+                for (maker in makerCursor) {
+                    if (!priceCrosses(command.side, limitPrice, maker.price)) break
+                    check(book?.find(maker.orderId) === maker) { "matching plan maker index changed" }
+                    uncovered -= minOf(uncovered, maker.remainingQuantity.value)
+                    check(uncovered > 0) { "FOK matching plan discards a full fill" }
+                }
+            } else {
+                check(remaining.isZero()) { "FOK matching plan has a partial fill" }
+            }
+        } else if (!remaining.isZero() && makerCursor.hasNext()) {
             check(!priceCrosses(command.side, limitPrice, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
         }
         if (immediate) {
             val ended = plan.events.last()
             check(
-                !hasResting && ended is LimitIocTerminated && ended.marketId == command.marketId &&
-                    ended.engineSequence == plan.lastEngineSequence && ended.orderId == command.orderId &&
-                    ended.filledQuantity.value == filled && ended.cancelledQuantity == remaining,
-            ) { "invalid limit IOC matching end" }
+                !hasResting && ended is LimitOrderTerminated && ended.timeInForce == command.timeInForce &&
+                    ended.marketId == command.marketId && ended.engineSequence == plan.lastEngineSequence &&
+                    ended.orderId == command.orderId && ended.filledQuantity.value == filled && ended.cancelledQuantity == remaining,
+            ) { "invalid limit order matching termination" }
             return
         }
         check(plan.restingQuantity == remaining) { "matching plan quantity is not conserved" }

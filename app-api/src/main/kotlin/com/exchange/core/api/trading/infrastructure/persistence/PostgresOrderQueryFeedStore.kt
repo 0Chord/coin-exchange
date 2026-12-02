@@ -23,7 +23,7 @@ import com.exchange.core.ledger.LedgerReconciliationScope
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.ReservationHold
-import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -895,11 +895,14 @@ class PostgresOrderQueryFeedStore(
                     }
             }
 
-            MatchingOrderDisposition.IOC_TERMINATED -> {
-                val termination = result.events.last() as LimitIocTerminated
+            MatchingOrderDisposition.IOC_TERMINATED, MatchingOrderDisposition.FOK_TERMINATED -> {
+                val termination = result.events.last() as LimitOrderTerminated
+                val timeInForce =
+                    if (effect.disposition == MatchingOrderDisposition.FOK_TERMINATED) TimeInForce.FOK else TimeInForce.IOC
                 require(
                     result.outcome == MatchingOutcome.MATCHED && origin.orderType == OrderType.LIMIT &&
-                        origin.timeInForce == TimeInForce.IOC && previous.state == OrderQueryOrderState.MATCHING_PENDING,
+                        origin.timeInForce == timeInForce && termination.timeInForce == timeInForce &&
+                        previous.state == OrderQueryOrderState.MATCHING_PENDING,
                 )
                 require(termination.orderId == effect.orderId && beforeQuantity == origin.initialQuantity)
                 require(afterQuantity == termination.cancelledQuantity.value)

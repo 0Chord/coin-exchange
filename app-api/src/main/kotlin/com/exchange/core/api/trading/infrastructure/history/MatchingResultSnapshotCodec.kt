@@ -6,7 +6,9 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.OrderCancelRejected
@@ -116,9 +118,9 @@ internal class MatchingResultSnapshotCodec {
                     text(event.reason)
                 }
 
-                is LimitIocTerminated -> {
+                is LimitOrderTerminated -> {
                     require(version == 2)
-                    writeInt(6)
+                    writeInt(if (event is LimitFokTerminated) 7 else 6)
                     writeLong(event.engineSequence)
                     text(event.orderId.value)
                     writeLong(event.filledQuantity.value)
@@ -180,7 +182,7 @@ internal class MatchingResultSnapshotCodec {
         val after = readLong()
         val events =
             List(count(maximumEvents)) {
-                when (readInt()) {
+                when (val kind = readInt()) {
                     1 -> {
                         TradeExecuted(
                             market,
@@ -234,15 +236,17 @@ internal class MatchingResultSnapshotCodec {
                         )
                     }
 
-                    6 -> {
+                    6, 7 -> {
                         require(version == 2)
-                        LimitIocTerminated(
-                            marketId = market,
-                            engineSequence = readLong(),
-                            orderId = OrderId(text()),
-                            filledQuantity = Quantity(readLong()),
-                            cancelledQuantity = Quantity(readLong()),
-                        )
+                        val engineSequence = readLong()
+                        val orderId = OrderId(text())
+                        val filled = Quantity(readLong())
+                        val cancelled = Quantity(readLong())
+                        if (kind == 7) {
+                            LimitFokTerminated(market, engineSequence, orderId, filled, cancelled)
+                        } else {
+                            LimitIocTerminated(market, engineSequence, orderId, filled, cancelled)
+                        }
                     }
 
                     else -> {
@@ -287,6 +291,7 @@ internal class MatchingResultSnapshotCodec {
         writeLong(value.admissionSequence)
         writeLong(value.marketAdmissionSequence)
         val order = value.order
+        require(order.timeInForce != TimeInForce.FOK || version == 2) { "FOK requires split input contract 2" }
         text(order.marketId.value)
         text(order.orderId.value)
         text(order.userId.value)
@@ -334,6 +339,7 @@ internal class MatchingResultSnapshotCodec {
         val side = enum<Side>()
         val orderType = enum<OrderType>()
         val timeInForce = enum<TimeInForce>()
+        require(timeInForce != TimeInForce.FOK || version == 2) { "FOK requires split input contract 2" }
         val price = readLong()
         val quantity = readLong()
         val budget = if (orderType == OrderType.MARKET) nullableLong()?.let(::Amount) else null

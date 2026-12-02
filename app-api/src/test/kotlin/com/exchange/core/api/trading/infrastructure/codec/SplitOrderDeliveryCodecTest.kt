@@ -343,6 +343,25 @@ class SplitOrderDeliveryCodecTest {
     }
 
     @Test
+    fun `분리 v2 접수와 주문 전달은 지정가 FOK 원문을 보존한다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val original = dispatch()
+        val fok = original.order.copy(timeInForce = TimeInForce.FOK)
+        val intent = OrderIntent(fok.marketId, 1, fok.side, fok.orderType, fok.timeInForce, fok.price, fok.quantity)
+        val token = RequestToken(fok.userId, 0, 1, 1)
+        val admission = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, intent, allowLimitFok = true))
+        val admissionBytes = wireV2.encode(91, admission)
+        assertEquals(SplitOrderDeliveryEnvelope(91, admission), wireV2.decode(admissionBytes))
+        assertFailsWith<IllegalArgumentException> { codec.encode(91, admission) }
+        assertFailsWith<AdmissionMessageException> {
+            codec.decode(admissionBytes.copyOf().also { it[6] = 1 })
+        }
+
+        val toMatch = SplitOrderDeliveryCommand.Apply(original.copy(order = fok, inputContractVersion = 2))
+        assertEquals(SplitOrderDeliveryEnvelope(92, toMatch), wireV2.decode(wireV2.encode(92, toMatch)))
+    }
+
+    @Test
     fun `v1은 뒤의 정상 문자열이 덮어쓴 앞의 값을 유지하고 v2는 중복 자체를 거절한다`() {
         val expected = reply("DESCRIBED")
         val valid = response(codec.encodeReply(expected)).toByteArray()
