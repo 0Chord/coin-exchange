@@ -998,6 +998,7 @@ internal class SplitTradingClusterAdapter(
                             executedThrough = market.executedThrough,
                             dispatchIssued = if (hasSettlementProgress) market.dispatchIssued else null,
                             settledResultThrough = if (hasSettlementProgress) market.settledResultThrough else null,
+                            settledDispatchThrough = if (hasSettlementProgress) market.settledDispatchThrough else null,
                         )
                     }
                 reply("PROGRESS").copy(

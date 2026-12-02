@@ -619,7 +619,7 @@ internal class BoundedAeronGateway(
         val settled = mutableMapOf<String, Long>()
         for (market in reply.markets) {
             val marketIssued = market.dispatchIssued
-            val marketSettled = market.settledResultThrough
+            val marketSettled = market.settledDispatchThrough
             if (marketIssued == null || marketSettled == null || marketSettled !in 0..marketIssued || market.marketId in issued) {
                 finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
                 return

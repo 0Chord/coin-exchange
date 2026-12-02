@@ -252,6 +252,32 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
+    fun `만료 뒤 GTC 결과 묶음은 전달 순번과 결과 순번을 따로 압축한다`() {
+        val results =
+            compactResults(64).map { row ->
+                MatchingResultEnvelope(
+                    row.stream,
+                    row.resultSequence + 1,
+                    row.input,
+                    row.outcome,
+                    row.reason,
+                    row.engineSequenceBefore,
+                    row.engineSequenceAfter,
+                    row.events,
+                    row.effects,
+                )
+            }
+        val command = SplitResultDeliveryCommand.ApplyBatch(results)
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+        assertEquals(0x2b, flags(encoded))
+        val plain = uncompressedCompactFrame(encoded)
+        assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(encoded))
+        assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(plain))
+        ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 10)
+        assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain) }
+    }
+
+    @Test
     fun `부분 체결한 지정가 IOC는 일반 묶음에서 취소 잔량을 보존한다`() {
         val results = compactResults(64, limitIoc = { true }, partialLast = true)
         val last = results.last()

@@ -103,7 +103,8 @@ internal data class OrderQueryRecovery(
     val nextOffset: Int? = null,
 ) {
     init {
-        require(logPosition >= 0 && matchingAppliedThrough in 0..issued && resultThrough in 0..issued)
+        require(logPosition >= 0 && matchingAppliedThrough in 0..issued && resultThrough >= 0)
+        require(issued > 0 || resultThrough == 0L)
         require(nextOffset == null || nextOffset > 0)
     }
 }

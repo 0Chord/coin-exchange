@@ -155,7 +155,7 @@ class CancellationCoreFlowTest {
                 .progress()
                 .markets
                 .single { it.marketId == input.stream.marketId }
-        assertEquals(beforeReturn.copy(settledResultThrough = 2L), afterReturn)
+        assertEquals(beforeReturn.copy(settledResultThrough = 2L, settledDispatchThrough = 2L), afterReturn)
         f.assertBalance(f.buyer, f.quote, 1_000)
         assertTrue(f.saved().cancellations.isEmpty())
         assertEquals(FundsResultStatus.DUPLICATE, f.apply(result).status)

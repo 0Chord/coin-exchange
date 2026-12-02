@@ -673,7 +673,7 @@ class SplitOrderDeliveryCodecTest {
     }
 
     @Test
-    fun `진척 응답은 정산 정보가 없는 시장과 순번이 영인 시장을 구분한다`() {
+    fun `진척 응답은 기존 정산 순번과 만료 뒤 전달 순번을 각각 읽는다`() {
         val splitCodec = SplitOrderDeliveryCodec(inputContractVersion = 2)
         val sui = BoundedMarketProgress("SUI-USDT", lastAssigned = 0, executedThrough = 0)
         val eth = BoundedMarketProgress("ETH-USDT", lastAssigned = 1, executedThrough = 1)
@@ -681,8 +681,8 @@ class SplitOrderDeliveryCodecTest {
         val legacy = reply("PROGRESS").copy(role = TradingServiceRole.FUNDS, lineage = source, control = control)
         val markets =
             listOf(
-                sui.copy(dispatchIssued = 0, settledResultThrough = 0),
-                eth.copy(dispatchIssued = 2, settledResultThrough = 1),
+                sui.copy(dispatchIssued = 0, settledResultThrough = 0, settledDispatchThrough = 0),
+                eth.copy(dispatchIssued = 2, settledResultThrough = 3, settledDispatchThrough = 2),
             )
         val response = legacy.copy(control = control.copy(markets = markets))
 

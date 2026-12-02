@@ -702,13 +702,18 @@ internal class SplitOrderDeliveryCodec(
                 require(inputContractVersion == 2)
                 require(reply.role == TradingServiceRole.FUNDS && reply.code == "PROGRESS" && control.code == "PROGRESS")
                 for (market in control.markets) {
-                    builder.addSettlementProgress(
+                    val issued = requireNotNull(market.dispatchIssued)
+                    val settledResult = requireNotNull(market.settledResultThrough)
+                    val settledDispatch = market.settledDispatchThrough ?: settledResult
+                    require(settledDispatch in 0..minOf(issued, settledResult)) { "settled dispatch exceeds its frontier" }
+                    val progress =
                         SplitMarketSettlementProgress
                             .newBuilder()
                             .setMarketId(text(market.marketId))
-                            .setDispatchIssued(requireNotNull(market.dispatchIssued))
-                            .setSettledResultThrough(requireNotNull(market.settledResultThrough)),
-                    )
+                            .setDispatchIssued(issued)
+                            .setSettledResultThrough(settledResult)
+                    if (settledResult != settledDispatch) progress.settledDispatchThrough = settledDispatch
+                    builder.addSettlementProgress(progress)
                 }
             }
         }
@@ -764,9 +769,18 @@ internal class SplitOrderDeliveryCodec(
         require(wire.settlementProgressCount == control.markets.size)
         val markets =
             control.markets.zip(wire.settlementProgressList) { market, settled ->
-                complete(settled)
+                complete(settled, setOf("settled_dispatch_through"))
                 require(market.marketId == settled.marketId)
-                market.copy(dispatchIssued = settled.dispatchIssued, settledResultThrough = settled.settledResultThrough)
+                val settledDispatch =
+                    if (settled.hasSettledDispatchThrough()) settled.settledDispatchThrough else settled.settledResultThrough
+                require(settledDispatch in 0..minOf(settled.dispatchIssued, settled.settledResultThrough)) {
+                    "settled dispatch exceeds its frontier"
+                }
+                market.copy(
+                    dispatchIssued = settled.dispatchIssued,
+                    settledResultThrough = settled.settledResultThrough,
+                    settledDispatchThrough = settledDispatch,
+                )
             }
         return control.copy(markets = markets)
     }
