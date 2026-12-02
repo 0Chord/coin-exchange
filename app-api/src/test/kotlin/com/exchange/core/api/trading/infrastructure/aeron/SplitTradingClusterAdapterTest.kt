@@ -15,6 +15,13 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCom
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCodec
+import com.exchange.core.api.trading.infrastructure.recovery.RemoteAeronBackup
+import com.exchange.core.api.trading.infrastructure.recovery.RemoteAeronBackupSettings
+import com.exchange.core.api.trading.infrastructure.recovery.RemotePrefixProof
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryWriter
+import com.exchange.core.api.trading.infrastructure.recovery.remoteTestProof
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -48,7 +55,9 @@ import com.exchange.core.trading.FundsRoleRecoveryState
 import com.exchange.core.trading.InboxRejection
 import com.exchange.core.trading.MarketFundsDispatchLimits
 import com.exchange.core.trading.MarketMatchingIntakeLimits
+import com.exchange.core.trading.MatchingFundsSettledAck
 import com.exchange.core.trading.MatchingIntakeLimits
+import com.exchange.core.trading.MatchingOutcome
 import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.MatchingResultReadStatus
 import com.exchange.core.trading.OrderIntent
@@ -81,16 +90,19 @@ import org.agrona.concurrent.AgentTerminationException
 import org.agrona.concurrent.IdleStrategy
 import org.agrona.concurrent.UnsafeBuffer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
@@ -923,6 +935,120 @@ class SplitTradingClusterAdapterTest {
         assertEquals("WRONG_ROLE", target.command(control(BoundedTradingCommand.Progress)).code)
         assertEquals("WRONG_ROLE", target.command(control(BoundedTradingCommand.Rotate(user, 0, 0))).code)
         assertFalse(target.service.tradingReady)
+    }
+
+    @Test
+    fun `외부 복구는 GTD 만료를 자금 명령 없이 결과와 정산 위치에 포함한다`(
+        @TempDir root: Path,
+    ) {
+        val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val funds = SplitArchiveProjection(TradingServiceRole.FUNDS, settings, captureRecoveryFacts = true)
+        val matching = SplitArchiveProjection(TradingServiceRole.MATCHING, settings)
+        val fundsFrames = mutableListOf<RecordedApplicationFrame>()
+        val matchingFrames = mutableListOf<RecordedApplicationFrame>()
+        val orders = SplitOrderDeliveryCodec(2)
+        val results = SplitResultDeliveryCodec(2)
+        val deadline = timestamp + 10_000
+
+        fun append(
+            projection: SplitArchiveProjection,
+            frames: MutableList<RecordedApplicationFrame>,
+            bytes: ByteArray,
+            at: Long = timestamp,
+        ): ArchiveProjectionFacts {
+            val frame = RecordedApplicationFrame(bytes, 64L * (frames.size + 1), 0, 1, at)
+            frames.add(frame)
+            return projection.apply(frame)
+        }
+
+        val initialize = orders.encode(1, SplitOrderDeliveryCommand.InitializeRole(settings.topologySha256))
+        append(funds, fundsFrames, initialize)
+        append(matching, matchingFrames, initialize)
+        val opening = OpeningBalance("expiry-external-opening", user, quote, Amount(1_000))
+        val funding = DevelopmentBalanceCommandPayload(opening, "unused-legacy-id", Instant.EPOCH)
+        append(funds, fundsFrames, orders.encode(2, control(BoundedTradingCommand.Funding(funding))))
+        append(funds, fundsFrames, orders.encode(3, control(BoundedTradingCommand.Rotate(user, 0, 0))))
+        val intent =
+            OrderIntent(
+                market.marketId,
+                7,
+                Side.BUY,
+                OrderType.LIMIT,
+                TimeInForce.GTD,
+                Price(100),
+                Quantity(3),
+                expiresAtEpochMillis = deadline,
+            )
+        val admission = BoundedTradingCommand.Admit(RequestToken(user, 0, 1, 1), intent)
+        val first = append(funds, fundsFrames, orders.encode(4, control(admission))).admissions.single()
+        val booked = append(matching, matchingFrames, orders.encode(5, SplitOrderDeliveryCommand.Apply(first))).matching.single()
+        append(funds, fundsFrames, results.encode(6, SplitResultDeliveryCommand.Apply(booked)))
+
+        // Backup supplies decoded application frames. The real writer performs replay, proof comparison and disk publication.
+        fun backup(
+            name: String,
+            lineage: ClusterLineage,
+            clusterId: Int,
+            frames: List<RecordedApplicationFrame>,
+        ): RemoteAeronBackup {
+            val source = mock(RemoteAeronBackup::class.java)
+            val backupSettings =
+                RemoteAeronBackupSettings(root.resolve(name), settings.topology.fundsManifest, "test", clusterId = clusterId)
+            `when`(source.settings).thenReturn(backupSettings)
+            `when`(source.sourceRunId()).thenReturn(name)
+            `when`(source.verifiedRoleProof()).thenAnswer {
+                val proofBytes = remoteTestProof(lineage, 1, frames.last().position, "a".repeat(64))
+                RemotePrefixProof.decode(proofBytes).copy(clusterId = clusterId, genesisChain = true)
+            }
+            val proofForStubbing = requireNotNull(source.verifiedRoleProof())
+            val stubbing =
+                doAnswer { call ->
+                    val proof = call.getArgument<RemotePrefixProof>(0)
+                    val from = call.getArgument<Long>(1)
+                    val accept = call.getArgument<(RecordedApplicationFrame) -> Unit>(2)
+                    frames.filter { it.position in (from + 1)..proof.recoverableThrough }.forEach(accept)
+                    null
+                }.`when`(source)
+            any(RemotePrefixProof::class.java)
+            anyLong()
+            any<(RecordedApplicationFrame) -> Unit>()
+            stubbing.replayApplicationFrames(proofForStubbing, 0) {}
+            return source
+        }
+
+        val fundsBackup = backup("funds", settings.fundsLineage, 97, fundsFrames)
+        val matchingBackup = backup("matching", settings.matchingLineage, 98, matchingFrames)
+        SplitRemoteRecoveryWriter(root, fundsBackup, matchingBackup, settings).use { writer ->
+            val before = assertNotNull(writer.certify())
+            assertEquals(SplitRemoteRecoveryProgress(admissions = 1, results = 1, settlements = 1, ledger = 2), before.progress)
+
+            val expired =
+                append(matching, matchingFrames, results.encode(7, SplitResultDeliveryCommand.ExpireDue), deadline)
+                    .matching
+                    .single()
+            assertEquals(MatchingOutcome.EXPIRED, expired.outcome)
+            assertNull(expired.dispatchedInput)
+            val applyExpiry = results.encode(8, SplitResultDeliveryCommand.Apply(expired))
+            val expiredFunds = append(funds, fundsFrames, applyExpiry, deadline)
+            assertEquals(expired, expiredFunds.appliedResults.single())
+            assertTrue(append(funds, fundsFrames, applyExpiry, deadline).ledger.isEmpty())
+            val ack = MatchingFundsSettledAck(expired.stream, expired.resultSequence, first.context)
+            append(matching, matchingFrames, results.encode(9, SplitResultDeliveryCommand.RecordAck(ack)), deadline)
+            val afterExpiry = assertNotNull(writer.certify())
+            assertEquals(SplitRemoteRecoveryProgress(admissions = 1, results = 2, settlements = 2, ledger = 3), afterExpiry.progress)
+
+            val second = append(funds, fundsFrames, orders.encode(10, admit(2, 1)), deadline).admissions.single()
+            val next =
+                append(matching, matchingFrames, orders.encode(11, SplitOrderDeliveryCommand.Apply(second)), deadline)
+                    .matching
+                    .single()
+            assertEquals(2L, second.dispatchSequence)
+            assertEquals(3L, next.resultSequence)
+            append(funds, fundsFrames, results.encode(12, SplitResultDeliveryCommand.Apply(next)), deadline)
+            val final = assertNotNull(writer.certify())
+            assertEquals(SplitRemoteRecoveryProgress(admissions = 2, results = 3, settlements = 3, ledger = 4), final.progress)
+            assertEquals(final, SplitRemoteRecoveryFiles.read(root))
+        }
     }
 
     @Test
