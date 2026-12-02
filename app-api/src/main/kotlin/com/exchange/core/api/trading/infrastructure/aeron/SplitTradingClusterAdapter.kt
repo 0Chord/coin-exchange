@@ -515,7 +515,7 @@ internal class SplitTradingClusterAdapter(
     ) {
         val envelope =
             try {
-                resultCodec.decode(bytes, allowLimitIocCompact = configuration.compactResultBatchEnabled)
+                resultCodec.decode(bytes, allowImmediateLimitCompact = configuration.compactResultBatchEnabled)
             } catch (_: IllegalArgumentException) {
                 malformedMessages++
                 return

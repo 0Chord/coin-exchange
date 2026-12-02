@@ -14,12 +14,13 @@ MAIN = 'com.exchange.core.api.trading.infrastructure.aeron.MarketOrderComparison
 SERVICES = [f'{role}{i}' for role in ('funds', 'matching') for i in range(3)]
 MARKET_KINDS = ('MARKET_BUY', 'MARKET_SELL')
 LIMIT_IOC_KINDS = ('LIMIT_IOC_BUY', 'LIMIT_IOC_SELL')
+LIMIT_FOK_KINDS = ('LIMIT_FOK_BUY', 'LIMIT_FOK_SELL', 'LIMIT_FOK_BUY_INSUFFICIENT')
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--image', required=True)
     p.add_argument('--label', required=True)
-    p.add_argument('--kind', choices=('GTC', 'GTC_SELL', *MARKET_KINDS, *LIMIT_IOC_KINDS, 'MIXED_LIMIT_BUY'), required=True)
+    p.add_argument('--kind', choices=('GTC', 'GTC_SELL', *MARKET_KINDS, *LIMIT_IOC_KINDS, *LIMIT_FOK_KINDS, 'MIXED_LIMIT_BUY'), required=True)
     p.add_argument('--warmup-orders', type=int, default=2000)
     measurement = p.add_mutually_exclusive_group()
     measurement.add_argument('--measure-orders', type=int)
@@ -272,10 +273,15 @@ def main():
         capture_token = (control / 'capture-request').read_text()
         assert all(states[s]['token'] == capture_token and states[s]['clusterRole'] == runtime[s]['clusterRole'] for s in SERVICES), states
         fills = result['totalFills']
-        assert fills == sum(phase['finalSettled'] for phase in result['phases']) == sum(result['acceptedByUser']), result
+        orders = sum(result['acceptedByUser'])
+        assert orders == sum(phase['finalSettled'] for phase in result['phases']), result
+        insufficient = a.kind == 'LIMIT_FOK_BUY_INSUFFICIENT'
+        assert fills == (0 if insufficient else orders), result
+        if a.kind in LIMIT_FOK_KINDS and a.admission_batch and timed and not a.target_rate:
+            assert result['phases'][1]['admissionBatches'] > 0, result
         qty = result['makerQuantity']
         initial = result['takerOpening']
-        sell = a.kind in ('MARKET_SELL', 'GTC_SELL', 'LIMIT_IOC_SELL')
+        sell = a.kind in ('MARKET_SELL', 'GTC_SELL', 'LIMIT_IOC_SELL', 'LIMIT_FOK_SELL')
         ioc_accepted = result['limitIocAccepted']
         assert ioc_accepted == sum(phase['limitIocAccepted'] for phase in result['phases']), result
         if a.kind in LIMIT_IOC_KINDS:
@@ -286,26 +292,37 @@ def main():
             assert ioc_accepted == sum(result['acceptedByUser'][1::2]), result
         else:
             assert ioc_accepted == 0, result
-        last_engine_sequence = fills + 1 + (fills if a.kind in MARKET_KINDS else ioc_accepted)
+        # The opening GTC maker rests; FOK produces a terminal event even when it fills zero.
+        terminal_events = orders if a.kind in (*MARKET_KINDS, *LIMIT_FOK_KINDS) else ioc_accepted
+        last_engine_sequence = 1 + fills + terminal_events
         expected = {}
         for i, count in enumerate(result['acceptedByUser']):
-            expected[(f'taker{i}', 'BTC')] = (initial - count, 0) if sell else (count, 0)
-            expected[(f'taker{i}', 'USDT')] = (99 * count, 0) if sell else (initial - 101 * count, 0)
+            filled = 0 if insufficient else count
+            expected[(f'taker{i}', 'BTC')] = (initial - filled, 0) if sell else (filled, 0)
+            expected[(f'taker{i}', 'USDT')] = (99 * filled, 0) if sell else (initial - 101 * filled, 0)
         expected[('maker', 'BTC')] = (fills, 0) if sell else (0, qty - fills)
         expected[('maker', 'USDT')] = (0, 101 * (qty - fills)) if sell else (99 * fills, 0)
+        if insufficient:
+            assert qty == 2 and result['quantityPerOrder'] == 3, result
+            expected[('maker', 'BTC')] = (initial - qty, qty)
         for s, state in states.items():
             if s.startswith('funds'):
                 actual = {(r['user'], r['asset']): (r['available'], r['hold']) for r in state['balances']}
                 assert actual == expected, (s, actual, expected)
-                assert int(state['feeRevenue']['USDT']) == 2 * fills, state
-                assert state['lastAdmission'] == state['settledThrough'] == state['executedThrough'] == fills + 1, state
+                assert int(state['feeRevenue'].get('USDT', 0)) == 2 * fills, state
+                assert state['lastAdmission'] == state['settledThrough'] == state['executedThrough'] == orders + 1, state
                 assert state['pending'] == state['dispatchEntries'] == 0 and state['activeOrders'] == 1, state
+                if insufficient or not a.compact_results:
+                    assert state['compactFokResultBatches'] == 0, state
+                elif (a.kind in LIMIT_FOK_KINDS and timed and not a.target_rate
+                      and min(a.result_read_entries, a.result_in_flight_entries) >= 64):
+                    assert state['compactFokResultBatches'] > 0, state
                 for asset, total in state['assetTotals'].items():
                     observed = sum(r['available'] + r['hold'] for r in state['balances'] if r['asset'] == asset) + int(state['feeRevenue'].get(asset, 0))
                     assert observed == total, (s, asset, observed, total)
             else:
                 assert state['orders'] == [{'side': 'BUY' if sell else 'SELL', 'remainingQuantity': qty - fills}], state
-                assert state['appliedThrough'] == state['resultIssued'] == state['fundsSettledThrough'] == fills + 1, state
+                assert state['appliedThrough'] == state['resultIssued'] == state['fundsSettledThrough'] == orders + 1, state
                 assert state['resultEntries'] == 0 and state['lastEngineSequence'] == last_engine_sequence, state
         evidence['memoryCountersAfter'] = {s: run(['docker', 'exec', container, 'cat', '/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory.peak']).stdout for s, container in zip(SERVICES, ids)}
         evidence['cpuCountersAfter'] = {s: run(['docker', 'exec', container, 'cat', '/sys/fs/cgroup/cpu.stat']).stdout for s, container in zip(SERVICES, ids)}

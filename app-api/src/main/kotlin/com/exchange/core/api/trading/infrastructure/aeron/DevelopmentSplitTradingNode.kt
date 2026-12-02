@@ -405,11 +405,11 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors),
             )
-        // 같은 로그를 재생하는 노드가 FOK 메시지와 압축 형식을 동일하게 해석해야 한다.
+        // 같은 로그를 재생하는 노드가 FOK 접수 묶음과 결과 형식을 동일하게 해석해야 한다.
         val tradingAppVersion =
             when {
-                settings.configuration.compactResultBatchEnabled -> SemanticVersion.compose(4, 0, 0)
-                settings.configuration.inputContractVersion == 2 -> SemanticVersion.compose(3, 0, 0)
+                settings.configuration.compactResultBatchEnabled -> SemanticVersion.compose(6, 0, 0)
+                settings.configuration.inputContractVersion == 2 -> SemanticVersion.compose(5, 0, 0)
                 else -> null
             }
         consensus =

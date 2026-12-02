@@ -222,7 +222,7 @@ internal class SplitOrderDeliveryCodec(
         return frame(COMMAND_KIND, builder.build())
     }
 
-    /** 원본이 같은 지정가 GTC 또는 시장가 IOC 주문 32건을 한 단편으로 보낸다. */
+    /** 같은 주문 원본을 공유하는 32건을 한 단편에 넣되 개별 요청 토큰은 유지한다. */
     internal fun encodeSharedAdmissionBatch(
         firstCorrelation: Long,
         commands: List<SplitOrderDeliveryCommand>,
@@ -277,6 +277,7 @@ internal class SplitOrderDeliveryCodec(
             val envelope = commands[index]
             val admission = envelope.command as? BoundedTradingCommand.Admit ?: return null
             if (admission.intent != intent || admission.allowLimitIoc != first.allowLimitIoc ||
+                admission.allowLimitFok != first.allowLimitFok ||
                 envelope.correlationId <= previousCorrelation
             ) {
                 return null
@@ -316,7 +317,11 @@ internal class SplitOrderDeliveryCodec(
         return when (intent.orderType) {
             OrderType.LIMIT -> {
                 intent.quoteBudget == null &&
-                    (intent.timeInForce == TimeInForce.GTC || admission.allowLimitIoc)
+                    when (intent.timeInForce) {
+                        TimeInForce.GTC -> true
+                        TimeInForce.IOC -> admission.allowLimitIoc
+                        TimeInForce.FOK -> admission.allowLimitFok
+                    }
             }
 
             OrderType.MARKET -> {
