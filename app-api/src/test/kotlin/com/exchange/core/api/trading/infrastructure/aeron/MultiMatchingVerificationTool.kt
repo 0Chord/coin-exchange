@@ -16,6 +16,8 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.matching.LimitOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
@@ -78,8 +80,8 @@ private fun multiDispatch(
         "marketId" to input.order.marketId.value,
         "userId" to input.order.userId.value,
         "side" to input.order.side.name,
-        "price" to input.order.price.value,
-        "quantity" to input.order.quantity.value,
+        "price" to requireNotNull(input.order.price).value,
+        "quantity" to requireNotNull(input.order.quantity).value,
         "payloadSha256" to multiSha(multiOrderCodec.encode(0, SplitOrderDeliveryCommand.Apply(input))),
         "token" to
             token?.let {
@@ -189,6 +191,29 @@ private fun multiResult(result: MatchingResultEnvelope): Map<String, Any?> {
                                 "reason" to event.reason,
                             )
                         }
+
+                        is LimitOrderTerminated -> {
+                            mapOf(
+                                "kind" to "LIMIT_${event.timeInForce}_TERMINATED",
+                                "orderId" to event.orderId.value,
+                                "quantity" to event.filledQuantity.value,
+                                "cancelledQuantity" to event.cancelledQuantity.value,
+                            )
+                        }
+
+                        is MarketOrderTerminated -> {
+                            mapOf(
+                                "kind" to "MARKET_TERMINATED",
+                                "orderId" to event.orderId.value,
+                                "reason" to event.reason.name,
+                                "quantity" to event.executedQuantity.value,
+                                "quoteAmount" to event.executedQuoteAmount.value,
+                                "actualFee" to event.actualFee.value,
+                                "remainingQuantity" to event.remainingQuantity?.value,
+                                "unusedQuoteBudget" to event.unusedQuoteBudget?.value,
+                                "referencePrice" to event.referencePrice?.value,
+                            )
+                        }
                     }
             },
         "effects" to
@@ -196,8 +221,8 @@ private fun multiResult(result: MatchingResultEnvelope): Map<String, Any?> {
                 mapOf(
                     "orderId" to it.orderId.value,
                     "originInputSequence" to it.origin.dispatchSequence,
-                    "beforeQuantity" to it.beforeQuantity.value,
-                    "afterQuantity" to it.afterQuantity.value,
+                    "beforeQuantity" to it.beforeQuantity?.value,
+                    "afterQuantity" to it.afterQuantity?.value,
                     "disposition" to it.disposition.name,
                 )
             },
@@ -262,7 +287,7 @@ private class MultiMatchingService(
                 val admission = order.command as BoundedTradingCommand.Admit
                 if ((
                         admission.token == RequestToken(multiBuyer, 0, 1, 1) &&
-                            admission.intent.marketId == multiMarket("btc") && admission.intent.quantity.value == 6L
+                            admission.intent.marketId == multiMarket("btc") && requireNotNull(admission.intent.quantity).value == 6L
                     ) ||
                     (quorumObservation != null && fundsQuorumPendingLabel(admission.token) != null)
                 ) {
@@ -358,7 +383,7 @@ private class MultiMatchingService(
                                 "sequence" to admission.token.sequence,
                             ),
                         "marketId" to admission.intent.marketId.value,
-                        "quantity" to admission.intent.quantity.value,
+                        "quantity" to requireNotNull(admission.intent.quantity).value,
                         "correlationId" to checkNotNull(orderEnvelope).correlationId,
                         "requestSha256" to multiSha(multiOrderCodec.encode(0, order)),
                         "wireSha256" to multiSha(bytes),
@@ -521,8 +546,8 @@ private class MultiMatchingService(
                                 "side" to entry.intent.side.name,
                                 "orderType" to entry.intent.orderType.name,
                                 "timeInForce" to entry.intent.timeInForce.name,
-                                "price" to entry.intent.price.value,
-                                "quantity" to entry.intent.quantity.value,
+                                "price" to requireNotNull(entry.intent.price).value,
+                                "quantity" to requireNotNull(entry.intent.quantity).value,
                             ),
                         "receipt" to multiAdmission(entry.receipt),
                     )
@@ -593,11 +618,11 @@ private class MultiMatchingService(
                         "admissionSequence" to live.admissionSequence,
                         "marketAdmissionSequence" to live.marketAdmissionSequence,
                         "phase" to live.phase.name,
-                        "remainingQuantity" to reservation.remainingQuantity.value,
+                        "remainingQuantity" to requireNotNull(reservation.remainingQuantity).value,
                         "remainingAmount" to reservation.remainingAmount.value,
                         "remainingFeeReserveAmount" to reservation.remainingFeeReserveAmount.value,
                         "reservedAmount" to reservation.reservedAmount.value,
-                        "initialQuantity" to reservation.initialQuantity.value,
+                        "initialQuantity" to requireNotNull(reservation.initialQuantity).value,
                         "assetId" to reservation.assetId.value,
                         "status" to reservation.status.name,
                         "feeRemainder" to reservation.feeRemainder.numerator,
@@ -906,6 +931,19 @@ private fun multiCommand(args: Array<String>) {
                         val trace = FundsQuorumClientTrace()
                         SplitOrderDeliveryClient(endpoint(), 10_000, factory = trace.factory()).use {
                             trace.request(it, label, order(args[1], args[2], args[3].toLong(), args[4].toLong(), Side.valueOf(args[5])))
+                        }
+                    }
+
+                    "quorum-replay-admissions" -> {
+                        require(env["SPLIT_MULTI_CASE"] == "quorum")
+                        val requests = args.drop(1).chunked(5)
+                        require(requests.size in 1..6 && requests.all { it.size == 5 })
+                        val orders =
+                            requests.map { (who, market, sequence, quantity, side) ->
+                                order(who, market, sequence.toLong(), quantity.toLong(), Side.valueOf(side))
+                            }
+                        client().use { funds ->
+                            mapOf("replies" to orders.map { multiReply(funds.request(it)) })
                         }
                     }
 

@@ -28,6 +28,8 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchStream
+import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.FundsLedgerProgress
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingOrderDisposition
 import com.exchange.core.trading.MatchingOrderEffect
@@ -292,6 +294,64 @@ class OrderQuerySourceCodecTest {
         // header·correlation·종류·문자열 길이 뒤 첫 byte는 UTF8 시작 byte여야 한다.
         malformed[15] = 0xFF.toByte()
         assertFailsWith<IllegalArgumentException> { codec.decode(malformed) }
+    }
+
+    @Test
+    fun `복구 증거는 자동 만료 뒤 주문 전달보다 앞선 정산 순번을 보존한다`() {
+        val recovery = OrderQueryRecovery(1_024, 2, 2, 3, emptyList())
+        val matching = metadata(TradingServiceRole.MATCHING).copy(code = "RECOVERY", capabilityVersion = 2, recovery = recovery)
+        val funds =
+            metadata().copy(
+                code = "RECOVERY",
+                capabilityVersion = 2,
+                recovery = recovery,
+                ledgerProgress = FundsLedgerProgress(0, 0, true, FundsLedgerBatch.GENESIS_DIGEST),
+            )
+        for (reply in listOf(funds, matching)) {
+            assertEquals(recovery, codec.decodeReply(codec.encodeReply(reply)).recovery)
+        }
+        assertFailsWith<IllegalArgumentException> { recovery.copy(issued = 0, matchingAppliedThrough = 0) }
+        assertFailsWith<IllegalArgumentException> { recovery.copy(matchingAppliedThrough = 3) }
+    }
+
+    @Test
+    fun `금액형 미완료 예약의 복구 증거는 수량을 만들지 않고 자산과 남은 hold를 보존한다`() {
+        val budgetOrder =
+            OrderQueryRecoveryOrder(
+                orderId = TradingIdentifiers.order(funds, 1),
+                userId = UserId("budget-buyer"),
+                remainingQuantity = null,
+                assetId = context.market.quoteAssetId,
+                hold = Amount(300),
+            )
+        val recovery = OrderQueryRecovery(32, 1, 0, 0, listOf(budgetOrder))
+        val reply =
+            metadata().copy(
+                code = "RECOVERY",
+                capabilityVersion = 2,
+                recovery = recovery,
+                ledgerProgress = FundsLedgerProgress(0, 0, true, FundsLedgerBatch.GENESIS_DIGEST),
+            )
+
+        val restored = codec.decodeReply(codec.encodeReply(reply))
+
+        assertEquals(recovery, restored.recovery)
+        assertNull(
+            restored.recovery!!
+                .orders
+                .single()
+                .remainingQuantity,
+        )
+        assertEquals(
+            Amount(300),
+            restored.recovery!!
+                .orders
+                .single()
+                .hold,
+        )
+        assertFailsWith<IllegalArgumentException> { budgetOrder.copy(assetId = null, hold = null) }
+        assertFailsWith<IllegalArgumentException> { budgetOrder.copy(hold = Amount.ZERO) }
+        assertFailsWith<IllegalArgumentException> { budgetOrder.copy(remainingQuantity = Quantity.ZERO) }
     }
 
     private fun metadata(role: TradingServiceRole = TradingServiceRole.FUNDS): OrderQuerySourceReply =

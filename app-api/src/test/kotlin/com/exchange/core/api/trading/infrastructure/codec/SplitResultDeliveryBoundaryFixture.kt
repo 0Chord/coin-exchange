@@ -344,8 +344,8 @@ internal object SplitResultDeliveryBoundaryFixture {
             .newBuilder()
             .setOrigin(
                 fieldsByVersion.getValue(effect.origin.inputContractVersion).dispatch(effect.origin),
-            ).setBeforeQuantity(effect.beforeQuantity.value)
-            .setAfterQuantity(effect.afterQuantity.value)
+            ).setBeforeQuantity(requireNotNull(effect.beforeQuantity).value)
+            .setAfterQuantity(requireNotNull(effect.afterQuantity).value)
             .setDisposition(
                 if (effect.disposition == MatchingOrderDisposition.RESTING) {
                     SplitOrderDisposition.SPLIT_RESTING

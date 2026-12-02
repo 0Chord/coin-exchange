@@ -5,7 +5,9 @@ import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
 
 /** 수집 작업의 판정 변경과 주문 Gateway의 비차단 전송에 순서를 부여한다. */
-internal class HttpOrderRecoveryGate {
+internal class HttpOrderRecoveryGate(
+    val protectTokenChanges: Boolean = false,
+) {
     class State(
         val verdict: OrderQueryRecoveryVerdict,
         private val fundsLeadershipTermId: Long?,
@@ -40,14 +42,14 @@ internal class HttpOrderRecoveryGate {
     fun tryOffer(
         approved: State,
         transport: BoundedGatewayTransport,
-        bytes: ByteArray,
+        offer: () -> Long?,
     ): Long? =
         synchronized(this) {
             // 같은 임기에서 다시 대사했어도 이전 허용 구간에 쌓인 요청은 돌려보낸다.
             if (current !== approved || !approved.isReadyFor(transport.leadershipTermId)) {
                 return@synchronized null
             }
-            transport.offer(bytes)
+            offer()
         }
 
     fun close() {

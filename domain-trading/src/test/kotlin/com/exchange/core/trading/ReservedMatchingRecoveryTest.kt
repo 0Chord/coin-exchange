@@ -20,7 +20,7 @@ class ReservedMatchingRecoveryTest {
         owner.apply(fixture.input(2, Side.BUY, 100, 3))
         val saved = owner.recoveryState()
         val original = saved.active.single()
-        assertEquals(3L, original.reservation.remainingQuantity.value)
+        assertEquals(3L, requireNotNull(original.reservation.remainingQuantity).value)
         assertEquals(
             2L,
             saved.matching.markets

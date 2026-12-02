@@ -51,6 +51,7 @@ dependencies {
     implementation(project(":domain-ledger"))
     implementation(project(":domain-trading"))
     implementation("com.google.protobuf:protobuf-java:$protobufVersion")
+    implementation("at.yawk.lz4:lz4-java:1.10.1")
     implementation("io.aeron:aeron-cluster:$aeronVersion")
     implementation("org.rocksdb:rocksdbjni:10.1.3")
 

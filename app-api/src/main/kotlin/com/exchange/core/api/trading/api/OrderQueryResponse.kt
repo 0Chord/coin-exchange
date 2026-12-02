@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.api
 import com.exchange.core.api.trading.application.OrderChargedFee
 import com.exchange.core.api.trading.application.OrderFill
 import com.exchange.core.api.trading.application.OrderFillCursor
+import com.fasterxml.jackson.annotation.JsonInclude
 import java.time.Instant
 
 /** 상태 미확정 응답에는 주문 필드를 채우지 않는다. revision은 조회 DB의 정규화 스트림 기준이다. */
@@ -34,6 +35,14 @@ data class OrderQueryResponse(
     val lifecycle: String? = null,
     val freshness: String? = null,
     val updatedAt: Instant? = null,
+    val quoteBudget: Long? = null,
+    val executedQuoteAmount: Long? = null,
+    val actualFee: Long? = null,
+    val unusedQuoteBudget: Long? = null,
+    val releasedAmount: Long? = null,
+    val terminationReason: String? = null,
+    val referencePrice: Long? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val expiresAt: Instant? = null,
 )
 
 data class OrderQueryResultStreamResponse(

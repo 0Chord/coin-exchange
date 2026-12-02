@@ -437,7 +437,7 @@ class MarketCommandProcessorTest {
                         ),
                     ).awaitFailure()
 
-            assertEquals("only LIMIT order is supported", failure.message)
+            assertEquals("MARKET requires IOC", failure.message)
             assertEquals(
                 listOf(entered(seq = 1, orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
                 processor.submit(submit(orderId = "b1", side = Side.BUY, price = 100, quantity = 1)).await(),
@@ -509,7 +509,7 @@ class MarketCommandProcessorTest {
 
             val firstFailure = firstFuture.awaitFailure()
             assertIs<IllegalArgumentException>(firstFailure)
-            assertEquals("only LIMIT order is supported", firstFailure.message)
+            assertEquals("MARKET requires IOC", firstFailure.message)
 
             val queuedFailure = assertIs<RejectedExecutionException>(queuedFuture.awaitFailure())
             val newFailure =

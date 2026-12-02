@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCod
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
 import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.TradingLifecycle
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Publication
@@ -118,7 +119,7 @@ internal class MatchingResultDeliveryTransport(
     private val isCurrentGeneration: () -> Boolean,
     private val onFundsReply: (SplitResultDeliveryReply) -> Unit,
     private val onMatchingReply: (SplitResultDeliveryReply) -> Unit,
-    private val onReconnectRequired: (Long, String) -> Unit,
+    private val onReconnectRequired: (Long, String, TradingServiceRole) -> Unit,
     private val nanoTime: () -> Long,
 ) : AutoCloseable {
     private class Peer(
@@ -143,12 +144,13 @@ internal class MatchingResultDeliveryTransport(
         var accepted: Boolean = false,
     )
 
-    private val codec = SplitResultDeliveryCodec(configuration.inputContractVersion)
+    private val codec = SplitResultDeliveryCodec(configuration.inputContractVersion, configuration.resultBatchCompressionEnabled)
     private val funds = Peer(fundsEndpoint, TradingServiceRole.FUNDS, configuration.fundsLineage)
     private val matching = Peer(matchingEndpoint, TradingServiceRole.MATCHING, configuration.matchingLineage)
     private var nextCorrelation = 1L
 
-    val ready: Boolean get() = funds.verified && matching.verified
+    val ready: Boolean get() = funds.verified && matchingReady
+    val matchingReady: Boolean get() = matching.verified
 
     fun offerFunds(
         frame: Frame,
@@ -160,9 +162,12 @@ internal class MatchingResultDeliveryTransport(
         now: Long,
     ): Int = offer(matching, frame, now)
 
-    fun retryAfter(deadline: Long?) {
-        funds.retryAt = deadline
-        matching.retryAt = deadline
+    fun retryAfter(
+        deadline: Long?,
+        role: TradingServiceRole? = null,
+    ) {
+        if (role == null || role == funds.role) funds.retryAt = deadline
+        if (role == null || role == matching.role) matching.retryAt = deadline
     }
 
     fun poll(now: Long): Int {
@@ -192,17 +197,20 @@ internal class MatchingResultDeliveryTransport(
                         peer.description = newFrame(SplitResultDeliveryCommand.DescribePeer, now)
                         work++
                     } else if (now - peer.openedAt >= limits.attemptTimeoutNs) {
-                        onReconnectRequired(now, "split result peer connection attempt timed out")
-                        return work + 1
+                        onReconnectRequired(now, "split result peer connection attempt timed out", peer.role)
+                        work++
+                        continue
                     }
                 }
                 val connection = peer.connection ?: continue
                 if (connection.isClosed) {
-                    onReconnectRequired(now, "split result peer connection closed")
-                    return work + 1
+                    onReconnectRequired(now, "split result peer connection closed", peer.role)
+                    work++
+                    continue
                 }
                 work += connection.poll()
-                if (!isCurrentGeneration() || peer.connection !== connection) return work
+                if (!isCurrentGeneration()) return work
+                if (peer.connection !== connection) continue
                 if (now - peer.lastKeepAlive >= limits.keepAliveNs) {
                     connection.keepAlive()
                     peer.lastKeepAlive = now
@@ -211,16 +219,17 @@ internal class MatchingResultDeliveryTransport(
                 val description = peer.description
                 if (!peer.verified && description != null) {
                     if (now - description.createdAt >= limits.attemptTimeoutNs) {
-                        onReconnectRequired(now, "split result peer description timed out")
-                        return work + 1
+                        onReconnectRequired(now, "split result peer description timed out", peer.role)
+                        work++
+                        continue
                     }
                     if (!description.accepted) work += offer(peer, description, now)
                 }
             } catch (error: IllegalArgumentException) {
                 throw error
             } catch (error: Exception) {
-                onReconnectRequired(now, "split result transport unavailable: ${error.message}")
-                return work + 1
+                onReconnectRequired(now, "split result transport unavailable: ${error.message}", peer.role)
+                work++
             }
         }
         return work
@@ -237,7 +246,7 @@ internal class MatchingResultDeliveryTransport(
         if (!peer.verified && description?.correlation == reply.correlationId) {
             require(reply.code == "DESCRIBED") { "unexpected split result peer description: ${reply.code}" }
             if (reply.lifecycle != TradingLifecycle.RUNNING) {
-                onReconnectRequired(nanoTime(), "split result peer is not initialized: ${reply.lifecycle}")
+                onReconnectRequired(nanoTime(), "split result peer is not initialized: ${reply.lifecycle}", peer.role)
                 return
             }
             peer.verified = true
@@ -260,7 +269,7 @@ internal class MatchingResultDeliveryTransport(
             }
 
             result == Publication.NOT_CONNECTED || result == Publication.CLOSED || result == Publication.MAX_POSITION_EXCEEDED -> {
-                onReconnectRequired(now, "split result publication unavailable: $result")
+                onReconnectRequired(now, "split result publication unavailable: $result", peer.role)
             }
 
             result != Publication.BACK_PRESSURED && result != Publication.ADMIN_ACTION -> {
@@ -279,9 +288,24 @@ internal class MatchingResultDeliveryTransport(
         return Frame(correlation, codec.encode(correlation, command), now)
     }
 
-    override fun close() {
+    fun newCompactFrame(
+        results: List<MatchingResultEnvelope>,
+        byteLimit: Int,
+        now: Long,
+    ): Frame? {
+        check(nextCorrelation < Long.MAX_VALUE) { "split result correlation sequence exhausted" }
+        val bytes =
+            codec.tryEncodeCompactBatch(nextCorrelation, results, byteLimit, allowMarket = configuration.compactMarketBatchesEnabled)
+                ?: return null
+        return Frame(nextCorrelation++, bytes, now)
+    }
+
+    override fun close() = close(null)
+
+    fun close(role: TradingServiceRole?) {
         var failure: Throwable? = null
         for (peer in listOf(funds, matching)) {
+            if (role != null && peer.role != role) continue
             peer.epoch++
             for (resource in listOf(peer.attempt, peer.connection)) {
                 try {

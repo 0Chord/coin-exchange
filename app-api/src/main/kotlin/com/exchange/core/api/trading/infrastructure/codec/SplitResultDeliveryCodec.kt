@@ -2,6 +2,9 @@ package com.exchange.core.api.trading.infrastructure.codec
 
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitFundsSettledAck
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLimitOrderTerminated
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketOrderTerminated
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketTerminationReason
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEffect
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEvent
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingOutcome
@@ -12,23 +15,34 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderCa
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderCancelled
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderDisposition
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderEnteredBook
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderInput
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultDirection
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultReply
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitSettlementProgress
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitFokTerminated
+import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchStream
 import com.exchange.core.trading.FundsOrderDispatch
@@ -39,6 +53,8 @@ import com.exchange.core.trading.MatchingOrderEffect
 import com.exchange.core.trading.MatchingOutcome
 import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.MatchingResultStream
+import com.exchange.core.trading.OrderAdmissionInput
+import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingLifecycle
 import com.exchange.core.trading.TradingMarketContext
 import com.exchange.core.trading.TradingServiceRole
@@ -48,6 +64,7 @@ import com.google.protobuf.Descriptors.Descriptor
 import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.Descriptors.FieldDescriptor.JavaType
 import com.google.protobuf.Message
+import com.google.protobuf.Parser
 import com.google.protobuf.WireFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -55,6 +72,8 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.Side as Wire
 
 internal sealed interface SplitResultDeliveryCommand {
     data object DescribePeer : SplitResultDeliveryCommand
+
+    data object ExpireDue : SplitResultDeliveryCommand
 
     data class Apply(
         val result: MatchingResultEnvelope,
@@ -97,6 +116,12 @@ internal class SplitResultDeliveryCodec(
     private val inputContractVersion: Int = 1,
 ) {
     private val fields = SplitOrderDeliveryCodec(inputContractVersion)
+    private var batchCompressionEnabled = false
+
+    constructor(inputContractVersion: Int, batchCompressionEnabled: Boolean) : this(inputContractVersion) {
+        require(!batchCompressionEnabled || inputContractVersion == 2) { "result batch compression requires input contract 2" }
+        this.batchCompressionEnabled = batchCompressionEnabled
+    }
 
     init {
         require(inputContractVersion in 1..2) { "unsupported result input contract" }
@@ -111,6 +136,11 @@ internal class SplitResultDeliveryCodec(
         when (command) {
             SplitResultDeliveryCommand.DescribePeer -> {
                 builder.describePeer = true
+            }
+
+            SplitResultDeliveryCommand.ExpireDue -> {
+                require(inputContractVersion == 2)
+                builder.expireDue = true
             }
 
             is SplitResultDeliveryCommand.Apply -> {
@@ -137,23 +167,54 @@ internal class SplitResultDeliveryCodec(
                 builder.recordAck = ack(command.ack)
             }
         }
-        return frame(COMMAND_KIND, builder.build())
+        val compress =
+            batchCompressionEnabled && command is SplitResultDeliveryCommand.ApplyBatch &&
+                command.results.size >= SplitBatchCompression.MIN_ENTRIES
+        return frame(COMMAND_KIND, builder.build(), compress)
     }
 
     fun decode(
         bytes: ByteArray,
         offset: Int = 0,
         length: Int = bytes.size - offset,
+        allowImmediateLimitCompact: Boolean = true,
     ): SplitResultDeliveryEnvelope =
         AdmissionMessageFormat.readValues {
-            validate(bytes, offset, length, COMMAND_KIND, SplitResultCommand.getDescriptor())
-            val wire = SplitResultCommand.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
+            val flags = frameFlags(bytes, offset, length, COMMAND_KIND)
+            val bodyOffset = offset + HEADER_BYTES
+            val bodyLength = length - HEADER_BYTES
+            val compactFlags = flags and INDEPENDENT_SEQUENCES_FLAG.inv()
+            val compactFormat = CompactFormat.fromFlags(compactFlags)
+            if (compactFormat != null) {
+                val independentSequences = compactFlags != flags
+                require(
+                    allowImmediateLimitCompact || !compactFormat.hasImmediateLimitOrders,
+                ) { "immediate limit compact batch is disabled" }
+                if (compactFlags == compactFormat.plainFlag) {
+                    return@readValues readCompactBatch(bytes, bodyOffset, bodyLength, compactFormat, independentSequences)
+                }
+                val plainLength = expandedLength(bytes, bodyOffset, bodyLength, MAX_COMPACT_BODY_BYTES)
+                val plain = SplitBatchCompression.rawBuffer(plainLength)
+                SplitBatchCompression.decompress(bytes, bodyOffset + Int.SIZE_BYTES, bodyLength - Int.SIZE_BYTES, plain, 0, plainLength)
+                return@readValues readCompactBatch(plain, 0, plainLength, compactFormat, independentSequences)
+            }
+            val wire =
+                when (flags) {
+                    0 -> readCommandBody(bytes, bodyOffset, bodyLength)
+                    LZ4_FLAG -> readCompressedBatch(bytes, bodyOffset, bodyLength)
+                    else -> throw IllegalArgumentException("unsupported result flags")
+                }
             require(wire.hasCorrelationId() && wire.correlationId >= 0)
             val command =
                 when (wire.bodyCase) {
                     SplitResultCommand.BodyCase.DESCRIBE_PEER -> {
                         require(wire.describePeer)
                         SplitResultDeliveryCommand.DescribePeer
+                    }
+
+                    SplitResultCommand.BodyCase.EXPIRE_DUE -> {
+                        require(inputContractVersion == 2 && wire.expireDue)
+                        SplitResultDeliveryCommand.ExpireDue
                     }
 
                     SplitResultCommand.BodyCase.APPLY -> {
@@ -184,6 +245,716 @@ internal class SplitResultDeliveryCodec(
                 }
             SplitResultDeliveryEnvelope(wire.correlationId, command)
         }
+
+    /** 최초 주문과 전체 사건을 그대로 복원할 수 있는 연속 단일 체결을 짧은 프레임으로 보낸다. */
+    fun tryEncodeCompactBatch(
+        correlationId: Long,
+        results: List<MatchingResultEnvelope>,
+        maxFrameBytes: Int,
+        allowMarket: Boolean = false,
+    ): ByteArray? {
+        require(correlationId >= 0 && maxFrameBytes in HEADER_BYTES + 1..MAX_MESSAGE_BYTES)
+        if (inputContractVersion != 2 || !compactCount(results.size)) return null
+        val first = results.first()
+        val market = first.input.order.orderType == OrderType.MARKET
+        if (market && !allowMarket) return null
+        val firstSequence = first.resultSequence
+        val firstDispatch = first.input.dispatchSequence
+        val firstEngine = first.engineSequenceBefore
+        val minimumEvents = if (market) 2 else 1
+        if (firstSequence !in firstDispatch..Long.MAX_VALUE - results.lastIndex ||
+            firstDispatch !in 1..Long.MAX_VALUE - results.lastIndex ||
+            firstEngine !in 0..Long.MAX_VALUE - minimumEvents * results.size
+        ) {
+            return null
+        }
+
+        val anchor = first.input
+        val origins = ArrayList<FundsOrderDispatch>(results.size + 1)
+        val originIndices = HashMap<Long, Int>(results.size * 2)
+
+        fun reference(origin: FundsOrderDispatch): Int {
+            val known = originIndices[origin.dispatchSequence]
+            if (known != null) return if (origins[known - 1] == origin) known else 0
+            if (!isSparseOrigin(anchor, origin, allowMarket = market, allowLimitIoc = !market, allowLimitFok = !market)) return 0
+            origins.add(origin)
+            originIndices[origin.dispatchSequence] = origins.size
+            return origins.size
+        }
+
+        val takerRefs = IntArray(results.size)
+        val makerRefs = IntArray(results.size)
+        val makerQuantities = LongArray(results.size)
+        val previousMakerQuantity = LongArray(2 * results.size + 1)
+        var expandedBytes = HEADER_BYTES.toLong()
+        var rowBytes = 0
+        var expectedEngine = firstEngine
+        var containsLimitIoc = false
+        var containsLimitFok = false
+        for ((index, result) in results.withIndex()) {
+            val timeInForce = result.input.order.timeInForce
+            if (timeInForce == TimeInForce.GTD) return null
+            val eventCount = if (market || timeInForce != TimeInForce.GTC) 2 else 1
+            if (result.stream != first.stream || result.resultSequence != firstSequence + index ||
+                result.input.dispatchSequence != firstDispatch + index || result.engineSequenceBefore != expectedEngine ||
+                expectedEngine > Long.MAX_VALUE - eventCount
+            ) {
+                return null
+            }
+            val makerBefore = compactMakerQuantity(result, market, eventCount) ?: return null
+            expectedEngine += eventCount
+            containsLimitIoc = containsLimitIoc || (!market && timeInForce == TimeInForce.IOC)
+            containsLimitFok = containsLimitFok || (!market && timeInForce == TimeInForce.FOK)
+            val takerRef = reference(result.input)
+            val makerRef = reference(result.effects[1].origin)
+            if (takerRef == 0 || makerRef == 0) return null
+            requireResult(result)
+            expandedBytes += maximumResultFrameBytes(result.canonicalBytes, eventCount, inputContractVersion)
+            if (expandedBytes > MAX_MESSAGE_BYTES) return null
+
+            val previous = previousMakerQuantity[makerRef]
+            takerRefs[index] = takerRef
+            makerRefs[index] = makerRef
+            makerQuantities[index] = makerBefore - previous
+            previousMakerQuantity[makerRef] = makerBefore
+            rowBytes += CodedOutputStream.computeUInt32SizeNoTag(takerRef) + CodedOutputStream.computeUInt32SizeNoTag(makerRef)
+            rowBytes +=
+                if (previous == 0L) {
+                    CodedOutputStream.computeUInt64SizeNoTag(makerBefore)
+                } else {
+                    CodedOutputStream.computeSInt64SizeNoTag(makerBefore - previous)
+                }
+            if (market) {
+                val termination = result.events[1] as MarketOrderTerminated
+                rowBytes +=
+                    1 + CodedOutputStream.computeUInt64SizeNoTag(termination.executedQuantity.value) +
+                    CodedOutputStream.computeUInt64SizeNoTag(termination.executedQuoteAmount.value) +
+                    CodedOutputStream.computeUInt64SizeNoTag(termination.actualFee.value)
+            }
+        }
+
+        val wireStream = stream(first.stream)
+        val wireAnchor = fields.dispatch(anchor)
+        var bodySize =
+            CodedOutputStream.computeUInt64SizeNoTag(correlationId) + CodedOutputStream.computeUInt32SizeNoTag(results.size) +
+                CodedOutputStream.computeUInt64SizeNoTag(firstSequence) + CodedOutputStream.computeUInt64SizeNoTag(firstEngine) +
+                CodedOutputStream.computeMessageSizeNoTag(wireStream) + CodedOutputStream.computeUInt32SizeNoTag(origins.size) +
+                CodedOutputStream.computeMessageSizeNoTag(wireAnchor) + rowBytes
+        for (index in 1 until origins.size) {
+            val origin = origins[index]
+            bodySize += CodedOutputStream.computeSInt64SizeNoTag(origin.dispatchSequence - firstDispatch) +
+                CodedOutputStream.computeStringSizeNoTag(text(origin.order.userId.value)) + 1
+            bodySize +=
+                if (origin.order.orderType == OrderType.MARKET) {
+                    CodedOutputStream.computeUInt64SizeNoTag(origin.reservation.reservedAmount.value)
+                } else {
+                    CodedOutputStream.computeUInt64SizeNoTag(checkNotNull(origin.order.price).value) +
+                        CodedOutputStream.computeUInt64SizeNoTag(checkNotNull(origin.order.quantity).value) +
+                        CodedOutputStream.computeUInt64SizeNoTag(origin.reservation.reservedAmount.value) +
+                        CodedOutputStream.computeUInt64SizeNoTag(origin.reservation.initialFeeReserveAmount.value)
+                }
+        }
+        if (bodySize > MAX_COMPACT_BODY_BYTES) return null
+
+        previousMakerQuantity.fill(0)
+        val compactFormat =
+            when {
+                market -> CompactFormat.MARKET
+                containsLimitFok -> CompactFormat.LIMIT_WITH_FOK
+                containsLimitIoc -> CompactFormat.LIMIT_WITH_IOC
+                else -> CompactFormat.LIMIT_GTC
+            }
+        val encoded =
+            frame(
+                COMMAND_KIND,
+                bodySize,
+                compress = true,
+                compactFormat = compactFormat,
+                independentSequences = firstDispatch != firstSequence,
+            ) { output ->
+                output.writeUInt64NoTag(correlationId)
+                output.writeUInt32NoTag(results.size)
+                output.writeUInt64NoTag(firstSequence)
+                output.writeUInt64NoTag(firstEngine)
+                output.writeMessageNoTag(wireStream)
+                output.writeUInt32NoTag(origins.size)
+                output.writeMessageNoTag(wireAnchor)
+                for (index in 1 until origins.size) {
+                    val origin = origins[index]
+                    output.writeSInt64NoTag(origin.dispatchSequence - firstDispatch)
+                    output.writeStringNoTag(origin.order.userId.value)
+                    val side = if (origin.order.side == Side.BUY) WireSide.BUY_VALUE else WireSide.SELL_VALUE
+                    if (origin.order.orderType == OrderType.MARKET) {
+                        output.writeEnumNoTag(side + MARKET_ORIGIN_OFFSET)
+                        output.writeUInt64NoTag(origin.reservation.reservedAmount.value)
+                    } else {
+                        val orderKind =
+                            when (origin.order.timeInForce) {
+                                TimeInForce.GTC -> side
+                                TimeInForce.IOC -> side + LIMIT_IOC_ORIGIN_OFFSET
+                                TimeInForce.FOK -> side + LIMIT_FOK_ORIGIN_OFFSET
+                                TimeInForce.GTD -> error("compact origin cannot contain a GTD deadline")
+                            }
+                        output.writeEnumNoTag(orderKind)
+                        output.writeUInt64NoTag(checkNotNull(origin.order.price).value)
+                        output.writeUInt64NoTag(checkNotNull(origin.order.quantity).value)
+                        output.writeUInt64NoTag(origin.reservation.reservedAmount.value)
+                        output.writeUInt64NoTag(origin.reservation.initialFeeReserveAmount.value)
+                    }
+                }
+                for (index in results.indices) {
+                    val makerRef = makerRefs[index]
+                    output.writeUInt32NoTag(takerRefs[index])
+                    output.writeUInt32NoTag(makerRef)
+                    val previous = previousMakerQuantity[makerRef]
+                    val delta = makerQuantities[index]
+                    if (previous == 0L) output.writeUInt64NoTag(delta) else output.writeSInt64NoTag(delta)
+                    previousMakerQuantity[makerRef] = previous + delta
+                    if (market) {
+                        val termination = results[index].events[1] as MarketOrderTerminated
+                        output.writeUInt32NoTag(compactTerminationReason(termination.reason))
+                        output.writeUInt64NoTag(termination.executedQuantity.value)
+                        output.writeUInt64NoTag(termination.executedQuoteAmount.value)
+                        output.writeUInt64NoTag(termination.actualFee.value)
+                    }
+                }
+            }
+        return encoded.takeIf { it.size <= maxFrameBytes }
+    }
+
+    private fun readCompactBatch(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        format: CompactFormat,
+        independentSequences: Boolean,
+    ): SplitResultDeliveryEnvelope {
+        require(inputContractVersion == 2 && length in 1..MAX_COMPACT_BODY_BYTES)
+        val market = format == CompactFormat.MARKET
+        val allowLimitIoc = format.hasImmediateLimitOrders
+        val allowLimitFok = format == CompactFormat.LIMIT_WITH_FOK
+        val minimumEvents = if (market) 2 else 1
+        val input = CodedInputStream.newInstance(bytes, offset, length)
+
+        fun <T : Message> message(
+            parser: Parser<T>,
+            descriptor: Descriptor,
+        ): T {
+            val size = readCompactUnsigned(input)
+            require(size in 1..(length - input.totalBytesRead).toLong())
+            val start = offset + input.totalBytesRead
+            scan(bytes, start, size.toInt(), descriptor)
+            val message = parser.parseFrom(bytes, start, size.toInt())
+            input.skipRawBytes(size.toInt())
+            return message
+        }
+
+        fun delta(): Long {
+            val start = input.totalBytesRead
+            val value = input.readSInt64()
+            val consumed = input.totalBytesRead - start
+            // Protobuf가 64비트 범위 밖의 종결 비트를 버리기 전에 확인한다.
+            require(
+                consumed == CodedOutputStream.computeSInt64SizeNoTag(value) &&
+                    (consumed != 10 || bytes[offset + input.totalBytesRead - 1] == 1.toByte()),
+            )
+            return value
+        }
+
+        val correlationId = readCompactUnsigned(input)
+        val wireCount = readCompactUnsigned(input)
+        require(wireCount <= MAX_COMPACT_BATCH_ENTRIES && compactCount(wireCount.toInt()))
+        val count = wireCount.toInt()
+        val firstSequence = readCompactUnsigned(input)
+        val firstEngine = readCompactUnsigned(input)
+        require(firstSequence in 1..Long.MAX_VALUE - (count - 1) && firstEngine <= Long.MAX_VALUE - minimumEvents * count)
+        val stream = stream(message(SplitResultStream.parser(), SplitResultStream.getDescriptor()))
+        val wireOriginCount = readCompactUnsigned(input)
+        require(wireOriginCount in (count + 1L)..(count * 2L))
+        val originCount = wireOriginCount.toInt()
+        val anchor = fields.dispatch(message(SplitDispatch.parser(), SplitDispatch.getDescriptor()))
+        val firstDispatch = anchor.dispatchSequence
+        require(if (independentSequences) firstDispatch < firstSequence else firstDispatch == firstSequence) {
+            "compact dispatch and result frontiers differ from the frame format"
+        }
+        val takerType = if (market) OrderType.MARKET else OrderType.LIMIT
+        require(
+            firstDispatch in 1..firstSequence && anchor.order.orderType == takerType &&
+                isSparseOrigin(anchor, anchor, allowMarket = market, allowLimitIoc = allowLimitIoc, allowLimitFok = allowLimitFok),
+        )
+
+        val origins = ArrayList<FundsOrderDispatch>(originCount)
+        val originSequences = HashSet<Long>(originCount)
+        origins.add(anchor)
+        originSequences.add(anchor.dispatchSequence)
+        repeat(originCount - 1) {
+            val sequence = addCompactDelta(firstDispatch, delta())
+            val added = originSequences.add(sequence)
+            require(sequence > 0 && added) { "duplicate or invalid compact result origin" }
+            val stringStart = offset + input.totalBytesRead
+            require(stringStart < offset + length)
+            val firstByte = bytes[stringStart].toInt() and 0xFF
+            val userLength =
+                if (firstByte < 128) {
+                    firstByte
+                } else {
+                    require(stringStart + 1 < offset + length)
+                    val secondByte = bytes[stringStart + 1].toInt() and 0xFF
+                    require(secondByte in 1..2)
+                    (firstByte and 0x7F) + 128 * secondByte
+                }
+            require(userLength in 1..AdmissionMessageFormat.MAX_IDENTIFIER_LENGTH)
+            val userId = UserId(text(input.readStringRequireUtf8()))
+            val originType = readCompactUnsigned(input)
+            val marketOrigin = market && originType in 3L..4L
+            val iocOrigin = allowLimitIoc && originType in 5L..6L
+            val fokOrigin = allowLimitFok && originType in 7L..8L
+            val sideCode =
+                when {
+                    marketOrigin -> originType - MARKET_ORIGIN_OFFSET
+                    iocOrigin -> originType - LIMIT_IOC_ORIGIN_OFFSET
+                    fokOrigin -> originType - LIMIT_FOK_ORIGIN_OFFSET
+                    else -> originType
+                }
+            val side =
+                when (sideCode) {
+                    WireSide.BUY_VALUE.toLong() -> Side.BUY
+                    WireSide.SELL_VALUE.toLong() -> Side.SELL
+                    else -> throw IllegalArgumentException("invalid compact result side")
+                }
+            if (marketOrigin) {
+                val reserve = Amount(readCompactUnsigned(input))
+                val quantity = if (side == Side.SELL) Quantity(reserve.value) else null
+                val budget = if (side == Side.BUY) reserve else null
+                origins.add(sparseOrigin(anchor, sequence, userId, side, null, quantity, reserve, Amount.ZERO, budget))
+            } else {
+                val price = Price(readCompactUnsigned(input))
+                val quantity = Quantity(readCompactUnsigned(input))
+                val reservedAmount = Amount(readCompactUnsigned(input))
+                val initialFee = Amount(readCompactUnsigned(input))
+                origins.add(
+                    sparseOrigin(
+                        anchor,
+                        sequence,
+                        userId,
+                        side,
+                        price,
+                        quantity,
+                        reservedAmount,
+                        initialFee,
+                        timeInForce =
+                            when {
+                                fokOrigin -> TimeInForce.FOK
+                                iocOrigin -> TimeInForce.IOC
+                                else -> TimeInForce.GTC
+                            },
+                    ),
+                )
+            }
+        }
+
+        var nextOrigin = 1
+
+        fun reference(): Int {
+            val index = readCompactUnsigned(input)
+            require(index in 1L..originCount.toLong() && index <= nextOrigin) { "invalid compact result origin reference" }
+            if (index.toInt() == nextOrigin) nextOrigin++
+            return index.toInt()
+        }
+
+        val previousMakerQuantity = LongArray(originCount + 1)
+        val results = ArrayList<MatchingResultEnvelope>(count)
+        var expandedBytes = HEADER_BYTES.toLong()
+        var engineBefore = firstEngine
+        var containsLimitIoc = false
+        var containsLimitFok = false
+        repeat(count) { index ->
+            val taker = origins[reference() - 1]
+            val makerRef = reference()
+            val maker = origins[makerRef - 1]
+            val previous = previousMakerQuantity[makerRef]
+            val before = if (previous == 0L) readCompactUnsigned(input) else addCompactDelta(previous, delta())
+            require(
+                taker.dispatchSequence == firstDispatch + index && maker.dispatchSequence < taker.dispatchSequence &&
+                    maker.order.side != taker.order.side && taker.order.orderType == takerType &&
+                    maker.order.orderType == OrderType.LIMIT && maker.order.timeInForce == TimeInForce.GTC,
+            ) { "invalid compact result order or quantity" }
+            val makerPrice = checkNotNull(maker.order.price)
+            val timeInForce = taker.order.timeInForce
+            val eventCount = if (market || timeInForce != TimeInForce.GTC) 2 else 1
+            require(engineBefore <= Long.MAX_VALUE - eventCount) { "compact engine frontier overflows" }
+            val engineAfter = engineBefore + eventCount
+            containsLimitIoc = containsLimitIoc || (!market && timeInForce == TimeInForce.IOC)
+            containsLimitFok = containsLimitFok || (!market && timeInForce == TimeInForce.FOK)
+            val termination = if (market) readCompactTermination(input, taker, makerPrice, engineAfter) else null
+            val quantity = termination?.executedQuantity ?: checkNotNull(taker.order.quantity)
+            require(quantity.value > 0 && before in quantity.value..checkNotNull(maker.order.quantity).value)
+            if (!market) {
+                val takerPrice = checkNotNull(taker.order.price)
+                require(if (taker.order.side == Side.BUY) makerPrice <= takerPrice else makerPrice >= takerPrice)
+            } else if (taker.order.side == Side.SELL) {
+                require(quantity.value == minOf(checkNotNull(taker.order.quantity).value, before))
+            } else if (before != quantity.value) {
+                require(termination?.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED)
+            }
+            previousMakerQuantity[makerRef] = before
+            val after = before - quantity.value
+            val effects =
+                listOf(
+                    if (termination == null) {
+                        MatchingOrderEffect(taker, quantity, Quantity.ZERO, limitTakerDisposition(timeInForce))
+                    } else {
+                        MatchingOrderEffect(
+                            taker,
+                            taker.order.quantity,
+                            termination.remainingQuantity,
+                            MatchingOrderDisposition.MARKET_TERMINATED,
+                        )
+                    },
+                    MatchingOrderEffect(maker, Quantity(before), Quantity(after), makerDisposition(after)),
+                )
+            val trade =
+                TradeExecuted(
+                    stream.marketId,
+                    engineBefore + 1,
+                    maker.order.orderId,
+                    taker.order.orderId,
+                    maker.order.userId,
+                    taker.order.userId,
+                    taker.order.side,
+                    makerPrice,
+                    quantity,
+                )
+            val events =
+                when {
+                    termination != null -> {
+                        listOf(trade, termination)
+                    }
+
+                    timeInForce == TimeInForce.IOC -> {
+                        listOf(trade, LimitIocTerminated(stream.marketId, engineAfter, taker.order.orderId, quantity, Quantity.ZERO))
+                    }
+
+                    timeInForce == TimeInForce.FOK -> {
+                        listOf(trade, LimitFokTerminated(stream.marketId, engineAfter, taker.order.orderId, quantity, Quantity.ZERO))
+                    }
+
+                    else -> {
+                        listOf(trade)
+                    }
+                }
+            val result =
+                MatchingResultEnvelope(
+                    stream = stream,
+                    resultSequence = firstSequence + index,
+                    input = taker,
+                    outcome = MatchingOutcome.MATCHED,
+                    reason = null,
+                    engineSequenceBefore = engineBefore,
+                    engineSequenceAfter = engineAfter,
+                    events = events,
+                    effects = effects,
+                )
+            requireResult(result)
+            expandedBytes += maximumResultFrameBytes(result.canonicalBytes, eventCount, inputContractVersion)
+            require(expandedBytes <= MAX_MESSAGE_BYTES) { "expanded settlement batch exceeds frame limit" }
+            results.add(result)
+            engineBefore = engineAfter
+        }
+        require(format != CompactFormat.LIMIT_WITH_IOC || containsLimitIoc) { "limit IOC result batch has no IOC" }
+        require(!allowLimitFok || containsLimitFok) { "limit FOK result batch has no FOK" }
+        require(nextOrigin == originCount + 1 && input.isAtEnd) { "unused compact result origin or trailing data" }
+        return SplitResultDeliveryEnvelope(correlationId, SplitResultDeliveryCommand.ApplyBatch(results))
+    }
+
+    private fun compactMakerQuantity(
+        result: MatchingResultEnvelope,
+        market: Boolean,
+        eventCount: Int,
+    ): Long? {
+        if (result.outcome != MatchingOutcome.MATCHED || result.reason != null || result.effects.size != 2 ||
+            result.eventCount != eventCount ||
+            result.engineSequenceAfter != result.engineSequenceBefore + eventCount
+        ) {
+            return null
+        }
+        val trade = result.events[0] as? TradeExecuted ?: return null
+        val taker = result.effects[0]
+        val maker = result.effects[1]
+        val takerOrder = result.input.order
+        val makerOrder = maker.origin.order
+        val makerPrice = makerOrder.price ?: return null
+        val quantity = trade.quantity
+        val makerBefore = maker.beforeQuantity?.value ?: return null
+        val makerAfter = maker.afterQuantity?.value ?: return null
+        val makerInitial = makerOrder.quantity?.value ?: return null
+        if (taker.origin != result.input || taker.beforeQuantity != takerOrder.quantity ||
+            makerBefore !in quantity.value..makerInitial || quantity.value == 0L || makerAfter != makerBefore - quantity.value ||
+            maker.disposition != makerDisposition(makerAfter) ||
+            maker.origin.dispatchSequence >= result.input.dispatchSequence || makerOrder.side == takerOrder.side ||
+            makerOrder.orderType != OrderType.LIMIT || makerOrder.timeInForce != TimeInForce.GTC
+        ) {
+            return null
+        }
+        if (trade.marketId != result.stream.marketId || trade.engineSequence != result.engineSequenceBefore + 1 ||
+            trade.makerOrderId != makerOrder.orderId || trade.takerOrderId != takerOrder.orderId ||
+            trade.makerUserId != makerOrder.userId || trade.takerUserId != takerOrder.userId ||
+            trade.side != takerOrder.side || trade.price != makerPrice
+        ) {
+            return null
+        }
+        if (market) {
+            if (takerOrder.orderType != OrderType.MARKET || taker.disposition != MatchingOrderDisposition.MARKET_TERMINATED) return null
+            val termination = result.events[1] as? MarketOrderTerminated ?: return null
+            val remaining = marketRemaining(takerOrder, quantity, termination.executedQuoteAmount, termination.actualFee) ?: return null
+            if (termination.marketId != result.stream.marketId || termination.engineSequence != result.engineSequenceAfter ||
+                termination.orderId != takerOrder.orderId || termination.userId != takerOrder.userId ||
+                termination.side != takerOrder.side || termination.referencePrice != makerPrice ||
+                termination.executedQuantity != quantity || !validCompactTerminationReason(takerOrder.side, termination.reason, remaining)
+            ) {
+                return null
+            }
+            if (takerOrder.side == Side.BUY) {
+                if (termination.unusedQuoteBudget != Amount(remaining) || termination.remainingQuantity != null ||
+                    taker.afterQuantity != null || (makerAfter != 0L && termination.reason != MarketOrderTerminationReason.BUDGET_EXHAUSTED)
+                ) {
+                    return null
+                }
+            } else {
+                if (termination.remainingQuantity != Quantity(remaining) || termination.unusedQuoteBudget != null ||
+                    taker.afterQuantity != termination.remainingQuantity ||
+                    quantity.value != minOf(requireNotNull(takerOrder.quantity).value, makerBefore)
+                ) {
+                    return null
+                }
+            }
+        } else {
+            val takerPrice = takerOrder.price ?: return null
+            val timeInForce = takerOrder.timeInForce
+            val disposition = limitTakerDisposition(timeInForce)
+            if (takerOrder.orderType != OrderType.LIMIT || quantity != takerOrder.quantity ||
+                taker.disposition != disposition || taker.afterQuantity != Quantity.ZERO ||
+                if (takerOrder.side == Side.BUY) makerPrice > takerPrice else makerPrice < takerPrice
+            ) {
+                return null
+            }
+            if (timeInForce != TimeInForce.GTC) {
+                val termination = result.events[1] as? LimitOrderTerminated ?: return null
+                if (termination.marketId != result.stream.marketId || termination.engineSequence != result.engineSequenceAfter ||
+                    termination.orderId != takerOrder.orderId || termination.filledQuantity != quantity ||
+                    termination.cancelledQuantity != Quantity.ZERO || termination.timeInForce != timeInForce
+                ) {
+                    return null
+                }
+            }
+        }
+        return makerBefore
+    }
+
+    private fun limitTakerDisposition(timeInForce: TimeInForce): MatchingOrderDisposition =
+        when (timeInForce) {
+            TimeInForce.GTC, TimeInForce.GTD -> MatchingOrderDisposition.TERMINAL
+            TimeInForce.IOC -> MatchingOrderDisposition.IOC_TERMINATED
+            TimeInForce.FOK -> MatchingOrderDisposition.FOK_TERMINATED
+        }
+
+    private fun marketRemaining(
+        order: OrderAdmissionInput,
+        quantity: Quantity,
+        quote: Amount,
+        fee: Amount,
+    ): Long? {
+        if (quantity.value == 0L || quote.value == 0L || fee > quote) return null
+        return if (order.side == Side.BUY) {
+            val budget = order.quoteBudget?.value ?: return null
+            if (quote.value > budget || fee.value > budget - quote.value) return null
+            budget - quote.value - fee.value
+        } else {
+            val initial = order.quantity?.value ?: return null
+            if (quantity.value > initial) return null
+            initial - quantity.value
+        }
+    }
+
+    private fun validCompactTerminationReason(
+        side: Side,
+        reason: MarketOrderTerminationReason,
+        remaining: Long,
+    ): Boolean =
+        when (side) {
+            Side.BUY -> {
+                reason != MarketOrderTerminationReason.QUANTITY_FILLED &&
+                    (remaining > 0 || reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED)
+            }
+
+            Side.SELL -> {
+                reason != MarketOrderTerminationReason.BUDGET_EXHAUSTED &&
+                    (remaining == 0L) == (reason == MarketOrderTerminationReason.QUANTITY_FILLED)
+            }
+        }
+
+    private fun compactTerminationReason(reason: MarketOrderTerminationReason): Int =
+        when (reason) {
+            MarketOrderTerminationReason.QUANTITY_FILLED -> SplitMarketTerminationReason.SPLIT_QUANTITY_FILLED_VALUE
+            MarketOrderTerminationReason.BUDGET_EXHAUSTED -> SplitMarketTerminationReason.SPLIT_BUDGET_EXHAUSTED_VALUE
+            MarketOrderTerminationReason.NO_LIQUIDITY -> SplitMarketTerminationReason.SPLIT_NO_LIQUIDITY_VALUE
+            MarketOrderTerminationReason.PRICE_PROTECTION -> SplitMarketTerminationReason.SPLIT_PRICE_PROTECTION_VALUE
+        }
+
+    private fun readCompactTermination(
+        input: CodedInputStream,
+        taker: FundsOrderDispatch,
+        makerPrice: Price,
+        engineAfter: Long,
+    ): MarketOrderTerminated {
+        val reason =
+            when (readCompactUnsigned(input)) {
+                SplitMarketTerminationReason.SPLIT_QUANTITY_FILLED_VALUE.toLong() -> MarketOrderTerminationReason.QUANTITY_FILLED
+                SplitMarketTerminationReason.SPLIT_BUDGET_EXHAUSTED_VALUE.toLong() -> MarketOrderTerminationReason.BUDGET_EXHAUSTED
+                SplitMarketTerminationReason.SPLIT_NO_LIQUIDITY_VALUE.toLong() -> MarketOrderTerminationReason.NO_LIQUIDITY
+                SplitMarketTerminationReason.SPLIT_PRICE_PROTECTION_VALUE.toLong() -> MarketOrderTerminationReason.PRICE_PROTECTION
+                else -> throw IllegalArgumentException("invalid compact market termination reason")
+            }
+        val quantity = Quantity(readCompactUnsigned(input))
+        val quote = Amount(readCompactUnsigned(input))
+        val fee = Amount(readCompactUnsigned(input))
+        val order = taker.order
+        val remaining = requireNotNull(marketRemaining(order, quantity, quote, fee)) { "invalid compact market totals" }
+        require(validCompactTerminationReason(order.side, reason, remaining))
+        return MarketOrderTerminated(
+            order.marketId,
+            engineAfter,
+            order.orderId,
+            order.userId,
+            order.side,
+            reason,
+            quantity,
+            quote,
+            fee,
+            if (order.side == Side.SELL) Quantity(remaining) else null,
+            if (order.side == Side.BUY) Amount(remaining) else null,
+            makerPrice,
+        )
+    }
+
+    private fun isSparseOrigin(
+        anchor: FundsOrderDispatch,
+        origin: FundsOrderDispatch,
+        allowMarket: Boolean,
+        allowLimitIoc: Boolean,
+        allowLimitFok: Boolean,
+    ): Boolean {
+        val order = origin.order
+        val reservation = origin.reservation
+        val market = anchor.context.market
+        val feePolicy = anchor.context.feePolicySnapshot
+        val sequence = origin.dispatchSequence
+        val asset = if (order.side == Side.BUY) market.quoteAssetId else market.baseAssetId
+        val common =
+            origin.inputContractVersion == 2 && !origin.isCancellation && origin.stream == anchor.stream &&
+                origin.context == anchor.context && sequence > 0 && origin.admissionSequence == sequence &&
+                origin.marketAdmissionSequence == sequence && order.marketId == anchor.stream.marketId &&
+                order.orderId == TradingIdentifiers.order(anchor.stream.fundsLineage, sequence) &&
+                reservation.marketId == order.marketId && reservation.orderId == order.orderId &&
+                reservation.userId == order.userId && reservation.side == order.side && reservation.assetId == asset &&
+                reservation.orderType == order.orderType && reservation.quoteBudget == order.quoteBudget &&
+                reservation.limitPrice == order.price &&
+                reservation.initialQuantity == order.quantity && reservation.remainingQuantity == order.quantity &&
+                reservation.remainingAmount == reservation.reservedAmount && reservation.feePolicySnapshot == feePolicy &&
+                reservation.remainingFeeReserveAmount == reservation.initialFeeReserveAmount &&
+                reservation.status == OrderReservationStatus.ACTIVE && reservation.feeRemainder.numerator == 0L &&
+                reservation.releasedAmount == null
+        if (!common) return false
+        return if (order.orderType == OrderType.MARKET) {
+            allowMarket && market.marketOrderProtectionBps != null && order.timeInForce == TimeInForce.IOC && order.price == null &&
+                reservation.initialFeeReserveAmount == Amount.ZERO &&
+                if (order.side == Side.BUY) {
+                    order.quantity == null && order.quoteBudget == reservation.reservedAmount
+                } else {
+                    order.quoteBudget == null && order.quantity?.value == reservation.reservedAmount.value
+                }
+        } else {
+            val supportedDuration =
+                when (order.timeInForce) {
+                    TimeInForce.GTC -> true
+                    TimeInForce.IOC -> allowLimitIoc
+                    TimeInForce.FOK -> allowLimitFok
+                    TimeInForce.GTD -> false
+                }
+            order.orderType == OrderType.LIMIT && supportedDuration && order.price != null &&
+                order.quantity != null && order.quoteBudget == null
+        }
+    }
+
+    private fun sparseOrigin(
+        anchor: FundsOrderDispatch,
+        sequence: Long,
+        userId: UserId,
+        side: Side,
+        price: Price?,
+        quantity: Quantity?,
+        reservedAmount: Amount,
+        initialFee: Amount,
+        quoteBudget: Amount? = null,
+        timeInForce: TimeInForce = TimeInForce.GTC,
+    ): FundsOrderDispatch {
+        val stream = anchor.stream
+        val context = anchor.context
+        val orderId = TradingIdentifiers.order(stream.fundsLineage, sequence)
+        val asset = if (side == Side.BUY) context.market.quoteAssetId else context.market.baseAssetId
+        val orderType = if (price == null) OrderType.MARKET else OrderType.LIMIT
+        val duration = if (price == null) TimeInForce.IOC else timeInForce
+        val order = OrderAdmissionInput(stream.marketId, orderId, userId, side, orderType, duration, price, quantity, quoteBudget)
+        val reservation =
+            OrderReservation(
+                marketId = stream.marketId,
+                orderId = orderId,
+                userId = userId,
+                side = side,
+                assetId = asset,
+                limitPrice = price,
+                initialQuantity = quantity,
+                remainingQuantity = quantity,
+                reservedAmount = reservedAmount,
+                remainingAmount = reservedAmount,
+                feePolicySnapshot = context.feePolicySnapshot,
+                initialFeeReserveAmount = initialFee,
+                remainingFeeReserveAmount = initialFee,
+                status = OrderReservationStatus.ACTIVE,
+                orderType = orderType,
+                quoteBudget = quoteBudget,
+            )
+        return FundsOrderDispatch(
+            stream,
+            dispatchSequence = sequence,
+            admissionSequence = sequence,
+            marketAdmissionSequence = sequence,
+            order = order,
+            reservation = reservation,
+            context = context,
+            inputContractVersion = 2,
+        )
+    }
+
+    private fun compactCount(count: Int): Boolean = count == MAX_BATCH_ENTRIES || count == MAX_COMPACT_BATCH_ENTRIES
+
+    private fun makerDisposition(after: Long): MatchingOrderDisposition =
+        if (after == 0L) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING
+
+    private fun readCompactUnsigned(input: CodedInputStream): Long {
+        val start = input.totalBytesRead
+        val value = input.readUInt64()
+        require(value >= 0 && input.totalBytesRead - start == CodedOutputStream.computeUInt64SizeNoTag(value))
+        return value
+    }
+
+    private fun addCompactDelta(
+        value: Long,
+        delta: Long,
+    ): Long {
+        require(delta >= -value && delta <= Long.MAX_VALUE - value) { "compact result value exceeds range" }
+        return value + delta
+    }
 
     fun encodeReply(reply: SplitResultDeliveryReply): ByteArray {
         require(reply.correlationId >= 0 && reply.appliedLogPosition >= 0)
@@ -240,26 +1011,44 @@ internal class SplitResultDeliveryCodec(
                 .setEngineSequenceBefore(value.engineSequenceBefore)
                 .setEngineSequenceAfter(value.engineSequenceAfter)
                 .setEventCount(value.eventCount)
-        value.reason?.let { builder.reason = SplitNotExecutedReason.valueOf("SPLIT_${it.name}") }
+        value.reason?.let { reason ->
+            builder.reason =
+                if (reason == MatchingNotExecutedReason.EXPIRED) {
+                    SplitNotExecutedReason.SPLIT_EXPIRED_AT_MATCHING
+                } else {
+                    SplitNotExecutedReason.valueOf("SPLIT_${reason.name}")
+                }
+        }
+        value.expiredAtEpochMillis?.let { builder.expiredAtEpochMillis = it }
         value.events.forEach { builder.addEvents(event(it)) }
         value.effects.forEach { builder.addEffects(effect(it)) }
         return builder.build()
     }
 
     private fun result(wire: SplitMatchingResult): MatchingResultEnvelope {
-        complete(wire, setOf("reason", "events", "effects"))
+        require(
+            wire.hasFormatVersion() && wire.hasStream() && wire.hasResultSequence() && wire.hasInput() &&
+                wire.hasOutcome() && wire.hasEngineSequenceBefore() && wire.hasEngineSequenceAfter() && wire.hasEventCount(),
+        ) { "missing result SplitMatchingResult field" }
         require(wire.formatVersion == inputContractVersion && wire.eventCount == wire.eventsCount)
+        val reason =
+            when {
+                !wire.hasReason() -> null
+                wire.reason == SplitNotExecutedReason.SPLIT_EXPIRED_AT_MATCHING -> MatchingNotExecutedReason.EXPIRED
+                else -> MatchingNotExecutedReason.valueOf(wire.reason.name.removePrefix("SPLIT_"))
+            }
         val result =
             MatchingResultEnvelope(
                 stream(wire.stream),
                 wire.resultSequence,
                 fields.dispatch(wire.input),
                 MatchingOutcome.valueOf(wire.outcome.name.removePrefix("SPLIT_")),
-                if (wire.hasReason()) MatchingNotExecutedReason.valueOf(wire.reason.name.removePrefix("SPLIT_")) else null,
+                reason,
                 wire.engineSequenceBefore,
                 wire.engineSequenceAfter,
                 wire.eventsList.map(::event),
                 wire.effectsList.map(::effect),
+                expiredAtEpochMillis = if (wire.hasExpiredAtEpochMillis()) wire.expiredAtEpochMillis else null,
             )
         requireResult(result)
         return result
@@ -277,7 +1066,10 @@ internal class SplitResultDeliveryCodec(
             .build()
 
     private fun stream(wire: SplitResultStream): MatchingResultStream {
-        complete(wire)
+        require(
+            wire.hasMatchingLineage() && wire.hasFundsLineage() && wire.hasMarketId() && wire.hasDirection() &&
+                wire.hasOwnershipEpoch() && wire.hasConfigurationVersion(),
+        ) { "missing result SplitResultStream field" }
         require(wire.direction == SplitResultDirection.SPLIT_MATCHING_TO_FUNDS)
         return MatchingResultStream(
             fields.lineage(wire.matchingLineage),
@@ -365,6 +1157,44 @@ internal class SplitResultDeliveryCodec(
                         .setReason(text(value.reason))
                         .build()
             }
+
+            is LimitOrderTerminated -> {
+                require(inputContractVersion == 2)
+                val termination =
+                    SplitLimitOrderTerminated
+                        .newBuilder()
+                        .setMarketId(text(value.marketId.value))
+                        .setEngineSequence(value.engineSequence)
+                        .setOrderId(text(value.orderId.value))
+                        .setFilledQuantity(value.filledQuantity.value)
+                        .setCancelledQuantity(value.cancelledQuantity.value)
+                        .build()
+                if (value is LimitFokTerminated) {
+                    builder.limitFokTerminated = termination
+                } else {
+                    builder.limitIocTerminated = termination
+                }
+            }
+
+            is MarketOrderTerminated -> {
+                builder.marketTerminated =
+                    SplitMarketOrderTerminated
+                        .newBuilder()
+                        .setMarketId(text(value.marketId.value))
+                        .setEngineSequence(value.engineSequence)
+                        .setOrderId(text(value.orderId.value))
+                        .setUserId(text(value.userId.value))
+                        .setSide(WireSide.valueOf(value.side.name))
+                        .setReason(SplitMarketTerminationReason.valueOf("SPLIT_${value.reason.name}"))
+                        .setExecutedQuantity(value.executedQuantity.value)
+                        .setExecutedQuoteAmount(value.executedQuoteAmount.value)
+                        .setActualFee(value.actualFee.value)
+                        .apply {
+                            value.remainingQuantity?.let { remainingQuantity = it.value }
+                            value.unusedQuoteBudget?.let { unusedQuoteBudget = it.value }
+                            value.referencePrice?.let { referencePrice = it.value }
+                        }.build()
+            }
         }
         return builder.build()
     }
@@ -372,20 +1202,22 @@ internal class SplitResultDeliveryCodec(
     private fun event(wire: SplitMatchingEvent): MatchingEvent =
         when (wire.bodyCase) {
             SplitMatchingEvent.BodyCase.TRADE -> {
-                wire.trade.let {
-                    complete(it)
-                    TradeExecuted(
-                        MarketId(text(it.marketId)),
-                        it.engineSequence,
-                        OrderId(text(it.makerOrderId)),
-                        OrderId(text(it.takerOrderId)),
-                        UserId(text(it.makerUserId)),
-                        UserId(text(it.takerUserId)),
-                        Side.valueOf(it.side.name),
-                        Price(it.price),
-                        Quantity(it.quantity),
-                    )
-                }
+                val event = wire.trade
+                require(
+                    event.hasMarketId() && event.hasEngineSequence() && event.hasMakerOrderId() && event.hasTakerOrderId() &&
+                        event.hasMakerUserId() && event.hasTakerUserId() && event.hasSide() && event.hasPrice() && event.hasQuantity(),
+                ) { "missing result SplitTradeExecuted field" }
+                TradeExecuted(
+                    MarketId(text(event.marketId)),
+                    event.engineSequence,
+                    OrderId(text(event.makerOrderId)),
+                    OrderId(text(event.takerOrderId)),
+                    UserId(text(event.makerUserId)),
+                    UserId(text(event.takerUserId)),
+                    Side.valueOf(event.side.name),
+                    Price(event.price),
+                    Quantity(event.quantity),
+                )
             }
 
             SplitMatchingEvent.BodyCase.ENTERED -> {
@@ -431,6 +1263,41 @@ internal class SplitResultDeliveryCodec(
                 }
             }
 
+            SplitMatchingEvent.BodyCase.LIMIT_IOC_TERMINATED, SplitMatchingEvent.BodyCase.LIMIT_FOK_TERMINATED -> {
+                require(inputContractVersion == 2)
+                val isFok = wire.bodyCase == SplitMatchingEvent.BodyCase.LIMIT_FOK_TERMINATED
+                val event = if (isFok) wire.limitFokTerminated else wire.limitIocTerminated
+                complete(event)
+                val marketId = MarketId(text(event.marketId))
+                val orderId = OrderId(text(event.orderId))
+                val filled = Quantity(event.filledQuantity)
+                val cancelled = Quantity(event.cancelledQuantity)
+                if (isFok) {
+                    LimitFokTerminated(marketId, event.engineSequence, orderId, filled, cancelled)
+                } else {
+                    LimitIocTerminated(marketId, event.engineSequence, orderId, filled, cancelled)
+                }
+            }
+
+            SplitMatchingEvent.BodyCase.MARKET_TERMINATED -> {
+                val event = wire.marketTerminated
+                complete(event, setOf("remaining_quantity", "unused_quote_budget", "reference_price"))
+                MarketOrderTerminated(
+                    MarketId(text(event.marketId)),
+                    event.engineSequence,
+                    OrderId(text(event.orderId)),
+                    UserId(text(event.userId)),
+                    Side.valueOf(event.side.name),
+                    MarketOrderTerminationReason.valueOf(event.reason.name.removePrefix("SPLIT_")),
+                    Quantity(event.executedQuantity),
+                    Amount(event.executedQuoteAmount),
+                    Amount(event.actualFee),
+                    if (event.hasRemainingQuantity()) Quantity(event.remainingQuantity) else null,
+                    if (event.hasUnusedQuoteBudget()) Amount(event.unusedQuoteBudget) else null,
+                    if (event.hasReferencePrice()) Price(event.referencePrice) else null,
+                )
+            }
+
             else -> {
                 throw IllegalArgumentException("missing result event body")
             }
@@ -441,9 +1308,10 @@ internal class SplitResultDeliveryCodec(
             .newBuilder()
             .setOrigin(
                 fields.dispatch(value.origin),
-            ).setBeforeQuantity(value.beforeQuantity.value)
-            .setAfterQuantity(value.afterQuantity.value)
-            .setDisposition(
+            ).apply {
+                value.beforeQuantity?.let { beforeQuantity = it.value }
+                value.afterQuantity?.let { afterQuantity = it.value }
+            }.setDisposition(
                 when (value.disposition) {
                     MatchingOrderDisposition.RESTING -> {
                         SplitOrderDisposition.SPLIT_RESTING
@@ -457,19 +1325,38 @@ internal class SplitResultDeliveryCodec(
                         SplitOrderDisposition.SPLIT_ORDER_NOT_EXECUTED
                     }
 
+                    MatchingOrderDisposition.MARKET_TERMINATED -> {
+                        SplitOrderDisposition.SPLIT_MARKET_TERMINATED
+                    }
+
+                    MatchingOrderDisposition.IOC_TERMINATED -> {
+                        require(inputContractVersion == 2)
+                        SplitOrderDisposition.SPLIT_IOC_TERMINATED
+                    }
+
+                    MatchingOrderDisposition.FOK_TERMINATED -> {
+                        require(inputContractVersion == 2)
+                        SplitOrderDisposition.SPLIT_FOK_TERMINATED
+                    }
+
                     MatchingOrderDisposition.CANCELLED -> {
                         require(inputContractVersion == 2)
                         SplitOrderDisposition.SPLIT_ORDER_CANCELLED
+                    }
+
+                    MatchingOrderDisposition.EXPIRED -> {
+                        require(inputContractVersion == 2)
+                        SplitOrderDisposition.SPLIT_ORDER_EXPIRED
                     }
                 },
             ).build()
 
     private fun effect(wire: SplitMatchingEffect): MatchingOrderEffect {
-        complete(wire)
+        require(wire.hasOrigin() && wire.hasDisposition()) { "missing result SplitMatchingEffect field" }
         return MatchingOrderEffect(
             fields.dispatch(wire.origin),
-            Quantity(wire.beforeQuantity),
-            Quantity(wire.afterQuantity),
+            if (wire.hasBeforeQuantity()) Quantity(wire.beforeQuantity) else null,
+            if (wire.hasAfterQuantity()) Quantity(wire.afterQuantity) else null,
             when (wire.disposition) {
                 SplitOrderDisposition.SPLIT_RESTING -> {
                     MatchingOrderDisposition.RESTING
@@ -483,9 +1370,28 @@ internal class SplitResultDeliveryCodec(
                     MatchingOrderDisposition.NOT_EXECUTED
                 }
 
+                SplitOrderDisposition.SPLIT_MARKET_TERMINATED -> {
+                    MatchingOrderDisposition.MARKET_TERMINATED
+                }
+
+                SplitOrderDisposition.SPLIT_IOC_TERMINATED -> {
+                    require(inputContractVersion == 2)
+                    MatchingOrderDisposition.IOC_TERMINATED
+                }
+
+                SplitOrderDisposition.SPLIT_FOK_TERMINATED -> {
+                    require(inputContractVersion == 2)
+                    MatchingOrderDisposition.FOK_TERMINATED
+                }
+
                 SplitOrderDisposition.SPLIT_ORDER_CANCELLED -> {
                     require(inputContractVersion == 2)
                     MatchingOrderDisposition.CANCELLED
+                }
+
+                SplitOrderDisposition.SPLIT_ORDER_EXPIRED -> {
+                    require(inputContractVersion == 2)
+                    MatchingOrderDisposition.EXPIRED
                 }
 
                 else -> {
@@ -497,7 +1403,16 @@ internal class SplitResultDeliveryCodec(
 
     private fun requireResult(value: MatchingResultEnvelope) {
         require(value.formatVersion == inputContractVersion)
-        require(value.resultSequence > 0 && value.resultSequence == value.input.dispatchSequence)
+        require(value.resultSequence > 0 && value.input.dispatchSequence in 1..value.resultSequence)
+        if (inputContractVersion == 1) require(value.input.dispatchSequence == value.resultSequence)
+        val expired = value.outcome == MatchingOutcome.EXPIRED || value.reason == MatchingNotExecutedReason.EXPIRED
+        if (expired) {
+            require(inputContractVersion == 2 && value.input.order.timeInForce == TimeInForce.GTD && !value.input.isCancellation)
+            val deadline = requireNotNull(value.input.order.expiresAtEpochMillis)
+            require(requireNotNull(value.expiredAtEpochMillis) >= deadline)
+        } else {
+            require(value.expiredAtEpochMillis == null)
+        }
         require(value.eventCount <= MAX_RESULT_EVENTS && value.effects.size <= MAX_RESULT_EVENTS + 1)
         require(value.engineSequenceBefore >= 0 && value.engineSequenceAfter >= value.engineSequenceBefore)
         requireContext(value.stream, value.input.context)
@@ -519,46 +1434,99 @@ internal class SplitResultDeliveryCodec(
         }
         original(value.input)
         value.effects.forEach {
-            original(it.origin)
+            if (it.origin !== value.input) original(it.origin)
             require(!it.origin.isCancellation) { "result effect must contain an admission origin" }
-            require(it.beforeQuantity.value > 0 && it.beforeQuantity <= it.origin.order.quantity)
-            require(it.afterQuantity.value >= 0 && it.afterQuantity <= it.beforeQuantity)
+            require(it.disposition != MatchingOrderDisposition.EXPIRED || value.outcome == MatchingOutcome.EXPIRED)
+            val before = it.beforeQuantity
+            val after = it.afterQuantity
+            val initial = it.origin.order.quantity
+            if (initial == null) {
+                require(before == null && after == null && it.origin.order.orderType == OrderType.MARKET)
+            } else {
+                require(before != null && after != null && before.value > 0 && before <= initial)
+                require(after.value >= 0 && after <= before)
+            }
         }
         value.events.forEach {
             require(it.marketId == value.stream.marketId && it.engineSequence > 0)
         }
-        if (value.input.isCancellation) {
+        if (value.input.isCancellation || value.outcome == MatchingOutcome.EXPIRED) {
             require(inputContractVersion == 2)
             requireCancellationResult(value)
             return
         }
-        require(value.effects.isNotEmpty() && value.effects.first().origin == value.input) { "result taker origin differs" }
-        require(
-            value.effects
-                .map { it.orderId }
-                .distinct()
-                .size == value.effects.size,
-        )
+        val effects = value.effects
+        require(effects.isNotEmpty() && effects.first().origin == value.input) { "result taker origin differs" }
+        if (effects.size == 2) {
+            require(effects[0].orderId != effects[1].orderId) { "duplicate result effect" }
+        } else if (effects.size > 2) {
+            require(effects.mapTo(HashSet(effects.size)) { it.orderId }.size == effects.size) { "duplicate result effect" }
+        }
+        val fillOrKill = value.input.order.timeInForce == TimeInForce.FOK
+        var fokRemaining = if (fillOrKill) requireNotNull(value.input.order.quantity).value else 0L
         value.events.forEach {
             when (it) {
-                is TradeExecuted -> require(it.quantity.value > 0)
-                is OrderEnteredBook -> require(it.remainingQuantity.value > 0)
-                else -> throw IllegalArgumentException("unsupported result event")
+                is TradeExecuted -> {
+                    require(it.quantity.value > 0)
+                    if (fillOrKill) {
+                        require(it.quantity.value <= fokRemaining) { "FOK fills exceed the requested quantity" }
+                        fokRemaining -= it.quantity.value
+                    }
+                }
+
+                is OrderEnteredBook -> {
+                    require(it.remainingQuantity.value > 0 && value.input.order.timeInForce != TimeInForce.FOK)
+                }
+
+                is LimitOrderTerminated -> {
+                    require(inputContractVersion == 2 && it === value.events.last())
+                    require(value.input.order.orderType == OrderType.LIMIT && value.input.order.timeInForce == it.timeInForce)
+                    require(it.orderId == value.input.order.orderId)
+                    val disposition =
+                        if (it is LimitFokTerminated) MatchingOrderDisposition.FOK_TERMINATED else MatchingOrderDisposition.IOC_TERMINATED
+                    require(effects.first().disposition == disposition)
+                    if (it is LimitFokTerminated) {
+                        val requested = requireNotNull(value.input.order.quantity)
+                        require(it.cancelledQuantity.value == fokRemaining) { "FOK fills differ from the terminal quantity" }
+                        require(
+                            (it.filledQuantity == requested && it.cancelledQuantity.isZero() && value.events.size > 1) ||
+                                (it.filledQuantity.isZero() && it.cancelledQuantity == requested && value.events.size == 1),
+                        ) { "FOK result must fill all or cancel all" }
+                    }
+                }
+
+                is MarketOrderTerminated -> {
+                    require(value.input.order.orderType == OrderType.MARKET && it === value.events.last())
+                    require(it.orderId == value.input.order.orderId && it.userId == value.input.order.userId)
+                    require(value.effects.first().disposition == MatchingOrderDisposition.MARKET_TERMINATED)
+                }
+
+                else -> {
+                    throw IllegalArgumentException("unsupported result event")
+                }
             }
         }
         when (value.outcome) {
-            MatchingOutcome.CANCELLED, MatchingOutcome.CANCEL_REJECTED -> {
+            MatchingOutcome.CANCELLED, MatchingOutcome.CANCEL_REJECTED, MatchingOutcome.EXPIRED -> {
                 throw IllegalArgumentException("submit input contains a cancellation result")
             }
 
             MatchingOutcome.NOT_EXECUTED -> {
                 require(value.reason != null && value.events.isEmpty() && value.effects.size == 1)
                 require(value.engineSequenceAfter == value.engineSequenceBefore)
-                require(value.effects.first().disposition == MatchingOrderDisposition.NOT_EXECUTED)
+                val effect = value.effects.single()
+                require(effect.disposition == MatchingOrderDisposition.NOT_EXECUTED)
+                if (value.reason == MatchingNotExecutedReason.EXPIRED) {
+                    require(effect.origin == value.input && effect.beforeQuantity == value.input.order.quantity)
+                    require(effect.afterQuantity == effect.beforeQuantity)
+                }
             }
 
             MatchingOutcome.MATCHED -> {
                 require(value.reason == null && value.eventCount > 0)
+                if (value.input.order.timeInForce == TimeInForce.FOK) {
+                    require(value.events.last() is LimitFokTerminated) { "FOK result requires a termination event" }
+                }
                 // 외부 원문의 범위 오류가 ArithmeticException으로 서비스 소유자 실패 경계를 넘지 않게 한다.
                 require(value.eventCount.toLong() <= Long.MAX_VALUE - value.engineSequenceBefore) { "result engine frontier overflows" }
                 require(value.engineSequenceAfter == value.engineSequenceBefore + value.eventCount.toLong())
@@ -578,6 +1546,14 @@ internal class SplitResultDeliveryCodec(
         val event = value.events.single()
         require(event.engineSequence == value.engineSequenceAfter)
         when (value.outcome) {
+            MatchingOutcome.EXPIRED -> {
+                require(event is OrderCancelled && value.effects.size == 1 && !value.input.isCancellation)
+                require(event.orderId == value.input.order.orderId && event.userId == value.input.order.userId)
+                val effect = value.effects.single()
+                require(effect.origin == value.input && effect.disposition == MatchingOrderDisposition.EXPIRED)
+                require(effect.beforeQuantity == event.remainingQuantity && effect.afterQuantity == Quantity.ZERO)
+            }
+
             MatchingOutcome.CANCELLED -> {
                 require(event is OrderCancelled && value.effects.size == 1)
                 require(event.orderId == value.input.order.orderId && event.userId == value.input.order.userId)
@@ -635,27 +1611,110 @@ internal class SplitResultDeliveryCodec(
 
     private fun fingerprint(value: String): String = value.also { require(it.matches(SHA256)) }
 
+    private enum class CompactFormat(
+        val plainFlag: Int,
+        val compressedFlag: Int,
+    ) {
+        LIMIT_GTC(10, 11),
+        MARKET(12, 13),
+        LIMIT_WITH_IOC(14, 15),
+        LIMIT_WITH_FOK(16, 17),
+        ;
+
+        val hasImmediateLimitOrders: Boolean get() = this == LIMIT_WITH_IOC || this == LIMIT_WITH_FOK
+
+        companion object {
+            fun fromFlags(flags: Int): CompactFormat? =
+                when (flags) {
+                    10, 11 -> LIMIT_GTC
+                    12, 13 -> MARKET
+                    14, 15 -> LIMIT_WITH_IOC
+                    16, 17 -> LIMIT_WITH_FOK
+                    else -> null
+                }
+        }
+    }
+
     private fun frame(
         kind: Int,
         message: Message,
+        compress: Boolean = false,
+    ): ByteArray = frame(kind, message.serializedSize, compress, descriptor = message.descriptorForType, writeBody = message::writeTo)
+
+    private inline fun frame(
+        kind: Int,
+        size: Int,
+        compress: Boolean,
+        compactFormat: CompactFormat? = null,
+        independentSequences: Boolean = false,
+        descriptor: Descriptor? = null,
+        writeBody: (CodedOutputStream) -> Unit,
     ): ByteArray {
-        val size = message.serializedSize
-        require(size in 1..MAX_MESSAGE_BYTES - HEADER_BYTES) { "result message exceeds frame limit" }
-        val bytes = ByteArray(HEADER_BYTES + size)
+        require(size in 1..MAX_BODY_BYTES) { "result message exceeds frame limit" }
+        val frameLength = HEADER_BYTES + size
+        val sequenceFlag = if (independentSequences) INDEPENDENT_SEQUENCES_FLAG else 0
+        val bytes = if (compress) SplitBatchCompression.rawBuffer(frameLength) else ByteArray(frameLength)
         ByteBuffer
             .wrap(bytes)
             .order(ByteOrder.LITTLE_ENDIAN)
             .putShort(SCHEMA.toShort())
             .putShort(inputContractVersion.toShort())
             .putShort(kind.toShort())
-            .putShort(0)
+            .putShort(((compactFormat?.plainFlag ?: 0) or sequenceFlag).toShort())
             .putInt(size)
         val output = CodedOutputStream.newInstance(bytes, HEADER_BYTES, size)
-        message.writeTo(output)
+        writeBody(output)
         output.checkNoSpaceLeft()
-        // 동일한 중복·문자열·반복 상한을 송신 시에도 적용한다.
-        scan(bytes, HEADER_BYTES, size, message.descriptorForType)
-        return bytes
+        // 기존 Protobuf의 중복·문자열·반복 상한을 송신 시에도 적용한다.
+        if (descriptor != null) scan(bytes, HEADER_BYTES, size, descriptor)
+        if (!compress) return bytes
+        val compressed =
+            SplitBatchCompression.compress(bytes, HEADER_BYTES, size, Int.SIZE_BYTES) ?: return bytes.copyOf(frameLength)
+        ByteBuffer
+            .wrap(compressed)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(
+                6,
+                ((compactFormat?.compressedFlag ?: LZ4_FLAG) or sequenceFlag).toShort(),
+            ).putInt(8, compressed.size - HEADER_BYTES)
+            .putInt(HEADER_BYTES, size)
+        return compressed
+    }
+
+    private fun readCommandBody(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): SplitResultCommand {
+        scan(bytes, offset, length, SplitResultCommand.getDescriptor())
+        return SplitResultCommand.parser().parseFrom(bytes, offset, length)
+    }
+
+    private fun readCompressedBatch(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): SplitResultCommand {
+        val plainLength = expandedLength(bytes, offset, length, MAX_BODY_BYTES)
+        val plain = SplitBatchCompression.rawBuffer(plainLength)
+        SplitBatchCompression.decompress(bytes, offset + Int.SIZE_BYTES, length - Int.SIZE_BYTES, plain, 0, plainLength)
+        val command = readCommandBody(plain, 0, plainLength)
+        require(command.hasApplyBatch() && command.applyBatch.resultsCount in SplitBatchCompression.MIN_ENTRIES..MAX_BATCH_ENTRIES) {
+            "invalid compressed result batch"
+        }
+        return command
+    }
+
+    private fun expandedLength(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        maxBodyBytes: Int,
+    ): Int {
+        require(inputContractVersion == 2 && length > Int.SIZE_BYTES) { "invalid compressed result body" }
+        val plainLength = ByteBuffer.wrap(bytes, offset, length).order(ByteOrder.LITTLE_ENDIAN).int
+        require(plainLength in length + 1..maxBodyBytes) { "invalid expanded result length" }
+        return plainLength
     }
 
     private fun validate(
@@ -665,13 +1724,25 @@ internal class SplitResultDeliveryCodec(
         kind: Int,
         descriptor: Descriptor,
     ) {
+        require(frameFlags(bytes, offset, length, kind) == 0) { "unsupported result flags" }
+        scan(bytes, offset + HEADER_BYTES, length - HEADER_BYTES, descriptor)
+    }
+
+    private fun frameFlags(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        kind: Int,
+    ): Int {
         require(offset >= 0 && length in HEADER_BYTES + 1..MAX_MESSAGE_BYTES && offset <= bytes.size - length)
         val header = ByteBuffer.wrap(bytes, offset, length).order(ByteOrder.LITTLE_ENDIAN)
         require(
             (header.short.toInt() and 65535) == SCHEMA && (header.short.toInt() and 65535) == inputContractVersion &&
-                (header.short.toInt() and 65535) == kind && header.short.toInt() == 0 && header.int == length - HEADER_BYTES,
+                (header.short.toInt() and 65535) == kind,
         ) { "unsupported result header" }
-        scan(bytes, offset + HEADER_BYTES, length - HEADER_BYTES, descriptor)
+        val flags = header.short.toInt() and 65535
+        require(header.int == length - HEADER_BYTES) { "invalid result body length" }
+        return flags
     }
 
     /** 생성 parser가 목록이나 긴 문자열을 할당하기 전에 크기·중복·타입을 제한한다. */
@@ -777,12 +1848,24 @@ internal class SplitResultDeliveryCodec(
         const val HEADER_BYTES = 12
         const val MAX_MESSAGE_BYTES = 2 * 1_024 * 1_024 - 32
         const val MAX_BODY_BYTES = MAX_MESSAGE_BYTES - HEADER_BYTES
-        const val MAX_BATCH_ENTRIES = 8
+        const val MAX_BATCH_ENTRIES = 64
+        const val MAX_COMPACT_BATCH_ENTRIES = 96
         const val MAX_RESULT_EVENTS = 16_384
         private const val SCHEMA = 89
         private const val COMMAND_KIND = 1
         private const val REPLY_KIND = 2
+        private const val LZ4_FLAG = 3
+        private const val INDEPENDENT_SEQUENCES_FLAG = 0x20
+        private const val MARKET_ORIGIN_OFFSET = 2
+        private const val LIMIT_IOC_ORIGIN_OFFSET = 4
+        private const val LIMIT_FOK_ORIGIN_OFFSET = 6
+        private const val MAX_COMPACT_BODY_BYTES = 72 * 1_024
         private val SHA256 = Regex("[0-9a-f]{64}")
+        private val sizingContracts =
+            arrayOf(
+                lazy { validateSizingContract(1) },
+                lazy { validateSizingContract(2) },
+            )
 
         /**
          * 논리 charge는 모든 원본을 각각 센다. 문자열 본문은 wire에서도 한 번씩이며,
@@ -812,9 +1895,18 @@ internal class SplitResultDeliveryCodec(
         /** descriptor가 바뀌면 기존 charge와의 상계 증명을 조용히 재사용하지 않는다. */
         fun verifySizingContract(inputContractVersion: Int = 1) {
             require(inputContractVersion in 1..2)
+            // descriptor는 실행 중 바뀌지 않으므로 profile마다 한 번 검증하고 산술 상계만 반복한다.
+            sizingContracts[inputContractVersion - 1].value
+        }
 
+        private fun validateSizingContract(inputContractVersion: Int) {
             fun included(field: FieldDescriptor): Boolean =
-                inputContractVersion == 2 || field.containingType != SplitDispatch.getDescriptor() || field.number < 9
+                inputContractVersion == 2 ||
+                    when (field.containingType) {
+                        SplitDispatch.getDescriptor() -> field.number < 9
+                        SplitOrderInput.getDescriptor() -> field.number < 10
+                        else -> true
+                    }
 
             fun maximum(message: Message): Message {
                 val builder = message.toBuilder()
@@ -865,11 +1957,11 @@ internal class SplitResultDeliveryCodec(
             // FundsDispatchCharge의 고정245 + 길이12×4. wire에는 문자열11개, charge에는 원본ID 한 번이 더 있다.
             if (inputContractVersion == 1) {
                 check(strings(dispatch.descriptorForType) == 11)
-                check(dispatch.serializedSize - 11 * 256 - 293 <= 256)
+                check(dispatch.serializedSize - 11 * 256 - (293 + 72) <= 256)
             } else {
                 // v2의 추가96바이트가 취소 ID·요청·대상 순번을, 별도 문자열이 요청 사용자를 센다.
                 check(strings(dispatch.descriptorForType) == 13)
-                check(dispatch.serializedSize - 12 * 256 - (293 + 96) <= 256)
+                check(dispatch.serializedSize - 12 * 256 - (293 + 96 + 72) <= 256)
             }
             val trade = maximum(SplitTradeExecuted.getDefaultInstance()) as SplitTradeExecuted
             val entered = maximum(SplitOrderEnteredBook.getDefaultInstance()) as SplitOrderEnteredBook
@@ -877,7 +1969,13 @@ internal class SplitResultDeliveryCodec(
             // 사건의 oneof와 반복 wrapper는 최대 각각4바이트로 함께 센다.
             check(trade.serializedSize - 5 * 256 + 8 - (36 + 5 * 4) <= 32)
             check(entered.serializedSize - 3 * 256 + 8 - (32 + 3 * 4) <= 32)
+            val terminated = maximum(SplitMarketOrderTerminated.getDefaultInstance())
+            check(strings(terminated.descriptorForType) == 3)
+            check(terminated.serializedSize - 3 * 256 + 8 - (88 + 3 * 4) <= 32)
             if (inputContractVersion == 2) {
+                val limitTerminated = maximum(SplitLimitOrderTerminated.getDefaultInstance())
+                check(strings(limitTerminated.descriptorForType) == 2)
+                check(limitTerminated.serializedSize - 2 * 256 + 8 - (24 + 2 * 4) <= 32)
                 val cancelled = maximum(SplitOrderCancelled.getDefaultInstance())
                 val rejected = maximum(SplitOrderCancelRejected.getDefaultInstance())
                 check(strings(cancelled.descriptorForType) == 3 && strings(rejected.descriptorForType) == 4)
@@ -901,12 +1999,13 @@ internal class SplitResultDeliveryCodec(
                         "event_count",
                         "events",
                         "effects",
+                        "expired_at_epoch_millis",
                     ),
             )
             check(rootFields.all { it.number < 16 })
             val stream = maximum(SplitResultStream.getDefaultInstance())
-            // root는 최대 stream(태그·길이 포함), 스칼라8개, input wrapper, command/correlation/header로도1024 미만이다.
-            check(stream.serializedSize + 4 + 8 * 11 + 4 + 4 + 11 + HEADER_BYTES <= 1_024)
+            // root는 최대 stream(태그·길이 포함), 스칼라9개, input wrapper, command/correlation/header로도1024 미만이다.
+            check(stream.serializedSize + 4 + 9 * 11 + 4 + 4 + 11 + HEADER_BYTES <= 1_024)
         }
     }
 }

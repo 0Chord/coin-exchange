@@ -1,0 +1,773 @@
+{
+  "date": "2026-12-01",
+  "method": "one case each: direct, same LB with1 WAS, same LB with2 WAS; all samecurrentimage; aggregate128; 2000warmup+10000measurement; PostgreSQL projection off",
+  "rows": [
+    {
+      "case": "direct",
+      "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+      "harnessSourceSha256": "39d35bbf6736aa6d55beb981b8242d2fa79fa2acdf5dba26b3abbecde9814d9b",
+      "runnerSha256": "2a5df2e18ff15440700fad3ddfa7b9e45ca52c00bd3b9994bc7c7ad4294c8f92",
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 11.080742588,
+        "settlementSeconds": 11.16232513,
+        "admissionTps": 902.4665919799995,
+        "settledTps": 895.8706975058341,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 15.3,
+          "p99UpperMs": 26.0,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 232.1,
+          "p99UpperMs": 351.6,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 128,
+        "admissionBacklogAtStop": 8,
+        "settlementBacklogAtStop": 120,
+        "drainMs": 91.473834,
+        "settledFrontier": 12001
+      },
+      "producerCpu": {
+        "usage_usec": 20016940,
+        "user_usec": 18566089,
+        "system_usec": 1450852,
+        "nice_usec": 0,
+        "nr_periods": 193,
+        "nr_throttled": 1,
+        "throttled_usec": 12529,
+        "nr_bursts": 0,
+        "burst_usec": 0,
+        "intervalSeconds": 19.34994670800006,
+        "averageCoresUsed": 1.0344700325052667
+      },
+      "resourceDeltas": {
+        "funds0": {
+          "usage_usec": 11718005,
+          "user_usec": 9004480,
+          "system_usec": 2713524,
+          "nice_usec": 0,
+          "nr_periods": 207,
+          "nr_throttled": 12,
+          "throttled_usec": 298767,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 20.69475654099915,
+          "averageCoresUsed": 0.5662306283615864
+        },
+        "funds1": {
+          "usage_usec": 16069221,
+          "user_usec": 12368014,
+          "system_usec": 3701207,
+          "nice_usec": 0,
+          "nr_periods": 207,
+          "nr_throttled": 71,
+          "throttled_usec": 3098209,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 20.70154120799998,
+          "averageCoresUsed": 0.7762330755253213
+        },
+        "funds2": {
+          "usage_usec": 11610808,
+          "user_usec": 8830440,
+          "system_usec": 2780367,
+          "nice_usec": 0,
+          "nr_periods": 207,
+          "nr_throttled": 12,
+          "throttled_usec": 405033,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 20.69461695800055,
+          "averageCoresUsed": 0.5610545014466313
+        },
+        "matching0": {
+          "usage_usec": 9242892,
+          "user_usec": 6737845,
+          "system_usec": 2505047,
+          "nice_usec": 0,
+          "nr_periods": 207,
+          "nr_throttled": 3,
+          "throttled_usec": 196840,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 20.698991582999952,
+          "averageCoresUsed": 0.44653827520714445
+        },
+        "matching1": {
+          "usage_usec": 9179417,
+          "user_usec": 6719565,
+          "system_usec": 2459851,
+          "nice_usec": 0,
+          "nr_periods": 207,
+          "nr_throttled": 5,
+          "throttled_usec": 269405,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 20.70179116700001,
+          "averageCoresUsed": 0.44341172828719205
+        },
+        "matching2": {
+          "usage_usec": 14226258,
+          "user_usec": 11192490,
+          "system_usec": 3033769,
+          "nice_usec": 0,
+          "nr_periods": 207,
+          "nr_throttled": 37,
+          "throttled_usec": 1553702,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 20.69672079100019,
+          "averageCoresUsed": 0.6873677305530536
+        }
+      },
+      "cpuScope": "before/after the whole load process, including untimed seed, readiness, warmup, measurement, replay and final checkpoints",
+      "financialReplicas": 6,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "replays": [],
+      "limits": [
+        {
+          "service": "funds0",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "funds1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "funds2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching0",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "producer",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 2000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 512
+        }
+      ]
+    },
+    {
+      "case": "lb1",
+      "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+      "harnessSourceSha256": "39d35bbf6736aa6d55beb981b8242d2fa79fa2acdf5dba26b3abbecde9814d9b",
+      "runnerSha256": "2a5df2e18ff15440700fad3ddfa7b9e45ca52c00bd3b9994bc7c7ad4294c8f92",
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "admissionSeconds": 11.310078172,
+        "settlementSeconds": 11.359551255,
+        "admissionTps": 884.1671868154441,
+        "settledTps": 880.3164645785121,
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 214.8,
+          "p99UpperMs": 300.5,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 216.0,
+          "p99UpperMs": 272.3,
+          "resolutionMs": 0.1
+        },
+        "httpRequests": 10000,
+        "httpStatuses": {
+          "202": 10000
+        },
+        "routes": {
+          "was1": 10000
+        },
+        "uniqueOrderIds": 10000,
+        "maxOutstanding": 128,
+        "backlogAtLastNewOrder": 121,
+        "drainMs": 79.482583
+      },
+      "producerCpu": {
+        "usage_usec": 14255352,
+        "user_usec": 11578384,
+        "system_usec": 2676967,
+        "nice_usec": 0,
+        "nr_periods": 218,
+        "nr_throttled": 1,
+        "throttled_usec": 3804,
+        "nr_bursts": 0,
+        "burst_usec": 0,
+        "intervalSeconds": 21.728349250000065,
+        "averageCoresUsed": 0.6560715605213294
+      },
+      "resourceDeltas": {
+        "funds0": {
+          "usage_usec": 12191435,
+          "user_usec": 9168690,
+          "system_usec": 3022744,
+          "nice_usec": 0,
+          "nr_periods": 234,
+          "nr_throttled": 10,
+          "throttled_usec": 315346,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.467670582999745,
+          "averageCoresUsed": 0.5194991533941004
+        },
+        "funds1": {
+          "usage_usec": 17026228,
+          "user_usec": 13110488,
+          "system_usec": 3915739,
+          "nice_usec": 0,
+          "nr_periods": 234,
+          "nr_throttled": 47,
+          "throttled_usec": 1558626,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.460377999999764,
+          "averageCoresUsed": 0.7257439756512095
+        },
+        "funds2": {
+          "usage_usec": 12482637,
+          "user_usec": 9442667,
+          "system_usec": 3039970,
+          "nice_usec": 0,
+          "nr_periods": 235,
+          "nr_throttled": 6,
+          "throttled_usec": 148023,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.464463334000357,
+          "averageCoresUsed": 0.531980502699692
+        },
+        "matching0": {
+          "usage_usec": 9450441,
+          "user_usec": 6735355,
+          "system_usec": 2715085,
+          "nice_usec": 0,
+          "nr_periods": 235,
+          "nr_throttled": 0,
+          "throttled_usec": 0,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.475826374999997,
+          "averageCoresUsed": 0.40256052541196224
+        },
+        "matching1": {
+          "usage_usec": 9576833,
+          "user_usec": 6840276,
+          "system_usec": 2736558,
+          "nice_usec": 0,
+          "nr_periods": 235,
+          "nr_throttled": 5,
+          "throttled_usec": 221855,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.484262207999564,
+          "averageCoresUsed": 0.407797908027862
+        },
+        "matching2": {
+          "usage_usec": 14966134,
+          "user_usec": 11675769,
+          "system_usec": 3290365,
+          "nice_usec": 0,
+          "nr_periods": 234,
+          "nr_throttled": 20,
+          "throttled_usec": 600098,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.476193040999533,
+          "averageCoresUsed": 0.6375025956662859
+        },
+        "postgres": {
+          "usage_usec": 46040,
+          "user_usec": 27143,
+          "system_usec": 18896,
+          "nice_usec": 0,
+          "nr_periods": 11,
+          "nr_throttled": 0,
+          "throttled_usec": 0,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.502869334000025,
+          "averageCoresUsed": 0.001958909754622897
+        },
+        "was1": {
+          "usage_usec": 19182301,
+          "user_usec": 17442782,
+          "system_usec": 1739520,
+          "nice_usec": 0,
+          "nr_periods": 235,
+          "nr_throttled": 182,
+          "throttled_usec": 40603027,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.507514625000113,
+          "averageCoresUsed": 0.816007191998074
+        },
+        "lb": {
+          "usage_usec": 1190389,
+          "user_usec": 448493,
+          "system_usec": 741896,
+          "nice_usec": 0,
+          "nr_periods": 187,
+          "nr_throttled": 0,
+          "throttled_usec": 0,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 23.4888160419996,
+          "averageCoresUsed": 0.05067896984980016
+        }
+      },
+      "cpuScope": "before/after the whole load process, including untimed seed, readiness, warmup, measurement, replay and final checkpoints",
+      "financialReplicas": 6,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "replays": [
+        {
+          "backend": "http://was1:8080",
+          "httpStatus": 202,
+          "receipt": {
+            "status": "ACCEPTED",
+            "userId": "taker9",
+            "channel": 0,
+            "epoch": 1,
+            "sequence": 750,
+            "marketId": "BTC-USDT",
+            "orderId": "O2AAAAAAAAAOIAAAAAAAAAAQAAAAAAAC7h",
+            "admissionSequence": 12001,
+            "marketAdmissionSequence": 12001,
+            "reason": null,
+            "retiredThrough": null,
+            "appliedLogPosition": 15436864,
+            "protection": "LOCAL_QUORUM"
+          }
+        }
+      ],
+      "limits": [
+        {
+          "service": "funds0",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "funds1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "funds2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching0",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "postgres",
+          "imageId": "sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36",
+          "nanoCpus": 500000000,
+          "memoryBytes": 268435456,
+          "pidsLimit": 128
+        },
+        {
+          "service": "was1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 512
+        },
+        {
+          "service": "lb",
+          "imageId": "sha256:74e9b0945ee3c24b3b850376f718d8502744707f0c36f9b206a344b34699512c",
+          "nanoCpus": 500000000,
+          "memoryBytes": 134217728,
+          "pidsLimit": 128
+        },
+        {
+          "service": "producer",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 2000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 512
+        }
+      ]
+    },
+    {
+      "case": "lb2",
+      "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+      "harnessSourceSha256": "39d35bbf6736aa6d55beb981b8242d2fa79fa2acdf5dba26b3abbecde9814d9b",
+      "runnerSha256": "2a5df2e18ff15440700fad3ddfa7b9e45ca52c00bd3b9994bc7c7ad4294c8f92",
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "admissionSeconds": 14.178570672,
+        "settlementSeconds": 14.24270388,
+        "admissionTps": 705.2897101784816,
+        "settledTps": 702.1138741810308,
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 52.9,
+          "p99UpperMs": 82.0,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 265.3,
+          "p99UpperMs": 299.0,
+          "resolutionMs": 0.1
+        },
+        "httpRequests": 10000,
+        "httpStatuses": {
+          "202": 10000
+        },
+        "routes": {
+          "was1": 5000,
+          "was2": 5000
+        },
+        "uniqueOrderIds": 10000,
+        "maxOutstanding": 128,
+        "backlogAtLastNewOrder": 122,
+        "drainMs": 79.697583
+      },
+      "producerCpu": {
+        "usage_usec": 15481847,
+        "user_usec": 12579615,
+        "system_usec": 2902232,
+        "nice_usec": 0,
+        "nr_periods": 249,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0,
+        "intervalSeconds": 24.89987262500017,
+        "averageCoresUsed": 0.6217641043053285
+      },
+      "resourceDeltas": {
+        "funds0": {
+          "usage_usec": 13669235,
+          "user_usec": 10296794,
+          "system_usec": 3372442,
+          "nice_usec": 0,
+          "nr_periods": 268,
+          "nr_throttled": 4,
+          "throttled_usec": 90641,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.752516083000046,
+          "averageCoresUsed": 0.5109513795857934
+        },
+        "funds1": {
+          "usage_usec": 19892282,
+          "user_usec": 15172625,
+          "system_usec": 4719658,
+          "nice_usec": 0,
+          "nr_periods": 267,
+          "nr_throttled": 53,
+          "throttled_usec": 2238198,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.763787666999633,
+          "averageCoresUsed": 0.743253617443978
+        },
+        "funds2": {
+          "usage_usec": 13624641,
+          "user_usec": 10191896,
+          "system_usec": 3432746,
+          "nice_usec": 0,
+          "nr_periods": 268,
+          "nr_throttled": 10,
+          "throttled_usec": 283280,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.76633941699947,
+          "averageCoresUsed": 0.509021453689962
+        },
+        "matching0": {
+          "usage_usec": 11066988,
+          "user_usec": 7982643,
+          "system_usec": 3084345,
+          "nice_usec": 0,
+          "nr_periods": 268,
+          "nr_throttled": 2,
+          "throttled_usec": 7271,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.761651540999992,
+          "averageCoresUsed": 0.41353905169286365
+        },
+        "matching1": {
+          "usage_usec": 10972417,
+          "user_usec": 7965926,
+          "system_usec": 3006490,
+          "nice_usec": 0,
+          "nr_periods": 267,
+          "nr_throttled": 1,
+          "throttled_usec": 15150,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.76037187499969,
+          "averageCoresUsed": 0.4100248326612661
+        },
+        "matching2": {
+          "usage_usec": 16970707,
+          "user_usec": 13330954,
+          "system_usec": 3639753,
+          "nice_usec": 0,
+          "nr_periods": 267,
+          "nr_throttled": 17,
+          "throttled_usec": 527600,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.755853083999682,
+          "averageCoresUsed": 0.634280168407289
+        },
+        "postgres": {
+          "usage_usec": 54006,
+          "user_usec": 33248,
+          "system_usec": 20758,
+          "nice_usec": 0,
+          "nr_periods": 16,
+          "nr_throttled": 0,
+          "throttled_usec": 0,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.753238166999836,
+          "averageCoresUsed": 0.002018671521663366
+        },
+        "was1": {
+          "usage_usec": 18403055,
+          "user_usec": 16347789,
+          "system_usec": 2055267,
+          "nice_usec": 0,
+          "nr_periods": 267,
+          "nr_throttled": 66,
+          "throttled_usec": 3473592,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.753995832999863,
+          "averageCoresUsed": 0.6878619221918488
+        },
+        "was2": {
+          "usage_usec": 18690593,
+          "user_usec": 16538086,
+          "system_usec": 2152507,
+          "nice_usec": 0,
+          "nr_periods": 268,
+          "nr_throttled": 71,
+          "throttled_usec": 3987414,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.757596375000503,
+          "averageCoresUsed": 0.6985153949576178
+        },
+        "lb": {
+          "usage_usec": 1554994,
+          "user_usec": 604427,
+          "system_usec": 950568,
+          "nice_usec": 0,
+          "nr_periods": 218,
+          "nr_throttled": 0,
+          "throttled_usec": 0,
+          "nr_bursts": 0,
+          "burst_usec": 0,
+          "intervalSeconds": 26.763135292000698,
+          "averageCoresUsed": 0.05810208643472262
+        }
+      },
+      "cpuScope": "before/after the whole load process, including untimed seed, readiness, warmup, measurement, replay and final checkpoints",
+      "financialReplicas": 6,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "replays": [
+        {
+          "backend": "http://was1:8080",
+          "httpStatus": 202,
+          "receipt": {
+            "status": "ACCEPTED",
+            "userId": "taker14",
+            "channel": 0,
+            "epoch": 1,
+            "sequence": 750,
+            "marketId": "BTC-USDT",
+            "orderId": "O2AAAAAAAAAOIAAAAAAAAAAQAAAAAAAC7h",
+            "admissionSequence": 12001,
+            "marketAdmissionSequence": 12001,
+            "reason": null,
+            "retiredThrough": null,
+            "appliedLogPosition": 15590112,
+            "protection": "LOCAL_QUORUM"
+          }
+        },
+        {
+          "backend": "http://was2:8080",
+          "httpStatus": 202,
+          "receipt": {
+            "status": "ACCEPTED",
+            "userId": "taker14",
+            "channel": 0,
+            "epoch": 1,
+            "sequence": 750,
+            "marketId": "BTC-USDT",
+            "orderId": "O2AAAAAAAAAOIAAAAAAAAAAQAAAAAAAC7h",
+            "admissionSequence": 12001,
+            "marketAdmissionSequence": 12001,
+            "reason": null,
+            "retiredThrough": null,
+            "appliedLogPosition": 15590240,
+            "protection": "LOCAL_QUORUM"
+          }
+        }
+      ],
+      "limits": [
+        {
+          "service": "funds0",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "funds1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "funds2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching0",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "matching2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 128
+        },
+        {
+          "service": "postgres",
+          "imageId": "sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36",
+          "nanoCpus": 500000000,
+          "memoryBytes": 268435456,
+          "pidsLimit": 128
+        },
+        {
+          "service": "was1",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 512
+        },
+        {
+          "service": "was2",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 1000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 512
+        },
+        {
+          "service": "lb",
+          "imageId": "sha256:74e9b0945ee3c24b3b850376f718d8502744707f0c36f9b206a344b34699512c",
+          "nanoCpus": 500000000,
+          "memoryBytes": 134217728,
+          "pidsLimit": 128
+        },
+        {
+          "service": "producer",
+          "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+          "nanoCpus": 2000000000,
+          "memoryBytes": 805306368,
+          "pidsLimit": 512
+        }
+      ]
+    }
+  ],
+  "measuredAccepted": 30000,
+  "measuredSettled": 30000,
+  "warmupOrders": 6000,
+  "replicaCheckpoints": 18,
+  "interpretation": "Second WAS reduced observed HTTP tail latency but didnot increase endtoend settledthroughput in this singlecase shared8CPU VM comparison. Admission throughput is also paced by the endtoend outstanding128 cap. Wholeprocess CPU averages do notprove an isolated stage bottleneck."
+}

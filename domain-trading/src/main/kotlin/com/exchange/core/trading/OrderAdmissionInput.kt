@@ -1,5 +1,6 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
@@ -17,6 +18,13 @@ data class OrderAdmissionInput(
     val side: Side,
     val orderType: OrderType,
     val timeInForce: TimeInForce,
-    val price: Price,
-    val quantity: Quantity,
-)
+    val price: Price?,
+    val quantity: Quantity?,
+    val quoteBudget: Amount? = null,
+    val expiresAtEpochMillis: Long? = null,
+) {
+    init {
+        require((timeInForce == TimeInForce.GTD) == (expiresAtEpochMillis != null)) { "GTD expiration differs from order policy" }
+        require(expiresAtEpochMillis == null || orderType == OrderType.LIMIT) { "GTD requires a limit order" }
+    }
+}

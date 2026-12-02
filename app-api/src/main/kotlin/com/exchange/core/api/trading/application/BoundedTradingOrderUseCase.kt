@@ -16,8 +16,10 @@ data class BoundedTradingOrderSubmission(
     val side: Side,
     val orderType: OrderType,
     val timeInForce: TimeInForce,
-    val price: Long,
-    val quantity: Long,
+    val price: Long? = null,
+    val quantity: Long? = null,
+    val quoteBudget: Long? = null,
+    val expiresAtEpochMillis: Long? = null,
 )
 
 data class BoundedTradingCancellation(

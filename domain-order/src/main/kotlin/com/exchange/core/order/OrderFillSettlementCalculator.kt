@@ -85,9 +85,23 @@ class OrderFillSettlementCalculator(
         require(market.marketId == reservation.marketId) {
             "reservation market must match settlement market"
         }
-        market.requireOrderUnits(reservation.limitPrice, reservation.initialQuantity)
-        market.requireOrderUnits(reservation.limitPrice, reservation.remainingQuantity)
+        if (reservation.orderType == OrderType.LIMIT) {
+            val limitPrice = requireNotNull(reservation.limitPrice)
+            market.requireOrderUnits(limitPrice, requireNotNull(reservation.initialQuantity))
+            market.requireOrderUnits(limitPrice, requireNotNull(reservation.remainingQuantity))
+        } else {
+            require(liquidityRole == LiquidityRole.TAKER) { "market orders cannot be makers" }
+            if (reservation.side == Side.SELL) {
+                market.requireQuantityUnits(requireNotNull(reservation.initialQuantity))
+                market.requireQuantityUnits(requireNotNull(reservation.remainingQuantity))
+            }
+        }
         market.requireOrderUnits(executionPrice, filledQuantity)
+        require(filledQuantity.value > 0) { "filled quantity must be positive" }
+
+        if (reservation.orderType == OrderType.MARKET && reservation.side == Side.BUY) {
+            return calculateMarketBuy(market, reservation, executionPrice, filledQuantity)
+        }
 
         return when (reservation.side) {
             Side.BUY -> {
@@ -139,21 +153,22 @@ class OrderFillSettlementCalculator(
             "BUY reservation asset must be market quote asset"
         }
 
-        require(executionPrice <= reservation.limitPrice) {
+        val limitPrice = requireNotNull(reservation.limitPrice)
+        require(executionPrice <= limitPrice) {
             "BUY execution price must not exceed limit price"
         }
 
         // 주문별 거래 예약은 지정가로 잡았으므로 체결 수량의 지정가 대금만큼 줄인다.
         val tradeReserveAmountToReduce =
             calculateQuoteAmount(
-                price = reservation.limitPrice,
+                price = limitPrice,
                 quantity = filledQuantity,
                 baseAssetScale = market.baseAssetScale,
             )
 
         // 같은 가격이면 같은 수량·scale로 계산한 대금을 재사용하고, 가격 개선 때만 다시 계산한다.
         val executionTradeAmount =
-            if (executionPrice == reservation.limitPrice) {
+            if (executionPrice == limitPrice) {
                 tradeReserveAmountToReduce
             } else {
                 calculateQuoteAmount(
@@ -175,11 +190,11 @@ class OrderFillSettlementCalculator(
 
         // 이번 체결 이후에도 남아 있을 수량과 그 수량의 지정가 기준 거래대금이다.
         val nextRemainingQuantity =
-            reservation.remainingQuantity - filledQuantity
+            requireNotNull(reservation.remainingQuantity) - filledQuantity
 
         val nextRemainingTradeReserveAmount =
             calculateQuoteAmount(
-                price = reservation.limitPrice,
+                price = limitPrice,
                 quantity = nextRemainingQuantity,
                 baseAssetScale = market.baseAssetScale,
             )
@@ -286,8 +301,10 @@ class OrderFillSettlementCalculator(
             "SELL reservation asset must be market base asset"
         }
 
-        require(executionPrice >= reservation.limitPrice) {
-            "SELL execution price must not be below limit price"
+        if (reservation.orderType == OrderType.LIMIT) {
+            require(executionPrice >= requireNotNull(reservation.limitPrice)) {
+                "SELL execution price must not be below limit price"
+            }
         }
 
         // SELL 예약 자산은 base이므로 체결 수량 자체가 예약 감소액이자 hold 소비액이다.
@@ -342,6 +359,34 @@ class OrderFillSettlementCalculator(
             creditAmount = creditAmount,
             feeAssetId = market.quoteAssetId,
             actualFeeAmount = actualFeeAmount,
+        )
+    }
+
+    private fun calculateMarketBuy(
+        market: MarketDefinition,
+        reservation: OrderReservation,
+        executionPrice: Price,
+        filledQuantity: Quantity,
+    ): OrderFillSettlementPlan {
+        require(reservation.assetId == market.quoteAssetId) { "BUY reservation asset must be market quote asset" }
+        val executionTradeAmount = calculateQuoteAmount(executionPrice, filledQuantity, market.baseAssetScale)
+        val feeCalculation =
+            tradingFeeCalculator.calculateFee(
+                feeBaseAmount = executionTradeAmount,
+                feeRate = reservation.feePolicySnapshot.rateFor(LiquidityRole.TAKER),
+                previousRemainder = reservation.feeRemainder,
+            )
+        val totalSpend = Amount(Math.addExact(executionTradeAmount.value, feeCalculation.actualFeeAmount.value))
+        val updatedReservation = reservation.applyMarketBuyFill(totalSpend, feeCalculation.remainder)
+        return OrderFillSettlementPlan(
+            updatedReservation = updatedReservation,
+            reservedAmountToReduce = totalSpend,
+            holdAmountToConsume = totalSpend,
+            holdAmountToRelease = Amount.ZERO,
+            creditAssetId = market.baseAssetId,
+            creditAmount = Amount(filledQuantity.value),
+            feeAssetId = market.quoteAssetId,
+            actualFeeAmount = feeCalculation.actualFeeAmount,
         )
     }
 }

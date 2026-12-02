@@ -46,7 +46,14 @@ sealed interface BoundedTradingCommand {
     data class Admit(
         val token: RequestToken,
         val intent: OrderIntent,
-    ) : BoundedTradingCommand
+        val allowLimitIoc: Boolean = false,
+        val allowLimitFok: Boolean = false,
+    ) : BoundedTradingCommand {
+        init {
+            require(!allowLimitIoc || (intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.IOC))
+            require(!allowLimitFok || (intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.FOK))
+        }
+    }
 
     data class Acknowledge(
         val userId: UserId,
@@ -86,7 +93,22 @@ data class BoundedMarketProgress(
     val marketId: String,
     val lastAssigned: Long,
     val executedThrough: Long,
-)
+    val dispatchIssued: Long? = null,
+    val settledResultThrough: Long? = null,
+    val settledDispatchThrough: Long? = settledResultThrough,
+) {
+    init {
+        val split = dispatchIssued != null
+        require(split == (settledResultThrough != null) && split == (settledDispatchThrough != null)) {
+            "분리 정산 진척의 순번이 함께 필요합니다"
+        }
+        if (dispatchIssued != null && settledResultThrough != null && settledDispatchThrough != null) {
+            require(settledDispatchThrough in 0..dispatchIssued && settledResultThrough >= settledDispatchThrough) {
+                "정산된 주문·취소 전달 순번이 범위를 벗어났습니다"
+            }
+        }
+    }
+}
 
 data class BoundedTradingReply(
     val correlationId: Long,
@@ -102,11 +124,23 @@ data class BoundedTradingReply(
     val lineage: ClusterLineage? = null,
 )
 
+private val splitOnlyLimitDurations = setOf(TimeInForce.FOK, TimeInForce.GTD)
+
 class BoundedTradingCodec {
     fun encode(
         correlationId: Long,
         command: BoundedTradingCommand,
     ): ByteArray {
+        require(command !is BoundedTradingCommand.Admit || command.intent.timeInForce !in splitOnlyLimitDurations) {
+            "FOK and GTD require split input contract 2"
+        }
+        return frame(COMMAND_KIND, encodeCommandBody(correlationId, command))
+    }
+
+    internal fun encodeCommandBody(
+        correlationId: Long,
+        command: BoundedTradingCommand,
+    ): WireCommand {
         val builder = WireCommand.newBuilder().setCorrelationId(correlationId)
         when (command) {
             is BoundedTradingCommand.Initialize -> {
@@ -117,6 +151,7 @@ class BoundedTradingCodec {
             is BoundedTradingCommand.Admit -> {
                 val t = command.token
                 val i = command.intent
+                require((i.timeInForce == TimeInForce.FOK) == command.allowLimitFok) { "FOK admission marker differs" }
                 builder.admission =
                     BoundedOrderCommand
                         .newBuilder()
@@ -129,9 +164,14 @@ class BoundedTradingCodec {
                         .setSide(WireSide.valueOf(i.side.name))
                         .setOrderType(WireOrderType.valueOf(i.orderType.name))
                         .setTimeInForce(WireTimeInForce.valueOf(i.timeInForce.name))
-                        .setPrice(i.price.value)
-                        .setQuantity(i.quantity.value)
-                        .build()
+                        .apply {
+                            i.price?.let { price = it.value }
+                            i.quantity?.let { quantity = it.value }
+                            i.quoteBudget?.let { quoteBudget = it.value }
+                            i.expiresAtEpochMillis?.let { expiresAtEpochMillis = it }
+                            if (command.allowLimitIoc) allowLimitIoc = true
+                            if (command.allowLimitFok) allowLimitFok = true
+                        }.build()
             }
 
             is BoundedTradingCommand.Acknowledge -> {
@@ -198,7 +238,7 @@ class BoundedTradingCodec {
                 builder.progress = true
             }
         }
-        return frame(COMMAND_KIND, builder.build())
+        return builder.build()
     }
 
     fun decode(
@@ -209,6 +249,17 @@ class BoundedTradingCodec {
         AdmissionMessageFormat.readValues {
             validate(bytes, offset, length, COMMAND_KIND)
             val wire = WireCommand.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
+            val envelope = decodeCommandBody(wire)
+            val admission = envelope.command as? BoundedTradingCommand.Admit
+            require(admission == null || admission.intent.timeInForce !in splitOnlyLimitDurations) {
+                "FOK and GTD require split input contract 2"
+            }
+            envelope
+        }
+
+    internal fun decodeCommandBody(wire: WireCommand): BoundedCommandEnvelope =
+        AdmissionMessageFormat.readValues {
+            require(wire.serializedSize in 1..MAX_BODY_BYTES)
             known(wire)
             require(wire.hasCorrelationId()) { "missing correlation" }
             val command: BoundedTradingCommand =
@@ -226,9 +277,17 @@ class BoundedTradingCodec {
                         known(w)
                         require(
                             w.hasUserId() && w.hasChannel() && w.hasEpoch() && w.hasSequence() && w.hasMarketId() &&
-                                w.hasConfigurationVersion() && w.hasSide() && w.hasOrderType() && w.hasTimeInForce() && w.hasPrice() &&
-                                w.hasQuantity(),
+                                w.hasConfigurationVersion() && w.hasSide() && w.hasOrderType() && w.hasTimeInForce(),
                         )
+                        requireOrderInputFields(
+                            OrderType.valueOf(w.orderType.name),
+                            Side.valueOf(w.side.name),
+                            w.hasPrice(),
+                            w.hasQuantity(),
+                            w.hasQuoteBudget(),
+                        )
+                        val timeInForce = TimeInForce.valueOf(w.timeInForce.name)
+                        require((timeInForce == TimeInForce.FOK) == w.allowLimitFok) { "FOK admission marker differs" }
                         BoundedTradingCommand.Admit(
                             RequestToken(UserId(text(w.userId)), w.channel, w.epoch, w.sequence),
                             OrderIntent(
@@ -236,10 +295,14 @@ class BoundedTradingCodec {
                                 w.configurationVersion,
                                 Side.valueOf(w.side.name),
                                 OrderType.valueOf(w.orderType.name),
-                                TimeInForce.valueOf(w.timeInForce.name),
-                                Price(w.price),
-                                Quantity(w.quantity),
+                                timeInForce,
+                                if (w.hasPrice()) Price(w.price) else null,
+                                if (w.hasQuantity()) Quantity(w.quantity) else null,
+                                if (w.hasQuoteBudget()) Amount(w.quoteBudget) else null,
+                                if (w.hasExpiresAtEpochMillis()) w.expiresAtEpochMillis else null,
                             ),
+                            allowLimitIoc = w.allowLimitIoc,
+                            allowLimitFok = w.allowLimitFok,
                         )
                     }
 
@@ -311,7 +374,9 @@ class BoundedTradingCodec {
             BoundedCommandEnvelope(wire.correlationId, command)
         }
 
-    fun encode(response: BoundedTradingReply): ByteArray {
+    fun encode(response: BoundedTradingReply): ByteArray = frame(RESPONSE_KIND, encodeResponseBody(response))
+
+    internal fun encodeResponseBody(response: BoundedTradingReply): WireResponse {
         val b =
             WireResponse
                 .newBuilder()
@@ -370,7 +435,7 @@ class BoundedTradingCodec {
                     .setExecutedThrough(p.executedThrough),
             )
         }
-        return frame(RESPONSE_KIND, b.build())
+        return b.build()
     }
 
     fun decodeResponse(
@@ -381,6 +446,12 @@ class BoundedTradingCodec {
         AdmissionMessageFormat.readValues {
             validate(bytes, offset, length, RESPONSE_KIND)
             val w = WireResponse.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
+            decodeResponseBody(w)
+        }
+
+    internal fun decodeResponseBody(w: WireResponse): BoundedTradingReply =
+        AdmissionMessageFormat.readValues {
+            require(w.serializedSize in 1..MAX_BODY_BYTES)
             known(w)
             require(w.hasCorrelationId() && w.hasCode() && w.hasAppliedLogPosition())
             require(w.hasLineageHigh() == w.hasLineageLow()) { "incomplete response lineage" }

@@ -91,7 +91,7 @@ class TradingOrderHttpTest {
         assertEquals("R1", submitted.requestId)
         assertEquals("O1", submitted.order.orderId.value)
         assertEquals("buyer", submitted.order.userId.value)
-        assertEquals(100_000_000L, submitted.order.quantity.value)
+        assertEquals(100_000_000L, requireNotNull(submitted.order.quantity).value)
     }
 
     @Test

@@ -56,7 +56,7 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.time.Instant
 
-/** 현재 금융 상태를 담는다. 형식 3은 취소 최초 응답을 더하며, 취소가 없으면 기존 형식 2를 유지한다. */
+/** 형식 4는 시장가의 예산 원문을 보존한다. 기존 지정가 형식 2·취소 형식 3도 읽는다. */
 internal class BoundedTradingStateCodec {
     private val reservations = TradingHistoryCodec(64 * 1024)
 
@@ -82,7 +82,19 @@ internal class BoundedTradingStateCodec {
         target: OutputStream,
     ) {
         require(position >= 0)
-        val version = if (state.inbox.channels.any { it.cancelEntries.isNotEmpty() }) 3 else 2
+        val hasMarketOrders =
+            state.liveOrders.any { it.order.orderType == OrderType.MARKET } ||
+                state.inbox.channels.any { channel -> channel.entries.any { it.intent.orderType == OrderType.MARKET } }
+        val hasExpiringOrders =
+            state.liveOrders.any { it.order.timeInForce == TimeInForce.GTD } ||
+                state.inbox.channels.any { channel -> channel.entries.any { it.intent.timeInForce == TimeInForce.GTD } }
+        val version =
+            when {
+                hasExpiringOrders -> 5
+                hasMarketOrders -> 4
+                state.inbox.channels.any { it.cancelEntries.isNotEmpty() } -> 3
+                else -> 2
+            }
         val digest = MessageDigest.getInstance("SHA-256")
         val checked = DigestOutputStream(target, digest)
         val out = DataOutputStream(checked)
@@ -160,7 +172,7 @@ internal class BoundedTradingStateCodec {
                 writeIntent(out, e.intent)
                 writeReceipt(out, e.receipt)
             }
-            if (version == 3) {
+            if (version >= 3) {
                 out.rows(c.cancelEntries) { e ->
                     out.writeLong(e.sequence)
                     out.text(e.intent.marketId.value)
@@ -187,7 +199,7 @@ internal class BoundedTradingStateCodec {
         val input = DataInputStream(checked)
         require(input.readInt() == MAGIC) { "unsupported bounded snapshot" }
         val version = input.readInt()
-        require(version == 2 || version == 3) { "unsupported bounded snapshot" }
+        require(version in 2..5) { "unsupported bounded snapshot" }
         require(input.readLong() == expectedPosition) { "snapshot framework position differs" }
         val manifest = decodeManifest(input.blob(MAX_MANIFEST_BYTES))
         require(manifest == expected) { "snapshot execution manifest differs" }
@@ -220,7 +232,7 @@ internal class BoundedTradingStateCodec {
                 TradingLiveOrderSnapshot(
                     input.readLong(),
                     input.readLong(),
-                    readOrder(input),
+                    readOrder(input, version),
                     reservations.decodeReservation(
                         input.blob(64 * 1024),
                     ),
@@ -267,11 +279,11 @@ internal class BoundedTradingStateCodec {
                 val processed = input.readLong()
                 val entries =
                     input.rows(minOf(limits.requestWindow, limits.maxInboxEntries - entryCount)) {
-                        TradingInboxEntrySnapshot(input.readLong(), readIntent(input), readReceipt(input))
+                        TradingInboxEntrySnapshot(input.readLong(), readIntent(input, version), readReceipt(input))
                     }
                 entryCount = Math.addExact(entryCount, entries.size)
                 val cancellations =
-                    if (version == 3) {
+                    if (version >= 3) {
                         input.rows(minOf(limits.requestWindow - entries.size, limits.maxInboxEntries - entryCount)) {
                             TradingCancelInboxEntrySnapshot(
                                 input.readLong(),
@@ -313,7 +325,8 @@ internal class BoundedTradingStateCodec {
         m: TradingClusterManifest,
     ) {
         out.writeInt(MANIFEST_MAGIC)
-        out.writeInt(1)
+        val manifestVersion = if (m.markets.any { it.market.marketOrderProtectionBps != null }) 2 else 1
+        out.writeInt(manifestVersion)
         out.writeLong(m.lineage.high)
         out.writeLong(m.lineage.low)
         out.text(m.algorithmId)
@@ -344,6 +357,7 @@ internal class BoundedTradingStateCodec {
             out.writeInt(d.baseAssetScale)
             out.writeLong(d.priceTick)
             out.writeLong(d.quantityStep)
+            if (manifestVersion >= 2) out.writeInt(d.marketOrderProtectionBps ?: -1)
             val p = c.feePolicySnapshot
             out.text(p.productType.name)
             out.text(p.feeTier.name)
@@ -354,7 +368,9 @@ internal class BoundedTradingStateCodec {
     }
 
     private fun readManifest(input: DataInputStream): TradingClusterManifest {
-        require(input.readInt() == MANIFEST_MAGIC && input.readInt() == 1)
+        require(input.readInt() == MANIFEST_MAGIC)
+        val manifestVersion = input.readInt()
+        require(manifestVersion in 1..2)
         val lineage = ClusterLineage(input.readLong(), input.readLong())
         val algorithm = input.text()
         val artifact = input.text()
@@ -390,6 +406,7 @@ internal class BoundedTradingStateCodec {
                         input.readInt(),
                         input.readLong(),
                         input.readLong(),
+                        if (manifestVersion >= 2) input.readInt().also { require(it >= -1) }.takeIf { it >= 0 } else null,
                     )
                 val policy =
                     TradingFeePolicySnapshot(
@@ -413,21 +430,46 @@ internal class BoundedTradingStateCodec {
         out.text(o.side.name)
         out.text(o.orderType.name)
         out.text(o.timeInForce.name)
-        out.writeLong(o.price.value)
-        out.writeLong(o.quantity.value)
+        out.writeLong(o.price?.value ?: -1L)
+        out.writeLong(o.quantity?.value ?: -1L)
+        if (o.orderType == OrderType.MARKET) out.nullableLong(o.quoteBudget?.value)
+        if (o.timeInForce == TimeInForce.GTD) out.writeLong(requireNotNull(o.expiresAtEpochMillis))
     }
 
-    private fun readOrder(i: DataInputStream) =
-        OrderAdmissionInput(
-            MarketId(i.text()),
-            OrderId(i.text()),
-            UserId(i.text()),
-            Side.valueOf(i.text()),
-            OrderType.valueOf(i.text()),
-            TimeInForce.valueOf(i.text()),
-            Price(i.readLong()),
-            Quantity(i.readLong()),
+    private fun readOrder(
+        i: DataInputStream,
+        version: Int,
+    ): OrderAdmissionInput {
+        val market = MarketId(i.text())
+        val orderId = OrderId(i.text())
+        val userId = UserId(i.text())
+        val side = Side.valueOf(i.text())
+        val orderType = OrderType.valueOf(i.text())
+        val timeInForce = TimeInForce.valueOf(i.text())
+        val price = i.readLong()
+        val quantity = i.readLong()
+        require(orderType != OrderType.MARKET || version >= 4) { "market order in a legacy snapshot" }
+        val budget = if (orderType == OrderType.MARKET) i.nullableLong()?.let(::Amount) else null
+        val expiresAt =
+            if (timeInForce == TimeInForce.GTD) {
+                require(version >= 5)
+                i.readLong()
+            } else {
+                null
+            }
+        return OrderAdmissionInput(
+            market,
+            orderId,
+            userId,
+            side,
+            orderType,
+            timeInForce,
+            price.takeIf { it != -1L }?.let(::Price),
+            quantity.takeIf { it != -1L }?.let(::Quantity),
+            budget,
+            expiresAtEpochMillis = expiresAt,
         )
+    }
 
     private fun writeIntent(
         o: DataOutputStream,
@@ -438,20 +480,55 @@ internal class BoundedTradingStateCodec {
         o.text(i.side.name)
         o.text(i.orderType.name)
         o.text(i.timeInForce.name)
-        o.writeLong(i.price.value)
-        o.writeLong(i.quantity.value)
+        o.writeLong(i.price?.value ?: -1L)
+        o.writeLong(i.quantity?.value ?: -1L)
+        if (i.orderType == OrderType.MARKET) o.nullableLong(i.quoteBudget?.value)
+        if (i.timeInForce == TimeInForce.GTD) o.writeLong(requireNotNull(i.expiresAtEpochMillis))
     }
 
-    private fun readIntent(i: DataInputStream) =
-        OrderIntent(
-            MarketId(i.text()),
-            i.readLong(),
-            Side.valueOf(i.text()),
-            OrderType.valueOf(i.text()),
-            TimeInForce.valueOf(i.text()),
-            Price(i.readLong()),
-            Quantity(i.readLong()),
+    private fun readIntent(
+        i: DataInputStream,
+        version: Int,
+    ): OrderIntent {
+        val marketId = MarketId(i.text())
+        val configurationVersion = i.readLong()
+        val side = Side.valueOf(i.text())
+        val orderType = OrderType.valueOf(i.text())
+        val timeInForce = TimeInForce.valueOf(i.text())
+        val price = i.readLong()
+        val quantity = i.readLong()
+        require(orderType != OrderType.MARKET || version >= 4) { "market intent in a legacy snapshot" }
+        val budget = if (orderType == OrderType.MARKET) i.nullableLong()?.let(::Amount) else null
+        val expiresAt =
+            if (timeInForce == TimeInForce.GTD) {
+                require(version >= 5)
+                i.readLong()
+            } else {
+                null
+            }
+        return OrderIntent(
+            marketId,
+            configurationVersion,
+            side,
+            orderType,
+            timeInForce,
+            price.takeIf { it != -1L }?.let(::Price),
+            quantity.takeIf { it != -1L }?.let(::Quantity),
+            budget,
+            expiresAtEpochMillis = expiresAt,
         )
+    }
+
+    private fun DataOutputStream.nullableLong(value: Long?) {
+        writeBoolean(value != null)
+        if (value != null) writeLong(value)
+    }
+
+    private fun DataInputStream.nullableLong(): Long? {
+        val presence = readUnsignedByte()
+        require(presence in 0..1) { "invalid optional number presence" }
+        return if (presence == 1) readLong() else null
+    }
 
     private fun writeReceipt(
         o: DataOutputStream,

@@ -84,8 +84,8 @@ fun main(args: Array<String>) {
                         it.order.marketId.value,
                         it.order.side.name,
                         it.phase.name,
-                        it.order.quantity.value,
-                        it.reservation.remainingQuantity.value,
+                        requireNotNull(it.order.quantity).value,
+                        requireNotNull(it.reservation.remainingQuantity).value,
                         it.reservation.remainingAmount.value,
                     )
                 },

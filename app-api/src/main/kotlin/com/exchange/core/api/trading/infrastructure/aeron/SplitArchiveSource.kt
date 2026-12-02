@@ -39,6 +39,8 @@ internal class SplitArchiveContinuityException(
 internal data class SplitArchiveRead(
     val position: Long,
     val caughtUp: Boolean,
+    val leadershipTermId: Long? = null,
+    val livePosition: Long = position,
 )
 
 internal fun interface SplitArchiveSource : AutoCloseable {
@@ -46,6 +48,12 @@ internal fun interface SplitArchiveSource : AutoCloseable {
         afterPosition: Long,
         consume: (RecordedApplicationFrame) -> Unit,
     ): SplitArchiveRead
+
+    fun readThrough(
+        afterPosition: Long,
+        throughPosition: Long,
+        consume: (RecordedApplicationFrame) -> Unit,
+    ): SplitArchiveRead = error("이 Archive 원본은 끝 위치를 제한할 수 없습니다")
 
     override fun close() = Unit
 }
@@ -67,6 +75,7 @@ internal class AeronSplitArchiveSource(
     private val clusterId: Int,
     private val topologySha256: String,
     private val timeoutMs: Long = SPLIT_ARCHIVE_READ_TIMEOUT_MS,
+    private val protectedThrough: (() -> Long?)? = null,
 ) : SplitArchiveSource {
     private class Connection(
         val member: SplitArchiveMember,
@@ -118,6 +127,23 @@ internal class AeronSplitArchiveSource(
         afterPosition: Long,
         consume: (RecordedApplicationFrame) -> Unit,
     ): SplitArchiveRead {
+        val limit =
+            if (protectedThrough == null) {
+                Long.MAX_VALUE
+            } else {
+                checkNotNull(protectedThrough()) {
+                    "검증된 외부 Archive 위치가 없습니다"
+                }
+            }
+        return readThrough(afterPosition, limit, consume)
+    }
+
+    override fun readThrough(
+        afterPosition: Long,
+        throughPosition: Long,
+        consume: (RecordedApplicationFrame) -> Unit,
+    ): SplitArchiveRead {
+        require(throughPosition >= afterPosition) { "외부 보존 범위가 이전 재생 위치보다 앞서야 합니다" }
         if (afterPosition == 0L) frontier = null
         val previous = frontier
         require(afterPosition == (previous?.boundary?.frame?.position ?: 0L)) { "Archive 재생 시작 위치를 이어갈 수 없습니다" }
@@ -126,7 +152,8 @@ internal class AeronSplitArchiveSource(
             throw SplitArchiveContinuityException("Archive 리더 임기가 이전 읽기보다 오래됐습니다")
         }
         if (leader.position < afterPosition) error("리더가 이전 Archive 재생 위치까지 적용하지 않았습니다")
-        if (leader.position == afterPosition &&
+        val requestedEnd = minOf(leader.position, throughPosition)
+        if (requestedEnd == afterPosition &&
             (
                 previous == null || (
                     previous.leaderMemberId == leader.connection.member.memberId && previous.leaderTerm == leader.term &&
@@ -134,12 +161,13 @@ internal class AeronSplitArchiveSource(
                 )
             )
         ) {
-            return SplitArchiveRead(afterPosition, afterPosition > 0L)
+            val caughtUp = afterPosition > 0L && (throughPosition == Long.MAX_VALUE || afterPosition == throughPosition)
+            return SplitArchiveRead(afterPosition, caughtUp, leader.term, leader.position)
         }
 
         return try {
             val client = archive(leader.aeron)
-            readCommitted(leader, client, previous, afterPosition, consume)
+            readCommitted(leader, client, previous, afterPosition, throughPosition, consume)
         } catch (failure: Exception) {
             try {
                 closeArchive()
@@ -155,6 +183,7 @@ internal class AeronSplitArchiveSource(
         client: AeronArchive,
         previous: Frontier?,
         from: Long,
+        throughPosition: Long,
         consume: (RecordedApplicationFrame) -> Unit,
     ): SplitArchiveRead {
         val recordingId = recordingId(leader)
@@ -165,7 +194,8 @@ internal class AeronSplitArchiveSource(
             counterId != CountersReader.NULL_COUNTER_ID &&
                 counterId == RecordingPos.findCounterIdBySession(reader, recordingSessionId, clusterId.toLong()),
         ) { "활성 Archive 세션과 recording.log의 기록이 일치하지 않습니다" }
-        val bound = minOf(leader.position, reader.getCounterValue(counterId), client.getMaxRecordedPosition(recordingId))
+        val recorded = minOf(reader.getCounterValue(counterId), client.getMaxRecordedPosition(recordingId))
+        val bound = minOf(leader.position, recorded, throughPosition)
         check(bound >= from) { "새 Archive가 이전 읽기 범위까지 기록하지 않았습니다" }
         require(bound % FrameDescriptor.FRAME_ALIGNMENT == 0L) { "Archive 끝 위치가 정렬되지 않았습니다" }
 
@@ -209,7 +239,8 @@ internal class AeronSplitArchiveSource(
             frontier = Frontier(leader.connection.member.memberId, leader.term, recordingId, leader.aeron, boundary)
         }
         val position = boundary?.frame?.position ?: from
-        return SplitArchiveRead(position, position == leader.position && position > 0L)
+        val target = if (throughPosition == Long.MAX_VALUE) leader.position else throughPosition
+        return SplitArchiveRead(position, position == target && position > 0L, leader.term, leader.position)
     }
 
     private fun selectLeader(): Leader {

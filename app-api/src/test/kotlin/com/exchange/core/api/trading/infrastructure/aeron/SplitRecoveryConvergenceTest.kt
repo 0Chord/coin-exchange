@@ -464,8 +464,8 @@ private fun observedRecoveryResult(result: MatchingResultEnvelope): Map<String, 
                 mapOf(
                     "orderId" to it.orderId.value,
                     "originInputSequence" to it.origin.dispatchSequence,
-                    "beforeQuantity" to it.beforeQuantity.value,
-                    "afterQuantity" to it.afterQuantity.value,
+                    "beforeQuantity" to it.beforeQuantity?.value,
+                    "afterQuantity" to it.afterQuantity?.value,
                     "disposition" to it.disposition.name,
                 )
             },
@@ -621,7 +621,7 @@ private class RecoveryOwners {
                             .toLong(),
                     "activeOrders" to savedFunds.dispatch.activeOrders.toLong(),
                     "activeBytes" to savedFunds.dispatch.activeBytes,
-                    "remainingQuantity" to savedFunds.financial.liveOrders.sumOf { it.reservation.remainingQuantity.value },
+                    "remainingQuantity" to savedFunds.financial.liveOrders.sumOf { requireNotNull(it.reservation.remainingQuantity).value },
                     "pendingOrders" to
                         savedFunds.financial.markets
                             .single()

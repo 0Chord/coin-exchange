@@ -1,0 +1,68 @@
+{
+  "base": "ec235cc800f15f0267160801892848ef8f3a6485",
+  "date": "2026-12-01",
+  "tests": {
+    "domain-matching": {
+      "tests": 189,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "domain-trading": {
+      "tests": 481,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "app-api": {
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "같은 지정가 매수 주문이 첫 체결 뒤 남은 수량까지 실제 HTTP로 체결된다()",
+        "시장가 매도는 가격 보호 밖 호가를 남기고 잔량을 한 번 반환한다()",
+        "시장가 매수는 수수료 포함 예산과 반환을 HTTP에서 확인하고 같은 기록으로 복원한다()"
+      ]
+    }
+  },
+  "red": {
+    "class": "MatchingPlanContractTest",
+    "tests": 29,
+    "failures": 1,
+    "case": "시장가의 뒤쪽 maker 인덱스가 손상돼도 앞쪽 maker를 쓰기 전에 거절한다",
+    "observed": "앞 maker의 잔량과 인덱스, seen order ID가 변경된 뒤 뒤쪽 maker 인덱스 조회에서 실패"
+  },
+  "reviewedSourcesSha256": {
+    "domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingEngine.kt": "da9fb4bde1a4d8674d0426191598474365941c9976cbe96795b2649bfc2f0d9f",
+    "domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingPlanContractTest.kt": "755625758dca9638bb526444121cef0d4da0a0311953ad04d38f376362aa8e9d",
+    "domain-matching/src/main/kotlin/com/exchange/core/matching/MarketOrderMatching.kt": "a7dbb6c90c61b81dd077dd7024a7ee1cb0f45bce4c3e188d28b25466af65a6e6",
+    "domain-matching/src/test/kotlin/com/exchange/core/matching/MarketOrderMatchingTest.kt": "87fbe022622e2921faf4996ff020984372d3bd8ead0ab33a4d8aa3072d0a60ed"
+  },
+  "priorIndependentReview": {
+    "patchSha256": "6a2ff2a6a498d296f09f12b3a3070adce5504b6a72acce92677e4e944849766d",
+    "suppliedCases": 41,
+    "independentCases": 4,
+    "passed": 45,
+    "issuedPlanComparisons": 3000,
+    "mutatedBookComparisons": 3000,
+    "failures": 0,
+    "skipped": 0
+  },
+  "currentFollowup": {
+    "change": "budget-bound quantity search; cluster performance not remeasured",
+    "smallExhaustiveComparisons": 3168,
+    "productPatchSha256": "a7d1922bf9538ac7b3dd0ea1afe5f006578e6387f9bb2d82307e74cbf422f91e",
+    "independentReview": {
+      "suppliedCases": 44,
+      "independentCases": 2,
+      "passed": 46,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "bigIntegerOracleCombinations": 57456,
+      "multiMakerExecutions": 55,
+      "unresolvedDefects": 0
+    }
+  }
+}

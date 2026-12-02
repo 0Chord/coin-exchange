@@ -1,0 +1,1904 @@
+{
+  "schemaVersion": 1,
+  "recordedThroughUtc": "2026-12-01T08:00:56Z",
+  "status": "Fully guarded same-image64/128 and512/512 profiles both completed250k warmup and500k measurement; selected512/512 observed19616.76TPS; no50000TPS or300s reproduction claim",
+  "scope": {
+    "fundsNodes": 3,
+    "matchingNodes": 3,
+    "archiveCatalogConsensusSyncEveryNode": [
+      2,
+      2,
+      2
+    ],
+    "transport": "direct Aeron",
+    "http": false,
+    "postgresql": false,
+    "makerAccounts": 1,
+    "takerAccounts": 16,
+    "quantityPerTakerOrder": 1,
+    "price": 100,
+    "makerFeePpm": 10000,
+    "takerFeePpm": 10000,
+    "globalCombinedOutstandingCurrent": 1024,
+    "globalUnsettledCurrent": 1024,
+    "dockerVmVcpus": 8,
+    "dockerVmNominalMemoryGiB": 10,
+    "nodeMemoryMiB": 768,
+    "nodeHeapMaxMiB": 256,
+    "fixedCountTps": "phase order count / first attempted offer to last settled frontier; drain included",
+    "settlementLatency": "first attempted offer to1ms-polled funds frontier;0.1ms histogram upper bounds"
+  },
+  "comparisonLimits": [
+    "Single runs, no confidence interval or causal percentage attribution",
+    "Diagnostic2k/10k CPU1 SHM256/probe-on, noquota short runs, and steady50k/200k SHM512/probe-off are separate cohorts",
+    "Historical300s in-window observed lower bound is a different boundary from current fixed-count including-drain TPS",
+    "Surviving957-file runtime is not proven identical to historicalc40d artifact; originalc40d executable is unavailable",
+    "Old inFlight32 countsFRAMES; current inFlight settings count ORDER or RESULT entries; equal numbers do not imply equal pipeline capacity",
+    "Historical total outstanding1152 and current combined1024 are different limits",
+    "Historical bind mount differs from current volume storage except explicitly labeled bind run",
+    "No claim that current branch has reproduced50000TPS"
+  ],
+  "historicalC40d": {
+    "summaryFile": "engineering/results/split-3x3-aeron-20261123/summary.json",
+    "summarySha256": "f261107f433f01df102ffd929e8ecb1dc63b98b80100aa56aa9321801bb1b1a9",
+    "exactExecutableAvailable": false,
+    "artifactManifestSha256": "c40d3d4ea0cfec1f985d4ba5eb42930f063972fb7f780a007d079bcd28f50d9b",
+    "warmupSeconds": 15,
+    "durationSeconds": 300,
+    "admissionBatchEntries": 32,
+    "resultBatchEntries": 96,
+    "combinedOutstanding": 1152,
+    "unsettledLimit": 1024,
+    "measurement": {
+      "submissionAttempts": 18469058,
+      "retryableCapacityResponses": 3062671,
+      "acceptedInWindow": 15405907,
+      "settledObservedInWindow": 15404883,
+      "settlementsObservedAfterWindow": 1504,
+      "acceptedIncludingDrain": 15406387,
+      "settledIncludingDrain": 15406387,
+      "admissionResponsesPerSecond": 51353.02,
+      "observedSettlementsPerSecondLowerBound": 51349.61,
+      "admissionP95Ms": 11.3,
+      "admissionP99Ms": 16.5,
+      "settlementObservationP95MsUpperBound": 36.7,
+      "settlementObservationP99MsUpperBound": 51.3,
+      "pendingAdmissionRepliesAfterDrain": 0,
+      "settlementsObservedByMinute": [
+        2784587,
+        3184031,
+        3171192,
+        3221875,
+        3043198
+      ]
+    },
+    "fundsArchiveReplayMatched": true
+  },
+  "survivingOldBuild": {
+    "productionManifestSha256": "618bf91e160865ae9900949a400f753847f7685b8a1c4c216988c71ac16c267f",
+    "productionFiles": 957,
+    "identityCaveat": "Different fingerprint convention and not proven same build asc40d",
+    "resultWindowUnit": "32frames,4MiB; resultread96; ackbatch16",
+    "runs": [
+      {
+        "label": "surviving-fast-10000-50000-shm512",
+        "startedUtc": "2026-12-01T04:49:36Z",
+        "imageId": "sha256:ede7af845cd887606136e67136b8971ddd4e686f2b6bdc7f2bca75ed89c68ca2",
+        "harnessSha256": "c48196d5d73fcfc5e1250f386a920add357ae57519d5efe04eb29154e6159394",
+        "runnerSha256": "1331d84fc191fde8c72a5137e459c8f687ae936a6a9ba33cfb844ae838cd5a31",
+        "parameters": {
+          "warmup_orders": 10000,
+          "measure_orders": 50000,
+          "expected_funds_leader": 1,
+          "expected_matching_leader": 2,
+          "admission_batch": true,
+          "result_read_entries": 96,
+          "result_in_flight_entries": 32,
+          "node_cpus": 0.0,
+          "client_cpus": 2.0,
+          "cpu_set": "0-6",
+          "records_storage": "volume",
+          "shm_mib": 512
+        },
+        "resourcesOnEachOfSixNodes": {
+          "memoryMiB": 768,
+          "shmMiB": 512,
+          "nanoCpus": 0,
+          "cpuset": "0-6",
+          "heap256MiB": true
+        },
+        "sixNodesSync2BeforeAndAfter": true,
+        "success": true,
+        "financialInvariantPassed": true,
+        "cleanupVerified": true,
+        "warmupOrders": 10000,
+        "measurement": {
+          "phase": "measurement",
+          "orders": 50000,
+          "admissionSeconds": 3.796051418,
+          "settlementSeconds": 3.806040293,
+          "admissionTps": 13171.581333938611,
+          "settledTps": 13137.012787793941,
+          "finalAccepted": 50000,
+          "finalSettled": 50000,
+          "transportBackpressure": 0,
+          "admissionBatchEnabled": true,
+          "admissionBatches": 1560,
+          "codes": {
+            "ACCEPTED": 50000
+          },
+          "admissionLatency": {
+            "samples": 50000,
+            "p95UpperMs": 35.6,
+            "p99UpperMs": 52.0,
+            "resolutionMs": 0.1
+          },
+          "settlementLatency": {
+            "samples": 50000,
+            "p95UpperMs": 179.0,
+            "p99UpperMs": 203.7,
+            "resolutionMs": 0.1
+          },
+          "maxOutstanding": 1024,
+          "admissionBacklogAtStop": 54,
+          "settlementBacklogAtStop": 704,
+          "drainMs": 27.895833,
+          "settledFrontier": 60001
+        },
+        "productionFileCount": 957,
+        "allProductionHashesMatch": true,
+        "productionHashesUnchanged": true,
+        "localArtifactDigestName": "record-surviving-fast-10000-50000-shm512-evidence.json.gz"
+      },
+      {
+        "label": "surviving-fast-warmed-250000-500000-shm512",
+        "startedUtc": "2026-12-01T04:52:05Z",
+        "imageId": "sha256:ede7af845cd887606136e67136b8971ddd4e686f2b6bdc7f2bca75ed89c68ca2",
+        "harnessSha256": "c48196d5d73fcfc5e1250f386a920add357ae57519d5efe04eb29154e6159394",
+        "runnerSha256": "1331d84fc191fde8c72a5137e459c8f687ae936a6a9ba33cfb844ae838cd5a31",
+        "parameters": {
+          "warmup_orders": 250000,
+          "measure_orders": 500000,
+          "expected_funds_leader": 1,
+          "expected_matching_leader": 2,
+          "admission_batch": true,
+          "result_read_entries": 96,
+          "result_in_flight_entries": 32,
+          "node_cpus": 0.0,
+          "client_cpus": 2.0,
+          "cpu_set": "0-6",
+          "records_storage": "volume",
+          "shm_mib": 512
+        },
+        "resourcesOnEachOfSixNodes": {
+          "memoryMiB": 768,
+          "shmMiB": 512,
+          "nanoCpus": 0,
+          "cpuset": "0-6",
+          "heap256MiB": true
+        },
+        "sixNodesSync2BeforeAndAfter": true,
+        "success": true,
+        "financialInvariantPassed": true,
+        "cleanupVerified": true,
+        "warmupOrders": 250000,
+        "measurement": {
+          "phase": "measurement",
+          "orders": 500000,
+          "admissionSeconds": 12.812500464,
+          "settlementSeconds": 12.825711339,
+          "admissionTps": 39024.38883064847,
+          "settledTps": 38984.19251645065,
+          "finalAccepted": 500000,
+          "finalSettled": 500000,
+          "transportBackpressure": 1,
+          "admissionBatchEnabled": true,
+          "admissionBatches": 15622,
+          "codes": {
+            "ACCEPTED": 500000
+          },
+          "admissionLatency": {
+            "samples": 500000,
+            "p95UpperMs": 11.4,
+            "p99UpperMs": 16.0,
+            "resolutionMs": 0.1
+          },
+          "settlementLatency": {
+            "samples": 500000,
+            "p95UpperMs": 37.4,
+            "p99UpperMs": 56.7,
+            "resolutionMs": 0.1
+          },
+          "maxOutstanding": 1024,
+          "admissionBacklogAtStop": 324,
+          "settlementBacklogAtStop": 576,
+          "drainMs": 26.713125,
+          "settledFrontier": 750001
+        },
+        "productionFileCount": 957,
+        "allProductionHashesMatch": true,
+        "productionHashesUnchanged": true,
+        "localArtifactDigestName": "record-surviving-fast-warmed-250000-500000-shm512-evidence.json.gz"
+      }
+    ]
+  },
+  "currentSourceSnapshot": {
+    "baseCommit": "ec235cc800f15f0267160801892848ef8f3a6485",
+    "branch": "refactor/market-plan-validation/226",
+    "artifactManifest": "pipeline-artifact-manifest.json",
+    "runtimeManifestSha256": "e61f1bb98314f293d7b50cd566ac28965e50396394538c80c0f9276ae9ef1d76",
+    "testSummary": {
+      "suites": 10,
+      "tests": 190,
+      "failures": 0,
+      "errors": 0
+    },
+    "httpRegressionIncluded": {
+      "suite": "SplitFundsTradingHttpTest",
+      "tests": 3,
+      "cases": {
+        "GTC": 1,
+        "MARKET_BUY": 1,
+        "MARKET_SELL": 1
+      }
+    },
+    "currentDefaultOrderInFlightEntries": 64,
+    "currentDefaultResultInFlightEntries": 8,
+    "optionalMaximumEntriesBoth": 1024,
+    "fundsInFlightBytes": 524288,
+    "resultInFlightBytes": 4194304,
+    "resultReadCodecMaximum": 64,
+    "inputSharedBatchMaximum": 32,
+    "originalArtifactManifestSha256": "129b4129aec0017aff942b06206519d73e9fac36839d49704f4b3ac36a091272",
+    "artifactManifestSha256": "16f064fc654e65e016da97a5eb810204395e15c5ba547980bb53710b4b05beaf"
+  },
+  "currentRuns": [
+    {
+      "label": "settlement-codec-1024-steady-226",
+      "startedUtc": "2026-12-01T04:01:21Z",
+      "imageId": "sha256:9c3f94b1ad9020a847c4e08792c00d55b17d7e81ec668c1d8f175aa7095208b6",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "a6a6941aa0f33af721caa686c31e037bea23717dc7e22ade8f854261b44d2c2a",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 1024,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6"
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 10000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 50000,
+        "admissionSeconds": 7.058112795,
+        "settlementSeconds": 7.175204045,
+        "admissionTps": 7084.046607390609,
+        "settledTps": 6968.442944119786,
+        "finalAccepted": 50000,
+        "finalSettled": 50000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 1196,
+        "codes": {
+          "ACCEPTED": 50000
+        },
+        "admissionLatency": {
+          "samples": 50000,
+          "p95UpperMs": 15.6,
+          "p99UpperMs": 26.8,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 50000,
+          "p95UpperMs": 213.9,
+          "p99UpperMs": 316.9,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 72,
+        "settlementBacklogAtStop": 841,
+        "drainMs": 126.496916,
+        "settledFrontier": 60001
+      },
+      "localArtifactDigestName": "record-settlement-codec-1024-steady-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-codec-128-bind-226",
+      "startedUtc": "2026-12-01T04:02:40Z",
+      "imageId": "sha256:d95cecb2abebb7db21a06f7c54f334fe4eeea18332ce0a66f08902317322d08d",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "1d689709f8291541595b1f6bd3b96a722e1ed4394830b13396f8800b6e7aca0e",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "bind"
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 10000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 50000,
+        "admissionSeconds": 5.909550253,
+        "settlementSeconds": 6.004110753,
+        "admissionTps": 8460.880753931715,
+        "settledTps": 8327.627863129792,
+        "finalAccepted": 50000,
+        "finalSettled": 50000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 1287,
+        "codes": {
+          "ACCEPTED": 50000
+        },
+        "admissionLatency": {
+          "samples": 50000,
+          "p95UpperMs": 16.4,
+          "p99UpperMs": 23.6,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 50000,
+          "p95UpperMs": 212.8,
+          "p99UpperMs": 259.8,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 72,
+        "settlementBacklogAtStop": 905,
+        "drainMs": 105.325584,
+        "settledFrontier": 60001
+      },
+      "localArtifactDigestName": "record-settlement-codec-128-bind-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-codec-128-steady-226",
+      "startedUtc": "2026-12-01T03:56:09Z",
+      "imageId": "sha256:d95cecb2abebb7db21a06f7c54f334fe4eeea18332ce0a66f08902317322d08d",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "5a5707ae867dd9e23a86cb56eac48ccbb7135c58b7de689d823c6cd410f468d7",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6"
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 10000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 50000,
+        "admissionSeconds": 7.160691212,
+        "settlementSeconds": 7.285367753,
+        "admissionTps": 6982.566140571626,
+        "settledTps": 6863.071528463444,
+        "finalAccepted": 50000,
+        "finalSettled": 50000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 1201,
+        "codes": {
+          "ACCEPTED": 50000
+        },
+        "admissionLatency": {
+          "samples": 50000,
+          "p95UpperMs": 16.3,
+          "p99UpperMs": 22.2,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 50000,
+          "p95UpperMs": 208.7,
+          "p99UpperMs": 303.0,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 48,
+        "settlementBacklogAtStop": 960,
+        "drainMs": 137.626667,
+        "settledFrontier": 60001
+      },
+      "localArtifactDigestName": "record-settlement-codec-128-steady-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-codec-128-warm50k-226",
+      "startedUtc": "2026-12-01T04:05:55Z",
+      "imageId": "sha256:d95cecb2abebb7db21a06f7c54f334fe4eeea18332ce0a66f08902317322d08d",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "1d689709f8291541595b1f6bd3b96a722e1ed4394830b13396f8800b6e7aca0e",
+      "parameters": {
+        "warmup_orders": 50000,
+        "measure_orders": 200000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume"
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": false,
+      "success": false,
+      "financialInvariantPassed": null,
+      "cleanupVerified": true,
+      "error": "IllegalStateException: warmup drain timed out: pending=258 retries=0 accepted=766\\n\\tat com.exchange.core.api.trading.infrastructure.aeron.MarketOrderComparisonToolKt.comparisonLoad$lambda$1$phase(MarketOrderComparisonTool.kt:471)\\n\\tat com.e",
+      "disposition": {
+        "classification": "INVALID_HOST_SLEEP",
+        "reason": "Mac maintenance sleep 13:06:15–13:08:58 KST (163s); all six driver keepalive ages about161s; no accepted TPS",
+        "explanationEvidence": "engineering/results/settlement-throughput-226/sleep-invalid-run.json.gz"
+      },
+      "localArtifactDigestName": "record-settlement-codec-128-warm50k-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-codec-128-warm50k-valid-226",
+      "startedUtc": "2026-12-01T04:37:19Z",
+      "imageId": "sha256:d95cecb2abebb7db21a06f7c54f334fe4eeea18332ce0a66f08902317322d08d",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "1d689709f8291541595b1f6bd3b96a722e1ed4394830b13396f8800b6e7aca0e",
+      "parameters": {
+        "warmup_orders": 50000,
+        "measure_orders": 200000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume"
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": false,
+      "success": false,
+      "financialInvariantPassed": null,
+      "cleanupVerified": true,
+      "error": "IllegalStateException: split connection attempt timed out\\n\\tat com.exchange.core.api.trading.infrastructure.aeron.SplitOrderDeliveryClient.<init>(SplitOrderDeliveryClient.kt:168)\\n\\tat com.exchange.core.api.trading.infrastructure.aeron.Split",
+      "disposition": {
+        "classification": "INVALID_SHARED_MEMORY_EXHAUSTION",
+        "reason": "SHM256MiB insufficient for new50,335,744-byte image log;15,130,624bytes usable. Connection fails after timed phases; no final financial invariant validation",
+        "allocationFailureBytes": 50335744,
+        "usableBytes": 15130624,
+        "allocationFailureEvidence": "engineering/results/settlement-throughput-226/record-shm256-allocation-failure-command.json.gz"
+      },
+      "localArtifactDigestName": "record-settlement-codec-128-warm50k-valid-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-codec-compressed-quota1-226",
+      "startedUtc": "2026-12-01T03:53:06Z",
+      "imageId": "sha256:d95cecb2abebb7db21a06f7c54f334fe4eeea18332ce0a66f08902317322d08d",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "5a5707ae867dd9e23a86cb56eac48ccbb7135c58b7de689d823c6cd410f468d7",
+      "parameters": {
+        "warmup_orders": 2000,
+        "measure_orders": 10000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": true,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 1.0,
+        "client_cpus": 1.0,
+        "cpu_set": null
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 1000000000,
+        "cpuset": "",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 2000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 4.508608252,
+        "settlementSeconds": 4.798772002,
+        "admissionTps": 2217.9793499610532,
+        "settledTps": 2083.8664549664513,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 262,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 108.0,
+          "p99UpperMs": 124.2,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 695.8,
+          "p99UpperMs": 810.8,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 73,
+        "settlementBacklogAtStop": 903,
+        "drainMs": 321.446417,
+        "settledFrontier": 12001
+      },
+      "localArtifactDigestName": "record-settlement-codec-compressed-quota1-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-generic-512-warm50k-226",
+      "startedUtc": "2026-12-01T04:43:10Z",
+      "imageId": "sha256:d95cecb2abebb7db21a06f7c54f334fe4eeea18332ce0a66f08902317322d08d",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "c12c599cc5de91b23d8711528ec6bfc489ee5bba575f9535914efaf20babfd49",
+      "parameters": {
+        "warmup_orders": 50000,
+        "measure_orders": 200000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 50000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 200000,
+        "admissionSeconds": 32.229190722,
+        "settlementSeconds": 32.339154889,
+        "admissionTps": 6205.554515009208,
+        "settledTps": 6184.4535111221785,
+        "finalAccepted": 200000,
+        "finalSettled": 200000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 4649,
+        "codes": {
+          "ACCEPTED": 200000
+        },
+        "admissionLatency": {
+          "samples": 200000,
+          "p95UpperMs": 18.5,
+          "p99UpperMs": 32.7,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 200000,
+          "p95UpperMs": 307.0,
+          "p99UpperMs": 427.3,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 89,
+        "settlementBacklogAtStop": 904,
+        "drainMs": 130.24575,
+        "settledFrontier": 250001
+      },
+      "localArtifactDigestName": "record-settlement-generic-512-warm50k-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-input32-noquota-226",
+      "startedUtc": "2026-12-01T03:46:25Z",
+      "imageId": "sha256:7e2286c5460706662ccde95963dc259dc69be327f70eae6b3094fa17c51bc040",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "3f4251e920b2c99bbc3d648598d58c02662c7d1882b172114a223f9535debf41",
+      "parameters": {
+        "warmup_orders": 2000,
+        "measure_orders": 10000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": true,
+        "admission_batch": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 1.0,
+        "cpu_set": null
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 2000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 4.258818586,
+        "settlementSeconds": 4.587356461,
+        "admissionTps": 2348.0690238539314,
+        "settledTps": 2179.9047196389215,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 272,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 69.0,
+          "p99UpperMs": 85.1,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 597.9,
+          "p99UpperMs": 617.9,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 16,
+        "settlementBacklogAtStop": 961,
+        "drainMs": 409.694334,
+        "settledFrontier": 12001
+      },
+      "localArtifactDigestName": "record-settlement-input32-noquota-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-input32-quota1-226",
+      "startedUtc": "2026-12-01T03:45:41Z",
+      "imageId": "sha256:7e2286c5460706662ccde95963dc259dc69be327f70eae6b3094fa17c51bc040",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "3f4251e920b2c99bbc3d648598d58c02662c7d1882b172114a223f9535debf41",
+      "parameters": {
+        "warmup_orders": 2000,
+        "measure_orders": 10000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": true,
+        "admission_batch": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 1.0,
+        "client_cpus": 1.0,
+        "cpu_set": null
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 1000000000,
+        "cpuset": "",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 2000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 4.960922419,
+        "settlementSeconds": 5.297045419,
+        "admissionTps": 2015.754159287126,
+        "settledTps": 1887.8448661457476,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 275,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 108.1,
+          "p99UpperMs": 190.7,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 735.2,
+          "p99UpperMs": 778.4,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 71,
+        "settlementBacklogAtStop": 906,
+        "drainMs": 366.782,
+        "settledFrontier": 12001
+      },
+      "localArtifactDigestName": "record-settlement-input32-quota1-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-native-512-warm50k-226",
+      "startedUtc": "2026-12-01T04:45:04Z",
+      "imageId": "sha256:329cf92c22d61a22c9faf247607b553c94f392c3a8956351aa4f3b7b285dc9f8",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "c12c599cc5de91b23d8711528ec6bfc489ee5bba575f9535914efaf20babfd49",
+      "parameters": {
+        "warmup_orders": 50000,
+        "measure_orders": 200000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 50000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 200000,
+        "admissionSeconds": 25.88865447,
+        "settlementSeconds": 25.992381053,
+        "admissionTps": 7725.391840343103,
+        "settledTps": 7694.56247937379,
+        "finalAccepted": 200000,
+        "finalSettled": 200000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 4645,
+        "codes": {
+          "ACCEPTED": 200000
+        },
+        "admissionLatency": {
+          "samples": 200000,
+          "p95UpperMs": 12.8,
+          "p99UpperMs": 21.2,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 200000,
+          "p95UpperMs": 206.9,
+          "p99UpperMs": 334.1,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 1,
+        "settlementBacklogAtStop": 959,
+        "drainMs": 127.591625,
+        "settledFrontier": 250001
+      },
+      "localArtifactDigestName": "record-settlement-native-512-warm50k-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-native-shm512-226",
+      "startedUtc": "2026-12-01T04:42:16Z",
+      "imageId": "sha256:329cf92c22d61a22c9faf247607b553c94f392c3a8956351aa4f3b7b285dc9f8",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "84e1c97c935766adc292af94257234306cffe3e19a650940779d6b9f590f28ce",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 10000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 50000,
+        "admissionSeconds": 6.861549545,
+        "settlementSeconds": 6.980785086,
+        "admissionTps": 7286.983745010618,
+        "settledTps": 7162.518167229536,
+        "finalAccepted": 50000,
+        "finalSettled": 50000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 1172,
+        "codes": {
+          "ACCEPTED": 50000
+        },
+        "admissionLatency": {
+          "samples": 50000,
+          "p95UpperMs": 15.2,
+          "p99UpperMs": 27.0,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 50000,
+          "p95UpperMs": 242.3,
+          "p99UpperMs": 274.4,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 97,
+        "settlementBacklogAtStop": 915,
+        "drainMs": 141.155083,
+        "settledFrontier": 60001
+      },
+      "localArtifactDigestName": "record-settlement-native-shm512-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-original-8-steady-226",
+      "startedUtc": "2026-12-01T03:57:24Z",
+      "imageId": "sha256:b0b81634f72153e99a757286da6cc3d64cca39e9ace82e51bdde094150d8166e",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "5a5707ae867dd9e23a86cb56eac48ccbb7135c58b7de689d823c6cd410f468d7",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": false,
+        "result_compression": false,
+        "result_read_entries": 8,
+        "result_in_flight_entries": 8,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6"
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 10000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 50000,
+        "admissionSeconds": 35.004133099,
+        "settlementSeconds": 35.552837183,
+        "admissionTps": 1428.4027505720003,
+        "settledTps": 1406.3575219788106,
+        "finalAccepted": 50000,
+        "finalSettled": 50000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 50000
+        },
+        "admissionLatency": {
+          "samples": 50000,
+          "p95UpperMs": 10.3,
+          "p99UpperMs": 19.4,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 50000,
+          "p95UpperMs": 997.8,
+          "p99UpperMs": 1680.6,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 7,
+        "settlementBacklogAtStop": 1016,
+        "drainMs": 562.637876,
+        "settledFrontier": 60001
+      },
+      "localArtifactDigestName": "record-settlement-original-8-steady-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-pipeline-clean512-smoke-226",
+      "startedUtc": "2026-12-01T05:13:22Z",
+      "imageId": "sha256:5a69ca5dc1838d9b65575f987d76488980b0b1f5c3b6793daa149b83a176a05e",
+      "harnessSha256": "18d9b672237552d61e4ec77a114ec9200606fe284c15dfe394703ee0fde488a2",
+      "runnerSha256": "06f83b3c4399fc8e556a0ffbf8607d90b745029d7d02d5740b835022bca0677a",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "order_in_flight_entries": 512,
+        "result_in_flight_entries": 512,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512,
+        "phase_timeout": 120
+      },
+      "resourcesOnEachOfSixNodes": [],
+      "sixNodesSync2BeforeAndAfter": false,
+      "success": false,
+      "financialInvariantPassed": null,
+      "cleanupVerified": true,
+      "error": "AssertionError({'funds': ['funds0'], 'matching': ['matching2']})",
+      "disposition": {
+        "classification": "INVALID_LEADER_PRECONDITION",
+        "reason": "Expected funds1 but elected funds0 (matching2 correct); stopped before load and financial state capture"
+      },
+      "localArtifactDigestName": "record-settlement-pipeline-clean512-smoke-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-pipeline-clean512-smoke2-226",
+      "startedUtc": "2026-12-01T07:39:54Z",
+      "imageId": "sha256:5a69ca5dc1838d9b65575f987d76488980b0b1f5c3b6793daa149b83a176a05e",
+      "harnessSha256": "18d9b672237552d61e4ec77a114ec9200606fe284c15dfe394703ee0fde488a2",
+      "runnerSha256": "06f83b3c4399fc8e556a0ffbf8607d90b745029d7d02d5740b835022bca0677a",
+      "parameters": {
+        "warmup_orders": 10000,
+        "measure_orders": 50000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "order_in_flight_entries": 512,
+        "result_in_flight_entries": 512,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512,
+        "phase_timeout": 120
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 10000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 50000,
+        "admissionSeconds": 4.158016835,
+        "settlementSeconds": 4.197919377,
+        "admissionTps": 12024.963338081337,
+        "settledTps": 11910.662285213297,
+        "finalAccepted": 50000,
+        "finalSettled": 50000,
+        "transportBackpressure": 0,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 1560,
+        "codes": {
+          "ACCEPTED": 50000
+        },
+        "admissionLatency": {
+          "samples": 50000,
+          "p95UpperMs": 43.9,
+          "p99UpperMs": 75.0,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 50000,
+          "p95UpperMs": 203.4,
+          "p99UpperMs": 244.7,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 483,
+        "settlementBacklogAtStop": 429,
+        "drainMs": 61.604708,
+        "settledFrontier": 60001
+      },
+      "selectedPerformanceCandidate": false,
+      "disposition": {
+        "classification": "EXCLUDED_TEMPORARY_RESPONSE_BODY_GUARD_OMISSION",
+        "reason": "Although final finance and cleanup passed, this intermediate image temporarily omitted the original bounded.decodeResponseBody semantic validation, including the4088-byte nested response body guard. That call was restored; this run is not selected performance evidence. The selected pipeline512 verified image retains the semantic validation.",
+        "financialInvariantResultRemainsValid": true,
+        "nestedGuardOmissionFixed": true
+      },
+      "localArtifactDigestName": "record-settlement-pipeline-clean512-smoke2-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-pipeline-diag64-226",
+      "startedUtc": "2026-12-01T05:08:12Z",
+      "imageId": "sha256:e165017e1460c73a61eec1d200c24fd68e2f1bd52fa29ff254db67aebdfd245b",
+      "harnessSha256": "18d9b672237552d61e4ec77a114ec9200606fe284c15dfe394703ee0fde488a2",
+      "runnerSha256": "06f83b3c4399fc8e556a0ffbf8607d90b745029d7d02d5740b835022bca0677a",
+      "parameters": {
+        "warmup_orders": 250000,
+        "measure_orders": 500000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": true,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "order_in_flight_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512,
+        "phase_timeout": 30
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": false,
+      "success": false,
+      "financialInvariantPassed": null,
+      "cleanupVerified": true,
+      "error": "IllegalStateException: warmup drain timed out: pending=66 retries=0 accepted=958\\n\\tat com.exchange.core.api.trading.infrastructure.aeron.MarketOrderComparisonToolKt.comparisonLoad$lambda$1$phase(MarketOrderComparisonTool.kt:490)\\n\\tat com.ex",
+      "postClientCloseState": {
+        "funds0": {
+          "logPosition": 23145088,
+          "lastAdmission": 121408,
+          "executedThrough": 121408,
+          "settledThrough": 121408,
+          "pending": 0,
+          "dispatchEntries": 0,
+          "feeRevenue": {
+            "USDT": 242814
+          },
+          "assetTotals": {
+            "USDT": 16000000000000,
+            "BTC": 1000000000000
+          }
+        },
+        "funds1": {
+          "logPosition": 23145088,
+          "lastAdmission": 121408,
+          "executedThrough": 121408,
+          "settledThrough": 121408,
+          "pending": 0,
+          "dispatchEntries": 0,
+          "feeRevenue": {
+            "USDT": 242814
+          },
+          "assetTotals": {
+            "USDT": 16000000000000,
+            "BTC": 1000000000000
+          }
+        },
+        "funds2": {
+          "logPosition": 23145088,
+          "lastAdmission": 121408,
+          "executedThrough": 121408,
+          "settledThrough": 121408,
+          "pending": 0,
+          "dispatchEntries": 0,
+          "feeRevenue": {
+            "USDT": 242814
+          },
+          "assetTotals": {
+            "USDT": 16000000000000,
+            "BTC": 1000000000000
+          }
+        },
+        "matching0": {
+          "logPosition": 36692128,
+          "appliedThrough": 121408,
+          "resultIssued": 121408,
+          "fundsSettledThrough": 121408,
+          "resultEntries": 0
+        },
+        "matching1": {
+          "logPosition": 36692128,
+          "appliedThrough": 121408,
+          "resultIssued": 121408,
+          "fundsSettledThrough": 121408,
+          "resultEntries": 0
+        },
+        "matching2": {
+          "logPosition": 36692128,
+          "appliedThrough": 121408,
+          "resultIssued": 121408,
+          "fundsSettledThrough": 121408,
+          "resultEntries": 0
+        }
+      },
+      "disposition": {
+        "classification": "DIAGNOSTIC_30S_DEADLINE",
+        "reason": "Intentional30s warmup deadline. Progress continued after client close; all created121407 taker orders subsequently settled and all six nodes cleared pending dispatch/result entries"
+      },
+      "localArtifactDigestName": "record-settlement-pipeline-diag64-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-pipeline-order64-result128-226",
+      "startedUtc": "2026-12-01T04:58:53Z",
+      "imageId": "sha256:e952165d9a0f300065c16be39923fc452da1e8a56b474daed79846da42619129",
+      "harnessSha256": "611d320cc7a04e28d4e13a4a0d7413fdab8f99bbb8d0716f51976547c949eec8",
+      "runnerSha256": "e55276f06fa09da1f0536bd8afb9e3c18b0c0c9b38da1b47f0c564b6f78bf823",
+      "parameters": {
+        "warmup_orders": 250000,
+        "measure_orders": 500000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "order_in_flight_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": false,
+      "success": false,
+      "financialInvariantPassed": null,
+      "cleanupVerified": true,
+      "error": "IllegalStateException: warmup drain timed out: pending=0 retries=0 accepted=961\\n\\tat com.exchange.core.api.trading.infrastructure.aeron.MarketOrderComparisonToolKt.comparisonLoad$lambda$1$phase(MarketOrderComparisonTool.kt:471)\\n\\tat com.exc",
+      "disposition": {
+        "classification": "UNRESOLVED_COMPLETION_SHORTFALL",
+        "reason": "250000-order warmup did not complete before120s deadline; no failure-time financial checkpoint was captured; no accepted throughput result; timeout alone does not establish money loss or deadlock",
+        "laterSameProductionArtifactRerun": {
+          "label": "settlement-pipeline64-verified-226",
+          "artifactSha256": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "failureReproduced": false,
+          "originalCause": "UNRESOLVED",
+          "notEvidenceOfFixedFinancialBug": true,
+          "allSixRuntimeArtifactHashesVerifiedEqual": true
+        }
+      },
+      "localArtifactDigestName": "record-settlement-pipeline-order64-result128-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-stage-baseline-226",
+      "startedUtc": "2026-12-01T03:37:43Z",
+      "imageId": "sha256:42a1b0daa54c6b8b0599b3473d4a1f80791f1f4663ce1f277f871aa9b77b992c",
+      "harnessSha256": "382c8176ae98501765229ba9573badf49a6614394357015cccb7c7357fb9fd0a",
+      "runnerSha256": "c062e3dcf5b2dd657ba50f628d5a9e675b2bd31dd5af6f28bfe501da79c931d0",
+      "parameters": {},
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 1000000000,
+        "cpuset": "",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 2000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 10.89572638,
+        "settlementSeconds": 11.508053339,
+        "admissionTps": 917.7910357914109,
+        "settledTps": 868.9566954048335,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 66.4,
+          "p99UpperMs": 102.5,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 2327.3,
+          "p99UpperMs": 2392.1,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 8,
+        "settlementBacklogAtStop": 1016,
+        "drainMs": 622.1765,
+        "settledFrontier": 12001
+      },
+      "localArtifactDigestName": "record-settlement-stage-baseline-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-stage-profile-226",
+      "startedUtc": "2026-12-01T03:39:49Z",
+      "imageId": "sha256:8746ee5b57cf16f20db65f25decda29615ff31cce48e38bd815da8394a569a45",
+      "harnessSha256": "382c8176ae98501765229ba9573badf49a6614394357015cccb7c7357fb9fd0a",
+      "runnerSha256": "45af6b52b14a97ae83a3c4656c632d5fd942ae8ca2fde2f19bc8e0adb517339b",
+      "parameters": {},
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 1000000000,
+        "cpuset": "",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 2000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 7.814523295,
+        "settlementSeconds": 8.385328045,
+        "admissionTps": 1279.6685891765583,
+        "settledTps": 1192.5591874682584,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 188.4,
+          "p99UpperMs": 265.8,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 1183.9,
+          "p99UpperMs": 1264.2,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 33,
+        "settlementBacklogAtStop": 960,
+        "drainMs": 608.126792,
+        "settledFrontier": 12001
+      },
+      "localArtifactDigestName": "record-settlement-stage-profile-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-stage-window128-226",
+      "startedUtc": "2026-12-01T03:38:34Z",
+      "imageId": "sha256:8746ee5b57cf16f20db65f25decda29615ff31cce48e38bd815da8394a569a45",
+      "harnessSha256": "382c8176ae98501765229ba9573badf49a6614394357015cccb7c7357fb9fd0a",
+      "runnerSha256": "c062e3dcf5b2dd657ba50f628d5a9e675b2bd31dd5af6f28bfe501da79c931d0",
+      "parameters": {},
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 256,
+        "nanoCpus": 1000000000,
+        "cpuset": "",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 2000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 10000,
+        "admissionSeconds": 5.872643086,
+        "settlementSeconds": 6.18797067,
+        "admissionTps": 1702.810787844293,
+        "settledTps": 1616.038687526617,
+        "finalAccepted": 10000,
+        "finalSettled": 10000,
+        "transportBackpressure": 0,
+        "codes": {
+          "ACCEPTED": 10000
+        },
+        "admissionLatency": {
+          "samples": 10000,
+          "p95UpperMs": 208.8,
+          "p99UpperMs": 297.3,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 10000,
+          "p95UpperMs": 873.4,
+          "p99UpperMs": 913.7,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 105,
+        "settlementBacklogAtStop": 852,
+        "drainMs": 334.218542,
+        "settledFrontier": 12001
+      },
+      "localArtifactDigestName": "record-settlement-stage-window128-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-pipeline512-verified-226",
+      "startedUtc": "2026-12-01T07:44:16Z",
+      "imageId": "sha256:e165017e1460c73a61eec1d200c24fd68e2f1bd52fa29ff254db67aebdfd245b",
+      "harnessSha256": "18d9b672237552d61e4ec77a114ec9200606fe284c15dfe394703ee0fde488a2",
+      "runnerSha256": "06f83b3c4399fc8e556a0ffbf8607d90b745029d7d02d5740b835022bca0677a",
+      "parameters": {
+        "warmup_orders": 250000,
+        "measure_orders": 500000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "order_in_flight_entries": 512,
+        "result_in_flight_entries": 512,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512,
+        "phase_timeout": 120
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 250000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 500000,
+        "admissionSeconds": 25.458480678,
+        "settlementSeconds": 25.488403886,
+        "admissionTps": 19639.820864568563,
+        "settledTps": 19616.763852154534,
+        "finalAccepted": 500000,
+        "finalSettled": 500000,
+        "transportBackpressure": 1,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 15615,
+        "codes": {
+          "ACCEPTED": 500000
+        },
+        "admissionLatency": {
+          "samples": 500000,
+          "p95UpperMs": 20.8,
+          "p99UpperMs": 31.1,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 500000,
+          "p95UpperMs": 75.3,
+          "p99UpperMs": 100.7,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 309,
+        "settlementBacklogAtStop": 662,
+        "drainMs": 51.165458,
+        "settledFrontier": 750001
+      },
+      "selectedPerformanceCandidate": true,
+      "semanticValidationPreserved": {
+        "responseBodyDecodeValidation": true,
+        "nestedBodyMaxBytes": 4088,
+        "encoderSemanticValidation": true,
+        "imageTag": "exchange-settlement-diagnostic:pipeline-diag-226",
+        "perNodeArtifactSha256": {
+          "funds0": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "funds1": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "funds2": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "matching0": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "matching1": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "matching2": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283"
+        }
+      },
+      "totalWarmupAndMeasuredSettlements": 750000,
+      "localArtifactDigestName": "record-settlement-pipeline512-verified-226-evidence.json.gz"
+    },
+    {
+      "label": "settlement-pipeline64-verified-226",
+      "startedUtc": "2026-12-01T08:00:56Z",
+      "imageId": "sha256:e165017e1460c73a61eec1d200c24fd68e2f1bd52fa29ff254db67aebdfd245b",
+      "harnessSha256": "18d9b672237552d61e4ec77a114ec9200606fe284c15dfe394703ee0fde488a2",
+      "runnerSha256": "06f83b3c4399fc8e556a0ffbf8607d90b745029d7d02d5740b835022bca0677a",
+      "parameters": {
+        "warmup_orders": 250000,
+        "measure_orders": 500000,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "result_compression": true,
+        "result_read_entries": 64,
+        "order_in_flight_entries": 64,
+        "result_in_flight_entries": 128,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-6",
+        "records_storage": "volume",
+        "shm_mib": 512,
+        "phase_timeout": 120
+      },
+      "resourcesOnEachOfSixNodes": {
+        "memoryMiB": 768,
+        "shmMiB": 512,
+        "nanoCpus": 0,
+        "cpuset": "0-6",
+        "heap256MiB": true
+      },
+      "sixNodesSync2BeforeAndAfter": true,
+      "success": true,
+      "financialInvariantPassed": true,
+      "cleanupVerified": true,
+      "warmupOrders": 250000,
+      "measurement": {
+        "phase": "measurement",
+        "orders": 500000,
+        "admissionSeconds": 56.865315359,
+        "settlementSeconds": 56.953174026,
+        "admissionTps": 8792.706007931523,
+        "settledTps": 8779.14196268925,
+        "finalAccepted": 500000,
+        "finalSettled": 500000,
+        "transportBackpressure": 1,
+        "admissionBatchEnabled": true,
+        "admissionBatches": 11690,
+        "codes": {
+          "ACCEPTED": 500000
+        },
+        "admissionLatency": {
+          "samples": 500000,
+          "p95UpperMs": 11.3,
+          "p99UpperMs": 17.9,
+          "resolutionMs": 0.1
+        },
+        "settlementLatency": {
+          "samples": 500000,
+          "p95UpperMs": 145.1,
+          "p99UpperMs": 254.4,
+          "resolutionMs": 0.1
+        },
+        "maxOutstanding": 1024,
+        "admissionBacklogAtStop": 88,
+        "settlementBacklogAtStop": 842,
+        "drainMs": 126.527958,
+        "settledFrontier": 750001
+      },
+      "selectedPerformanceCandidate": true,
+      "semanticValidationPreserved": {
+        "responseBodyDecodeValidation": true,
+        "nestedBodyMaxBytes": 4088,
+        "encoderSemanticValidation": true,
+        "imageTag": "exchange-settlement-diagnostic:pipeline-diag-226",
+        "perNodeArtifactSha256": {
+          "funds0": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "funds1": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "funds2": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "matching0": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "matching1": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283",
+          "matching2": "b87445882107f2f82f42635ed14c85a6a855a2625d2a5ae2c6537586a7cc3283"
+        }
+      },
+      "totalWarmupAndMeasuredSettlements": 750000,
+      "localArtifactDigestName": "record-settlement-pipeline64-verified-226-evidence.json.gz"
+    }
+  ],
+  "diagnosticDeadlineProgress": {
+    "label": "settlement-pipeline-diag64-226",
+    "producerAtDeadline": {
+      "phase": "warmup",
+      "created": 121407,
+      "admissions": 121341,
+      "settlements": 120383,
+      "frontier": 120384,
+      "stopped": false,
+      "pending": 66,
+      "retries": 0,
+      "accepted": 958,
+      "firstAccepted": 120385,
+      "lastAccepted": 121342,
+      "unoffered": 0,
+      "progressPending": true,
+      "acknowledgements": 0,
+      "codes": {
+        "ACCEPTED": 121341
+      }
+    },
+    "finalTakerOrdersSettledAfterClose": 121407,
+    "finalFundsAndMatchingFrontierIncludingMaker": 121408,
+    "allSixPendingDispatchResultBuffersCleared": true,
+    "notEvidenceOfDeadlock": true
+  },
+  "sourceInvestigation": {
+    "note": "The historical investigation compared an older local source copy with the integrated base. The unpublished source copies are outside the publication. Their digests are recorded in localArtifactDigests.",
+    "desktopFeatures": [
+      "sharedAdmission32",
+      "flatResult64",
+      "flatResult96",
+      "resultRing",
+      "prefetchNextEncodedBatch"
+    ],
+    "integratedBaseOmitsThosePaths": true
+  },
+  "selectedCurrentPerformanceLabel": "settlement-pipeline512-verified-226",
+  "pairedVerifiedCreditComparison": {
+    "a": "settlement-pipeline64-verified-226",
+    "b": "settlement-pipeline512-verified-226",
+    "sameImageId": "sha256:e165017e1460c73a61eec1d200c24fd68e2f1bd52fa29ff254db67aebdfd245b",
+    "sameHarnessSha256": "18d9b672237552d61e4ec77a114ec9200606fe284c15dfe394703ee0fde488a2",
+    "parametersDifferentOnly": [
+      "order_in_flight_entries",
+      "result_in_flight_entries"
+    ],
+    "aOrderResultEntries": [
+      64,
+      128
+    ],
+    "bOrderResultEntries": [
+      512,
+      512
+    ],
+    "bOverAObservedSettledTps": 2.2344739309974067,
+    "singleObservationEach": true,
+    "noConfidenceIntervalOrBroadCausalPercentage": true,
+    "bothTotalSettlements": 750000,
+    "bothFullSixReplicaFinancialAndCleanupPassed": true
+  },
+  "finalCurrentVerification": {
+    "file": "final-verification.json",
+    "suites": 10,
+    "tests": 191,
+    "failures": 0,
+    "errors": 0,
+    "rootKtlintPassed": true,
+    "includesNewNestedResponseBodyLimitRegression": true,
+    "prior190TestsIncludedNotAdditive": true,
+    "mainSourceHashesMatchPipelineManifest": true,
+    "benchmarkImageId": "sha256:e165017e1460c73a61eec1d200c24fd68e2f1bd52fa29ff254db67aebdfd245b",
+    "httpCases": {
+      "GTC": 1,
+      "MARKET_BUY": 1,
+      "MARKET_SELL": 1
+    },
+    "originalArtifactSha256": "bc69f48aab87bc5c916658d32c106565c00c62045f09aa15b6ceb9725c7643f9",
+    "sha256": "8064356a25f377c0989a9e997f53db5555b607a5b0e0d8c116bd2a9a0bc64d69"
+  },
+  "originalArtifactSha256": "de3bc6876e4cb129394d9331ddb68c3be6e559d31d5f9d3d7e651577376fa44c",
+  "recordedScope": "Earlier fixed-count and historical comparisons. The succeeding 300-second run is indexed in sustained-runs.json.",
+  "localArtifactDigests": [
+    {
+      "name": "record-settlement-codec-1024-steady-226-evidence.json.gz",
+      "rawSha256": "2bea297fb7bdb5d1342438d924086ca3bd0c56f97d38389afb40eea3e04ca45d",
+      "gzipSha256": "54efbffe8931b22abd06ab93d16abe3927e870497fa7e0dea1d2c01382286128"
+    },
+    {
+      "name": "record-settlement-codec-128-bind-226-evidence.json.gz",
+      "rawSha256": "773bf8bf85d6e0b55e1a112c1ff29a77cd70651d77a6f10f62457c5407f272cc",
+      "gzipSha256": "6abb1eeda3392949256cd5e0674b790c0b7bd8d57368b962e0f7610217b2af8c"
+    },
+    {
+      "name": "record-settlement-codec-128-steady-226-evidence.json.gz",
+      "rawSha256": "d04f0735816ca842f868eed4db91529595c63f5f70a96a5ece14a4dff80727f1",
+      "gzipSha256": "19aa02c9c85325226ae82f04bec053d98fe98ab5dfc63565acef3af15f3150a6"
+    },
+    {
+      "name": "record-settlement-codec-128-warm50k-226-evidence.json.gz",
+      "rawSha256": "291181aaa8db0ab0d7140dd2175e0b4864f5d9444143de8126c45715624853ba",
+      "gzipSha256": "6dc9a604fb7f5ed710ee42f5e2208b1d3fcdfb7433ebdf1720968688abf2cc14"
+    },
+    {
+      "name": "record-settlement-codec-128-warm50k-valid-226-evidence.json.gz",
+      "rawSha256": "ec2bde78b752db15400b6d35ffb52ed34710c7bae6053312960ce07c02e94a01",
+      "gzipSha256": "8c3412337086eb6253fc510d4641fc0023c032ed96491312ab1184e1d8f5c69a"
+    },
+    {
+      "name": "record-settlement-codec-compressed-quota1-226-evidence.json.gz",
+      "rawSha256": "7e021efaf1a817e93c8c95a57bc3bc94844e0dea8de79f8c9cd38bc57d63993d",
+      "gzipSha256": "933d2b66b0c82139496aa4703b611ade77bb079cd8615a832189ee03789b2593"
+    },
+    {
+      "name": "record-settlement-generic-512-warm50k-226-evidence.json.gz",
+      "rawSha256": "df9966cfea3277e9636d9047364b56a6600d1a554423745960a5b329423e3946",
+      "gzipSha256": "88a41a323152bf6296572ee112fef51de12c9b60a9bb9cbd9e44c45ebca7d50e"
+    },
+    {
+      "name": "record-settlement-input32-noquota-226-evidence.json.gz",
+      "rawSha256": "492d1d908027d0f3589fef983a95c60970245f3e845ed6c7dec3981bdb23ec00",
+      "gzipSha256": "4487b374663ebd77227b101ddc748253ad609a57ce1f826c61e4af9216d138ec"
+    },
+    {
+      "name": "record-settlement-input32-quota1-226-evidence.json.gz",
+      "rawSha256": "8c1d45a208cb7b5cc51aec20f016ca20d3f9cb9c48c2c1a40f015f1227eb70a7",
+      "gzipSha256": "4550b3941954695acd40b0b79cdd6e595bf7f33c0582d774e5a11d289debabb5"
+    },
+    {
+      "name": "record-settlement-native-512-warm50k-226-evidence.json.gz",
+      "rawSha256": "863755cf21cbf9461202efc2dd54b4df21e196cefe03b0a345843068a9c63c97",
+      "gzipSha256": "b3aa58607c84e90553ff59f0536efc5a25c063a006a3ef4f671ec23a07ed0984"
+    },
+    {
+      "name": "record-settlement-native-shm512-226-evidence.json.gz",
+      "rawSha256": "74ccd31b077812c0c296f12ff964a96798a1a458454f480ebd735bbbb7dd0d53",
+      "gzipSha256": "756ff51f6ee2ff89f758a18a8c2fe9f759a38ed3be8e89223de2a04a26a9f42b"
+    },
+    {
+      "name": "record-settlement-original-8-steady-226-evidence.json.gz",
+      "rawSha256": "030a08bffe50d70fb395a03f11bd003c0c17079bd5001df17a02d1c8c313a293",
+      "gzipSha256": "f35441c7e27ec5744d317d665ffc4fe44f42d47d881c502e937bcb3adcdeb785"
+    },
+    {
+      "name": "record-settlement-pipeline-clean512-smoke-226-evidence.json.gz",
+      "rawSha256": "cdc41e628a20c890f15f46ceae366903633720bb8a95f263f2746251af08e8b1",
+      "gzipSha256": "59b3309f5cdba0a444a3cad2337ba029f54f9a07e1d0531be8ee27f3f21da472"
+    },
+    {
+      "name": "record-settlement-pipeline-clean512-smoke2-226-evidence.json.gz",
+      "rawSha256": "0e78288956045dfde4e9ce4ba0b4861de4a47957f9453757a690fcfdf073b580",
+      "gzipSha256": "f2ca3174bc971ee4e447851a5f82a14a2662dacafb5507c61aa15014558c8d68"
+    },
+    {
+      "name": "record-settlement-pipeline-diag64-226-evidence.json.gz",
+      "rawSha256": "73b95b86c434f2d0cd6d9d26875ca168a84e98f76eb7a860d68f28129c9cf55f",
+      "gzipSha256": "9a0218560583d3056b520e7f8be42dd1eaaf8257b1613443ce3896a9077ef611"
+    },
+    {
+      "name": "record-settlement-pipeline-order64-result128-226-evidence.json.gz",
+      "rawSha256": "8b9744d6390ea733e9299d2bb0b6fe0ec6d63a9aa605cfe4506d6bd3a673f17d",
+      "gzipSha256": "d2e8900df8f4209dbf9ae551d8b01c1a065582e7456d0c445bdeb935f7f51a53"
+    },
+    {
+      "name": "record-settlement-stage-baseline-226-evidence.json.gz",
+      "rawSha256": "d841d3271e48d4dc434e2b707eb7b4238b41a9bf77a877393c07b33f4686d50b",
+      "gzipSha256": "8324c93023b8f116ac0d8ddf735d44c33a96cccbee083c2e1b7d58bc75c07857"
+    },
+    {
+      "name": "record-settlement-stage-profile-226-evidence.json.gz",
+      "rawSha256": "a87ea93246df9ac5e115d2f096c96fcdfd450a57cd746aad81357a8bd8cf1d16",
+      "gzipSha256": "5eec02c9510742e674ad5ee46266c159e57372710cc97b8a2482389382777af9"
+    },
+    {
+      "name": "record-settlement-stage-window128-226-evidence.json.gz",
+      "rawSha256": "422b8f37fd4956848a4c3964c6056b7dee19fa5b18aa5388b9a9c1b49bc1689a",
+      "gzipSha256": "3d728268715d9f90bb022fb4b616b580ee599b026542dc98d71afb838b449b34"
+    },
+    {
+      "name": "record-pipeline-diag64-diagnostic-live-0.json.gz",
+      "rawSha256": "a56f913f3f3e5b2ea0c907c71525c8eb604a976e11e5033830a6cf8a17771abb",
+      "gzipSha256": "24f0b609e234b89e34cde66ee56656c3804e7f3db5eccd5da66c84993c6cecdb"
+    },
+    {
+      "name": "record-pipeline-diag64-diagnostic-live-1.json.gz",
+      "rawSha256": "1d096894f8e4b6b3c05e19bddcd3ee58a67c15b8f05c6656625021cc249f11b8",
+      "gzipSha256": "518726fe4fac902c4a568de9d02272dd9322b761f20f2d2bc516998c1a580829"
+    },
+    {
+      "name": "record-pipeline-diag64-diagnostic-live-2.json.gz",
+      "rawSha256": "c9abf4644e311eb1b79027d38b462401e65281f08b091fcf5a1ee452bb99e9a7",
+      "gzipSha256": "92d50023c676ef5e13e375841da648ebe8e7535fc6421b1e566328283b343bc5"
+    },
+    {
+      "name": "record-pipeline-diag64-producer-diagnostic.json.gz",
+      "rawSha256": "bc097f10e39d2220ec229606a3bf1b71e173e678583879ca4783e9c60b52e313",
+      "gzipSha256": "2659ded1c9fba064de939fd06be68f3276f02d37f34e690f7e752949e68be850"
+    },
+    {
+      "name": "record-surviving-fast-summary.json.gz",
+      "rawSha256": "8ab4705e5492942828fa1fa960cfe547330863aca3cf5e330cbcc3f8396ffafe",
+      "gzipSha256": "e1c7e1aee26217c542915a831943771421db3d735568d8aea3b3501fe072984a"
+    },
+    {
+      "name": "record-surviving-fast-summary-warmed.json.gz",
+      "rawSha256": "2d5cee19ce3a03efe4c48f0c305bcf0cf4a8d11e251c8140ed8990926be9fa9d",
+      "gzipSha256": "4228971ed385aa80eddd97c0bd3508b5dc095c900dec48ea45da5eb9bfecf452"
+    },
+    {
+      "name": "record-surviving-fast-source-and-runtime-manifest.json.gz",
+      "rawSha256": "4c6c73519eb2aaf70ed0c73a96e9ae2456bcbd1ca6ab8eae87015caa6d444d86",
+      "gzipSha256": "488e1d1b6158b634a7b1195d8865b428e9735068a00c4ed2e9a91f9caf86d418"
+    },
+    {
+      "name": "record-surviving-fast-image-identity.json.gz",
+      "rawSha256": "4b1d808f64476bfc47f29d63e3b3283a4918a7fdc3302ac0a6f90ccd24f0d843",
+      "gzipSha256": "55f2a600796901765fb90dfa58f44b766eee43b1d138698690cf875bc99d6e9c"
+    },
+    {
+      "name": "record-surviving-fast-10000-50000-shm512-evidence.json.gz",
+      "rawSha256": "af32e05caa949b312c4d52a1c85432653eee615f3c4a5bf59d2b634fea226589",
+      "gzipSha256": "21c48b0ed48a53af7379040145697243b02a906ecd87677e1dd919f1aa2e3532"
+    },
+    {
+      "name": "record-surviving-fast-warmed-250000-500000-shm512-evidence.json.gz",
+      "rawSha256": "af2503b533f4ea33fa72cd251864367090605dc64e6faa84ff5a937e74736d16",
+      "gzipSha256": "701fb9e65af92067872cdfdd929bd8a76ccb3ce3c2077ba044de6a71e8d4a837"
+    },
+    {
+      "name": "record-shm256-allocation-failure-command.json.gz",
+      "rawSha256": "28c95b96ad25b6ad2e287c20e345d13a1ce74a5f7958ad2fad132e9d7bedcef5",
+      "gzipSha256": "546e616f94ba9ea1daff3c8fc008a00f3a240e4ca4afed071661fb1b15bc2d86"
+    },
+    {
+      "name": "record-desktop-local-source-order-codec.kt.gz",
+      "rawSha256": "ac72c3b6c269e1644ba496111a9d8195a4106469835103bae06a3cec1c0beb38",
+      "gzipSha256": "8afd83cc05db064637877df55808ee973b4b89089444a732d949bf81f29a6027"
+    },
+    {
+      "name": "record-integrated-ec235-source-order-codec.kt.gz",
+      "rawSha256": "f50d87d263c59383d6ef214e28a73f8c2fe80ad86bd3bbde33c744d72dbb7489",
+      "gzipSha256": "f4f8daed4a4f2657a52021d5b605c6743abeb8f1632adfa07ba3fa0b9e243737"
+    },
+    {
+      "name": "record-desktop-local-source-result-codec.kt.gz",
+      "rawSha256": "4d0cb2d182fa3acfa3d108581b111aa59807985d2b75d2e259a75e71c216b5c7",
+      "gzipSha256": "71fe934e19e50be4e57c83fe6b2fa3b471a94ee6b3e612661a5387fd54aa94b2"
+    },
+    {
+      "name": "record-integrated-ec235-source-result-codec.kt.gz",
+      "rawSha256": "b607b5c86f7e2e7f7f4903dfea65788c43e884eff383115cd0c0921544338226",
+      "gzipSha256": "1ff0bff3c12cb9c6a4c9d11b47384bb4e03aa15fe4ae1514a0b8bec4ca2591f6"
+    },
+    {
+      "name": "record-desktop-local-source-result-agent.kt.gz",
+      "rawSha256": "c150b55c8bad84572d72c15ce9ab589f75de4f8411cb11ece28fabbf00292670",
+      "gzipSha256": "c7875b7fd11f5064284c3a5653dbc9efddde6658e96191b7634d13cb3e9a0596"
+    },
+    {
+      "name": "record-integrated-ec235-source-result-agent.kt.gz",
+      "rawSha256": "04de6988d8eb39033b254e6e0cb04d5ac4c0cc087517c6fc1ed1249c5fb23b5c",
+      "gzipSha256": "481d30d5389c179e04018d39cefd1f2e79aaeef4e8101bddcb661f89b1c024c1"
+    },
+    {
+      "name": "record-desktop-local-source-result-state.kt.gz",
+      "rawSha256": "c901bc9d57fca2e6d637e4aeeca4e44092ca538bd94e999e3f308e8630b0ad1d",
+      "gzipSha256": "5dd64e5e4d20cbbf0ec199b303f48fda1a19eb9c79b45df488386972079617a7"
+    },
+    {
+      "name": "record-integrated-ec235-source-result-state.kt.gz",
+      "rawSha256": "082f84f5d2f1e972c4702eab8564651ba97a26b5c756820cbb0f8afd6fdc012e",
+      "gzipSha256": "4c927257e073f2c489b09055bf0ee7416bd7864b0b553d1771b40dc262acfd8b"
+    },
+    {
+      "name": "record-settlement-pipeline512-verified-226-evidence.json.gz",
+      "rawSha256": "f03a2dd91abcdc8f3d89a21a49930acf5bf2e3ed50bfbde02a0b27396ad8cf33",
+      "gzipSha256": "97b6ddf355128ecc20d18b46b850142b210fe6924d72af2bbb4bcaa416bf41d9"
+    },
+    {
+      "name": "record-settlement-pipeline64-verified-226-evidence.json.gz",
+      "rawSha256": "fb9876f39be50a5dd1f583929bba0f508947b9eab1caf7ebc0fc3ce44af76e15",
+      "gzipSha256": "752a2e9cb29767b4b329ba0dcaa1619f30c3f12db4668987ad8eadb31006f45c"
+    },
+    {
+      "name": "record-final-verification-191.json.gz",
+      "rawSha256": "bc69f48aab87bc5c916658d32c106565c00c62045f09aa15b6ceb9725c7643f9",
+      "gzipSha256": "fa3bca98ac7dc3e3d62236ba2db7bea2bc640e7f258a11049ffc30296404ea07"
+    }
+  ]
+}

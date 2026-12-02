@@ -15,4 +15,10 @@ enum class MatchingEventType {
 
     /** 주문 없음 또는 소유자 불일치로 취소하지 못한 event. */
     ORDER_CANCEL_REJECTED,
+
+    /** 시장가 주문의 즉시 처리와 잔량 종료가 확정된 event. */
+    MARKET_ORDER_TERMINATED,
+
+    LIMIT_IOC_TERMINATED,
+    LIMIT_FOK_TERMINATED,
 }

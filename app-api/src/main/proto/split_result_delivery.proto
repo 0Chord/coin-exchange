@@ -17,6 +17,7 @@ message SplitResultCommand {
     SplitSettlementProgress progress = 12;
     SplitFundsSettledAck record_ack = 13;
     SplitMatchingResultBatch apply_batch = 14;
+    bool expire_due = 15;
   }
 }
 
@@ -68,12 +69,14 @@ enum SplitMatchingOutcome {
   SPLIT_NOT_EXECUTED = 2;
   SPLIT_CANCELLED = 3;
   SPLIT_CANCEL_REJECTED = 4;
+  SPLIT_EXPIRED = 5;
 }
 
 enum SplitNotExecutedReason {
   SPLIT_NOT_EXECUTED_REASON_UNSPECIFIED = 0;
   SPLIT_ACTIVE_ORDER_LIMIT = 1;
   SPLIT_RESULT_TOO_LARGE = 2;
+  SPLIT_EXPIRED_AT_MATCHING = 3;
 }
 
 enum SplitOrderDisposition {
@@ -82,6 +85,10 @@ enum SplitOrderDisposition {
   SPLIT_TERMINAL = 2;
   SPLIT_ORDER_NOT_EXECUTED = 3;
   SPLIT_ORDER_CANCELLED = 4;
+  SPLIT_MARKET_TERMINATED = 5;
+  SPLIT_IOC_TERMINATED = 6;
+  SPLIT_FOK_TERMINATED = 7;
+  SPLIT_ORDER_EXPIRED = 8;
 }
 
 message SplitMatchingResult {
@@ -96,6 +103,7 @@ message SplitMatchingResult {
   optional int32 event_count = 9;
   repeated SplitMatchingEvent events = 10;
   repeated SplitMatchingEffect effects = 11;
+  optional int64 expired_at_epoch_millis = 12;
 }
 
 message SplitMatchingEvent {
@@ -104,6 +112,9 @@ message SplitMatchingEvent {
     SplitOrderEnteredBook entered = 2;
     SplitOrderCancelled cancelled = 3;
     SplitOrderCancelRejected cancel_rejected = 4;
+    SplitMarketOrderTerminated market_terminated = 5;
+    SplitLimitOrderTerminated limit_ioc_terminated = 6;
+    SplitLimitOrderTerminated limit_fok_terminated = 7;
   }
 }
 
@@ -150,4 +161,36 @@ message SplitOrderCancelRejected {
   optional string order_id = 3;
   optional string user_id = 4;
   optional string reason = 5;
+}
+
+
+enum SplitMarketTerminationReason {
+  SPLIT_MARKET_TERMINATION_UNSPECIFIED = 0;
+  SPLIT_QUANTITY_FILLED = 1;
+  SPLIT_BUDGET_EXHAUSTED = 2;
+  SPLIT_NO_LIQUIDITY = 3;
+  SPLIT_PRICE_PROTECTION = 4;
+}
+
+message SplitLimitOrderTerminated {
+  optional string market_id = 1;
+  optional int64 engine_sequence = 2;
+  optional string order_id = 3;
+  optional int64 filled_quantity = 4;
+  optional int64 cancelled_quantity = 5;
+}
+
+message SplitMarketOrderTerminated {
+  optional string market_id = 1;
+  optional int64 engine_sequence = 2;
+  optional string order_id = 3;
+  optional string user_id = 4;
+  optional exchange.admission.Side side = 5;
+  optional SplitMarketTerminationReason reason = 6;
+  optional int64 executed_quantity = 7;
+  optional int64 executed_quote_amount = 8;
+  optional int64 actual_fee = 9;
+  optional int64 remaining_quantity = 10;
+  optional int64 unused_quote_budget = 11;
+  optional int64 reference_price = 12;
 }

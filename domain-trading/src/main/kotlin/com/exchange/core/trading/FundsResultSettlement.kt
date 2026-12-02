@@ -1,6 +1,15 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.MarketId
+import com.exchange.core.ledger.LedgerPosting
+import com.exchange.core.ledger.LedgerPostingSide
+import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.matching.LimitFokTerminated
+import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.order.OrderReservation
 import java.time.Instant
 import java.util.Collections
@@ -72,6 +81,8 @@ data class FundsResultStreamRecovery(
     val receiptBytes: Long,
     val settledMarketAdmissionSequence: Long = resultThrough,
     val retiredMarketAdmissionSequence: Long = retiredThrough,
+    val settledDispatchThrough: Long = resultThrough,
+    val retiredDispatchThrough: Long = retiredThrough,
 )
 
 /** receipts는 자금에 적용한 전체 순서다. 복원 뒤에도 같은 FIFO 회수를 재현한다. */
@@ -101,6 +112,8 @@ internal class FundsResultData(
         var receiptBytes = 0L
         var settledMarketAdmissionSequence = 0L
         var retiredMarketAdmissionSequence = 0L
+        var settledDispatchThrough = 0L
+        var retiredDispatchThrough = 0L
     }
 
     private val markets =
@@ -129,6 +142,8 @@ internal class FundsResultData(
 
     fun through(market: MarketId): Long = markets.getValue(market).resultThrough
 
+    fun dispatchedThrough(market: MarketId): Long = markets.getValue(market).settledDispatchThrough
+
     fun engine(market: MarketId): Long = markets.getValue(market).settledEngineSequence
 
     fun ack(market: MarketId): MatchingFundsSettledAck =
@@ -151,6 +166,8 @@ internal class FundsResultData(
         val progress = markets.getValue(market)
         check(progress.resultThrough < Long.MAX_VALUE && result.resultSequence == progress.resultThrough + 1)
         check(result.engineSequenceBefore == progress.settledEngineSequence)
+        val dispatch = result.dispatchedInput
+        if (dispatch != null) check(dispatch.dispatchSequence == Math.addExact(progress.settledDispatchThrough, 1L))
         val charge = receipt.canonicalBytes
         while (progress.receiptEntries >= limits.maxMarketReceiptEntries || charge > limits.maxMarketReceiptBytes - progress.receiptBytes) {
             val first = market to Math.addExact(progress.retiredThrough, 1L)
@@ -165,7 +182,10 @@ internal class FundsResultData(
         progress.receiptEntries++
         progress.resultThrough = result.resultSequence
         progress.settledEngineSequence = result.engineSequenceAfter
-        if (!result.input.isCancellation) progress.settledMarketAdmissionSequence = result.input.marketAdmissionSequence
+        if (dispatch != null) {
+            progress.settledDispatchThrough = dispatch.dispatchSequence
+            if (!dispatch.isCancellation) progress.settledMarketAdmissionSequence = dispatch.marketAdmissionSequence
+        }
     }
 
     private fun retire(key: Pair<MarketId, Long>) {
@@ -175,7 +195,10 @@ internal class FundsResultData(
         val charge = receipt.canonicalBytes
         progress.retiredThrough = key.second
         progress.retiredEngineSequence = receipt.result.engineSequenceAfter
-        if (!receipt.result.input.isCancellation) progress.retiredMarketAdmissionSequence = receipt.result.input.marketAdmissionSequence
+        receipt.result.dispatchedInput?.let { dispatch ->
+            progress.retiredDispatchThrough = dispatch.dispatchSequence
+            if (!dispatch.isCancellation) progress.retiredMarketAdmissionSequence = dispatch.marketAdmissionSequence
+        }
         progress.receiptEntries--
         progress.receiptBytes -= charge
         receiptBytes -= charge
@@ -196,6 +219,8 @@ internal class FundsResultData(
                     progress.receiptBytes,
                     progress.settledMarketAdmissionSequence,
                     progress.retiredMarketAdmissionSequence,
+                    progress.settledDispatchThrough,
+                    progress.retiredDispatchThrough,
                 )
             },
             receipts.values.toList(),
@@ -225,6 +250,7 @@ internal class FundsResultData(
         val next = linkedMapOf<MarketId, Long>()
         val engines = linkedMapOf<MarketId, Long>()
         val admissions = linkedMapOf<MarketId, Long>()
+        val dispatched = linkedMapOf<MarketId, Long>()
         for (entry in streams) {
             require(matches(entry.stream))
             val market = entry.stream.marketId
@@ -232,12 +258,20 @@ internal class FundsResultData(
             val delivery = requireNotNull(dispatchMarkets[market])
             require(
                 entry.settledMarketAdmissionSequence == finance.executedThrough &&
-                    entry.resultThrough in entry.settledMarketAdmissionSequence..delivery.matchingAppliedThrough,
+                    entry.settledDispatchThrough in entry.settledMarketAdmissionSequence..delivery.matchingAppliedThrough &&
+                    entry.resultThrough >= entry.settledDispatchThrough,
             )
             require(entry.retiredMarketAdmissionSequence in 0..entry.settledMarketAdmissionSequence)
-            require(entry.retiredMarketAdmissionSequence <= entry.retiredThrough)
+            require(entry.retiredDispatchThrough in entry.retiredMarketAdmissionSequence..entry.settledDispatchThrough)
+            require(entry.retiredDispatchThrough <= entry.retiredThrough)
+            require(entry.resultThrough - entry.settledDispatchThrough <= entry.settledMarketAdmissionSequence)
+            require(entry.retiredThrough - entry.retiredDispatchThrough <= entry.retiredMarketAdmissionSequence)
+            if (configuration.inputContractVersion == 1) {
+                require(entry.settledDispatchThrough == entry.resultThrough && entry.retiredDispatchThrough == entry.retiredThrough)
+            }
             if (entry.retiredThrough == entry.resultThrough) {
                 require(entry.retiredMarketAdmissionSequence == entry.settledMarketAdmissionSequence)
+                require(entry.retiredDispatchThrough == entry.settledDispatchThrough)
             }
             require(entry.retiredThrough in 0..entry.resultThrough)
             require(entry.settledEngineSequence >= 0 && entry.retiredEngineSequence in 0..entry.settledEngineSequence)
@@ -249,6 +283,7 @@ internal class FundsResultData(
             next[market] = entry.retiredThrough
             engines[market] = entry.retiredEngineSequence
             admissions[market] = entry.retiredMarketAdmissionSequence
+            dispatched[market] = entry.retiredDispatchThrough
         }
         val counts = linkedMapOf<MarketId, Int>()
         val bytes = linkedMapOf<MarketId, Long>()
@@ -265,7 +300,15 @@ internal class FundsResultData(
             require(result.engineSequenceBefore == engines.getValue(market))
             requireResult(result)
             require(result.input.admissionSequence in 1..financial.lastAdmissionSequence)
-            if (!result.input.isCancellation) {
+            val consumed = result.dispatchedInput
+            val previousDispatch = dispatched.getValue(market)
+            if (consumed == null) {
+                require(result.input.dispatchSequence <= previousDispatch)
+            } else {
+                require(consumed.dispatchSequence == Math.addExact(previousDispatch, 1L))
+                dispatched[market] = consumed.dispatchSequence
+            }
+            if (consumed != null && !consumed.isCancellation) {
                 require(seenAdmissions.add(result.input.admissionSequence))
                 require(result.input.admissionSequence > (sourceAdmissions[market] ?: 0L))
                 require(result.input.marketAdmissionSequence == Math.addExact(admissions.getValue(market), 1L))
@@ -294,7 +337,7 @@ internal class FundsResultData(
         for ((market, entry) in byMarket) {
             require(
                 next[market] == entry.resultThrough && engines[market] == entry.settledEngineSequence &&
-                    admissions[market] == entry.settledMarketAdmissionSequence,
+                    admissions[market] == entry.settledMarketAdmissionSequence && dispatched[market] == entry.settledDispatchThrough,
             )
             require((counts[market] ?: 0) == entry.receiptEntries && (bytes[market] ?: 0L) == entry.receiptBytes)
         }
@@ -320,6 +363,8 @@ internal class FundsResultData(
             progress.receiptBytes = entry.receiptBytes
             progress.settledMarketAdmissionSequence = entry.settledMarketAdmissionSequence
             progress.retiredMarketAdmissionSequence = entry.retiredMarketAdmissionSequence
+            progress.settledDispatchThrough = entry.settledDispatchThrough
+            progress.retiredDispatchThrough = entry.retiredDispatchThrough
         }
         for (receipt in saved.receipts) {
             val key = receipt.result.stream.marketId to receipt.result.resultSequence
@@ -369,39 +414,64 @@ private fun requireFundsOriginal(
     require(current.assetId == initial.assetId && current.feePolicySnapshot == initial.feePolicySnapshot)
 }
 
-/** 무체결 최종 거절의 반환을 정산과 다른 원장 사건으로 균형 검증한다. */
+/** 종료 뒤 예약 반환을 체결 정산과 구별되는 원장 거래로 기록한다. */
 internal fun fundsResultReleaseTransaction(
     result: MatchingResultEnvelope,
-    reservation: com.exchange.core.order.OrderReservation,
+    reservation: OrderReservation,
     appliedAt: Instant,
-): com.exchange.core.ledger.LedgerTransaction {
+): LedgerTransaction {
+    val lastEvent = result.events.lastOrNull()
     require(
-        (result.outcome == MatchingOutcome.NOT_EXECUTED && result.events.isEmpty()) ||
-            (result.outcome == MatchingOutcome.CANCELLED && result.events.singleOrNull() is com.exchange.core.matching.OrderCancelled),
+        (result.outcome == MatchingOutcome.NOT_EXECUTED && lastEvent == null) ||
+            (
+                (result.outcome == MatchingOutcome.CANCELLED || result.outcome == MatchingOutcome.EXPIRED) &&
+                    result.events.singleOrNull() is OrderCancelled
+            ) ||
+            (result.outcome == MatchingOutcome.MATCHED && (lastEvent is MarketOrderTerminated || lastEvent is LimitOrderTerminated)),
     )
-    val id =
-        if (result.outcome == MatchingOutcome.CANCELLED) {
-            "F4" + checkNotNull(result.input.cancel).cancelId.substring(2)
-        } else {
-            "F3" +
-                TradingIdentifiers.settlement(result.stream.fundsLineage, result.input.context.ordinal, result.resultSequence).substring(2)
+    val settlementId = TradingIdentifiers.settlement(result.stream.fundsLineage, result.input.context.ordinal, result.resultSequence)
+    val (id, source) =
+        when {
+            result.outcome == MatchingOutcome.EXPIRED || result.reason == MatchingNotExecutedReason.EXPIRED -> {
+                "F8" + settlementId.substring(2) to "ORDER_EXPIRED"
+            }
+
+            lastEvent is LimitFokTerminated -> {
+                "F7" + settlementId.substring(2) to "LIMIT_FOK_TERMINATED"
+            }
+
+            lastEvent is LimitIocTerminated -> {
+                "F6" + settlementId.substring(2) to "LIMIT_IOC_TERMINATED"
+            }
+
+            lastEvent is MarketOrderTerminated -> {
+                "F5" + settlementId.substring(2) to "MARKET_ORDER_TERMINATED"
+            }
+
+            lastEvent is OrderCancelled -> {
+                "F4" + checkNotNull(result.input.cancel).cancelId.substring(2) to "ORDER_CANCELLED"
+            }
+
+            else -> {
+                "F3" + settlementId.substring(2) to "MATCHING_NOT_EXECUTED"
+            }
         }
-    return com.exchange.core.ledger.LedgerTransaction(
+    return LedgerTransaction(
         id,
-        if (result.outcome == MatchingOutcome.CANCELLED) "ORDER_CANCELLED:$id" else "MATCHING_NOT_EXECUTED:$id",
-        com.exchange.core.ledger.LedgerTransactionType.RELEASE,
+        "$source:$id",
+        LedgerTransactionType.RELEASE,
         appliedAt,
         listOf(
-            com.exchange.core.ledger.LedgerPosting(
+            LedgerPosting(
                 "USER:${reservation.userId.value}:${reservation.assetId.value}:HOLD",
                 reservation.assetId,
-                com.exchange.core.ledger.LedgerPostingSide.DEBIT,
+                LedgerPostingSide.DEBIT,
                 reservation.remainingAmount,
             ),
-            com.exchange.core.ledger.LedgerPosting(
+            LedgerPosting(
                 "USER:${reservation.userId.value}:${reservation.assetId.value}:AVAILABLE",
                 reservation.assetId,
-                com.exchange.core.ledger.LedgerPostingSide.CREDIT,
+                LedgerPostingSide.CREDIT,
                 reservation.remainingAmount,
             ),
         ),

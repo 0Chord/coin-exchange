@@ -22,6 +22,7 @@ internal sealed class AdmissionTransitionResult {
         previousBalance: Balance,
         val nextBalance: Balance,
         val reservation: OrderReservation,
+        allowedImmediateLimit: TimeInForce?,
     ) : AdmissionTransitionResult() {
         private val balanceUserId = previousBalance.userId
         private val balanceAssetId = previousBalance.assetId
@@ -41,6 +42,7 @@ internal sealed class AdmissionTransitionResult {
                 previousHold,
                 nextBalance.available.value,
                 nextBalance.hold.value,
+                allowedImmediateLimit,
             )
         }
 
@@ -67,9 +69,15 @@ internal fun validateAdmissionTransition(
     previousHold: Long,
     nextAvailable: Long,
     nextHold: Long,
+    allowedImmediateLimit: TimeInForce? = null,
 ): AssetId {
-    require(order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC)
-    market.requireOrderUnits(order.price, order.quantity)
+    if (order.orderType == OrderType.LIMIT) {
+        require(order.timeInForce == TimeInForce.GTC || order.timeInForce == allowedImmediateLimit)
+        market.requireOrderUnits(requireNotNull(order.price), requireNotNull(order.quantity))
+    } else {
+        require(order.timeInForce == TimeInForce.IOC && market.marketOrderProtectionBps != null)
+        order.quantity?.let(market::requireQuantityUnits)
+    }
     val expectedAssetId =
         when (order.side) {
             Side.BUY -> market.quoteAssetId
@@ -80,6 +88,7 @@ internal fun validateAdmissionTransition(
     require(balanceUserId == order.userId)
     require(balanceAssetId == expectedAssetId)
     require(reservation.assetId == expectedAssetId && reservation.limitPrice == order.price)
+    require(reservation.orderType == order.orderType && reservation.quoteBudget == order.quoteBudget)
     require(reservation.initialQuantity == order.quantity && reservation.remainingQuantity == order.quantity)
     require(reservation.feePolicySnapshot == feePolicySnapshot)
     require(reservation.status == OrderReservationStatus.ACTIVE && reservation.releasedAmount == null)
@@ -88,7 +97,7 @@ internal fun validateAdmissionTransition(
     require(reservation.feeRemainder == FeeRemainder.ZERO)
     if (order.side == Side.SELL) {
         // SELL 수수료는 판매대금에서 차감하므로 팔 수량에 더해 미리 묶지 않는다.
-        require(reservation.reservedAmount.value == order.quantity.value)
+        require(reservation.reservedAmount.value == requireNotNull(order.quantity).value)
         require(reservation.initialFeeReserveAmount == Amount.ZERO)
     }
     val amount = reservation.reservedAmount

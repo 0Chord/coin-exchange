@@ -152,7 +152,7 @@ class QueryRetentionCoreTest {
         val facts = matching.readQueryResults(second.stream, 1, 10, 10_000).entries
         assertSame(first, facts[0])
         assertSame(second, facts[1])
-        assertEquals(listOf(0L, 2L), second.effects.map { it.afterQuantity.value })
+        assertEquals(listOf(0L, 2L), second.effects.map { requireNotNull(it.afterQuantity).value })
         assertEquals(1L, funds.currentBalance(buyer, f.a.baseAssetId)!!.available.value)
         assertEquals(100L, funds.currentBalance(seller, f.quote)!!.available.value)
         assertEquals(
@@ -257,15 +257,11 @@ class QueryRetentionCoreTest {
         assertEquals(MatchingOutcome.CANCELLED, cancelled.outcome)
         assertEquals(
             3L,
-            cancelled.effects
-                .single()
-                .beforeQuantity.value,
+            requireNotNull(cancelled.effects.single().beforeQuantity).value,
         )
         assertEquals(
             0L,
-            cancelled.effects
-                .single()
-                .afterQuantity.value,
+            requireNotNull(cancelled.effects.single().afterQuantity).value,
         )
         assertEquals(MatchingIntakeStatus.DUPLICATE, matching.apply(cancel).status)
         matching.acknowledgeQueryResults("query", first.stream, 2)

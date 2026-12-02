@@ -1,5 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Aeron
@@ -20,6 +22,7 @@ import io.aeron.driver.ThreadingMode
 import io.aeron.driver.exceptions.InvalidChannelException
 import io.aeron.exceptions.AeronException
 import org.agrona.ErrorHandler
+import org.agrona.SemanticVersion
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.DatagramSocket
@@ -48,6 +51,7 @@ internal data class SplitTradingNodeSettings(
     val matchingIngressEndpoints: String,
     val mode: String = "DISABLED",
     val matchingTargets: List<SplitMatchingTarget> = emptyList(),
+    val fundsFragmentLimit: Int = TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT,
 ) {
     private val explicitTargets = matchingTargets.isNotEmpty()
     val targets: List<SplitMatchingTarget> =
@@ -61,6 +65,7 @@ internal data class SplitTradingNodeSettings(
     val lastPortOffset: Int get() = 6 + 2 * targets.size
 
     init {
+        require(fundsFragmentLimit == TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT || fundsFragmentLimit == 24)
         configuration.requireTransportCompatible(resultDeliveryEnabled)
         require(mode == "ORDER_DELIVERY_DEV" || resultDeliveryEnabled) { "분리 역할은 명시한 개발 모드에서만 실행합니다" }
         if (resultDeliveryEnabled) configuration.requireResultDeliveryCompatible()
@@ -106,6 +111,8 @@ internal data class SplitTradingNodeSettings(
         require(transport.runRoot.normalize() == transport.runRoot && !Files.isSymbolicLink(transport.runRoot))
         require(TradingAeronRuntime.TERM_LENGTH_BYTES / 8 >= 32768 + 32) { "분리 메시지가 transport 한도를 넘습니다" }
     }
+
+    fun hasFundsIngress(value: String): Boolean = ingress(value) == ingress(fundsIngressEndpoints)
 
     fun endpoint(
         matching: Boolean,
@@ -257,6 +264,11 @@ internal class SplitTradingDeliveryTasks(
         }
     }
 
+    fun wake() {
+        orders.forEach { it.wake() }
+        result?.wake()
+    }
+
     internal fun doWork(): Int = orders.sumOf { it.doWork() } + (result?.doWork() ?: 0)
 
     override fun close() {
@@ -289,7 +301,8 @@ internal class DevelopmentSplitTradingNode private constructor(
     private var consensus: ConsensusModule? = null
     private var container: ClusteredServiceContainer? = null
     private var run: SplitTradingRun? = null
-    private var tasks: SplitTradingDeliveryTasks? = null
+
+    @Volatile private var tasks: SplitTradingDeliveryTasks? = null
     private var archiveProgressClient: Aeron? = null
     private var archiveApplied: Counter? = null
     private val service =
@@ -299,6 +312,7 @@ internal class DevelopmentSplitTradingNode private constructor(
             ::fail,
             settings.resultDeliveryEnabled,
             onArchiveApplied = if (settings.configuration.archiveQueryEnabled) ::publishArchiveApplied else null,
+            onDeliveryGeneration = { tasks?.wake() },
         )
     val error: Throwable? get() = failure.get() ?: tasks?.failure
     val isClosed: Boolean get() = stopped.get()
@@ -391,6 +405,13 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors),
             )
+        // 같은 로그를 재생하는 노드가 FOK 접수 묶음과 결과 형식을 동일하게 해석해야 한다.
+        val tradingAppVersion =
+            when {
+                settings.configuration.compactResultBatchEnabled -> SemanticVersion.compose(6, 0, 0)
+                settings.configuration.inputContractVersion == 2 -> SemanticVersion.compose(5, 0, 0)
+                else -> null
+            }
         consensus =
             ConsensusModule.launch(
                 ConsensusModule
@@ -404,15 +425,29 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .clusterDir(config.clusterDirectory.toFile())
                     .deleteDirOnStart(false)
                     .ingressChannel(TradingAeronRuntime.UDP_CHANNEL)
-                    .ingressFragmentLimit(TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT)
-                    .logChannel("${TradingAeronRuntime.LOG_CHANNEL}|control-mode=manual|control=${config.endpoint(2)}")
+                    .ingressFragmentLimit(
+                        if (settings.role ==
+                            TradingServiceRole.FUNDS
+                        ) {
+                            settings.fundsFragmentLimit
+                        } else {
+                            TradingAeronRuntime.INGRESS_FRAGMENT_LIMIT
+                        },
+                    ).logChannel("${TradingAeronRuntime.LOG_CHANNEL}|control-mode=manual|control=${config.endpoint(2)}")
                     .replicationChannel(config.udp(6))
                     .archiveContext(config.archiveClient())
                     .snapshotChannel("aeron:ipc?term-length=64k|alias=split-snapshot")
                     .maxConcurrentSessions(16)
                     .sessionTimeoutNs(TimeUnit.MILLISECONDS.toNanos(config.sessionTimeoutMs))
                     .fileSyncLevel(2)
-                    .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
+                    .apply {
+                        if (tradingAppVersion != null) appVersion(tradingAppVersion)
+                        if (settings.role == TradingServiceRole.FUNDS && settings.fundsFragmentLimit == 24 &&
+                            System.getProperty(ClusteredServiceContainer.Configuration.LOG_FRAGMENT_LIMIT_PROP_NAME) == null
+                        ) {
+                            logFragmentLimit(settings.fundsFragmentLimit)
+                        }
+                    }.idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors)
                     .terminationHook { fail(IllegalStateException("분리 consensus가 종료됐습니다")) },
             )
@@ -427,7 +462,9 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .archiveContext(config.archiveClient())
                     .snapshotChannel("aeron:ipc?term-length=64k|alias=split-snapshot")
                     .clusteredService(serviceDecorator(service))
-                    .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
+                    .apply {
+                        if (tradingAppVersion != null) appVersion(tradingAppVersion)
+                    }.idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors)
                     .terminationHook { fail(IllegalStateException("분리 서비스가 종료됐습니다")) },
             )
@@ -551,6 +588,7 @@ private class SplitTradingRun(
             val expected = settings.identityBytes()
             if (config.recoverExisting) {
                 require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "복구할 분리 실행 루트가 없습니다" }
+                SplitRemoteRecoveryPromotion.requireStartupAllowed(settings)
                 val identity = root.resolve("split-recovery-identity.bin")
                 require(Files.isRegularFile(identity, NOFOLLOW_LINKS) && Files.size(identity) in 1..1_048_576)
                 require(Files.readAllBytes(identity).contentEquals(expected)) {
@@ -565,6 +603,7 @@ private class SplitTradingRun(
             val channel = FileChannel.open(root.resolve("recovery.lock"), CREATE, WRITE, NOFOLLOW_LINKS)
             try {
                 val lock = checkNotNull(channel.tryLock()) { "동일 분리 기록은 한 노드만 소유합니다" }
+                PrimaryProcessFence.recordRunningOwner(settings)
                 if (!config.recoverExisting) {
                     FileChannel.open(root.resolve("split-recovery-identity.bin"), CREATE_NEW, WRITE).use { output ->
                         val buffer = java.nio.ByteBuffer.wrap(expected)

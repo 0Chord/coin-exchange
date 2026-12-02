@@ -6,6 +6,7 @@ import com.exchange.core.api.trading.application.CandleQueryUseCase
 import com.exchange.core.api.trading.application.CandleQueryUseCaseImpl
 import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.OrderQueryNamespace
+import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryUseCase
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
@@ -23,6 +24,7 @@ import com.exchange.core.api.trading.infrastructure.persistence.PostgresBalanceP
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.cluster.ClusterMember
@@ -151,6 +153,7 @@ class OrderQueryConfig {
         environment: Environment,
         balances: PostgresBalanceProjection,
         archiveNodes: OrderQueryArchiveNodes,
+        protection: ObjectProvider<SplitRecoveryDurabilityGate>,
     ): ArchiveOrderQueryFeedWorker {
         val configuration = archiveNodes.funds.first().configuration
         return ArchiveOrderQueryFeedWorker(
@@ -161,6 +164,7 @@ class OrderQueryConfig {
             fundsSource = archiveSource(archiveNodes.funds),
             matchingSources = mapOf(configuration.matchingLineage to archiveSource(archiveNodes.matching)),
             applyBalances = { context -> balances.hasPendingPage() && balances.applyNextPage(context) },
+            protection = protection.ifAvailable,
         )
     }
 
@@ -170,6 +174,7 @@ class OrderQueryConfig {
     internal fun publicOrderBookWorker(
         namespace: OrderQueryNamespace,
         archiveNodes: OrderQueryArchiveNodes,
+        protection: ObjectProvider<SplitRecoveryDurabilityGate>,
     ): PublicOrderBookWorker {
         val matchingNodes = archiveNodes.matching
         val configuration = matchingNodes.first().configuration
@@ -178,7 +183,17 @@ class OrderQueryConfig {
         require(namespace.fundsLineage == configuration.fundsLineage && namespace.markets == setOf(market)) {
             "공개 호가의 원본 계보 또는 마켓 설정이 조회 설정과 다릅니다"
         }
-        return PublicOrderBookWorker(configuration, newSource = { archiveSource(matchingNodes) })
+        val gate = protection.ifAvailable
+        val protectedThrough =
+            if (gate == null) {
+                null
+            } else {
+                {
+                    val ready = gate.orderGate.current.verdict.status == OrderQueryRecoveryStatus.READY
+                    if (ready) gate.cut?.matching?.appliedThrough else null
+                }
+            }
+        return PublicOrderBookWorker(configuration, newSource = { archiveSource(matchingNodes, protectedThrough) })
     }
 
     @Bean
@@ -203,7 +218,10 @@ class OrderQueryConfig {
         return OrderQueryArchiveNodes(funds = funds, matching = matching)
     }
 
-    private fun archiveSource(nodes: List<SplitTradingNodeSettings>): AeronSplitArchiveSource {
+    private fun archiveSource(
+        nodes: List<SplitTradingNodeSettings>,
+        protectedThrough: (() -> Long?)? = null,
+    ): AeronSplitArchiveSource {
         val first = nodes.first()
         require(nodes.all { it.clusterId == first.clusterId && it.transport.members == first.transport.members })
         val memberIds = ClusterMember.parse(first.transport.members).map { it.id() }.toSet()
@@ -213,7 +231,12 @@ class OrderQueryConfig {
                 val transport = node.transport
                 SplitArchiveMember(transport.memberId, transport.driverDirectory, transport.clusterDirectory)
             }
-        return AeronSplitArchiveSource(members, first.clusterId, first.configuration.resultTopologySha256)
+        return AeronSplitArchiveSource(
+            members,
+            first.clusterId,
+            first.configuration.resultTopologySha256,
+            protectedThrough = protectedThrough,
+        )
     }
 }
 

@@ -308,7 +308,7 @@ internal class FundsQuorumClientTrace(
                     "sequence" to admission.token.sequence,
                 ),
             "marketId" to admission.intent.marketId.value,
-            "quantity" to admission.intent.quantity.value,
+            "quantity" to requireNotNull(admission.intent.quantity).value,
         )
     }
 

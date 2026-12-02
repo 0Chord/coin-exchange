@@ -46,8 +46,17 @@ class OrderSettlementCalculator(
         executions: List<SettlementExecution>,
         reservations: List<OrderReservation>,
         balances: List<Balance>,
+    ): OrderSettlementCandidate = calculate(order, market, executions, reservations, balances, allowedImmediateLimit = null)
+
+    internal fun calculate(
+        order: OrderAdmissionInput,
+        market: MarketDefinition,
+        executions: List<SettlementExecution>,
+        reservations: List<OrderReservation>,
+        balances: List<Balance>,
+        allowedImmediateLimit: TimeInForce?,
     ): OrderSettlementCandidate {
-        validateOrder(order, market)
+        validateOrder(order, market, allowedImmediateLimit)
         val trades = executions.toList()
         val initialReservations = uniqueIndex(reservations) { it.orderKey() }
         val initialBalances = uniqueIndex(balances) { BalanceKey(it.userId, it.assetId) }
@@ -152,17 +161,33 @@ class OrderSettlementCalculator(
     internal fun calculateEmpty(
         order: OrderAdmissionInput,
         market: MarketDefinition,
+        allowedImmediateLimit: TimeInForce? = null,
     ): OrderSettlementCandidate {
-        validateOrder(order, market)
+        validateOrder(order, market, allowedImmediateLimit)
         return emptyCandidate(order, market)
     }
 
     private fun validateOrder(
         order: OrderAdmissionInput,
         market: MarketDefinition,
+        allowedImmediateLimit: TimeInForce?,
     ) {
-        require(order.marketId == market.marketId && order.quantity.value > 0)
-        require(order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC)
+        require(order.marketId == market.marketId)
+        if (order.orderType == OrderType.LIMIT) {
+            require(
+                order.timeInForce == TimeInForce.GTC || order.timeInForce == TimeInForce.GTD ||
+                    order.timeInForce == allowedImmediateLimit,
+            )
+            require(order.price != null && order.quoteBudget == null)
+            require(requireNotNull(order.quantity).value > 0)
+        } else {
+            require(order.timeInForce == TimeInForce.IOC && order.price == null && market.marketOrderProtectionBps != null)
+            if (order.side == Side.BUY) {
+                require(order.quantity == null && requireNotNull(order.quoteBudget).value > 0)
+            } else {
+                require(order.quoteBudget == null && requireNotNull(order.quantity).value > 0)
+            }
+        }
     }
 
     private fun emptyCandidate(
@@ -178,7 +203,7 @@ class OrderSettlementCalculator(
         maker: OrderReservation,
         taker: OrderReservation,
         balanceFor: (UserId, AssetId) -> Balance,
-    ): OrderSettlementCandidate = calculateSingleFill(order, market, trade, maker, taker, null, balanceFor)
+    ): OrderSettlementCandidate = calculateSingleFill(order, market, trade, maker, taker, recordFeeProof = null, balanceFor = balanceFor)
 
     internal fun calculateSingleFill(
         order: OrderAdmissionInput,
@@ -187,9 +212,11 @@ class OrderSettlementCalculator(
         maker: OrderReservation,
         taker: OrderReservation,
         recordFeeProof: ((Long) -> Unit)?,
+        expectedTakerFee: Amount? = null,
+        allowedImmediateLimit: TimeInForce? = null,
         balanceFor: (UserId, AssetId) -> Balance,
     ): OrderSettlementCandidate {
-        validateOrder(order, market)
+        validateOrder(order, market, allowedImmediateLimit)
         validateExecution(order, trade)
         require(maker.orderId == trade.makerOrderId && taker.orderId == trade.takerOrderId)
         require(maker.userId != taker.userId)
@@ -204,7 +231,7 @@ class OrderSettlementCalculator(
         val makerUnrelatedHold = unrelatedHoldAt(makerHold, maker.remainingAmount.value)
         val takerUnrelatedHold = unrelatedHoldAt(takerHold, taker.remainingAmount.value)
 
-        return calculateSingleCandidate(order, market, trade, maker, taker, recordFeeProof) { makerPlan, takerPlan ->
+        return calculateSingleCandidate(order, market, trade, maker, taker, recordFeeProof, expectedTakerFee) { makerPlan, takerPlan ->
             val changes = ArrayList<OrderSettlementCandidate.BalanceChange>(4)
             appendSingleBalanceChanges(market, maker, makerPlan, makerHold, makerCredit, makerUnrelatedHold, changes)
             appendSingleBalanceChanges(market, taker, takerPlan, takerHold, takerCredit, takerUnrelatedHold, changes)
@@ -258,11 +285,13 @@ class OrderSettlementCalculator(
         maker: OrderReservation,
         taker: OrderReservation,
         noinline recordFeeProof: ((Long) -> Unit)? = null,
+        expectedTakerFee: Amount? = null,
         balanceChanges: (OrderFillSettlementPlan, OrderFillSettlementPlan) -> List<OrderSettlementCandidate.BalanceChange>,
     ): OrderSettlementCandidate {
         validateTrade(trade, maker, taker)
         val makerPlan = fillCalculator.calculate(market, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
         val takerPlan = fillCalculator.calculate(market, taker, trade.price, trade.quantity, LiquidityRole.TAKER)
+        require(expectedTakerFee == null || takerPlan.actualFeeAmount == expectedTakerFee) { "market fee proof differs" }
         val changes = balanceChanges(makerPlan, takerPlan)
         val feeProof =
             if (recordFeeProof == null) {
@@ -470,6 +499,7 @@ class OrderSettlementCalculator(
         reservation: OrderReservation,
     ) {
         require(reservation.marketId == order.marketId && reservation.orderId == order.orderId && reservation.userId == order.userId)
+        require(reservation.orderType == order.orderType && reservation.quoteBudget == order.quoteBudget)
         require(reservation.side == order.side && reservation.limitPrice == order.price && reservation.initialQuantity == order.quantity) {
             "settlement reservation must match original order"
         }
@@ -500,6 +530,8 @@ class OrderSettlementCalculator(
                 reservation.limitPrice,
                 reservation.initialQuantity,
                 reservation.feePolicySnapshot,
+                reservation.orderType,
+                reservation.quoteBudget,
             )
         require(reservation.assetId == initial.assetId)
         require(
@@ -509,6 +541,15 @@ class OrderSettlementCalculator(
         }
         if (reservation.status == OrderReservationStatus.SETTLED) {
             require(reservation.remainingFeeReserveAmount == Amount.ZERO)
+            return
+        }
+        if (reservation.orderType == OrderType.MARKET) {
+            require(reservation.remainingFeeReserveAmount == Amount.ZERO)
+            if (reservation.side == Side.SELL) {
+                require(reservation.remainingAmount.value == requireNotNull(reservation.remainingQuantity).value)
+            } else {
+                require(reservation.remainingQuantity == null && reservation.remainingAmount <= requireNotNull(reservation.quoteBudget))
+            }
             return
         }
         val unchangedQuantity = reservation.remainingQuantity == reservation.initialQuantity

@@ -344,7 +344,13 @@ class FundsResultRecoveryTest {
                 delivery.activeBytes,
             )
         val results = saved.results!!
-        val frontier = results.streams.first().copy(resultThrough = Long.MAX_VALUE - 1, retiredThrough = Long.MAX_VALUE - 1)
+        val frontier =
+            results.streams.first().copy(
+                resultThrough = Long.MAX_VALUE - 1,
+                retiredThrough = Long.MAX_VALUE - 1,
+                settledDispatchThrough = Long.MAX_VALUE - 1,
+                retiredDispatchThrough = Long.MAX_VALUE - 1,
+            )
         val advanced =
             replace(
                 saved,

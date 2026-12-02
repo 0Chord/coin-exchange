@@ -26,10 +26,12 @@ import com.exchange.core.trading.AdmissionReply
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchConfiguration
+import com.exchange.core.trading.FundsDispatchLimits
 import com.exchange.core.trading.FundsMatchingAppliedAck
 import com.exchange.core.trading.FundsResultLimits
 import com.exchange.core.trading.FundsResultStatus
 import com.exchange.core.trading.FundsRoleRecoveryState
+import com.exchange.core.trading.MarketFundsDispatchLimits
 import com.exchange.core.trading.MarketMatchingIntakeLimits
 import com.exchange.core.trading.MatchingIntakeConfiguration
 import com.exchange.core.trading.MatchingIntakeLimits
@@ -65,6 +67,62 @@ import kotlin.test.assertTrue
 
 class FundsResultSnapshotCodecTest {
     private val codec = FundsRoleSnapshotCodec()
+
+    @Test
+    fun `GTD 예약 원본과 만료를 지난 자금 경계를 스냅샷에 보존한다`() {
+        val limits = FundsResultLimits(maxReceiptEntries = 1, maxMarketReceiptEntries = 1)
+        val fixture = Fixture(limits, inputContractVersion = 2)
+        val deadline = fixture.at.plusSeconds(10)
+        val submitted = fixture.result(Side.BUY, 100, 3, fixture.buyer, deadline)
+        fixture.apply(submitted)
+
+        val before = read(bytes(fixture.owner.fundsRecoveryState()), fixture)
+        val active = before.financial.liveOrders.single()
+        assertEquals(deadline.toEpochMilli(), active.order.expiresAtEpochMillis)
+        val admitted =
+            before.financial.inbox.channels
+                .single { it.userId == fixture.buyer }
+                .entries
+                .single()
+        assertEquals(deadline.toEpochMilli(), admitted.intent.expiresAtEpochMillis)
+        assertContentEquals(bytes(before), bytes(fixture.owner.fundsRecoveryState()))
+
+        val pastDeadline = Instant.parse("1969-12-31T23:59:59Z")
+        val expiredIntent =
+            OrderIntent(
+                fixture.market.marketId,
+                7,
+                Side.SELL,
+                OrderType.LIMIT,
+                TimeInForce.GTD,
+                Price(100),
+                Quantity(1),
+                expiresAtEpochMillis = pastDeadline.toEpochMilli(),
+            )
+        val expiredToken = RequestToken(fixture.seller, 0, 1, 1)
+        val rejected = assertIs<AdmissionReply.Recorded>(fixture.owner.admit(expiredToken, expiredIntent, fixture.at))
+        assertEquals("EXPIRED_AT_ADMISSION", rejected.receipt.reason?.name)
+
+        val expiration = fixture.expire(deadline)
+        assertEquals(MatchingOutcome.EXPIRED, expiration.outcome)
+        fixture.apply(expiration)
+        fixture.apply(fixture.result(Side.BUY, 90, 1, fixture.buyer))
+
+        val saved = read(bytes(fixture.owner.fundsRecoveryState()), fixture)
+        val progress = assertNotNull(saved.results).streams.single()
+        assertEquals(3L, progress.resultThrough)
+        assertEquals(2L, progress.settledDispatchThrough)
+        assertEquals(2L, progress.retiredThrough)
+        assertEquals(1L, progress.retiredDispatchThrough)
+
+        val restored = fixture.empty().also { it.restoreFundsRecoveryState(saved, fixture.settlement) }
+        val repeated = restored.applyMatchingResult(expiration, deadline.plusSeconds(1), fixture.settlement)
+        assertEquals(FundsResultStatus.PRUNED, repeated.status)
+        val rejectedAgain = assertIs<AdmissionReply.Recorded>(restored.admit(expiredToken, expiredIntent, deadline))
+        assertEquals(rejected.copy(newlyRecorded = false), rejectedAgain)
+        assertEquals(Balance(fixture.buyer, fixture.quote, Amount(910), Amount(90)), restored.currentBalance(fixture.buyer, fixture.quote))
+        assertContentEquals(bytes(saved), bytes(restored.fundsRecoveryState()))
+    }
 
     @Test
     fun `여러 체결과 남은 예약을 v2에서 복원하고 최초 정산 시각을 유지한다`() {
@@ -311,6 +369,7 @@ class FundsResultSnapshotCodecTest {
     private class Fixture(
         val limits: FundsResultLimits = FundsResultLimits(),
         activeLimit: Int = 32,
+        inputContractVersion: Int = 1,
     ) {
         val quote = AssetId("QUOTE")
         val base = AssetId("BASE")
@@ -332,7 +391,17 @@ class FundsResultSnapshotCodecTest {
             )
         private val destination = ClusterLineage(21, 22)
         private val topology = TradingRoleTopology(manifest, listOf(TradingMarketAssignment(market.marketId, destination, 1)))
-        val configuration = FundsDispatchConfiguration(topology)
+        private val dispatchLimits =
+            if (inputContractVersion == 2) {
+                FundsDispatchLimits(
+                    mapOf(market.marketId to MarketFundsDispatchLimits(maxDispatchBytes = 65_536, maxActiveBytes = 65_536)),
+                    maxDispatchBytes = 65_536,
+                    maxActiveBytes = 65_536,
+                )
+            } else {
+                FundsDispatchLimits.defaults(manifest)
+            }
+        val configuration = FundsDispatchConfiguration(topology, dispatchLimits, inputContractVersion)
         private val reserve = TradingFeeReserveCalculator()
         private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(reserve))
         val settlement =
@@ -359,6 +428,7 @@ class FundsResultSnapshotCodecTest {
                         mapOf(market.marketId to MarketMatchingIntakeLimits(maxActiveOrders = activeLimit)),
                         maxActiveOrders = activeLimit,
                     ),
+                    inputContractVersion = inputContractVersion,
                 ),
             ).also { it.initialize() }
         private val userSequences = mutableMapOf<UserId, Long>()
@@ -370,10 +440,21 @@ class FundsResultSnapshotCodecTest {
             price: Long,
             quantity: Long,
             user: UserId,
+            deadline: Instant? = null,
         ): MatchingResultEnvelope {
             val sequence = (userSequences[user] ?: 0) + 1
             userSequences[user] = sequence
-            val intent = OrderIntent(market.marketId, 7, side, OrderType.LIMIT, TimeInForce.GTC, Price(price), Quantity(quantity))
+            val intent =
+                OrderIntent(
+                    market.marketId,
+                    7,
+                    side,
+                    OrderType.LIMIT,
+                    if (deadline == null) TimeInForce.GTC else TimeInForce.GTD,
+                    Price(price),
+                    Quantity(quantity),
+                    expiresAtEpochMillis = deadline?.toEpochMilli(),
+                )
             val reply = assertIs<AdmissionReply.Recorded>(owner.admit(RequestToken(user, 0, 1, sequence), intent, at))
             val dispatch =
                 owner
@@ -384,11 +465,14 @@ class FundsResultSnapshotCodecTest {
                         1_048_576,
                     ).entries
                     .single()
-            return assertNotNull(matching.apply(dispatch).result)
+            return assertNotNull(matching.apply(dispatch, at.toEpochMilli()).result)
         }
 
+        fun expire(deadline: Instant): MatchingResultEnvelope = matching.expireDue(market.marketId, deadline.toEpochMilli()).single()
+
         fun apply(result: MatchingResultEnvelope) {
-            assertEquals(FundsResultStatus.APPLIED, owner.applyMatchingResult(result, at, settlement).status)
+            val appliedAt = result.expiredAtEpochMillis?.let(Instant::ofEpochMilli) ?: at
+            assertEquals(FundsResultStatus.APPLIED, owner.applyMatchingResult(result, appliedAt, settlement).status)
         }
 
         fun multipleFills(): List<MatchingResultEnvelope> {

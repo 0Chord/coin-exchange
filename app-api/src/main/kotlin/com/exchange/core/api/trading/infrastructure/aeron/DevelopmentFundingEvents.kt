@@ -247,17 +247,24 @@ private fun storedAdmissionResultFields(result: OrderAdmissionState.Result): Map
         }
     }
 
-private fun orderFields(order: OrderAdmissionInput): Map<String, Any?> =
-    mapOf(
-        "marketId" to order.marketId.value,
-        "orderId" to order.orderId.value,
-        "userId" to order.userId.value,
-        "side" to order.side.name,
-        "orderType" to order.orderType.name,
-        "timeInForce" to order.timeInForce.name,
-        "price" to order.price.value,
-        "quantity" to order.quantity.value,
-    )
+private fun orderFields(order: OrderAdmissionInput): Map<String, Any?> {
+    val fields =
+        mutableMapOf<String, Any?>(
+            "marketId" to order.marketId.value,
+            "orderId" to order.orderId.value,
+            "userId" to order.userId.value,
+            "side" to order.side.name,
+            "orderType" to order.orderType.name,
+            "timeInForce" to order.timeInForce.name,
+            "price" to order.price?.value,
+            "quantity" to order.quantity?.value,
+        )
+    val quoteBudget = order.quoteBudget
+    if (quoteBudget != null) {
+        fields["quoteBudget"] = quoteBudget.value
+    }
+    return fields
+}
 
 private fun marketFields(market: MarketDefinition): Map<String, Any?> =
     mapOf(
@@ -293,9 +300,9 @@ private fun reservationFields(reservation: OrderReservation): Map<String, Any?> 
         "userId" to reservation.userId.value,
         "side" to reservation.side.name,
         "assetId" to reservation.assetId.value,
-        "limitPrice" to reservation.limitPrice.value,
-        "initialQuantity" to reservation.initialQuantity.value,
-        "remainingQuantity" to reservation.remainingQuantity.value,
+        "limitPrice" to reservation.limitPrice?.value,
+        "initialQuantity" to reservation.initialQuantity?.value,
+        "remainingQuantity" to reservation.remainingQuantity?.value,
         "reservedAmount" to reservation.reservedAmount.value,
         "remainingAmount" to reservation.remainingAmount.value,
         "feePolicy" to feePolicyFields(reservation.feePolicySnapshot),

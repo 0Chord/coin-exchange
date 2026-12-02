@@ -43,8 +43,10 @@ import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingLifecycle
 import com.exchange.core.trading.TradingMarketContext
 import com.exchange.core.trading.TradingServiceRole
+import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.Message
 import com.google.protobuf.UnknownFieldSet
+import net.jpountz.lz4.LZ4Factory
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -52,6 +54,7 @@ import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -87,6 +90,155 @@ class SplitOrderDeliveryCodecTest {
         assertContentEquals(singleBytes, encodedSingle)
         assertEquals(1, singleCount)
         assertNull(batchingCodec.encodeApplyPrefix(91, inputs, 0, 2, singleBytes.size - 1))
+    }
+
+    @Test
+    fun `시장가 전달 묶음은 서로 다른 승인 순번 사용자와 예산 또는 수량을 그대로 복원한다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        for (side in Side.entries) {
+            val inputs = compactMarketInputs(side)
+            val originals = inputs.drop(2)
+            val command = SplitOrderDeliveryCommand.ApplyBatch(originals)
+            val ordinary = wireV2.encode(91, command)
+            val (encoded, count) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 2, originals.size, ordinary.size, compactMarketBatch = true))
+            assertEquals(originals.size, count)
+            assertTrue(encoded.size < ordinary.size)
+            assertEquals(
+                0x4102,
+                ByteBuffer
+                    .wrap(encoded)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .getShort(6)
+                    .toInt(),
+            )
+            val padded = byteArrayOf(1, 2) + encoded + byteArrayOf(3)
+            assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(padded, 2, encoded.size))
+            assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+
+            val (firstEight, _) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 2, 8, ordinary.size, compactMarketBatch = true))
+            val (smallerFrame, smallerCount) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 2, originals.size, firstEight.size, compactMarketBatch = true))
+            assertEquals(8, smallerCount)
+            assertContentEquals(firstEight, smallerFrame)
+        }
+    }
+
+    @Test
+    fun `시장가 전달 묶음으로 복원할 수 없는 예약 원본은 일반 형식에 남긴다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val inputs = compactMarketInputs(Side.BUY).take(8)
+        val partial = inputs.last().let { it.copy(reservation = it.reservation.copy(remainingAmount = Amount(1))) }
+        val mixed = inputs.dropLast(1) + partial
+        val command = SplitOrderDeliveryCommand.ApplyBatch(mixed)
+        val ordinary = wireV2.encode(91, command)
+        val (selected, count) = assertNotNull(wireV2.encodeApplyPrefix(91, mixed, 0, 8, ordinary.size, compactMarketBatch = true))
+        assertEquals(8, count)
+        assertContentEquals(ordinary, selected)
+        assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(selected))
+    }
+
+    @Test
+    fun `시장가 전달 묶음의 원본 헤더와 마지막 행까지 검사해 잘린 레코드를 거절한다`() {
+        val reader = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val (frame, count) =
+            assertNotNull(reader.encodeApplyPrefix(91, compactMarketInputs(Side.BUY), 0, 8, 32_768, compactMarketBatch = true))
+        assertEquals(8, count)
+
+        fun header(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val rowsStart = 11 + (header(frame).getShort(9).toInt() and 65_535)
+        val overlongAdmission =
+            frame.copyOfRange(0, rowsStart) + byteArrayOf((frame[rowsStart].toInt() or 128).toByte(), 0) +
+                frame.copyOfRange(rowsStart + 1, frame.size)
+        val invalid =
+            listOf(
+                frame.copyOf().also { it[8] = 7 },
+                frame.copyOf().also { it[8] = 65 },
+                frame.copyOf().also { header(it).putShort(9, 0) },
+                frame.copyOf().also { header(it).putShort(11 + 6, 0x4102) },
+                frame.copyOf().also { it[rowsStart] = 0 },
+                frame.copyOf().also { it[rowsStart + 1] = 127 },
+                // 첫 행의 두 순번은 각각 1바이트, 사용자 길이 바로 뒤가 UTF-8 본문이다.
+                frame.copyOf().also { it[rowsStart + 3] = 0xff.toByte() },
+                frame.copyOf(frame.size - 1),
+                frame.copyOf(frame.size + 1),
+                overlongAdmission,
+            )
+        for (bytes in invalid) {
+            header(bytes).putShort(0, (bytes.size - 8).toShort())
+            assertFailsWith<AdmissionMessageException> { reader.decode(bytes) }
+        }
+    }
+
+    @Test
+    fun `전송 압축은 선택한 8건 이상에서만 시장가 주문과 취소 원본을 줄인다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val buy = marketDispatch(2, Side.BUY, 1_000)
+        val sell = marketDispatch(2, Side.SELL, 1_000)
+        val inputs =
+            listOf(buy, cancellation(buy)) +
+                List(62) { index ->
+                    val original = if (index % 2 == 0) sell else buy
+                    val sequence = index + 5L
+                    val orderId = TradingIdentifiers.order(source, sequence)
+                    original.copy(
+                        dispatchSequence = sequence,
+                        marketAdmissionSequence = sequence,
+                        admissionSequence = sequence,
+                        order = original.order.copy(orderId = orderId),
+                        reservation = original.reservation.copy(orderId = orderId),
+                    )
+                }
+
+        for (count in listOf(7, 8, 64)) {
+            val command = SplitOrderDeliveryCommand.ApplyBatch(inputs.take(count))
+            val plain = wireV2.encode(91, command)
+            val (default, defaultCount) = assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, count, plain.size))
+            assertContentEquals(plain, default)
+            assertEquals(count, defaultCount)
+            val (encoded, encodedCount) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, count, plain.size, compressBatch = true))
+            assertEquals(count, encodedCount)
+            if (count < 8) {
+                assertContentEquals(plain, encoded)
+            } else {
+                assertTrue(encoded.size < plain.size)
+                val header = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN)
+                assertEquals(0x4002, header.getShort(6).toInt())
+                assertEquals(plain.size - 8, header.getShort(8).toInt())
+                assertContentEquals(compressedDispatchFrame(plain), encoded)
+            }
+            val padded = byteArrayOf(1, 2) + encoded + byteArrayOf(3)
+            assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(padded, 2, encoded.size))
+            assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+        }
+    }
+
+    @Test
+    fun `압축된 비묶음과 작은 묶음 및 잘못된 해제 길이를 거절한다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val original = dispatch().copy(inputContractVersion = 2)
+        val entries = List(8) { original.copy(dispatchSequence = original.dispatchSequence + it) }
+        val invalidCommands =
+            listOf(
+                SplitOrderDeliveryCommand.Apply(original),
+                SplitOrderDeliveryCommand.ApplyBatch(entries.take(7)),
+            )
+        for (command in invalidCommands) {
+            val frame = compressedDispatchFrame(wireV2.encode(91, command))
+            assertFailsWith<AdmissionMessageException> { wireV2.decode(frame) }
+        }
+
+        val encoded = compressedDispatchFrame(wireV2.encode(91, SplitOrderDeliveryCommand.ApplyBatch(entries)))
+        for (invalidLength in listOf(0, 32_761)) {
+            val mutated = encoded.copyOf()
+            ByteBuffer.wrap(mutated).order(ByteOrder.LITTLE_ENDIAN).putShort(8, invalidLength.toShort())
+            assertFailsWith<AdmissionMessageException> { wireV2.decode(mutated) }
+        }
+        val truncated = encoded.copyOf(encoded.size - 1)
+        ByteBuffer.wrap(truncated).order(ByteOrder.LITTLE_ENDIAN).putShort(0, (truncated.size - 8).toShort())
+        assertFailsWith<AdmissionMessageException> { wireV2.decode(truncated) }
     }
 
     @Test
@@ -156,10 +308,141 @@ class SplitOrderDeliveryCodecTest {
 
     @Test
     fun `기존 peer 조회 프레임 바이트는 새 계약을 추가해도 그대로다`() {
+        val golden = byteArrayOf(4, 0, 1, 0, 88, 0, 1, 0, 8, 0, 80, 1)
         assertContentEquals(
-            byteArrayOf(4, 0, 1, 0, 88, 0, 1, 0, 8, 0, 80, 1),
+            golden,
             codec.encode(0, SplitOrderDeliveryCommand.DescribePeer),
         )
+        assertEquals(SplitOrderDeliveryEnvelope(0, SplitOrderDeliveryCommand.DescribePeer), codec.decode(golden))
+    }
+
+    @Test
+    fun `직접 bounded body 연결도 두 split 계약의 기존 제어 바이트와 원본을 유지한다`() {
+        val bounded = BoundedTradingCodec()
+        for (version in 1..2) {
+            val split = SplitOrderDeliveryCodec(version)
+            val progress = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Progress)
+            val golden = byteArrayOf(9, 0, 1, 0, 88, 0, version.toByte(), 0, 8, 91, 98, 5, 8, 91, 0x80.toByte(), 1, 1)
+            assertContentEquals(golden, split.encode(91, progress))
+            assertEquals(SplitOrderDeliveryEnvelope(91, progress), split.decode(golden))
+            for (side in listOf(Side.BUY, Side.SELL)) {
+                val order = marketDispatch(version, side, 1_000).order
+                val intent =
+                    OrderIntent(order.marketId, 1, side, order.orderType, order.timeInForce, order.price, order.quantity, order.quoteBudget)
+                val admission = BoundedTradingCommand.Admit(RequestToken(order.userId, 0, 1, 1), intent)
+                val bytes = split.encode(91, SplitOrderDeliveryCommand.Control(admission))
+                assertEquals(bounded.encodeCommandBody(91, admission), command(bytes).control)
+                assertEquals(SplitOrderDeliveryEnvelope(91, SplitOrderDeliveryCommand.Control(admission)), split.decode(bytes))
+            }
+            val control = BoundedTradingReply(91, "PROGRESS", 8192, markets = listOf(BoundedMarketProgress("BTC-USDT", 1, 0)))
+            val expected = reply("PROGRESS").copy(control = control)
+            val bytes = split.encodeReply(expected)
+            assertEquals(bounded.encodeResponseBody(control), response(bytes).control)
+            assertEquals(expected, split.decodeReply(bytes))
+        }
+    }
+
+    @Test
+    fun `분리 v2 접수와 주문 전달은 지정가 FOK 원문을 보존한다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val original = dispatch()
+        val fok = original.order.copy(timeInForce = TimeInForce.FOK)
+        val intent = OrderIntent(fok.marketId, 1, fok.side, fok.orderType, fok.timeInForce, fok.price, fok.quantity)
+        val token = RequestToken(fok.userId, 0, 1, 1)
+        val admission = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, intent, allowLimitFok = true))
+        val admissionBytes = wireV2.encode(91, admission)
+        assertEquals(SplitOrderDeliveryEnvelope(91, admission), wireV2.decode(admissionBytes))
+        assertFailsWith<IllegalArgumentException> { codec.encode(91, admission) }
+        assertFailsWith<AdmissionMessageException> {
+            codec.decode(admissionBytes.copyOf().also { it[6] = 1 })
+        }
+
+        val toMatch = SplitOrderDeliveryCommand.Apply(original.copy(order = fok, inputContractVersion = 2))
+        assertEquals(SplitOrderDeliveryEnvelope(92, toMatch), wireV2.decode(wireV2.encode(92, toMatch)))
+    }
+
+    @Test
+    fun `v1은 뒤의 정상 문자열이 덮어쓴 앞의 값을 유지하고 v2는 중복 자체를 거절한다`() {
+        val expected = reply("DESCRIBED")
+        val valid = response(codec.encodeReply(expected)).toByteArray()
+        for (shadowed in listOf(" ", "bad\u0000code", "x".repeat(257))) {
+            val duplicated = lengthDelimited(2, shadowed.toByteArray(Charsets.UTF_8)) + valid
+            assertEquals(expected, codec.decodeReply(frame(2, duplicated, 1)))
+            assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(2).decodeReply(frame(2, duplicated, 2)) }
+        }
+    }
+
+    @Test
+    fun `v2 원본 스캔은 제어 묶음과 응답의 모든 중첩 문자열 enum과 scalar wire type을 검증한다`() {
+        val v2 = SplitOrderDeliveryCodec(2)
+        val original = dispatch().copy(inputContractVersion = 2)
+        val admission =
+            BoundedTradingCommand.Admit(
+                RequestToken(UserId("U1"), 0, 1, 1),
+                OrderIntent(context.market.marketId, 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(6)),
+            )
+        val progress =
+            BoundedTradingReply(
+                91,
+                "PROGRESS",
+                8192,
+                markets = listOf(BoundedMarketProgress("BTC-USDT", 1, 0), BoundedMarketProgress("ETH-USDT", 2, 1)),
+                lifecycle = "RUNNING",
+            )
+        val messages =
+            listOf(
+                1 to command(v2.encode(91, SplitOrderDeliveryCommand.Control(admission))),
+                1 to command(v2.encode(91, SplitOrderDeliveryCommand.ApplyBatch(listOf(original, cancellation(original))))),
+                2 to response(v2.encodeReply(reply("PROGRESS").copy(role = TradingServiceRole.FUNDS, control = progress))),
+            )
+        val badText = listOf(byteArrayOf(), byteArrayOf(32), byteArrayOf(0), ByteArray(257) { 97 }, byteArrayOf(0xc0.toByte()))
+        for ((kind, message) in messages) {
+            fun reject(
+                path: String,
+                body: ByteArray,
+            ) {
+                assertFailsWith<AdmissionMessageException>(path) {
+                    if (kind == 1) v2.decode(frame(kind, body, 2)) else v2.decodeReply(frame(kind, body, 2))
+                }
+            }
+            for (invalid in badText) {
+                val damaged =
+                    malformedFields(message) { field ->
+                        if (field.javaType == FieldDescriptor.JavaType.STRING) lengthDelimited(field.number, invalid) else null
+                    }
+                assertTrue(damaged.isNotEmpty())
+                for ((path, body) in damaged) reject(path, body)
+            }
+            val unknownEnums =
+                malformedFields(message) { field ->
+                    if (field.javaType == FieldDescriptor.JavaType.ENUM) varint(field.number * 8L) + varint(99) else null
+                }
+            for ((path, body) in unknownEnums) reject(path, body)
+            val wrongTypes =
+                malformedFields(message) { field ->
+                    if (field.javaType == FieldDescriptor.JavaType.MESSAGE) null else varint(field.number * 8L + 5) + ByteArray(4)
+                }
+            assertTrue(wrongTypes.isNotEmpty())
+            for ((path, body) in wrongTypes) reject(path, body)
+        }
+    }
+
+    @Test
+    fun `v2 bounded 인코딩도 빈 문자열과 NUL이 섞인 제어와 응답을 전송하지 않는다`() {
+        val v2 = SplitOrderDeliveryCodec(2)
+        for (invalid in listOf(" ", "bad\u0000id")) {
+            val funding =
+                BoundedTradingCommand.Funding(
+                    DevelopmentBalanceCommandPayload(
+                        OpeningBalance("P1", UserId("U1"), AssetId("USDT"), Amount(1000)),
+                        invalid,
+                        Instant.EPOCH,
+                    ),
+                )
+            assertFailsWith<IllegalArgumentException> { v2.encode(91, SplitOrderDeliveryCommand.Control(funding)) }
+            val control = BoundedTradingReply(91, "PROGRESS", 8192, lifecycle = invalid)
+            assertFailsWith<IllegalArgumentException> { v2.encodeReply(reply("PROGRESS").copy(control = control)) }
+        }
     }
 
     @Test
@@ -390,6 +673,54 @@ class SplitOrderDeliveryCodecTest {
     }
 
     @Test
+    fun `진척 응답은 기존 정산 순번과 만료 뒤 전달 순번을 각각 읽는다`() {
+        val splitCodec = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val sui = BoundedMarketProgress("SUI-USDT", lastAssigned = 0, executedThrough = 0)
+        val eth = BoundedMarketProgress("ETH-USDT", lastAssigned = 1, executedThrough = 1)
+        val control = BoundedTradingReply(91, "PROGRESS", 8192, markets = listOf(sui, eth))
+        val legacy = reply("PROGRESS").copy(role = TradingServiceRole.FUNDS, lineage = source, control = control)
+        val markets =
+            listOf(
+                sui.copy(dispatchIssued = 0, settledResultThrough = 0, settledDispatchThrough = 0),
+                eth.copy(dispatchIssued = 2, settledResultThrough = 3, settledDispatchThrough = 2),
+            )
+        val response = legacy.copy(control = control.copy(markets = markets))
+
+        assertEquals(legacy, splitCodec.decodeReply(splitCodec.encodeReply(legacy)))
+        assertEquals(response, splitCodec.decodeReply(splitCodec.encodeReply(response)))
+        assertFailsWith<IllegalArgumentException> { codec.encodeReply(response) }
+    }
+
+    @Test
+    fun `split 응답 한도 안이어도 내부 bounded 본문은 4088 byte 경계를 지킨다`() {
+        val markets =
+            List(16) { index ->
+                BoundedMarketProgress("한".repeat(85) + ('a' + index), lastAssigned = index.toLong(), executedThrough = 0)
+            }
+        assertEquals(16, markets.map { it.marketId }.toSet().size)
+        assertTrue(markets.all { it.marketId.toByteArray(Charsets.UTF_8).size == 256 })
+        val oversizedControl = BoundedTradingReply(91, "PROGRESS", 8192, markets = markets)
+        val boundaryMarkets = markets.dropLast(1) + markets.last().copy(marketId = "s".repeat(75))
+        val boundaryControl = oversizedControl.copy(markets = boundaryMarkets)
+        val bounded = BoundedTradingCodec()
+        val boundaryBody = bounded.encodeResponseBody(boundaryControl)
+        val oversizedBody = bounded.encodeResponseBody(oversizedControl)
+        assertEquals(BoundedTradingCodec.MAX_BODY_BYTES, boundaryBody.serializedSize)
+        assertTrue(oversizedBody.serializedSize > BoundedTradingCodec.MAX_BODY_BYTES)
+
+        for (version in 1..2) {
+            val split = SplitOrderDeliveryCodec(version)
+            val boundaryReply = reply("PROGRESS").copy(role = TradingServiceRole.FUNDS, lineage = source, control = boundaryControl)
+            val encoded = split.encodeReply(boundaryReply)
+            assertEquals(boundaryReply, split.decodeReply(encoded))
+            val oversizedWire = response(encoded).toBuilder().setControl(oversizedBody).build()
+            assertTrue(oversizedWire.serializedSize <= SplitOrderDeliveryCodec.MAX_BODY_BYTES)
+            assertFailsWith<IllegalArgumentException> { split.encodeReply(boundaryReply.copy(control = oversizedControl)) }
+            assertFailsWith<AdmissionMessageException> { split.decodeReply(frame(2, oversizedWire, version)) }
+        }
+    }
+
+    @Test
     fun `frame has separate little endian schema and accepts only the explicit offset slice`() {
         val bytes = codec.encode(91, SplitOrderDeliveryCommand.Apply(dispatch()))
         val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -463,6 +794,139 @@ class SplitOrderDeliveryCodecTest {
                         ).build(),
                 )
             assertFailsWith<AdmissionMessageException>(path) { codec.decode(bytes) }
+        }
+    }
+
+    @Test
+    fun `직접 presence 검사는 스키마 전체 필드를 분류하고 두 계약의 모든 필수 필드 누락을 거절한다`() {
+        val requiredFields =
+            mapOf(
+                "SplitDispatch" to
+                    setOf(
+                        "format_version",
+                        "stream",
+                        "dispatch_sequence",
+                        "admission_sequence",
+                        "market_admission_sequence",
+                        "order",
+                        "reservation",
+                        "context",
+                    ),
+                "SplitDispatchStream" to
+                    setOf("funds_lineage", "matching_lineage", "market_id", "direction", "ownership_epoch", "configuration_version"),
+                "SplitOrderInput" to setOf("market_id", "order_id", "user_id", "side", "order_type", "time_in_force"),
+                "SplitMarketContext" to
+                    setOf(
+                        "market_id",
+                        "base_asset_id",
+                        "quote_asset_id",
+                        "base_asset_scale",
+                        "price_tick",
+                        "quantity_step",
+                        "fee_policy",
+                        "ordinal",
+                    ),
+                "SplitReservation" to
+                    setOf(
+                        "market_id",
+                        "order_id",
+                        "user_id",
+                        "side",
+                        "asset_id",
+                        "reserved_amount",
+                        "remaining_amount",
+                        "fee_policy",
+                        "initial_fee_reserve_amount",
+                        "remaining_fee_reserve_amount",
+                        "status",
+                        "fee_remainder",
+                    ),
+                "SplitLineage" to setOf("high", "low"),
+            )
+        val optionalFields =
+            mapOf(
+                "SplitDispatch" to setOf("input_kind", "cancellation"),
+                "SplitDispatchStream" to emptySet(),
+                "SplitOrderInput" to setOf("price", "quantity", "quote_budget", "expires_at_epoch_millis"),
+                "SplitMarketContext" to setOf("market_order_protection_bps"),
+                "SplitReservation" to
+                    setOf("released_amount", "limit_price", "initial_quantity", "remaining_quantity", "order_type", "quote_budget"),
+                "SplitLineage" to emptySet(),
+            )
+        assertEquals(requiredFields.keys, optionalFields.keys)
+        for (version in 1..2) {
+            val reader = SplitOrderDeliveryCodec(version)
+            val original = dispatch().copy(inputContractVersion = version)
+            val valid = command(reader.encode(91, SplitOrderDeliveryCommand.Apply(original)))
+            val messages =
+                listOf(
+                    valid.apply,
+                    valid.apply.stream,
+                    valid.apply.order,
+                    valid.apply.context,
+                    valid.apply.reservation,
+                    valid.apply.stream.fundsLineage,
+                )
+            for (message in messages) {
+                val type = message.descriptorForType
+                val required = requiredFields.getValue(type.name)
+                val optional = optionalFields.getValue(type.name)
+                assertTrue(required.intersect(optional).isEmpty(), type.name)
+                assertEquals(type.fields.map { it.name }.toSet(), required + optional, type.name)
+            }
+            assertEquals(SplitOrderDeliveryEnvelope(91, SplitOrderDeliveryCommand.Apply(original)), reader.decode(frame(1, valid, version)))
+            val damaged = missingTypedRequired(valid.apply, requiredFields)
+            // stream 안의 funds/matching lineage는 같은 두 필드를 각각 검사한다.
+            assertEquals(requiredFields.values.sumOf { it.size } + requiredFields.getValue("SplitLineage").size, damaged.size)
+            for ((path, incomplete) in damaged) {
+                val wire = valid.toBuilder().setField(valid.descriptorForType.findFieldByName("apply"), incomplete).build()
+                assertFailsWith<AdmissionMessageException>("v$version $path") { reader.decode(frame(1, wire, version)) }
+            }
+        }
+    }
+
+    @Test
+    fun `시장가 BUY SELL과 취소는 선택 필드를 유지하고 보호 비율과 예약 예산의 경계를 검증한다`() {
+        for (version in 1..2) {
+            val reader = SplitOrderDeliveryCodec(version)
+            for (side in listOf(Side.BUY, Side.SELL)) {
+                for (protection in listOf(0, 9_999)) {
+                    val original = marketDispatch(version, side, protection)
+                    val inputs = if (version == 2) listOf(original, cancellation(original)) else listOf(original)
+                    for (input in inputs) {
+                        val delivery = SplitOrderDeliveryCommand.Apply(input)
+                        val bytes = reader.encode(91, delivery)
+                        assertEquals(SplitOrderDeliveryEnvelope(91, delivery), reader.decode(bytes))
+                        val wire = command(bytes)
+                        assertFalse(wire.apply.order.hasPrice())
+                        assertFalse(wire.apply.reservation.hasLimitPrice())
+                        assertEquals(side == Side.BUY, wire.apply.order.hasQuoteBudget())
+                        assertEquals(side == Side.SELL, wire.apply.order.hasQuantity())
+                        for (invalid in listOf(-1, 10_000)) {
+                            val damaged =
+                                wire.apply.toBuilder().setContext(
+                                    wire.apply.context
+                                        .toBuilder()
+                                        .setMarketOrderProtectionBps(invalid),
+                                )
+                            assertFailsWith<AdmissionMessageException> {
+                                reader.decode(frame(1, wire.toBuilder().setApply(damaged).build(), version))
+                            }
+                        }
+                        if (side == Side.BUY) {
+                            val damaged =
+                                wire.apply.toBuilder().setReservation(
+                                    wire.apply.reservation
+                                        .toBuilder()
+                                        .setQuoteBudget(0),
+                                )
+                            assertFailsWith<AdmissionMessageException> {
+                                reader.decode(frame(1, wire.toBuilder().setApply(damaged).build(), version))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -781,6 +1245,68 @@ class SplitOrderDeliveryCodecTest {
     private fun reply(code: String): SplitOrderDeliveryReply =
         SplitOrderDeliveryReply(91, code, TradingServiceRole.MATCHING, matching, topology, 8192, lifecycle = TradingLifecycle.RUNNING.name)
 
+    private fun compactMarketInputs(side: Side): List<FundsOrderDispatch> {
+        val anchor = marketDispatch(2, side, 1_000)
+        return List(64) { index ->
+            val admissionSequence = 11L + index * 2
+            val user = UserId("사용자$index")
+            val id = TradingIdentifiers.order(source, admissionSequence)
+            val amount = Amount(if (side == Side.BUY) 300L + index else 6L + index * 3)
+            val budget = if (side == Side.BUY) amount else null
+            val quantity = if (side == Side.SELL) Quantity(amount.value) else null
+            anchor.copy(
+                dispatchSequence = 5L + index,
+                admissionSequence = admissionSequence,
+                marketAdmissionSequence = 3L + index,
+                order = anchor.order.copy(orderId = id, userId = user, quantity = quantity, quoteBudget = budget),
+                reservation =
+                    anchor.reservation.copy(
+                        orderId = id,
+                        userId = user,
+                        initialQuantity = quantity,
+                        remainingQuantity = quantity,
+                        reservedAmount = amount,
+                        remainingAmount = amount,
+                        quoteBudget = budget,
+                    ),
+            )
+        }
+    }
+
+    private fun marketDispatch(
+        version: Int,
+        side: Side,
+        protection: Int,
+    ): FundsOrderDispatch {
+        val fixed = context.copy(market = context.market.copy(marketOrderProtectionBps = protection))
+        val quantity = if (side == Side.SELL) Quantity(6) else null
+        val budget = if (side == Side.BUY) Amount(300) else null
+        val original = dispatch(side)
+        val order =
+            original.order.copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                quantity = quantity,
+                quoteBudget = budget,
+            )
+        val requirement = calculator.calculate(fixed.market, side, null, quantity, policy, OrderType.MARKET, budget)
+        val reservation =
+            OrderReservation.create(
+                order.marketId,
+                order.orderId,
+                order.userId,
+                side,
+                null,
+                quantity,
+                requirement,
+                policy,
+                OrderType.MARKET,
+                budget,
+            )
+        return original.copy(order = order, reservation = reservation, context = fixed, inputContractVersion = version)
+    }
+
     private fun cancellation(original: FundsOrderDispatch): FundsOrderDispatch =
         original.copy(
             dispatchSequence = original.dispatchSequence + 1,
@@ -796,6 +1322,15 @@ class SplitOrderDeliveryCodecTest {
     private fun command(bytes: ByteArray): SplitDeliveryCommand = SplitDeliveryCommand.parser().parseFrom(bytes, 8, bytes.size - 8)
 
     private fun response(bytes: ByteArray): SplitDeliveryReply = SplitDeliveryReply.parser().parseFrom(bytes, 8, bytes.size - 8)
+
+    private fun compressedDispatchFrame(plain: ByteArray): ByteArray {
+        val plainBody = plain.copyOfRange(8, plain.size)
+        val compressed = LZ4Factory.fastestJavaInstance().fastCompressor().compress(plainBody)
+        val body = ByteArray(Short.SIZE_BYTES + compressed.size)
+        ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).putShort(plainBody.size.toShort())
+        compressed.copyInto(body, Short.SIZE_BYTES)
+        return frame(1, body, 0x4002)
+    }
 
     private fun frame(
         kind: Int,
@@ -833,6 +1368,43 @@ class SplitOrderDeliveryCodecTest {
         return bytes.toByteArray()
     }
 
+    private fun lengthDelimited(
+        number: Int,
+        body: ByteArray,
+    ): ByteArray = varint(number * 8L + 2) + varint(body.size.toLong()) + body
+
+    /** 원본의 한 필드만 바꾸며 반복 메시지의 마지막 행까지 같은 진입점으로 검사한다. */
+    private fun malformedFields(
+        message: Message,
+        replacement: (FieldDescriptor) -> ByteArray?,
+    ): List<Pair<String, ByteArray>> {
+        val result = mutableListOf<Pair<String, ByteArray>>()
+        for ((field, value) in message.allFields) {
+            val damaged = replacement(field)
+            val nested = field.javaType == FieldDescriptor.JavaType.MESSAGE
+            if (damaged == null && !nested) continue
+            val preserved =
+                message
+                    .toBuilder()
+                    .clearField(field)
+                    .build()
+                    .toByteArray()
+            if (damaged != null) result += "${message.descriptorForType.name}.${field.name}" to (preserved + damaged)
+            if (!nested) continue
+            val children = if (field.isRepeated) (value as List<*>).map { it as Message } else listOf(value as Message)
+            for ((index, child) in children.withIndex()) {
+                for ((path, body) in malformedFields(child, replacement)) {
+                    var rebuilt = preserved
+                    for ((position, sibling) in children.withIndex()) {
+                        rebuilt += lengthDelimited(field.number, if (position == index) body else sibling.toByteArray())
+                    }
+                    result += "${message.descriptorForType.name}.${field.name}[$index].$path" to rebuilt
+                }
+            }
+        }
+        return result
+    }
+
     private fun missingRequired(
         message: Message,
         optional: Set<String> = emptySet(),
@@ -844,6 +1416,27 @@ class SplitOrderDeliveryCodecTest {
             }
             if (value is Message) {
                 for ((path, nested) in missingRequired(value)) result += path to message.toBuilder().setField(field, nested).build()
+            }
+        }
+        return result
+    }
+
+    private fun missingTypedRequired(
+        message: Message,
+        requiredByType: Map<String, Set<String>>,
+    ): List<Pair<String, Message>> {
+        val result = mutableListOf<Pair<String, Message>>()
+        val type = message.descriptorForType
+        for (name in requiredByType[type.name].orEmpty()) {
+            val field = requireNotNull(type.findFieldByName(name))
+            assertTrue(message.hasField(field), "${type.name}.$name must be present in the valid fixture")
+            result += "${type.name}.$name" to message.toBuilder().clearField(field).build()
+        }
+        for ((field, value) in message.allFields) {
+            if (value is Message) {
+                for ((path, nested) in missingTypedRequired(value, requiredByType)) {
+                    result += "${type.name}.${field.name}.$path" to message.toBuilder().setField(field, nested).build()
+                }
             }
         }
         return result

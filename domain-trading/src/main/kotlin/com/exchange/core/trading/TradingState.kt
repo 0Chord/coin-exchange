@@ -543,13 +543,14 @@ class TradingState(
 
             plan.fills.forEach {
                 check(
-                    nextReservation(it.orderId).remainingQuantity.value == it.remainingQuantity.value - it.filledQuantity.value,
+                    requireNotNull(nextReservation(it.orderId).remainingQuantity).value ==
+                        it.remainingQuantity.value - it.filledQuantity.value,
                 ) {
                     "정산 후 maker 잔량이 주문장 후보와 다릅니다"
                 }
             }
             val remaining = (plan.events.last() as? OrderEnteredBook)?.remainingQuantity?.value ?: 0L
-            check(nextReservation(record.candidate.order.orderId).remainingQuantity.value == remaining) {
+            check(requireNotNull(nextReservation(record.candidate.order.orderId).remainingQuantity).value == remaining) {
                 "정산 후 taker 잔량이 주문장 후보와 다릅니다"
             }
         } else {
@@ -816,7 +817,10 @@ class TradingState(
         }
         val next = settlement.reservationChanges.associate { it.next.orderId to it.next }
         for (fill in plan.fills) {
-            check(next.getValue(fill.orderId).remainingQuantity.value == fill.remainingQuantity.value - fill.filledQuantity.value)
+            check(
+                requireNotNull(next.getValue(fill.orderId).remainingQuantity).value ==
+                    fill.remainingQuantity.value - fill.filledQuantity.value,
+            )
         }
         val restingQuantity = (plan.events.lastOrNull() as? OrderEnteredBook)?.remainingQuantity ?: com.exchange.core.common.Quantity.ZERO
         check(next.getValue(live.order.orderId).remainingQuantity == restingQuantity)

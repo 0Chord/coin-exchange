@@ -1,14 +1,23 @@
 package com.exchange.core.api.trading.infrastructure.history
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitFokTerminated
+import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.FundsCancelDispatch
 import com.exchange.core.trading.FundsDispatchStream
 import com.exchange.core.trading.FundsOrderDispatch
@@ -64,6 +73,15 @@ internal class MatchingResultSnapshotCodec {
         dispatch(value.input, version)
         writeInt(value.outcome.ordinal)
         writeInt(value.reason?.ordinal ?: -1)
+        if (value.outcome == MatchingOutcome.EXPIRED || value.reason == MatchingNotExecutedReason.EXPIRED) {
+            require(version == 2)
+            val expiresAt = requireNotNull(value.input.order.expiresAtEpochMillis)
+            val expiredAt = requireNotNull(value.expiredAtEpochMillis)
+            require(expiredAt >= expiresAt)
+            writeLong(expiredAt)
+        } else {
+            require(value.expiredAtEpochMillis == null)
+        }
         writeLong(value.engineSequenceBefore)
         writeLong(value.engineSequenceAfter)
         writeInt(value.events.size)
@@ -108,13 +126,37 @@ internal class MatchingResultSnapshotCodec {
                     text(event.userId.value)
                     text(event.reason)
                 }
+
+                is LimitOrderTerminated -> {
+                    require(version == 2)
+                    writeInt(if (event is LimitFokTerminated) 7 else 6)
+                    writeLong(event.engineSequence)
+                    text(event.orderId.value)
+                    writeLong(event.filledQuantity.value)
+                    writeLong(event.cancelledQuantity.value)
+                }
+
+                is MarketOrderTerminated -> {
+                    writeInt(5)
+                    writeLong(event.engineSequence)
+                    text(event.orderId.value)
+                    text(event.userId.value)
+                    writeInt(event.side.ordinal)
+                    writeInt(event.reason.ordinal)
+                    writeLong(event.executedQuantity.value)
+                    writeLong(event.executedQuoteAmount.value)
+                    writeLong(event.actualFee.value)
+                    nullableLong(event.remainingQuantity?.value)
+                    nullableLong(event.unusedQuoteBudget?.value)
+                    nullableLong(event.referencePrice?.value)
+                }
             }
         }
         writeInt(value.effects.size)
         for (effect in value.effects) {
             dispatch(effect.origin, version)
-            writeLong(effect.beforeQuantity.value)
-            writeLong(effect.afterQuantity.value)
+            writeLong(effect.beforeQuantity?.value ?: -1L)
+            writeLong(effect.afterQuantity?.value ?: -1L)
             writeInt(effect.disposition.ordinal)
         }
     }
@@ -145,11 +187,18 @@ internal class MatchingResultSnapshotCodec {
             } else {
                 requireNotNull(MatchingNotExecutedReason.entries.getOrNull(reasonCode)) { "invalid matching rejection reason" }
             }
+        val expiredAt =
+            if (outcome == MatchingOutcome.EXPIRED || reason == MatchingNotExecutedReason.EXPIRED) {
+                require(version == 2)
+                readLong().also { require(it >= requireNotNull(original.order.expiresAtEpochMillis)) }
+            } else {
+                null
+            }
         val before = readLong()
         val after = readLong()
         val events =
             List(count(maximumEvents)) {
-                when (readInt()) {
+                when (val kind = readInt()) {
                     1 -> {
                         TradeExecuted(
                             market,
@@ -186,6 +235,36 @@ internal class MatchingResultSnapshotCodec {
                         OrderCancelRejected(market, readLong(), OrderId(text()), UserId(text()), text())
                     }
 
+                    5 -> {
+                        MarketOrderTerminated(
+                            market,
+                            readLong(),
+                            OrderId(text()),
+                            UserId(text()),
+                            enum(),
+                            enum<MarketOrderTerminationReason>(),
+                            Quantity(readLong()),
+                            Amount(readLong()),
+                            Amount(readLong()),
+                            nullableLong()?.let(::Quantity),
+                            nullableLong()?.let(::Amount),
+                            nullableLong()?.let(::Price),
+                        )
+                    }
+
+                    6, 7 -> {
+                        require(version == 2)
+                        val engineSequence = readLong()
+                        val orderId = OrderId(text())
+                        val filled = Quantity(readLong())
+                        val cancelled = Quantity(readLong())
+                        if (kind == 7) {
+                            LimitFokTerminated(market, engineSequence, orderId, filled, cancelled)
+                        } else {
+                            LimitIocTerminated(market, engineSequence, orderId, filled, cancelled)
+                        }
+                    }
+
                     else -> {
                         throw IllegalArgumentException("invalid matching event type")
                     }
@@ -193,7 +272,12 @@ internal class MatchingResultSnapshotCodec {
             }
         val effects =
             List(count(Math.addExact(maximumEvents, 1))) {
-                MatchingOrderEffect(dispatch(::expectedStream, { context }, version), Quantity(readLong()), Quantity(readLong()), enum())
+                MatchingOrderEffect(
+                    dispatch(::expectedStream, { context }, version),
+                    readLong().takeIf { it != -1L }?.let(::Quantity),
+                    readLong().takeIf { it != -1L }?.let(::Quantity),
+                    enum(),
+                )
             }
         return MatchingResultEnvelope(
             MatchingResultStream(stream.matchingLineage, stream.fundsLineage, market, stream.ownershipEpoch, stream.configurationVersion),
@@ -205,6 +289,7 @@ internal class MatchingResultSnapshotCodec {
             after,
             events,
             effects,
+            expiredAtEpochMillis = expiredAt,
         )
     }
 
@@ -223,14 +308,22 @@ internal class MatchingResultSnapshotCodec {
         writeLong(value.admissionSequence)
         writeLong(value.marketAdmissionSequence)
         val order = value.order
+        require(order.timeInForce != TimeInForce.FOK || version == 2) { "FOK requires split input contract 2" }
         text(order.marketId.value)
         text(order.orderId.value)
         text(order.userId.value)
         writeInt(order.side.ordinal)
         writeInt(order.orderType.ordinal)
         writeInt(order.timeInForce.ordinal)
-        writeLong(order.price.value)
-        writeLong(order.quantity.value)
+        writeLong(order.price?.value ?: -1L)
+        writeLong(order.quantity?.value ?: -1L)
+        if (order.orderType == OrderType.MARKET) nullableLong(order.quoteBudget?.value)
+        if (order.timeInForce == TimeInForce.GTD) {
+            require(version == 2 && order.orderType == OrderType.LIMIT)
+            writeLong(requireNotNull(order.expiresAtEpochMillis))
+        } else {
+            require(order.expiresAtEpochMillis == null)
+        }
         blob(reservations.encodeReservation(value.reservation), MAX_RESERVATION_BYTES)
         if (version == 2) {
             value.cancel?.let {
@@ -263,16 +356,35 @@ internal class MatchingResultSnapshotCodec {
         val dispatch = readLong()
         val admission = readLong()
         val marketAdmission = readLong()
+        val orderMarketId = MarketId(text())
+        val orderId = OrderId(text())
+        val userId = UserId(text())
+        val side = enum<Side>()
+        val orderType = enum<OrderType>()
+        val timeInForce = enum<TimeInForce>()
+        require(timeInForce != TimeInForce.FOK || version == 2) { "FOK requires split input contract 2" }
+        val price = readLong()
+        val quantity = readLong()
+        val budget = if (orderType == OrderType.MARKET) nullableLong()?.let(::Amount) else null
+        val expiresAt =
+            if (timeInForce == TimeInForce.GTD) {
+                require(version == 2 && orderType == OrderType.LIMIT)
+                readLong()
+            } else {
+                null
+            }
         val order =
             OrderAdmissionInput(
-                MarketId(text()),
-                OrderId(text()),
-                UserId(text()),
-                enum(),
-                enum(),
-                enum(),
-                Price(readLong()),
-                Quantity(readLong()),
+                orderMarketId,
+                orderId,
+                userId,
+                side,
+                orderType,
+                timeInForce,
+                price.takeIf { it != -1L }?.let(::Price),
+                quantity.takeIf { it != -1L }?.let(::Quantity),
+                budget,
+                expiresAtEpochMillis = expiresAt,
             )
         val reservation = reservations.decodeReservation(blob(MAX_RESERVATION_BYTES))
         val cancel =
@@ -287,6 +399,17 @@ internal class MatchingResultSnapshotCodec {
                 null
             }
         return FundsOrderDispatch(stream, dispatch, admission, marketAdmission, order, reservation, contextFor(market), cancel, version)
+    }
+
+    private fun DataOutputStream.nullableLong(value: Long?) {
+        writeBoolean(value != null)
+        if (value != null) writeLong(value)
+    }
+
+    private fun DataInputStream.nullableLong(): Long? {
+        val presence = readUnsignedByte()
+        require(presence in 0..1) { "invalid optional number presence" }
+        return if (presence == 1) readLong() else null
     }
 
     private inline fun <reified E : Enum<E>> DataInputStream.enum(): E =

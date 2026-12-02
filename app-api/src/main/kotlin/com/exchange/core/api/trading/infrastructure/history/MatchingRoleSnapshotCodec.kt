@@ -40,7 +40,9 @@ internal class MatchingRoleSnapshotCodec {
         val checked = DigestOutputStream(LimitedOutput(target, snapshotLimit(state.configuration)), digest)
         val output = DataOutputStream(checked)
         output.writeInt(MAGIC)
-        output.writeInt(snapshotVersion(state.configuration))
+        val hasExpiryProgress =
+            state.lastMatchingTimeEpochMillis != 0L || state.streams.any { it.settledDispatchThrough != it.fundsSettledThrough }
+        output.writeInt(if (hasExpiryProgress) GTD_VERSION else snapshotVersion(state.configuration))
         output.writeLong(position)
         output.blob(configurationBytes(state.configuration), MAX_CONFIGURATION_BYTES)
         output.writeInt(state.lifecycle.ordinal)
@@ -72,6 +74,7 @@ internal class MatchingRoleSnapshotCodec {
             if (state.configuration.inputContractVersion == 2) output.writeLong(stream.lastSourceMarketAdmissionSequence)
             output.writeLong(stream.resultIssued)
             output.writeLong(stream.fundsSettledThrough)
+            if (hasExpiryProgress) output.writeLong(stream.settledDispatchThrough)
             output.writeLong(stream.settledEngineSequence)
             output.writeLong(stream.resultBytes)
             output.writeInt(stream.activeOrders)
@@ -88,6 +91,7 @@ internal class MatchingRoleSnapshotCodec {
                 }
             }
         }
+        if (hasExpiryProgress) output.writeLong(state.lastMatchingTimeEpochMillis)
         output.flush()
         checked.on(false)
         output.write(digest.digest())
@@ -104,7 +108,12 @@ internal class MatchingRoleSnapshotCodec {
         val digest = MessageDigest.getInstance("SHA-256")
         val checked = DigestInputStream(LimitedInput(source, snapshotLimit(expected)), digest)
         val input = DataInputStream(checked)
-        require(input.readInt() == MAGIC && input.readInt() == snapshotVersion(expected)) { "unsupported matching snapshot" }
+        require(input.readInt() == MAGIC) { "unsupported matching snapshot" }
+        val version = input.readInt()
+        val hasExpiryProgress = version == GTD_VERSION
+        require(version == snapshotVersion(expected) || (hasExpiryProgress && expected.inputContractVersion == 2)) {
+            "unsupported matching snapshot"
+        }
         require(input.readLong() == expectedPosition) { "matching snapshot framework position differs" }
         require(input.blob(MAX_CONFIGURATION_BYTES).contentEquals(configurationBytes(expected))) {
             "matching snapshot configuration differs"
@@ -162,6 +171,7 @@ internal class MatchingRoleSnapshotCodec {
                 val sourceMarket = if (expected.inputContractVersion == 2) input.readLong() else applied
                 val issued = input.readLong()
                 val settled = input.readLong()
+                val settledDispatch = if (hasExpiryProgress) input.readLong() else settled
                 val engine = input.readLong()
                 val bytes = input.readLong()
                 val localActive = input.readInt()
@@ -198,6 +208,7 @@ internal class MatchingRoleSnapshotCodec {
                     localActive,
                     localActiveBytes,
                     sourceMarket,
+                    settledDispatchThrough = settledDispatch,
                 )
             }
         val queryResults =
@@ -237,6 +248,7 @@ internal class MatchingRoleSnapshotCodec {
                     market to facts
                 }
             } ?: emptyMap()
+        val lastMatchingTime = if (hasExpiryProgress) input.readLong() else 0L
         checked.on(false)
         val checksum = ByteArray(32).also(input::readFully)
         require(MessageDigest.isEqual(digest.digest(), checksum)) { "matching snapshot checksum differs" }
@@ -253,6 +265,7 @@ internal class MatchingRoleSnapshotCodec {
                 activeOrders,
                 activeBytes,
                 queryResults,
+                lastMatchingTimeEpochMillis = lastMatchingTime,
             )
         // checksum만 맞는 손상 자료도 정상 상태로 공개하지 않는다.
         ReservedMatchingState(expected).restore(state)
@@ -409,6 +422,7 @@ internal class MatchingRoleSnapshotCodec {
         private const val VERSION = 1
         private const val CANCELLATION_VERSION = 2
         private const val QUERY_VERSION = 3
+        private const val GTD_VERSION = 4
         private const val END = 0x4D524531
         private const val MAX_TEXT_BYTES = 1_024
         private const val MAX_CONFIGURATION_BYTES = 256 * 1_024

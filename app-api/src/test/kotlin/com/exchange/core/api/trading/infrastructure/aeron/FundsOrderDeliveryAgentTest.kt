@@ -61,6 +61,137 @@ import kotlin.test.assertTrue
 /** 네트워크 경계의 단위 검사다. 실제 복제·단편화 증거는 별도 6노드 검사에서 수집한다. */
 class FundsOrderDeliveryAgentTest {
     @Test
+    fun `건수 창만 1024건까지 늘리고 기본 창과 조회 바이트 상한은 유지한다`() {
+        val defaults = FundsOrderDeliveryLimits()
+        assertEquals(64, defaults.maxInFlightEntries)
+        assertEquals(64, defaults.maxReadEntries)
+        assertEquals(256L * 1_024, defaults.maxReadBytes)
+        assertEquals(512L * 1_024, defaults.maxInFlightBytes)
+        for (entries in listOf(129, 512, 1_024)) {
+            assertEquals(entries, FundsOrderDeliveryLimits(maxInFlightEntries = entries).maxInFlightEntries)
+        }
+        assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxInFlightEntries = 0) }
+        assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxInFlightEntries = 1_025) }
+        assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxReadEntries = 257) }
+        assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxReadBytes = 256L * 1_024 + 1) }
+        assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxInFlightBytes = 512L * 1_024 + 1) }
+    }
+
+    @Test
+    fun `64건 배치 여덟 개로 512건 창을 채우고 ACK64가 연 건수만 보내며 자금 기록 뒤에만 원본을 회수한다`() {
+        val f =
+            Fixture(
+                limits = FundsOrderDeliveryLimits(maxInFlightEntries = 512),
+                resultEntries = 513,
+                batchEnabled = true,
+                dispatchBytes = 1_024L * 1_024,
+            )
+        repeat(513) { f.admit(1, price = 1) }
+        f.transport.holdMatching = true
+        f.agent.use {
+            f.cycles(20)
+            val batches = f.transport.applies.map { assertIs<SplitOrderDeliveryCommand.ApplyBatch>(it.command).inputs }
+            assertEquals(List(8) { 64 }, batches.map { it.size })
+            assertEquals((1L..512L).toList(), batches.flatten().map { it.dispatchSequence })
+            assertEquals((1L..449L step 64).toList(), f.source.queries)
+            assertEquals(List(8) { 64 }, f.source.queryEntryLimits)
+            assertEquals(512, f.matching.recoveryState().resultEntries)
+            assertEquals(
+                513,
+                f.funds
+                    .fundsRecoveryState()
+                    .dispatch.dispatchEntries,
+            )
+            assertEquals(0L, f.pending().matchingAppliedThrough)
+            assertTrue(f.transport.recordedAcks.isEmpty())
+            val frameBytes =
+                f.transport.applies.map {
+                    f.transport.codec
+                        .encode(it.correlationId, it.command)
+                        .size
+                }
+            assertTrue(frameBytes.all { it <= SplitOrderDeliveryCodec.MAX_MESSAGE_BYTES })
+            assertTrue(frameBytes.sum() <= f.config.deliveryLimits.maxInFlightBytes)
+
+            // 매칭 ACK는 전송 credit을 돌려주지만 자금 ingress가 막혀 있으면 원본은 남는다.
+            val matchingConnection = f.transport.connections.single { it.role == TradingServiceRole.MATCHING }
+            val firstAck = matchingConnection.held.removeAt(0)
+            assertEquals(64L, assertNotNull(firstAck.ack).through)
+            f.transport.sourceAckOfferResult = Publication.BACK_PRESSURED
+            matchingConnection.ready += firstAck
+            f.cycles(4)
+            val lastInput =
+                assertIs<SplitOrderDeliveryCommand.Apply>(
+                    f.transport.applies
+                        .last()
+                        .command,
+                ).input
+            assertEquals(513L, lastInput.dispatchSequence)
+            assertEquals(9, f.transport.applies.size)
+            assertTrue(513L in f.source.queries)
+            assertTrue(f.source.queryEntryLimits.all { it == 64 })
+            assertEquals(513, f.matching.recoveryState().resultEntries)
+            assertEquals(
+                513,
+                f.funds
+                    .fundsRecoveryState()
+                    .dispatch.dispatchEntries,
+            )
+            assertEquals(0L, f.pending().matchingAppliedThrough)
+            assertEquals(
+                1L,
+                f
+                    .pending()
+                    .entries
+                    .first()
+                    .dispatchSequence,
+            )
+            assertTrue(f.transport.recordedAcks.isEmpty())
+
+            f.transport.sourceAckOfferResult = null
+            f.cycles(2)
+            assertEquals(listOf(64L), f.transport.recordedAcks.map { it.through })
+            assertEquals(64L, f.pending().matchingAppliedThrough)
+            assertEquals(
+                65L,
+                f
+                    .pending()
+                    .entries
+                    .first()
+                    .dispatchSequence,
+            )
+            assertEquals(
+                449,
+                f.funds
+                    .fundsRecoveryState()
+                    .dispatch.dispatchEntries,
+            )
+
+            f.transport.releaseMatching(onlyLast = true)
+            f.cycles(4)
+            assertEquals(listOf(64L, 513L), f.transport.recordedAcks.map { it.through })
+            assertEquals(513L, f.pending().matchingAppliedThrough)
+            assertEquals(
+                0,
+                f.funds
+                    .fundsRecoveryState()
+                    .dispatch.dispatchEntries,
+            )
+            assertTrue(f.pending().entries.isEmpty())
+            assertEquals(513, f.matching.recoveryState().resultEntries)
+            assertEquals(513, f.matching.restingOrders(f.market.marketId).size)
+            assertEquals(Balance(f.user, f.quote, Amount(487), Amount(513)), f.funds.currentBalance(f.user, f.quote))
+
+            matchingConnection.ready += firstAck
+            f.cycles(2)
+            assertEquals(9, f.transport.applies.size)
+            assertEquals(listOf(64L, 513L), f.transport.recordedAcks.map { it.through })
+            assertEquals(513, f.matching.recoveryState().resultEntries)
+            assertNull(f.agent.failure)
+        }
+    }
+
+    @Test
     fun `묶음 응답을 잃어도 같은 연속 주문을 재전송하고 전체 확인만 자금에 기록한다`() {
         val f = Fixture(batchEnabled = true)
         repeat(3) { f.admit(1) }
@@ -95,7 +226,7 @@ class FundsOrderDeliveryAgentTest {
 
     @Test
     fun `묶음 중 두 번째 주문이 BUSY면 첫 주문만 회수하고 미적용 순번부터 다시 보낸다`() {
-        val f = Fixture(resultEntries = 1, batchEnabled = true)
+        val f = Fixture(limits = FundsOrderDeliveryLimits(maxInFlightEntries = 512), resultEntries = 1, batchEnabled = true)
         repeat(3) { f.admit(1) }
         f.agent.use {
             f.cycles(12)
@@ -321,8 +452,12 @@ class FundsOrderDeliveryAgentTest {
 
     @Test
     fun `실제 encoded bytes 창이 건수 창보다 먼저 가득 차면 다음 입력을 보관한다`() {
-        val f = Fixture(limits = FundsOrderDeliveryLimits(maxInFlightBytes = 32_768), userName = "😀".repeat(64))
-        repeat(64) { f.admit(1, price = 1) }
+        val f =
+            Fixture(
+                limits = FundsOrderDeliveryLimits(maxInFlightEntries = 512, maxInFlightBytes = 32_768),
+                userName = "😀".repeat(64),
+            )
+        repeat(512) { f.admit(1, price = 1) }
         f.transport.holdMatching = true
         f.agent.use {
             f.cycles(10)
@@ -335,6 +470,12 @@ class FundsOrderDeliveryAgentTest {
             assertTrue(f.transport.applies.size in 1..63)
             assertTrue(bytes <= 32_768)
             assertEquals(64, f.pending().entries.size)
+            assertEquals(
+                512,
+                f.funds
+                    .fundsRecoveryState()
+                    .dispatch.dispatchEntries,
+            )
             assertEquals(0L, f.pending().matchingAppliedThrough)
         }
     }
@@ -406,7 +547,7 @@ class FundsOrderDeliveryAgentTest {
 
     @Test
     fun `GAP 뒤 이전 pipeline의 성공 응답으로 원본을 회수하지 않는다`() {
-        val f = Fixture()
+        val f = Fixture(limits = FundsOrderDeliveryLimits(maxInFlightEntries = 512))
         f.admit(6)
         f.admit(2)
         var inject = true
@@ -599,6 +740,7 @@ class FundsOrderDeliveryAgentTest {
         activeOrders: Int = 8_192,
         userName: String = "buyer",
         batchEnabled: Boolean = false,
+        dispatchBytes: Long = 65_536,
     ) {
         val quote = AssetId("QUOTE")
         val user = UserId(userName)
@@ -644,9 +786,12 @@ class FundsOrderDeliveryAgentTest {
                 dispatchLimits =
                     if (batchEnabled) {
                         FundsDispatchLimits(
-                            mapOf(market.marketId to MarketFundsDispatchLimits(maxDispatchBytes = 65_536, maxActiveBytes = 65_536)),
-                            maxDispatchBytes = 65_536,
-                            maxActiveBytes = 65_536,
+                            mapOf(
+                                market.marketId to
+                                    MarketFundsDispatchLimits(maxDispatchBytes = dispatchBytes, maxActiveBytes = dispatchBytes),
+                            ),
+                            maxDispatchBytes = dispatchBytes,
+                            maxActiveBytes = dispatchBytes,
                         )
                     } else {
                         FundsDispatchLimits.defaults(manifest)
@@ -724,6 +869,7 @@ class FundsOrderDeliveryAgentTest {
         var deferred: CompletableFuture<FundsDispatchRead>? = null
         var overrideRead: ((Long) -> FundsDispatchRead)? = null
         val queries = mutableListOf<Long>()
+        val queryEntryLimits = mutableListOf<Int>()
 
         override fun activeGeneration() = generation
 
@@ -735,6 +881,7 @@ class FundsOrderDeliveryAgentTest {
             maxBytes: Long,
         ): CompletableFuture<FundsDispatchRead> {
             queries += fromSequence
+            queryEntryLimits += maxEntries
             assertEquals(this.generation, generation)
             if (defer) return CompletableFuture<FundsDispatchRead>().also { deferred = it }
             return CompletableFuture.completedFuture(
@@ -758,6 +905,7 @@ class FundsOrderDeliveryAgentTest {
         var describeLifecycle = "RUNNING"
         var closedKeepAliveCalls = 0
         var applyOfferResult: Long? = null
+        var sourceAckOfferResult: Long? = null
         var overrideMatching: ((SplitOrderDeliveryEnvelope) -> SplitOrderDeliveryReply?)? = null
         var overrideSourceAck: ((SplitOrderDeliveryEnvelope) -> SplitOrderDeliveryReply?)? = null
 
@@ -868,6 +1016,7 @@ class FundsOrderDeliveryAgentTest {
                     }
 
                     is SplitOrderDeliveryCommand.RecordAck -> {
+                        sourceAckOfferResult?.let { return it }
                         recordedAcks += command.ack
                         val response =
                             overrideSourceAck?.invoke(envelope) ?: f.funds.acknowledgeMatchingApplied(command.ack).let {

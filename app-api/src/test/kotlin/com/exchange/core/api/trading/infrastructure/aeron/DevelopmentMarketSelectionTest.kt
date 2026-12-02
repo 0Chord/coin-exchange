@@ -42,8 +42,8 @@ class DevelopmentMarketSelectionTest {
                 assertEquals("USDT", command.market.quoteAssetId.value)
                 assertEquals(9, command.market.baseAssetScale)
                 assertEquals(2L, command.feePolicySnapshot.scheduleVersion)
-                assertEquals(25_000_000_000L, command.order.quantity.value)
-                assertEquals(20_000_000L, command.order.price.value)
+                assertEquals(25_000_000_000L, requireNotNull(command.order.quantity).value)
+                assertEquals(20_000_000L, requireNotNull(command.order.price).value)
                 assertEquals(Side.valueOf(side), command.order.side)
             }
         }

@@ -134,7 +134,7 @@ class RocksDbTradingHistoryStoreTest {
                 .snapshot()
                 .reservations
                 .single { it.orderId == maker.candidate.order.orderId }
-        assertEquals(2L, partialMaker.remainingQuantity.value)
+        assertEquals(2L, requireNotNull(partialMaker.remainingQuantity).value)
         assertEquals(OrderReservationStatus.ACTIVE, partialMaker.status)
         val second = (fixture.admit("second", "buyer", Side.BUY, 2) as OrderAdmissionState.Result.Accepted).record
         fixture.execute(second)
@@ -143,7 +143,7 @@ class RocksDbTradingHistoryStoreTest {
                 .snapshot()
                 .reservations
                 .single { it.orderId == maker.candidate.order.orderId }
-        assertEquals(0L, finalMaker.remainingQuantity.value)
+        assertEquals(0L, requireNotNull(finalMaker.remainingQuantity).value)
         assertEquals(OrderReservationStatus.SETTLED, finalMaker.status)
         val groupedLimits =
             limits.copy(
@@ -169,7 +169,7 @@ class RocksDbTradingHistoryStoreTest {
                 assertEquals(ordinal, target.durableOrdinal)
                 assertHistoryMatches(fixture, target)
                 val restoredMaker = target.reservations().single { it.orderId == maker.candidate.order.orderId }
-                assertEquals(0L, restoredMaker.remainingQuantity.value)
+                assertEquals(0L, requireNotNull(restoredMaker.remainingQuantity).value)
                 assertEquals(OrderReservationStatus.SETTLED, restoredMaker.status)
             }
         }

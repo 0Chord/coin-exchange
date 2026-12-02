@@ -18,6 +18,7 @@ import com.exchange.core.order.OrderReservationAlreadyExistsException
 import com.exchange.core.order.OrderReservationNotFoundException
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderReservationStore
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.RowMapper
@@ -45,6 +46,7 @@ open class PostgresOrderReservationStore(
      * @throws OrderReservationAlreadyExistsException 같은 business key가 이미 존재하는 경우
      */
     override fun create(reservation: OrderReservation) {
+        require(reservation.orderType == OrderType.LIMIT) { "legacy reservation store supports LIMIT orders only" }
         try {
             jdbcTemplate.update(
                 """
@@ -98,9 +100,9 @@ open class PostgresOrderReservationStore(
                     "userId" to reservation.userId.value,
                     "side" to reservation.side.name,
                     "assetId" to reservation.assetId.value,
-                    "limitPrice" to reservation.limitPrice.value,
-                    "initialQuantity" to reservation.initialQuantity.value,
-                    "remainingQuantity" to reservation.remainingQuantity.value,
+                    "limitPrice" to requireNotNull(reservation.limitPrice).value,
+                    "initialQuantity" to requireNotNull(reservation.initialQuantity).value,
+                    "remainingQuantity" to requireNotNull(reservation.remainingQuantity).value,
                     "reservedAmount" to reservation.reservedAmount.value,
                     "remainingAmount" to reservation.remainingAmount.value,
                     "feeProductType" to reservation.feePolicySnapshot.productType.name,
@@ -173,6 +175,7 @@ open class PostgresOrderReservationStore(
      * @throws OrderReservationNotFoundException UPDATE 대상 row가 정확히 1개가 아닌 경우
      */
     override fun update(reservation: OrderReservation) {
+        require(reservation.orderType == OrderType.LIMIT) { "legacy reservation store supports LIMIT orders only" }
         // business key로 갱신해 정확히 하나의 주문 예약만 변경한다.
         val updatedRows =
             jdbcTemplate.update(
@@ -191,7 +194,7 @@ open class PostgresOrderReservationStore(
                 mapOf(
                     "marketId" to reservation.marketId.value,
                     "orderId" to reservation.orderId.value,
-                    "remainingQuantity" to reservation.remainingQuantity.value,
+                    "remainingQuantity" to requireNotNull(reservation.remainingQuantity).value,
                     "remainingAmount" to reservation.remainingAmount.value,
                     "remainingFeeReserveAmount" to reservation.remainingFeeReserveAmount.value,
                     "feeRemainderNumerator" to reservation.feeRemainder.numerator,

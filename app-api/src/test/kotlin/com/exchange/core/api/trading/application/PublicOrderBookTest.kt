@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.application
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
@@ -164,6 +165,20 @@ class PublicOrderBookTest {
         assertEquals(PublicOrderBookSnapshot(3, listOf(PublicOrderBookLevel(100, "1")), emptyList()), book.snapshot())
     }
 
+    @Test
+    fun `시장가의 가격 보호 종료는 maker 감소만 반영하고 미사용 예산을 호가로 만들지 않는다`() {
+        val fixture = Market(marketOrderProtectionBps = 1_000)
+        val book = PublicOrderBook(fixture.stream)
+        book.apply(fixture.apply(fixture.input(1, Side.SELL, 100, 1)))
+        book.apply(fixture.apply(fixture.input(2, Side.SELL, 110, 1)))
+        book.apply(fixture.apply(fixture.input(3, Side.SELL, 111, 1)))
+        val marketBuy = fixture.apply(fixture.marketBuy(sequence = 4, quoteBudget = 500))
+
+        book.apply(marketBuy)
+
+        assertEquals(PublicOrderBookSnapshot(4, emptyList(), listOf(PublicOrderBookLevel(111, "1"))), book.snapshot())
+    }
+
     private fun copyResult(
         result: MatchingResultEnvelope,
         stream: MatchingResultStream = result.stream,
@@ -182,10 +197,18 @@ class PublicOrderBookTest {
 
     private class Market(
         maxActiveOrders: Int = 4_096,
+        marketOrderProtectionBps: Int? = null,
     ) {
         private val funds = ClusterLineage(1, 2)
         private val matching = ClusterLineage(3, 4)
-        private val market = MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 0)
+        private val market =
+            MarketDefinition(
+                MarketId("BTC-USDT"),
+                AssetId("BTC"),
+                AssetId("USDT"),
+                0,
+                marketOrderProtectionBps = marketOrderProtectionBps,
+            )
         private val fees = TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))
         private val context = TradingMarketContext(market, fees, 0)
         private val manifest =
@@ -252,6 +275,48 @@ class PublicOrderBookTest {
                         targetInputSequence = input.dispatchSequence,
                     ),
             )
+
+        fun marketBuy(
+            sequence: Long,
+            quoteBudget: Long,
+        ): FundsOrderDispatch {
+            val order =
+                OrderAdmissionInput(
+                    marketId = market.marketId,
+                    orderId = TradingIdentifiers.order(funds, sequence),
+                    userId = UserId("user-$sequence"),
+                    side = Side.BUY,
+                    orderType = OrderType.MARKET,
+                    timeInForce = TimeInForce.IOC,
+                    price = null,
+                    quantity = null,
+                    quoteBudget = Amount(quoteBudget),
+                )
+            val requirement = reservations.calculate(market, Side.BUY, null, null, fees, OrderType.MARKET, Amount(quoteBudget))
+            val reservation =
+                OrderReservation.create(
+                    marketId = market.marketId,
+                    orderId = order.orderId,
+                    userId = order.userId,
+                    side = order.side,
+                    limitPrice = null,
+                    quantity = null,
+                    requirement = requirement,
+                    feePolicySnapshot = fees,
+                    orderType = OrderType.MARKET,
+                    quoteBudget = order.quoteBudget,
+                )
+            return FundsOrderDispatch(
+                stream = configuration.stream(market.marketId),
+                dispatchSequence = sequence,
+                admissionSequence = sequence,
+                marketAdmissionSequence = sequence,
+                order = order,
+                reservation = reservation,
+                context = context,
+                inputContractVersion = 2,
+            )
+        }
 
         fun apply(input: FundsOrderDispatch): MatchingResultEnvelope {
             val reply = owner.apply(input)

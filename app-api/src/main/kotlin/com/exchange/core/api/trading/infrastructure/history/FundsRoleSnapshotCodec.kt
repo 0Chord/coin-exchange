@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.SettlementFactCodec
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
@@ -76,11 +77,23 @@ internal class FundsRoleSnapshotCodec {
             }
         val digest = MessageDigest.getInstance("SHA-256")
         val ledger = saved.ledger
-        val maximum = snapshotLimit(saved.configuration, checkNotNull(saved.results).limits, ledger != null)
+        val resultState = checkNotNull(saved.results)
+        val hasExpiryProgress =
+            resultState.streams.any {
+                it.settledDispatchThrough != it.resultThrough || it.retiredDispatchThrough != it.retiredThrough
+            }
+        val version =
+            when {
+                hasExpiryProgress && ledger != null -> GTD_LEDGER_VERSION
+                hasExpiryProgress -> GTD_VERSION
+                ledger != null -> FUNDS_LEDGER_VERSION
+                else -> snapshotVersion(saved.configuration)
+            }
+        val maximum = snapshotLimit(saved.configuration, resultState.limits, ledger != null)
         val checked = DigestOutputStream(LimitedOutput(target, maximum), digest)
         val output = DataOutputStream(checked)
         output.writeInt(MAGIC)
-        output.writeInt(if (ledger == null) snapshotVersion(saved.configuration) else FUNDS_LEDGER_VERSION)
+        output.writeInt(version)
         output.writeLong(position)
         output.blob(configuration, MAX_CONFIGURATION_BYTES)
         output.blob(base, MAX_SNAPSHOT_BYTES.toInt())
@@ -95,7 +108,7 @@ internal class FundsRoleSnapshotCodec {
             output.writeLong(total)
         }
         writeDispatch(output, saved.configuration, saved.dispatch)
-        writeResults(output, saved.configuration, checkNotNull(saved.results))
+        writeResults(output, saved.configuration, resultState, hasExpiryProgress)
         if (saved.configuration.inputContractVersion == 2) writeCancellations(output, saved)
         if (saved.configuration.queryRetention != null) {
             QueryFactsSnapshotCodec.write(output, checkNotNull(saved.queryAdmissions)) { framed, entry ->
@@ -128,10 +141,14 @@ internal class FundsRoleSnapshotCodec {
         val input = DataInputStream(checked)
         require(input.readInt() == MAGIC) { "unsupported funds snapshot" }
         val version = input.readInt()
-        val hasLedger = version == FUNDS_LEDGER_VERSION
+        val hasLedger = version == FUNDS_LEDGER_VERSION || version == GTD_LEDGER_VERSION
+        val hasExpiryProgress = version == GTD_VERSION || version == GTD_LEDGER_VERSION
         val legacyCompatible = version == LEGACY_VERSION && expected.queryRetention == null && expected.inputContractVersion == 1
         val supportedLedger = hasLedger && expected.queryRetention?.capabilityVersion == 2
-        require(version == snapshotVersion(expected) || legacyCompatible || supportedLedger) { "unsupported funds snapshot" }
+        require(
+            version == snapshotVersion(expected) || legacyCompatible || supportedLedger || version == GTD_VERSION,
+        ) { "unsupported funds snapshot" }
+        require(!hasExpiryProgress || expected.inputContractVersion == 2) { "GTD snapshot requires split input contract 2" }
         limited.restrictTo(snapshotLimit(expected, expectedResultLimits, hasLedger))
         require(input.readLong() == expectedPosition) { "funds snapshot framework position differs" }
         require(input.blob(MAX_CONFIGURATION_BYTES).contentEquals(configurationBytes(expected))) {
@@ -151,7 +168,12 @@ internal class FundsRoleSnapshotCodec {
             require(asset in assets && total >= 0 && totals.put(asset, total) == null) { "invalid funds snapshot asset total" }
         }
         val dispatch = readDispatch(input, expected)
-        val resultState = if (version != LEGACY_VERSION) readResults(input, expected, expectedResultLimits) { limited.remaining } else null
+        val resultState =
+            if (version == LEGACY_VERSION) {
+                null
+            } else {
+                readResults(input, expected, expectedResultLimits, hasExpiryProgress) { limited.remaining }
+            }
         val hasCancellations = expected.inputContractVersion == 2
         val lastCancellationSequence = if (hasCancellations) input.readLong() else 0L
         val approvalInputs =
@@ -310,6 +332,7 @@ internal class FundsRoleSnapshotCodec {
         output: DataOutputStream,
         configuration: FundsDispatchConfiguration,
         state: FundsResultRecoveryState,
+        hasExpiryProgress: Boolean,
     ) {
         val limits = state.limits
         output.writeInt(limits.maxResultEvents)
@@ -328,6 +351,10 @@ internal class FundsRoleSnapshotCodec {
             if (configuration.inputContractVersion == 2) {
                 output.writeLong(saved.settledMarketAdmissionSequence)
                 output.writeLong(saved.retiredMarketAdmissionSequence)
+            }
+            if (hasExpiryProgress) {
+                output.writeLong(saved.settledDispatchThrough)
+                output.writeLong(saved.retiredDispatchThrough)
             }
             output.writeInt(saved.receiptEntries)
             output.writeLong(saved.receiptBytes)
@@ -355,6 +382,7 @@ internal class FundsRoleSnapshotCodec {
         input: DataInputStream,
         configuration: FundsDispatchConfiguration,
         expectedLimits: FundsResultLimits,
+        hasExpiryProgress: Boolean,
         remainingBytes: () -> Long,
     ): FundsResultRecoveryState {
         val limits =
@@ -379,6 +407,8 @@ internal class FundsRoleSnapshotCodec {
                 val retiredEngine = input.readLong()
                 val settledAdmission = if (configuration.inputContractVersion == 2) input.readLong() else through
                 val retiredAdmission = if (configuration.inputContractVersion == 2) input.readLong() else retired
+                val settledDispatch = if (hasExpiryProgress) input.readLong() else through
+                val retiredDispatch = if (hasExpiryProgress) input.readLong() else retired
                 FundsResultStreamRecovery(
                     MatchingResultStream(
                         dispatch.matchingLineage,
@@ -395,6 +425,8 @@ internal class FundsRoleSnapshotCodec {
                     input.readLong(),
                     settledAdmission,
                     retiredAdmission,
+                    settledDispatchThrough = settledDispatch,
+                    retiredDispatchThrough = retiredDispatch,
                 )
             }
         val bytes = input.readLong()
@@ -699,21 +731,46 @@ internal class FundsRoleSnapshotCodec {
         text(order.side.name)
         text(order.orderType.name)
         text(order.timeInForce.name)
-        writeLong(order.price.value)
-        writeLong(order.quantity.value)
+        writeLong(order.price?.value ?: -1L)
+        writeLong(order.quantity?.value ?: -1L)
+        if (order.orderType == OrderType.MARKET) {
+            writeBoolean(order.quoteBudget != null)
+            order.quoteBudget?.let { writeLong(it.value) }
+        }
+        if (order.timeInForce == TimeInForce.GTD) writeLong(requireNotNull(order.expiresAtEpochMillis))
     }
 
-    private fun DataInputStream.order() =
-        OrderAdmissionInput(
-            MarketId(text()),
-            OrderId(text()),
-            UserId(text()),
-            Side.valueOf(text()),
-            OrderType.valueOf(text()),
-            TimeInForce.valueOf(text()),
-            Price(readLong()),
-            Quantity(readLong()),
+    private fun DataInputStream.order(): OrderAdmissionInput {
+        val marketId = MarketId(text())
+        val orderId = OrderId(text())
+        val userId = UserId(text())
+        val side = Side.valueOf(text())
+        val orderType = OrderType.valueOf(text())
+        val timeInForce = TimeInForce.valueOf(text())
+        val price = readLong()
+        val quantity = readLong()
+        val budget =
+            if (orderType == OrderType.MARKET) {
+                val presence = readUnsignedByte()
+                require(presence in 0..1) { "invalid market budget presence" }
+                if (presence == 1) Amount(readLong()) else null
+            } else {
+                null
+            }
+        val expiresAt = if (timeInForce == TimeInForce.GTD) readLong() else null
+        return OrderAdmissionInput(
+            marketId,
+            orderId,
+            userId,
+            side,
+            orderType,
+            timeInForce,
+            price.takeIf { it != -1L }?.let(::Price),
+            quantity.takeIf { it != -1L }?.let(::Quantity),
+            budget,
+            expiresAtEpochMillis = expiresAt,
         )
+    }
 
     private fun DataOutputStream.text(value: String) = blob(value.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
 
@@ -824,6 +881,8 @@ internal class FundsRoleSnapshotCodec {
         private const val QUERY_VERSION = 4
         private const val SETTLEMENT_QUERY_VERSION = 5
         private const val FUNDS_LEDGER_VERSION = 6
+        private const val GTD_VERSION = 7
+        private const val GTD_LEDGER_VERSION = 8
         private const val FOOTER_BYTES = 36L
         private const val END = 0x46524531
         private const val MAX_TEXT_BYTES = 1_024

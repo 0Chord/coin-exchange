@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.application
 
 import com.exchange.core.common.MarketId
+import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -62,6 +63,81 @@ class OrderQueryModelTest {
         }
         assertFailsWith<IllegalArgumentException> { resting.copy(orderType = OrderType.MARKET) }
         assertFailsWith<IllegalArgumentException> { resting.copy(timeInForce = TimeInForce.IOC) }
+    }
+
+    @Test
+    fun `지정가 IOC 자동 취소는 대기 주문과 구분되고 금융 반영을 기다린다`() {
+        val submitted = pending().copy(timeInForce = TimeInForce.IOC)
+        val terminated =
+            confirmed(OrderQueryOrderState.CANCELLED, 1, 0, cancelled = 2).copy(
+                state = OrderQueryOrderState.TERMINATED,
+                timeInForce = TimeInForce.IOC,
+            )
+        terminated.requireSuccessorOf(submitted)
+        assertEquals(listOf(3L, 1L, 0L, 2L, 0L), terminated.quantities())
+        assertEquals(OrderQueryFinancialStatus.PENDING, terminated.financialStatus)
+        assertEquals(OrderQueryPendingReason.RELEASE, terminated.pendingReason)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, terminated.copy(financialThrough = 7).financialStatus)
+
+        assertFailsWith<IllegalArgumentException> { terminated.copy(timeInForce = TimeInForce.GTC) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(cancelledQuantity = 1, remainingQuantity = 1) }
+        assertFailsWith<IllegalArgumentException> {
+            terminated.copy(state = OrderQueryOrderState.PARTIALLY_FILLED, cancelledQuantity = 0, remainingQuantity = 2)
+        }
+    }
+
+    @Test
+    fun `지정가 FOK 조회는 전량 체결과 전량 취소 및 실행 거절을 구분한다`() {
+        val submitted = pending().copy(timeInForce = TimeInForce.FOK)
+        val filled = confirmed(OrderQueryOrderState.FILLED, 3, 0).copy(timeInForce = TimeInForce.FOK)
+        val terminated =
+            confirmed(OrderQueryOrderState.CANCELLED, 0, 0, cancelled = 3).copy(
+                state = OrderQueryOrderState.TERMINATED,
+                timeInForce = TimeInForce.FOK,
+            )
+        val notExecuted = confirmed(OrderQueryOrderState.NOT_EXECUTED, 0, 0, notExecuted = 3).copy(timeInForce = TimeInForce.FOK)
+        for (result in listOf(filled, terminated, notExecuted)) {
+            result.requireSuccessorOf(submitted)
+            assertEquals(OrderQueryFinancialStatus.PENDING, result.financialStatus)
+            assertEquals(OrderQueryFinancialStatus.APPLIED, result.copy(financialThrough = 7).financialStatus)
+        }
+        assertEquals(listOf(3L, 3L, 0L, 0L, 0L), filled.quantities())
+        assertEquals(listOf(3L, 0L, 0L, 3L, 0L), terminated.quantities())
+        assertEquals(listOf(3L, 0L, 0L, 0L, 3L), notExecuted.quantities())
+        assertEquals(OrderQueryPendingReason.SETTLEMENT, filled.pendingReason)
+        assertEquals(OrderQueryPendingReason.RELEASE, terminated.pendingReason)
+        assertEquals(OrderQueryPendingReason.RELEASE, notExecuted.pendingReason)
+        assertFailsWith<IllegalArgumentException> { terminated.copy(filledQuantity = 1, cancelledQuantity = 2) }
+        assertFailsWith<IllegalArgumentException> { confirmed(OrderQueryOrderState.RESTING, 0, 3).copy(timeInForce = TimeInForce.FOK) }
+        assertFailsWith<IllegalArgumentException> {
+            confirmed(OrderQueryOrderState.PARTIALLY_FILLED, 1, 2).copy(timeInForce = TimeInForce.FOK)
+        }
+    }
+
+    @Test
+    fun `지정가 GTD 만료는 체결을 보존하고 남은 예약 반환을 기다린다`() {
+        val deadline = 2_000L
+        val partial =
+            confirmed(OrderQueryOrderState.PARTIALLY_FILLED, 1, 2).copy(
+                timeInForce = TimeInForce.GTD,
+                expiresAtEpochMillis = deadline,
+            )
+        val expired =
+            partial.copy(
+                state = OrderQueryOrderState.EXPIRED,
+                remainingQuantity = 0,
+                cancelledQuantity = 2,
+                lastAffectedResultSequence = 8,
+            )
+        expired.requireSuccessorOf(partial)
+        assertEquals(Long.MAX_VALUE, partial.copy(expiresAtEpochMillis = Long.MAX_VALUE).expiresAtEpochMillis)
+        assertEquals(listOf(3L, 1L, 0L, 2L, 0L), expired.quantities())
+        assertEquals(OrderQueryPendingReason.RELEASE, expired.pendingReason)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, expired.copy(financialThrough = 8).financialStatus)
+        assertFailsWith<IllegalArgumentException> { expired.copy(expiresAtEpochMillis = null) }
+        assertFailsWith<IllegalArgumentException> { expired.copy(timeInForce = TimeInForce.GTC, expiresAtEpochMillis = null) }
+        assertFailsWith<IllegalArgumentException> { expired.copy(expiresAtEpochMillis = deadline + 1).requireSuccessorOf(partial) }
+        assertFailsWith<IllegalArgumentException> { expired.copy(cancelledQuantity = 1, remainingQuantity = 1) }
     }
 
     @Test
@@ -146,6 +222,85 @@ class OrderQueryModelTest {
         assertFailsWith<IllegalArgumentException> { progress(2, 1) }
         assertEquals(OrderQueryFreshness.CAUGHT_UP, progress(1, 1).freshness)
         assertEquals(OrderQueryFreshness.LAGGING, progress(1, 2).freshness)
+    }
+
+    @Test
+    fun `시장가 매수는 요청 수량을 만들지 않고 미사용 예산과 반환 대기를 구분한다`() {
+        val pending =
+            pending().copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                initialQuantity = null,
+                quoteBudget = 300,
+            )
+        val terminated =
+            pending.copy(
+                state = OrderQueryOrderState.TERMINATED,
+                filledQuantity = 2,
+                resultStream = STREAM,
+                lastAffectedResultSequence = 7,
+                financialThrough = 0,
+                executedQuoteAmount = 210,
+                actualFee = 2,
+                unusedQuoteBudget = 88,
+                terminationReason = MarketOrderTerminationReason.NO_LIQUIDITY,
+                referencePrice = 100,
+            )
+        terminated.requireSuccessorOf(pending)
+        assertNull(terminated.initialQuantity)
+        assertNull(terminated.remainingQuantity)
+        assertEquals(OrderQueryPendingReason.RELEASE, terminated.pendingReason)
+        assertEquals(OrderQueryFinancialStatus.PENDING, terminated.financialStatus)
+        val applied = terminated.copy(financialThrough = 7)
+        applied.requireSuccessorOf(terminated)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, applied.financialStatus)
+        assertFailsWith<IllegalArgumentException> { terminated.copy(unusedQuoteBudget = 89) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(state = OrderQueryOrderState.FILLED) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(initialQuantity = 2) }
+        assertFailsWith<IllegalArgumentException> {
+            terminated.copy(executedQuoteAmount = 209, actualFee = 3).requireSuccessorOf(terminated)
+        }
+        val exhausted =
+            terminated.copy(
+                quoteBudget = 212,
+                unusedQuoteBudget = 0,
+                terminationReason = MarketOrderTerminationReason.BUDGET_EXHAUSTED,
+            )
+        assertEquals(OrderQueryPendingReason.SETTLEMENT, exhausted.pendingReason)
+    }
+
+    @Test
+    fun `시장가 매도는 전량 달성과 잔량 종료를 구분하고 수량을 보존한다`() {
+        val pending = pending().copy(side = Side.SELL, orderType = OrderType.MARKET, timeInForce = TimeInForce.IOC, price = null)
+        val terminated =
+            pending.copy(
+                state = OrderQueryOrderState.TERMINATED,
+                filledQuantity = 2,
+                remainingQuantity = 0,
+                cancelledQuantity = 1,
+                resultStream = STREAM,
+                lastAffectedResultSequence = 7,
+                financialThrough = 0,
+                executedQuoteAmount = 199,
+                actualFee = 0,
+                terminationReason = MarketOrderTerminationReason.NO_LIQUIDITY,
+                referencePrice = 100,
+            )
+        terminated.requireSuccessorOf(pending)
+        assertEquals(listOf(3L, 2L, 0L, 1L, 0L), terminated.quantities())
+        assertFailsWith<IllegalArgumentException> { terminated.copy(state = OrderQueryOrderState.FILLED) }
+        assertFailsWith<IllegalArgumentException> { terminated.copy(cancelledQuantity = 0) }
+        val filled =
+            terminated.copy(
+                state = OrderQueryOrderState.FILLED,
+                filledQuantity = 3,
+                cancelledQuantity = 0,
+                executedQuoteAmount = 298,
+                terminationReason = MarketOrderTerminationReason.QUANTITY_FILLED,
+            )
+        filled.requireSuccessorOf(pending)
+        assertEquals(OrderQueryOrderState.FILLED, filled.state)
     }
 
     private fun pending(): OrderQueryRecord =

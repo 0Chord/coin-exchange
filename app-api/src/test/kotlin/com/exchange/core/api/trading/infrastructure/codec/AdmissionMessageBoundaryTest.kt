@@ -25,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionAccepted as WireAccepted
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionCommand as WireCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionRejected as WireRejected
@@ -199,8 +200,15 @@ class AdmissionMessageBoundaryTest {
     @Test
     fun `명령의 필수 필드 하나라도 누락하면 0이나 빈 문자열로 채우지 않는다`() {
         val original = wireCommandBuilder().build()
-        assertEquals((1..23).toList(), original.descriptorForType.fields.map { it.number })
-        original.descriptorForType.fields.forEach { field ->
+        assertEquals((1..25).toList(), original.descriptorForType.fields.map { it.number })
+        // 24번 예산과 25번 보호 설정은 기존 LIMIT 명령의 필수 입력이 아니다.
+        assertEquals(
+            (1..23).toList(),
+            original.allFields.keys
+                .map { it.number }
+                .sorted(),
+        )
+        original.allFields.keys.forEach { field ->
             val missing = original.toBuilder().clearField(field).build()
             assertCommandRejected("누락 ${field.name}", protobufFrame(1, missing.toByteArray()))
         }
@@ -223,6 +231,46 @@ class AdmissionMessageBoundaryTest {
         assertEquals(Instant.EPOCH, decoded.occurredAt)
         assertEquals("", decoded.requestId)
         assertEquals("", decoded.ledgerTransactionId)
+    }
+
+    @Test
+    fun `시장가 선택 필드는 기존 명령을 유지하고 예산의 누락과 충돌을 구분한다`() {
+        val legacy = commands.decode(protobufFrame(1, wireCommandBuilder().build().toByteArray()))
+        assertEquals(admissionCommand(), legacy)
+        assertNull(legacy.order.quoteBudget)
+        assertNull(legacy.market.marketOrderProtectionBps)
+
+        val marketBuy =
+            wireCommandBuilder()
+                .setOrderTypeValue(2)
+                .setTimeInForceValue(2)
+                .clearPrice()
+                .clearQuantity()
+                .setQuoteBudget(300)
+                .setMarketOrderProtectionBps(1_000)
+                .build()
+        val decoded = commands.decode(protobufFrame(1, marketBuy.toByteArray()))
+        assertEquals(OrderType.MARKET, decoded.order.orderType)
+        assertEquals(TimeInForce.IOC, decoded.order.timeInForce)
+        assertEquals(Amount(300), decoded.order.quoteBudget)
+        assertNull(decoded.order.price)
+        assertNull(decoded.order.quantity)
+        assertEquals(1_000, decoded.market.marketOrderProtectionBps)
+
+        val invalid =
+            listOf(
+                "시장가 BUY 예산 누락" to marketBuy.toBuilder().clearQuoteBudget(),
+                "시장가 BUY 가격 충돌" to marketBuy.toBuilder().setPrice(100_000_000),
+                "시장가 BUY 수량 충돌" to marketBuy.toBuilder().setQuantity(100_000_000),
+                "지정가 예산 충돌" to wireCommandBuilder().setQuoteBudget(300),
+                "음수 보호 비율" to marketBuy.toBuilder().setMarketOrderProtectionBps(-1),
+                "범위 밖 보호 비율" to marketBuy.toBuilder().setMarketOrderProtectionBps(10_000),
+            )
+        for ((label, message) in invalid) {
+            assertCommandRejected(label, protobufFrame(1, message.build().toByteArray()))
+        }
+        val zeroProtection = marketBuy.toBuilder().setMarketOrderProtectionBps(0).build()
+        assertEquals(0, commands.decode(protobufFrame(1, zeroProtection.toByteArray())).market.marketOrderProtectionBps)
     }
 
     @Test

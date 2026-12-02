@@ -40,6 +40,201 @@ import kotlin.test.assertTrue
 /** 잘못된 설정·복구 기록은 Driver·Archive를 열기 전에 거절한다. 기존 일반 진입 차단도 별도로 회귀한다. */
 class SplitTradingRoleStartupTest {
     @Test
+    fun `주문 전송 창은 환경에서 명시한 건수만 늘리고 기본 예산과 지문을 보존한다`() {
+        val manifest = configuration().topology.fundsManifest
+        val environment =
+            mapOf(
+                "SPLIT_MATCHING_LINEAGE_HIGH" to matchingLineage.high.toString(),
+                "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
+                "SPLIT_OWNERSHIP_EPOCH" to "1",
+            )
+        val legacy = splitTradingConfiguration(manifest, environment)
+        val explicitLegacy = splitTradingConfiguration(manifest, environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to "64"))
+        assertEquals(FundsOrderDeliveryLimits(), legacy.deliveryLimits)
+        assertEquals(64, legacy.deliveryLimits.maxInFlightEntries)
+        assertEquals(legacy.topologySha256, explicitLegacy.topologySha256)
+        assertEquals(legacy.resultTopologySha256, explicitLegacy.resultTopologySha256)
+        val root = directory.resolve("order-window")
+        val originalRun = settings(root, legacy, mode = "RESULT_SETTLEMENT_DEV")
+        val explicitRun = settings(root, explicitLegacy, mode = "RESULT_SETTLEMENT_DEV")
+        assertContentEquals(originalRun.identityBytes(), explicitRun.identityBytes())
+
+        for (entries in listOf(129, 512, 1_024)) {
+            val expanded = splitTradingConfiguration(manifest, environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to entries.toString()))
+            assertEquals(legacy.deliveryLimits.copy(maxInFlightEntries = entries), expanded.deliveryLimits)
+            assertEquals(expanded.deliveryLimits, expanded.forMatching(matchingLineage).orderDeliveryLimits())
+            assertNotEquals(legacy.topologySha256, expanded.topologySha256)
+            assertNotEquals(legacy.resultTopologySha256, expanded.resultTopologySha256)
+            val expandedRun = settings(root, expanded, mode = "RESULT_SETTLEMENT_DEV")
+            assertFalse(originalRun.identityBytes().contentEquals(expandedRun.identityBytes()))
+        }
+        for (invalid in listOf("0", "1025", "64.0", "")) {
+            assertFailsWith<IllegalArgumentException> {
+                splitTradingConfiguration(manifest, environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to invalid))
+            }
+        }
+        assertFalse(Files.exists(root))
+    }
+
+    @Test
+    fun `결과 배치 압축은 명시한 계약2 환경과 결과 지문에만 결속한다`() {
+        val manifest = configuration().topology.fundsManifest
+        val environment =
+            mapOf(
+                "SPLIT_MATCHING_LINEAGE_HIGH" to matchingLineage.high.toString(),
+                "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
+                "SPLIT_OWNERSHIP_EPOCH" to "1",
+                "SPLIT_INPUT_CONTRACT_VERSION" to "2",
+                "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
+                "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
+            )
+        val legacy = splitTradingConfiguration(manifest, environment)
+        val disabled = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to "false"))
+        assertFalse(legacy.resultBatchCompressionEnabled)
+        assertEquals(legacy.topologySha256, disabled.topologySha256)
+        assertEquals(legacy.resultTopologySha256, disabled.resultTopologySha256)
+        val root = directory.resolve("compressed-result")
+        val originalRun = settings(root, legacy, mode = "RESULT_SETTLEMENT_DEV")
+        val disabledRun = settings(root, disabled, mode = "RESULT_SETTLEMENT_DEV")
+        assertContentEquals(originalRun.identityBytes(), disabledRun.identityBytes())
+
+        val enabled = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to "true"))
+        assertTrue(enabled.resultBatchCompressionEnabled)
+        assertTrue(enabled.forMatching(matchingLineage).resultBatchCompressionEnabled)
+        assertEquals(legacy.topologySha256, enabled.topologySha256)
+        assertNotEquals(legacy.resultTopologySha256, enabled.resultTopologySha256)
+        assertEquals(legacy.resultDeliveryLimits, enabled.resultDeliveryLimits)
+        val enabledRun = settings(root, enabled, mode = "RESULT_SETTLEMENT_DEV")
+        assertFalse(originalRun.identityBytes().contentEquals(enabledRun.identityBytes()))
+        for (invalid in listOf("TRUE", "1", "")) {
+            assertFailsWith<IllegalArgumentException> {
+                splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to invalid))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_INPUT_CONTRACT_VERSION" to "1", "SPLIT_RESULT_BATCH_COMPRESSION" to "true"),
+            )
+        }
+        assertFalse(Files.exists(root))
+    }
+
+    @Test
+    fun `96건 정산 형식과 지정가 IOC 묶음은 활성화한 계약2 지문을 쓴다`() {
+        val manifest = configuration().topology.fundsManifest
+        val environment =
+            mapOf(
+                "SPLIT_MATCHING_LINEAGE_HIGH" to matchingLineage.high.toString(),
+                "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
+                "SPLIT_OWNERSHIP_EPOCH" to "1",
+                "SPLIT_INPUT_CONTRACT_VERSION" to "2",
+                "SPLIT_TRANSFER_BATCH_ENABLED" to "true",
+                "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
+                "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
+            )
+        val legacy = splitTradingConfiguration(manifest, environment)
+        val compact = splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_RESULT_BATCH" to "true"))
+        assertNotEquals(legacy.topologySha256, compact.topologySha256)
+        assertNotEquals(legacy.resultTopologySha256, compact.resultTopologySha256)
+        assertTrue(compact.forMatching(matchingLineage).compactResultBatchEnabled)
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_MAX_READ_ENTRIES" to "96"))
+        }
+        val expanded =
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_RESULT_MAX_READ_ENTRIES" to "96"),
+            )
+        assertEquals(96, expanded.resultDeliveryLimits.maxReadEntries)
+        val marketCompact =
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_COMPACT_MARKET_BATCHES" to "true"),
+            )
+        assertNotEquals(compact.topologySha256, marketCompact.topologySha256)
+        assertNotEquals(compact.resultTopologySha256, marketCompact.resultTopologySha256)
+        assertTrue(marketCompact.forMatching(matchingLineage).compactMarketBatchesEnabled)
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_MARKET_BATCHES" to "true"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_TRANSFER_BATCH_ENABLED" to "false"),
+            )
+        }
+    }
+
+    @Test
+    fun `결과 전송 창은 명시한 환경 설정만 확장하고 기존 기본 지문을 보존한다`() {
+        val manifest = configuration().topology.fundsManifest
+        val environment =
+            mapOf(
+                "SPLIT_MATCHING_LINEAGE_HIGH" to matchingLineage.high.toString(),
+                "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
+                "SPLIT_OWNERSHIP_EPOCH" to "1",
+            )
+        val legacy = splitTradingConfiguration(manifest, environment)
+        val explicitLegacy =
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_RESULT_MAX_READ_ENTRIES" to "8", "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "8"),
+            )
+        val legacyLimits = MatchingResultDeliveryLimits(maxReadEntries = 8, maxInFlightEntries = 8)
+        assertEquals(legacyLimits, MatchingResultDeliveryLimits())
+        assertEquals(legacyLimits, legacy.resultDeliveryLimits)
+        assertEquals(legacy.topologySha256, explicitLegacy.topologySha256)
+        assertEquals(legacy.resultTopologySha256, explicitLegacy.resultTopologySha256)
+        val root = directory.resolve("result-window")
+        val originalRun = settings(root, legacy, mode = "RESULT_SETTLEMENT_DEV")
+        val explicitRun = settings(root, explicitLegacy, mode = "RESULT_SETTLEMENT_DEV")
+        assertContentEquals(originalRun.identityBytes(), explicitRun.identityBytes())
+
+        val expanded =
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_RESULT_MAX_READ_ENTRIES" to "64", "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "128"),
+            )
+        assertEquals(legacyLimits.copy(maxReadEntries = 64, maxInFlightEntries = 128), expanded.resultDeliveryLimits)
+        assertEquals(legacy.topologySha256, expanded.topologySha256)
+        assertNotEquals(legacy.resultTopologySha256, expanded.resultTopologySha256)
+        val expandedRun = settings(root, expanded, mode = "RESULT_SETTLEMENT_DEV")
+        assertFalse(originalRun.identityBytes().contentEquals(expandedRun.identityBytes()))
+        val maximumWindow = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "1024"))
+        assertEquals(1_024, maximumWindow.resultDeliveryLimits.maxInFlightEntries)
+        assertEquals(legacyLimits.copy(maxInFlightEntries = 1_024), maximumWindow.resultDeliveryLimits)
+        val intermediateWindow = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "129"))
+        assertEquals(129, intermediateWindow.resultDeliveryLimits.maxInFlightEntries)
+        assertFalse(Files.exists(root))
+    }
+
+    @Test
+    fun `환경의 결과 조회와 전송 창은 각 상한 밖의 값과 잘못된 정수를 거절한다`() {
+        val manifest = configuration().topology.fundsManifest
+        val environment =
+            mapOf(
+                "SPLIT_MATCHING_LINEAGE_HIGH" to matchingLineage.high.toString(),
+                "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
+                "SPLIT_OWNERSHIP_EPOCH" to "1",
+            )
+        val invalid =
+            listOf(
+                "SPLIT_RESULT_MAX_READ_ENTRIES" to "0",
+                "SPLIT_RESULT_MAX_READ_ENTRIES" to "65",
+                "SPLIT_RESULT_MAX_READ_ENTRIES" to "64.0",
+                "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "0",
+                "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "1025",
+                "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "",
+            )
+        for ((name, value) in invalid) {
+            assertFailsWith<IllegalArgumentException>("$name=$value") {
+                splitTradingConfiguration(manifest, environment + (name to value))
+            }
+        }
+    }
+
+    @Test
     fun `기본 자금 예산의 남은 snapshot 공간에서 조회 기본 한도를 정하고 실제 양쪽 역할을 초기화한다`() {
         val manifest = configuration().topology.fundsManifest
         val base =
@@ -607,6 +802,7 @@ class SplitTradingRoleStartupTest {
         deliveryLimits: FundsOrderDeliveryLimits = FundsOrderDeliveryLimits(),
         resultDeliveryLimits: MatchingResultDeliveryLimits = MatchingResultDeliveryLimits(),
         inputContractVersion: Int = 1,
+        resultBatchCompressionEnabled: Boolean = false,
     ): SplitTradingConfiguration {
         val context =
             TradingMarketContext(
@@ -642,6 +838,7 @@ class SplitTradingRoleStartupTest {
             deliveryLimits,
             resultDeliveryLimits,
             inputContractVersion,
+            resultBatchCompressionEnabled = resultBatchCompressionEnabled,
         )
     }
 

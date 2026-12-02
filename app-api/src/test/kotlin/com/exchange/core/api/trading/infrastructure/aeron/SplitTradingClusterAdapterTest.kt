@@ -15,6 +15,13 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCom
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCodec
+import com.exchange.core.api.trading.infrastructure.recovery.RemoteAeronBackup
+import com.exchange.core.api.trading.infrastructure.recovery.RemoteAeronBackupSettings
+import com.exchange.core.api.trading.infrastructure.recovery.RemotePrefixProof
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
+import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryWriter
+import com.exchange.core.api.trading.infrastructure.recovery.remoteTestProof
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -42,12 +49,15 @@ import com.exchange.core.trading.CancelReceipt
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchLimits
 import com.exchange.core.trading.FundsDispatchReadStatus
+import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsMatchingAppliedAck
 import com.exchange.core.trading.FundsRoleRecoveryState
 import com.exchange.core.trading.InboxRejection
 import com.exchange.core.trading.MarketFundsDispatchLimits
 import com.exchange.core.trading.MarketMatchingIntakeLimits
+import com.exchange.core.trading.MatchingFundsSettledAck
 import com.exchange.core.trading.MatchingIntakeLimits
+import com.exchange.core.trading.MatchingOutcome
 import com.exchange.core.trading.MatchingResultEnvelope
 import com.exchange.core.trading.MatchingResultReadStatus
 import com.exchange.core.trading.OrderIntent
@@ -80,14 +90,19 @@ import org.agrona.concurrent.AgentTerminationException
 import org.agrona.concurrent.IdleStrategy
 import org.agrona.concurrent.UnsafeBuffer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
@@ -112,6 +127,268 @@ class SplitTradingClusterAdapterTest {
     private val configuration = configuration()
     private val stream = configuration.dispatchConfiguration.stream(market.marketId)
     private val timestamp = 1_793_664_000_000L
+
+    @Test
+    fun `압축 지원이 없는 자금 노드는 지정가 IOC 묶음만 거절한다`() {
+        val funds = fixture(TradingServiceRole.FUNDS, settings = configuration(inputContractVersion = 2))
+        prepare(funds, openingAmount = 10_000)
+        val before = funds.replies.size
+
+        funds.replayBytes(admissionBatch(timeInForce = TimeInForce.IOC))
+
+        assertEquals(List(32) { "LIMIT_IOC_BATCH_DISABLED" }, funds.replies.drop(before).map { it.code })
+        assertEquals(Balance(user, quote, Amount(10_000), Amount.ZERO), funds.funds().currentBalance(user, quote))
+        assertEquals("ACCEPTED", funds.command(admit(1, 1, TimeInForce.IOC)).code)
+        assertEquals(Balance(user, quote, Amount(9_900), Amount(100)), funds.funds().currentBalance(user, quote))
+    }
+
+    @Test
+    fun `접수 32건은 같은 확정 위치에서 개별 응답을 만들고 전체 재시도에도 예약을 늘리지 않는다`() {
+        val settings = configuration(inputContractVersion = 2)
+        val funds = fixture(TradingServiceRole.FUNDS, settings = settings)
+        prepare(funds, openingAmount = 10_000)
+        val bytes = admissionBatch()
+        val before = funds.replies.size
+
+        funds.replayBytes(bytes)
+
+        val accepted = funds.replies.drop(before)
+        assertEquals((100L..131L).toList(), accepted.map { it.correlationId })
+        assertEquals(List(32) { "ACCEPTED" }, accepted.map { it.code })
+        val controls = accepted.map { assertNotNull(it.control) }
+        val receipts = controls.map { assertNotNull(it.admission) }
+        assertEquals((100L..131L).toList(), controls.map { it.correlationId })
+        assertEquals((1L..32L).toList(), receipts.map { it.admissionSequence })
+        assertEquals(setOf(funds.position), accepted.map { it.appliedLogPosition }.toSet())
+        assertEquals(setOf(funds.position), controls.map { it.appliedLogPosition }.toSet())
+        assertEquals(Balance(user, quote, Amount(6_800), Amount(3_200)), funds.funds().currentBalance(user, quote))
+        val originalDispatch = funds.read(1).entries
+
+        funds.replayBytes(bytes)
+
+        val repeated = funds.replies.takeLast(32)
+        assertEquals(accepted.map { it.correlationId }, repeated.map { it.correlationId })
+        assertEquals(receipts, repeated.map { assertNotNull(it.control).admission })
+        assertEquals(originalDispatch, funds.read(1).entries)
+        assertEquals(32L, funds.funds().progress().lastAdmissionSequence)
+        assertEquals(
+            32,
+            funds
+                .funds()
+                .fundsRecoveryState()
+                .financial.inbox.channels
+                .single()
+                .entries.size,
+        )
+        assertEquals(Balance(user, quote, Amount(6_800), Amount(3_200)), funds.funds().currentBalance(user, quote))
+        assertTrue(funds.service.tradingReady)
+        assertTrue(funds.failures.isEmpty())
+    }
+
+    @Test
+    fun `시장가 묶음 형식이 꺼진 토폴로지는 예약 전에 모든 행을 거절한다`() {
+        val funds = fixture(TradingServiceRole.FUNDS, settings = configuration(inputContractVersion = 2))
+        prepare(funds, openingAmount = 10_000)
+        val intent = OrderIntent(market.marketId, 7, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(101))
+        val commands = (1L..32L).map { sequence -> control(BoundedTradingCommand.Admit(RequestToken(user, 0, 1, sequence), intent)) }
+        val encoder = SplitOrderDeliveryCodec(inputContractVersion = 2, sharedAdmissionRequests = true)
+        val bytes = assertNotNull(encoder.encodeSharedAdmissionBatch(100, commands, SplitOrderDeliveryCodec.MAX_SHARED_ADMISSION_BYTES))
+
+        val before = funds.replies.size
+        funds.replayBytes(bytes)
+
+        assertEquals(List(32) { "MARKET_BATCH_DISABLED" }, funds.replies.drop(before).map { it.code })
+        assertEquals(Balance(user, quote, Amount(10_000), Amount.ZERO), funds.funds().currentBalance(user, quote))
+        assertEquals(0L, funds.funds().progress().lastAdmissionSequence)
+    }
+
+    @Test
+    fun `묶음 응답을 보내지 못하면 같은 영수증을 개별 응답으로 보낸다`() {
+        val funds = fixture(TradingServiceRole.FUNDS, settings = configuration(inputContractVersion = 2))
+        prepare(funds, openingAmount = 10_000)
+        val bytes = admissionBatch(batchAcceptedReplies = true)
+        var from = funds.replies.size
+        var frames = funds.orderReplyFrames
+        funds.replayBytes(bytes)
+        val original = funds.replies.drop(from).map { assertNotNull(it.control).admission }
+        assertEquals(32, original.size)
+        assertEquals(1, funds.orderReplyFrames - frames)
+
+        from = funds.replies.size
+        frames = funds.orderReplyFrames
+        funds.blockBatchedOffers = true
+        funds.replayBytes(bytes)
+        assertEquals(32, funds.orderReplyFrames - frames)
+        assertEquals(original, funds.replies.drop(from).map { assertNotNull(it.control).admission })
+        assertEquals(Balance(user, quote, Amount(6_800), Amount(3_200)), funds.funds().currentBalance(user, quote))
+    }
+
+    @Test
+    fun `정산 순번을 요청한 묶음에는 접수나 매칭 단계가 아닌 자금 확정 순번만 담는다`() {
+        val settings = configuration(inputContractVersion = 2)
+        val funds = fixture(TradingServiceRole.FUNDS, settings = settings, results = true)
+        val matching = fixture(TradingServiceRole.MATCHING, settings = settings, results = true)
+        prepare(funds, openingAmount = 10_000)
+        matching.initialize()
+        val bytes = admissionBatch(batchAcceptedReplies = true, includeSettlementProgress = true)
+
+        funds.replayBytes(bytes)
+        val original = funds.replies.takeLast(32)
+        assertEquals(0L, original.first().settlementProgress?.settledThrough)
+        assertEquals(market.marketId, original.first().settlementProgress?.marketId)
+        assertTrue(original.drop(1).all { it.settlementProgress == null })
+
+        matching.command(SplitOrderDeliveryCommand.Apply(funds.read(1).entries.first()))
+        val result = matching.readResult(1).entries.single()
+        funds.replayBytes(bytes)
+        assertEquals(
+            0L,
+            funds.replies
+                .takeLast(32)
+                .first()
+                .settlementProgress
+                ?.settledThrough,
+        )
+
+        assertEquals("APPLIED", funds.resultCommand(SplitResultDeliveryCommand.Apply(result)).code)
+        funds.replayBytes(bytes)
+        val observed = funds.replies.takeLast(32)
+        assertEquals(1L, observed.first().settlementProgress?.settledThrough)
+        assertEquals(settings.fundsLineage, observed.first().lineage)
+        assertEquals(funds.position, observed.first().appliedLogPosition)
+        assertEquals(original.map { it.control?.admission }, observed.map { it.control?.admission })
+        assertEquals(Balance(user, quote, Amount(6_800), Amount(3_200)), funds.funds().currentBalance(user, quote))
+
+        funds.blockBatchedOffers = true
+        funds.replayBytes(bytes)
+        val fallback = funds.replies.takeLast(32)
+        assertTrue(fallback.all { it.settlementProgress == null })
+        assertEquals(original.map { it.control?.admission }, fallback.map { it.control?.admission })
+    }
+
+    @Test
+    fun `용량 재시도가 섞인 묶음도 자금 확정 순번과 개별 응답을 한 프레임으로 보낸다`() {
+        val retention =
+            QueryRetentionConfiguration(
+                "admission-progress-capacity",
+                mapOf(market.marketId to QueryRetentionLimits(maxEntries = 2)),
+            )
+        val settings = configuration(inputContractVersion = 2, queryRetention = retention)
+        val funds = fixture(TradingServiceRole.FUNDS, settings = settings, results = true)
+        val matching = fixture(TradingServiceRole.MATCHING, settings = settings, results = true)
+        prepare(funds, openingAmount = 10_000)
+        matching.initialize()
+        val bytes = admissionBatch(batchAcceptedReplies = true, includeSettlementProgress = true)
+
+        var frames = funds.orderReplyFrames
+        funds.replayBytes(bytes)
+        val original = funds.replies.takeLast(32)
+        assertEquals(1, funds.orderReplyFrames - frames)
+        assertEquals(List(2) { "ACCEPTED" } + List(30) { "RETRYABLE_CAPACITY" }, original.map { it.code })
+        assertEquals(0L, original.first().settlementProgress?.settledThrough)
+
+        matching.command(SplitOrderDeliveryCommand.Apply(funds.read(1).entries.first()))
+        val result = matching.readResult(1).entries.single()
+        assertEquals("APPLIED", funds.resultCommand(SplitResultDeliveryCommand.Apply(result)).code)
+        frames = funds.orderReplyFrames
+        funds.replayBytes(bytes)
+        val observed = funds.replies.takeLast(32)
+        assertEquals(1, funds.orderReplyFrames - frames)
+        assertEquals(1L, observed.first().settlementProgress?.settledThrough)
+        assertEquals(original.map { it.code }, observed.map { it.code })
+        assertEquals(original.map { it.control?.admission }, observed.map { it.control?.admission })
+        assertEquals(Balance(user, quote, Amount(9_800), Amount(200)), funds.funds().currentBalance(user, quote))
+    }
+
+    @Test
+    fun `접수 묶음의 용량 경계는 단건 32회와 같은 응답과 예약을 남긴다`() {
+        val retention =
+            QueryRetentionConfiguration(
+                "admission-batch-capacity",
+                mapOf(market.marketId to QueryRetentionLimits(maxEntries = 2)),
+            )
+        val settings = configuration(inputContractVersion = 2, queryRetention = retention)
+        val batched = fixture(TradingServiceRole.FUNDS, settings = settings)
+        val sequential = fixture(TradingServiceRole.FUNDS, settings = settings)
+        prepare(batched, openingAmount = 10_000)
+        prepare(sequential, openingAmount = 10_000)
+        val before = batched.replies.size
+
+        val frames = batched.orderReplyFrames
+        batched.replayBytes(admissionBatch(batchAcceptedReplies = true))
+        assertEquals(32, batched.orderReplyFrames - frames)
+        val individual = (1L..32L).map { sequence -> sequential.command(admit(sequence, 1)) }
+
+        val replies = batched.replies.drop(before)
+        assertEquals(List(2) { "ACCEPTED" } + List(30) { "RETRYABLE_CAPACITY" }, replies.map { it.code })
+        assertEquals(individual.map { it.code }, replies.map { it.code })
+        assertEquals(individual.map { it.control?.admission }, replies.map { it.control?.admission })
+        assertEquals(sequential.read(1).entries, batched.read(1).entries)
+        assertEquals(
+            sequential
+                .funds()
+                .fundsRecoveryState()
+                .financial.inbox,
+            batched
+                .funds()
+                .fundsRecoveryState()
+                .financial.inbox,
+        )
+        assertEquals(Balance(user, quote, Amount(9_800), Amount(200)), batched.funds().currentBalance(user, quote))
+        assertEquals(2L, batched.funds().progress().lastAdmissionSequence)
+        assertTrue(batched.service.tradingReady)
+        assertTrue(batched.failures.isEmpty())
+    }
+
+    @Test
+    fun `마지막 접수 token이 잘못된 묶음은 앞의 31건도 적용하지 않는다`() {
+        val settings = configuration(inputContractVersion = 2)
+        val funds = fixture(TradingServiceRole.FUNDS, settings = settings)
+        prepare(funds, openingAmount = 10_000)
+        val valid = admissionBatch()
+        val malformed = valid.copyOf()
+        ByteBuffer.wrap(malformed).order(ByteOrder.LITTLE_ENDIAN).putLong(malformed.size - Long.SIZE_BYTES, 0)
+        val before = funds.replies.size
+
+        funds.replayBytes(malformed)
+
+        assertEquals(before, funds.replies.size)
+        assertEquals(1L, funds.service.malformedMessages)
+        assertEquals(0L, funds.funds().progress().lastAdmissionSequence)
+        assertTrue(funds.read(1).entries.isEmpty())
+        assertTrue(
+            funds
+                .funds()
+                .fundsRecoveryState()
+                .financial.inbox.channels
+                .single()
+                .entries
+                .isEmpty(),
+        )
+        assertEquals(Balance(user, quote, Amount(10_000), Amount.ZERO), funds.funds().currentBalance(user, quote))
+        assertNull(funds.service.failure)
+
+        funds.replayBytes(valid)
+        assertEquals(List(32) { "ACCEPTED" }, funds.replies.takeLast(32).map { it.code })
+        assertEquals(32L, funds.funds().progress().lastAdmissionSequence)
+    }
+
+    @Test
+    fun `매칭 역할은 접수 묶음의 각 correlation을 거절하고 매칭 상태를 바꾸지 않는다`() {
+        val matching = fixture(TradingServiceRole.MATCHING, settings = configuration(inputContractVersion = 2))
+        matching.initialize()
+        val before = matching.replies.size
+
+        matching.replayBytes(admissionBatch())
+
+        val replies = matching.replies.drop(before)
+        assertEquals((100L..131L).toList(), replies.map { it.correlationId })
+        assertEquals(List(32) { "WRONG_ROLE" }, replies.map { it.code })
+        assertTrue(replies.all { it.control == null })
+        assertEquals(0L, matching.matching().lastEngineSequence(market.marketId))
+        assertTrue(matching.matching().restingOrders(market.marketId).isEmpty())
+        assertTrue(matching.failures.isEmpty())
+    }
 
     @Test
     fun `매칭 주문 묶음은 공간이 찬 순번에서 멈추고 앞의 두 건만 확인한다`() {
@@ -235,6 +512,86 @@ class SplitTradingClusterAdapterTest {
         restored.role(Cluster.Role.LEADER)
         assertEquals("DUPLICATE", restored.resultCommand(batch, timestamp + 1).code)
         assertEquals(ledger, restored.funds().ledgerProgress())
+    }
+
+    @Test
+    fun `압축 FOK 정산은 snapshot 뒤 재생해도 64건의 원장을 복원하고 중복 적용하지 않는다`() {
+        val queryRetention =
+            QueryRetentionConfiguration("fok-compact-replay", mapOf(market.marketId to QueryRetentionLimits()), capabilityVersion = 2)
+        val settings = configuration(inputContractVersion = 2, queryRetention = queryRetention, compactResultBatchEnabled = true)
+        val funds = fixture(TradingServiceRole.FUNDS, results = true, settings = settings)
+        val matching = fixture(TradingServiceRole.MATCHING, results = true, settings = settings)
+        prepare(funds, openingAmount = 10_000)
+        matching.initialize()
+        val seller = UserId("seller")
+        val opening = OpeningBalance("seller-opening", seller, market.baseAssetId, Amount(64))
+        val credit = DevelopmentBalanceCommandPayload(opening, "unused-legacy-id", Instant.EPOCH)
+        assertEquals("PREPARED", funds.command(control(BoundedTradingCommand.Funding(credit))).code)
+        assertEquals("ISSUED", funds.command(control(BoundedTradingCommand.Rotate(seller, 0, 0))).code)
+        val sell = OrderIntent(market.marketId, 7, Side.SELL, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(64))
+        assertEquals("ACCEPTED", funds.command(control(BoundedTradingCommand.Admit(RequestToken(seller, 0, 1, 1), sell))).code)
+        val maker = funds.read(1).entries.single()
+        assertEquals(1L, matching.command(SplitOrderDeliveryCommand.Apply(maker)).ack?.through)
+        assertEquals(1L, funds.resultCommand(SplitResultDeliveryCommand.Apply(matching.readResult(1).entries.single())).ack?.through)
+
+        for (sequence in 1L..64L) assertEquals("ACCEPTED", funds.command(admit(sequence, 1, TimeInForce.FOK)).code)
+        val snapshot = funds.snapshot()
+        val snapshotPosition = funds.position
+        val before = assertNotNull(funds.funds().ledgerProgress()).issued
+        assertEquals(65L, matching.command(SplitOrderDeliveryCommand.ApplyBatch(funds.read(2).entries)).ack?.through)
+        val results = (2L..65L step 8).flatMap { matching.readResult(it).entries }
+        assertEquals((2L..65L).toList(), results.map { it.resultSequence })
+        val codec = SplitResultDeliveryCodec(2)
+        val frame = assertNotNull(codec.tryEncodeCompactBatch(100, results, SplitResultDeliveryCodec.MAX_MESSAGE_BYTES))
+
+        funds.replayBytes(frame)
+
+        assertEquals("APPLIED", funds.resultReplies.last().code)
+        assertEquals(
+            65L,
+            funds.resultReplies
+                .last()
+                .ack
+                ?.through,
+        )
+        val ledger = assertNotNull(funds.funds().ledgerProgress())
+        assertEquals(before + 64, ledger.issued)
+        val buyerBalance = Balance(user, quote, Amount(3_600), Amount.ZERO)
+        val sellerBalance = Balance(seller, quote, Amount(6_400), Amount.ZERO)
+        assertEquals(buyerBalance, funds.funds().currentBalance(user, quote))
+        assertEquals(sellerBalance, funds.funds().currentBalance(seller, quote))
+
+        val restored = fixture(TradingServiceRole.FUNDS, start = false, position = snapshotPosition, results = true, settings = settings)
+        restored.service.onStart(restored.cluster, snapshotImage(snapshot))
+        restored.replayBytes(frame)
+        assertTrue(restored.resultReplies.isEmpty())
+        val resultStream = settings.matchingConfiguration.resultStream(market.marketId)
+        assertEquals(65L, restored.funds().matchingSettlementAck(resultStream)?.through)
+        assertEquals(ledger, restored.funds().ledgerProgress())
+        for (sequence in before + 1..ledger.issued) {
+            val liveBatch = assertNotNull(funds.funds().readLedgerBatch(sequence))
+            val replayedBatch = assertNotNull(restored.funds().readLedgerBatch(sequence))
+            assertEquals(funds.position, replayedBatch.logPosition)
+            assertEquals(
+                liveBatch.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+                replayedBatch.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+            )
+        }
+
+        restored.role(Cluster.Role.LEADER)
+        restored.replayBytes(frame)
+        assertEquals("DUPLICATE", restored.resultReplies.last().code)
+        assertEquals(
+            65L,
+            restored.resultReplies
+                .last()
+                .ack
+                ?.through,
+        )
+        assertEquals(ledger, restored.funds().ledgerProgress())
+        assertEquals(buyerBalance, restored.funds().currentBalance(user, quote))
+        assertEquals(sellerBalance, restored.funds().currentBalance(seller, quote))
+        assertTrue(funds.failures.isEmpty() && restored.failures.isEmpty())
     }
 
     @Test
@@ -581,6 +938,120 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `외부 복구는 GTD 만료를 자금 명령 없이 결과와 정산 위치에 포함한다`(
+        @TempDir root: Path,
+    ) {
+        val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val funds = SplitArchiveProjection(TradingServiceRole.FUNDS, settings, captureRecoveryFacts = true)
+        val matching = SplitArchiveProjection(TradingServiceRole.MATCHING, settings)
+        val fundsFrames = mutableListOf<RecordedApplicationFrame>()
+        val matchingFrames = mutableListOf<RecordedApplicationFrame>()
+        val orders = SplitOrderDeliveryCodec(2)
+        val results = SplitResultDeliveryCodec(2)
+        val deadline = timestamp + 10_000
+
+        fun append(
+            projection: SplitArchiveProjection,
+            frames: MutableList<RecordedApplicationFrame>,
+            bytes: ByteArray,
+            at: Long = timestamp,
+        ): ArchiveProjectionFacts {
+            val frame = RecordedApplicationFrame(bytes, 64L * (frames.size + 1), 0, 1, at)
+            frames.add(frame)
+            return projection.apply(frame)
+        }
+
+        val initialize = orders.encode(1, SplitOrderDeliveryCommand.InitializeRole(settings.topologySha256))
+        append(funds, fundsFrames, initialize)
+        append(matching, matchingFrames, initialize)
+        val opening = OpeningBalance("expiry-external-opening", user, quote, Amount(1_000))
+        val funding = DevelopmentBalanceCommandPayload(opening, "unused-legacy-id", Instant.EPOCH)
+        append(funds, fundsFrames, orders.encode(2, control(BoundedTradingCommand.Funding(funding))))
+        append(funds, fundsFrames, orders.encode(3, control(BoundedTradingCommand.Rotate(user, 0, 0))))
+        val intent =
+            OrderIntent(
+                market.marketId,
+                7,
+                Side.BUY,
+                OrderType.LIMIT,
+                TimeInForce.GTD,
+                Price(100),
+                Quantity(3),
+                expiresAtEpochMillis = deadline,
+            )
+        val admission = BoundedTradingCommand.Admit(RequestToken(user, 0, 1, 1), intent)
+        val first = append(funds, fundsFrames, orders.encode(4, control(admission))).admissions.single()
+        val booked = append(matching, matchingFrames, orders.encode(5, SplitOrderDeliveryCommand.Apply(first))).matching.single()
+        append(funds, fundsFrames, results.encode(6, SplitResultDeliveryCommand.Apply(booked)))
+
+        // Backup supplies decoded application frames. The real writer performs replay, proof comparison and disk publication.
+        fun backup(
+            name: String,
+            lineage: ClusterLineage,
+            clusterId: Int,
+            frames: List<RecordedApplicationFrame>,
+        ): RemoteAeronBackup {
+            val source = mock(RemoteAeronBackup::class.java)
+            val backupSettings =
+                RemoteAeronBackupSettings(root.resolve(name), settings.topology.fundsManifest, "test", clusterId = clusterId)
+            `when`(source.settings).thenReturn(backupSettings)
+            `when`(source.sourceRunId()).thenReturn(name)
+            `when`(source.verifiedRoleProof()).thenAnswer {
+                val proofBytes = remoteTestProof(lineage, 1, frames.last().position, "a".repeat(64))
+                RemotePrefixProof.decode(proofBytes).copy(clusterId = clusterId, genesisChain = true)
+            }
+            val proofForStubbing = requireNotNull(source.verifiedRoleProof())
+            val stubbing =
+                doAnswer { call ->
+                    val proof = call.getArgument<RemotePrefixProof>(0)
+                    val from = call.getArgument<Long>(1)
+                    val accept = call.getArgument<(RecordedApplicationFrame) -> Unit>(2)
+                    frames.filter { it.position in (from + 1)..proof.recoverableThrough }.forEach(accept)
+                    null
+                }.`when`(source)
+            any(RemotePrefixProof::class.java)
+            anyLong()
+            any<(RecordedApplicationFrame) -> Unit>()
+            stubbing.replayApplicationFrames(proofForStubbing, 0) {}
+            return source
+        }
+
+        val fundsBackup = backup("funds", settings.fundsLineage, 97, fundsFrames)
+        val matchingBackup = backup("matching", settings.matchingLineage, 98, matchingFrames)
+        SplitRemoteRecoveryWriter(root, fundsBackup, matchingBackup, settings).use { writer ->
+            val before = assertNotNull(writer.certify())
+            assertEquals(SplitRemoteRecoveryProgress(admissions = 1, results = 1, settlements = 1, ledger = 2), before.progress)
+
+            val expired =
+                append(matching, matchingFrames, results.encode(7, SplitResultDeliveryCommand.ExpireDue), deadline)
+                    .matching
+                    .single()
+            assertEquals(MatchingOutcome.EXPIRED, expired.outcome)
+            assertNull(expired.dispatchedInput)
+            val applyExpiry = results.encode(8, SplitResultDeliveryCommand.Apply(expired))
+            val expiredFunds = append(funds, fundsFrames, applyExpiry, deadline)
+            assertEquals(expired, expiredFunds.appliedResults.single())
+            assertTrue(append(funds, fundsFrames, applyExpiry, deadline).ledger.isEmpty())
+            val ack = MatchingFundsSettledAck(expired.stream, expired.resultSequence, first.context)
+            append(matching, matchingFrames, results.encode(9, SplitResultDeliveryCommand.RecordAck(ack)), deadline)
+            val afterExpiry = assertNotNull(writer.certify())
+            assertEquals(SplitRemoteRecoveryProgress(admissions = 1, results = 2, settlements = 2, ledger = 3), afterExpiry.progress)
+
+            val second = append(funds, fundsFrames, orders.encode(10, admit(2, 1)), deadline).admissions.single()
+            val next =
+                append(matching, matchingFrames, orders.encode(11, SplitOrderDeliveryCommand.Apply(second)), deadline)
+                    .matching
+                    .single()
+            assertEquals(2L, second.dispatchSequence)
+            assertEquals(3L, next.resultSequence)
+            append(funds, fundsFrames, results.encode(12, SplitResultDeliveryCommand.Apply(next)), deadline)
+            val final = assertNotNull(writer.certify())
+            assertEquals(SplitRemoteRecoveryProgress(admissions = 2, results = 3, settlements = 3, ledger = 4), final.progress)
+            assertEquals(final, SplitRemoteRecoveryFiles.read(root))
+        }
+    }
+
+    @Test
     fun `잘못된 업무 메시지 뒤의 확정 접수도 Archive에서 재생한다`() {
         val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
         val live = fixture(TradingServiceRole.FUNDS, results = true, settings = settings)
@@ -614,6 +1085,97 @@ class SplitTradingClusterAdapterTest {
         val postings = ledger.transactions.single().postings
         assertEquals(300L, postings.last().amount.value)
         assertTrue(projection.isReady)
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TimeInForce::class, names = ["GTC", "FOK"])
+    fun `Archive 재생은 접수 묶음의 32개 최초 접수와 원장을 복원하고 전체 중복을 다시 기록하지 않는다`(timeInForce: TimeInForce) {
+        val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val live = fixture(TradingServiceRole.FUNDS, settings = settings)
+        val projection = SplitArchiveProjection(TradingServiceRole.FUNDS, settings)
+        val archiveCodec = SplitOrderDeliveryCodec(2)
+
+        fun apply(bytes: ByteArray): ArchiveProjectionFacts {
+            live.replayBytes(bytes)
+            return projection.apply(RecordedApplicationFrame(bytes, live.position, 0, 1, timestamp))
+        }
+
+        apply(archiveCodec.encode(1, SplitOrderDeliveryCommand.InitializeRole(settings.topologySha256)))
+        val opening = OpeningBalance("batch-archive-opening", user, quote, Amount(10_000))
+        val funding = DevelopmentBalanceCommandPayload(opening, "unused-legacy-id", Instant.EPOCH)
+        apply(archiveCodec.encode(2, control(BoundedTradingCommand.Funding(funding))))
+        apply(archiveCodec.encode(3, control(BoundedTradingCommand.Rotate(user, 0, 0))))
+        val bytes = admissionBatch(timeInForce = timeInForce)
+
+        val replayed = apply(bytes)
+
+        val receipts = live.replies.takeLast(32).map { assertNotNull(assertNotNull(it.control).admission) }
+        assertEquals(live.read(1).entries, replayed.admissions)
+        assertEquals(List(32) { timeInForce }, replayed.admissions.map { it.order.timeInForce })
+        assertEquals(receipts.map { it.orderId }, replayed.admissions.map { it.order.orderId })
+        assertEquals(receipts.map { it.admissionSequence }, replayed.admissions.map { it.admissionSequence })
+        assertEquals(receipts.map { it.marketAdmissionSequence }, replayed.admissions.map { it.marketAdmissionSequence })
+        assertEquals((2L..33L).toList(), replayed.ledger.map { it.sequence })
+        assertEquals(setOf(live.position), replayed.ledger.map { it.logPosition }.toSet())
+        assertEquals(33L, projection.recoveryLedger().issued)
+        assertTrue(projection.isReady)
+
+        val duplicate = apply(bytes)
+
+        assertEquals(receipts, live.replies.takeLast(32).map { assertNotNull(it.control).admission })
+        assertTrue(duplicate.admissions.isEmpty())
+        assertTrue(duplicate.ledger.isEmpty())
+        assertEquals(33L, projection.recoveryLedger().issued)
+        assertEquals(Balance(user, quote, Amount(6_800), Amount(3_200)), live.funds().currentBalance(user, quote))
+        assertTrue(live.failures.isEmpty())
+    }
+
+    @Test
+    fun `지정가 IOC 접수 묶음의 예약 32건을 복구 원장에 기록하고 재생한다`() {
+        val retention =
+            QueryRetentionConfiguration(
+                "ioc-admission-journal",
+                mapOf(market.marketId to QueryRetentionLimits()),
+                capabilityVersion = 2,
+            )
+        val settings = configuration(inputContractVersion = 2, queryRetention = retention, compactResultBatchEnabled = true)
+        val funds = fixture(TradingServiceRole.FUNDS, results = true, settings = settings)
+        prepare(funds, openingAmount = 10_000)
+        val snapshot = funds.snapshot()
+        val snapshotPosition = funds.position
+        val bytes = admissionBatch(timeInForce = TimeInForce.IOC)
+
+        funds.replayBytes(bytes)
+
+        val receipts = funds.replies.takeLast(32).map { assertNotNull(assertNotNull(it.control).admission) }
+        assertEquals((1L..32L).toList(), receipts.map { it.admissionSequence })
+        val reservations = (2L..33L).map { sequence -> assertNotNull(funds.funds().readLedgerBatch(sequence)) }
+        assertEquals(setOf(funds.position), reservations.map { it.logPosition }.toSet())
+        val balance = Balance(user, quote, Amount(6_800), Amount(3_200))
+        assertEquals(balance, funds.funds().currentBalance(user, quote))
+
+        val restored = fixture(TradingServiceRole.FUNDS, start = false, position = snapshotPosition, results = true, settings = settings)
+        restored.service.onStart(restored.cluster, snapshotImage(snapshot))
+        restored.replayBytes(bytes)
+        assertEquals(funds.funds().ledgerProgress(), restored.funds().ledgerProgress())
+        for (expected in reservations) {
+            val saved = assertNotNull(restored.funds().readLedgerBatch(expected.sequence))
+            assertEquals(expected.logPosition, saved.logPosition)
+            assertEquals(
+                expected.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+                saved.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+            )
+        }
+
+        restored.role(Cluster.Role.LEADER)
+        val dispatch = restored.read(1).entries
+        assertEquals(funds.read(1).entries, dispatch)
+        assertEquals(List(32) { TimeInForce.IOC }, dispatch.map { it.order.timeInForce })
+        restored.replayBytes(bytes)
+        assertEquals(receipts, restored.replies.takeLast(32).map { assertNotNull(assertNotNull(it.control).admission) })
+        assertEquals(funds.funds().ledgerProgress(), restored.funds().ledgerProgress())
+        assertEquals(balance, restored.funds().currentBalance(user, quote))
+        assertTrue(funds.failures.isEmpty() && restored.failures.isEmpty())
     }
 
     @Test
@@ -1008,6 +1570,61 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `직접 조회는 리더의 확정 결과를 읽고 snapshot 이후에는 tail 재생까지 마친 순번을 공개한다`() {
+        val settings = configuration(inputContractVersion = 2, directResultReads = true)
+        val funds = fixture(TradingServiceRole.FUNDS, results = true, settings = settings)
+        prepare(funds)
+        for (sequence in 1L..3L) assertEquals("ACCEPTED", funds.command(admit(sequence, 1)).code)
+        val orders = funds.read(1).entries
+        val matching = fixture(TradingServiceRole.MATCHING, results = true, settings = settings)
+        matching.initialize()
+        val service = matching.service
+        val resultStream = settings.matchingConfiguration.resultStream(market.marketId)
+        val generation = assertNotNull(service.activeResultGeneration())
+        assertFalse(service.hasResultAt(generation, resultStream, 1))
+
+        assertEquals("APPLIED", matching.command(SplitOrderDeliveryCommand.ApplyBatch(orders.take(2))).code)
+        assertTrue(service.hasResultAt(generation, resultStream, 1))
+        val read = service.readResults(generation, resultStream, 1, 2, 4_096)
+        assertTrue(read.isDone, "서비스 배경 작업을 기다리지 않고 현재 세대에서 읽는다")
+        val results = read.join().entries
+        assertEquals(listOf(1L, 2L), results.map { it.resultSequence })
+        val ack = assertNotNull(funds.resultCommand(SplitResultDeliveryCommand.ApplyBatch(results)).ack)
+        val snapshot =
+            matching.snapshot {
+                assertFalse(service.hasResultAt(generation, resultStream, 1))
+                assertFailsWith<CompletionException> { service.readResults(generation, resultStream, 1, 2, 4_096).join() }
+            }
+        assertTrue(assertNotNull(service.activeResultGeneration()) > generation)
+
+        val restored =
+            fixture(TradingServiceRole.MATCHING, start = false, position = matching.position, results = true, settings = settings)
+        restored.service.onStart(restored.cluster, snapshotImage(snapshot))
+        restored.replayResult(SplitResultDeliveryCommand.RecordAck(ack))
+        restored.replay(SplitOrderDeliveryCommand.Apply(orders.last()))
+        assertNull(restored.service.activeResultGeneration())
+        restored.role(Cluster.Role.LEADER)
+        val newGeneration = assertNotNull(restored.service.activeResultGeneration())
+        assertFalse(restored.service.hasResultAt(newGeneration, resultStream, 1))
+        assertTrue(restored.service.hasResultAt(newGeneration, resultStream, 3))
+        val prunedRead = restored.service.readResults(newGeneration, resultStream, 1, 2, 4_096)
+        assertTrue(prunedRead.isDone)
+        val pruned = prunedRead.join()
+        assertEquals(MatchingResultReadStatus.PRUNED, pruned.status)
+        assertEquals(3L, pruned.nextSequence)
+        val remaining = restored.service.readResults(newGeneration, resultStream, 3, 2, 4_096)
+        assertTrue(remaining.isDone)
+        assertEquals(
+            3L,
+            remaining
+                .join()
+                .entries
+                .single()
+                .resultSequence,
+        )
+    }
+
+    @Test
     fun `결과 wire의 모드 역할 준비 상태와 GAP 및 잘못된 context를 구분한다`() {
         val legacy = fixture(TradingServiceRole.FUNDS)
         assertEquals("UNSUPPORTED_MODE", legacy.resultCommand(SplitResultDeliveryCommand.DescribePeer).code)
@@ -1182,9 +1799,12 @@ class SplitTradingClusterAdapterTest {
         )
     }
 
-    private fun prepare(fixture: Fixture) {
+    private fun prepare(
+        fixture: Fixture,
+        openingAmount: Long = 1_000,
+    ) {
         fixture.initialize()
-        val opening = OpeningBalance("opening", user, quote, Amount(1_000))
+        val opening = OpeningBalance("opening", user, quote, Amount(openingAmount))
         val funding = DevelopmentBalanceCommandPayload(opening, "unused-legacy-id", Instant.EPOCH)
         assertEquals("PREPARED", fixture.command(control(BoundedTradingCommand.Funding(funding))).code)
         assertEquals("ISSUED", fixture.command(control(BoundedTradingCommand.Rotate(user, 0, 0))).code)
@@ -1193,14 +1813,35 @@ class SplitTradingClusterAdapterTest {
     private fun admit(
         sequence: Long,
         quantity: Long,
+        timeInForce: TimeInForce = TimeInForce.GTC,
     ) = control(
         BoundedTradingCommand.Admit(
             RequestToken(user, 0, 1, sequence),
-            OrderIntent(market.marketId, 7, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(quantity)),
+            OrderIntent(market.marketId, 7, Side.BUY, OrderType.LIMIT, timeInForce, Price(100), Quantity(quantity)),
+            allowLimitIoc = timeInForce == TimeInForce.IOC,
+            allowLimitFok = timeInForce == TimeInForce.FOK,
         ),
     )
 
     private fun control(command: BoundedTradingCommand) = SplitOrderDeliveryCommand.Control(command)
+
+    private fun admissionBatch(
+        batchAcceptedReplies: Boolean = false,
+        includeSettlementProgress: Boolean = false,
+        timeInForce: TimeInForce = TimeInForce.GTC,
+    ): ByteArray {
+        val encoder = SplitOrderDeliveryCodec(inputContractVersion = 2, sharedAdmissionRequests = true)
+        val commands = (1L..32L).map { sequence -> admit(sequence, 1, timeInForce) }
+        return assertNotNull(
+            encoder.encodeSharedAdmissionBatch(
+                100,
+                commands,
+                SplitOrderDeliveryCodec.MAX_SHARED_ADMISSION_BYTES,
+                batchAcceptedReplies,
+                includeSettlementProgress,
+            ),
+        )
+    }
 
     private fun fixture(
         role: TradingServiceRole,
@@ -1230,6 +1871,9 @@ class SplitTradingClusterAdapterTest {
         val replies = mutableListOf<SplitOrderDeliveryReply>()
         val resultReplies = mutableListOf<SplitResultDeliveryReply>()
         val failures = mutableListOf<Throwable>()
+        var blockBatchedOffers = false
+        var orderReplyFrames = 0
+            private set
         val service = SplitTradingClusterAdapter(role, settings, failures::add, results)
         private var correlation = 0L
 
@@ -1245,7 +1889,10 @@ class SplitTradingClusterAdapterTest {
                 if ((bytes[0].toInt() and 255) == 89 && bytes[1] == 0.toByte()) {
                     resultReplies.add(resultCodec.decodeReply(bytes))
                 } else {
-                    replies.add(codec.decodeReply(bytes))
+                    val decoded = codec.decodeReplies(bytes)
+                    if (blockBatchedOffers && decoded.size > 1) return@doAnswer -2L
+                    orderReplyFrames++
+                    replies.addAll(decoded)
                 }
                 1L
             }.`when`(session).offer(any(DirectBuffer::class.java), anyInt(), anyInt())
@@ -1267,6 +1914,10 @@ class SplitTradingClusterAdapterTest {
 
         fun replay(command: SplitOrderDeliveryCommand) {
             val bytes = codec.encode(++correlation, command)
+            replayBytes(bytes)
+        }
+
+        fun replayBytes(bytes: ByteArray) {
             position += 64
             // 실제 ingress callback처럼 offset 앞의 바이트를 건드리지 않고 본문 구간만 해석한다.
             val frame = ByteArray(bytes.size + 32)
@@ -1363,6 +2014,8 @@ class SplitTradingClusterAdapterTest {
         maxMatchingResults: Int = 8_192,
         queryRetention: QueryRetentionConfiguration? = null,
         archiveQueryEnabled: Boolean = false,
+        directResultReads: Boolean = false,
+        compactResultBatchEnabled: Boolean = false,
     ): SplitTradingConfiguration {
         val context =
             TradingMarketContext(
@@ -1420,6 +2073,9 @@ class SplitTradingClusterAdapterTest {
                     maxResultEntries = maxMatchingResults,
                 ),
             queryRetention = queryRetention,
+            directResultReads = directResultReads,
+            transferBatchEnabled = compactResultBatchEnabled,
+            compactResultBatchEnabled = compactResultBatchEnabled,
         )
     }
 }

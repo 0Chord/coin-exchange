@@ -10,14 +10,24 @@ import com.exchange.core.trading.MatchingResultRead
 import com.exchange.core.trading.MatchingResultReadStatus
 import com.exchange.core.trading.MatchingResultStream
 import com.exchange.core.trading.TradingMarketContext
+import com.exchange.core.trading.TradingServiceRole
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 
 /** 매칭 서비스 소유 스레드가 복원과 tail replay를 마친 세대의 불변 결과만 게시한다. */
 internal interface MatchingResultSource {
     fun activeResultGeneration(): Long?
+
+    fun expirationDeadline(generation: Long): Long? = null
+
+    fun hasResultAt(
+        generation: Long,
+        stream: MatchingResultStream,
+        fromSequence: Long,
+    ): Boolean = false
 
     fun readResults(
         generation: Long,
@@ -43,8 +53,8 @@ internal data class MatchingResultDeliveryLimits(
     val shutdownTimeoutMs: Long = 5_000,
 ) {
     init {
-        require(maxReadEntries in 1..8 && maxReadBytes in 1..2L * 1_024 * 1_024)
-        require(maxInFlightEntries in 1..8 && maxInFlightBytes in 1..4L * 1_024 * 1_024)
+        require(maxReadEntries in 1..SplitResultDeliveryCodec.MAX_COMPACT_BATCH_ENTRIES && maxReadBytes in 1..2L * 1_024 * 1_024)
+        require(maxInFlightEntries in 1..1_024 && maxInFlightBytes in 1..4L * 1_024 * 1_024)
         require(ackBatchSize in 1..16 && ackDelayNs in 1..2_000_000)
         require(attemptTimeoutNs in 1..3_000_000_000 && reconnectDelayNs in 1..50_000_000)
         require(busyMinDelayNs > 0 && busyMaxDelayNs in busyMinDelayNs..20_000_000)
@@ -128,6 +138,7 @@ internal class MatchingResultDeliveryAgent(
         var batch: List<MatchingResultEnvelope> = emptyList()
         var batchIndex = 0
         var batchNext: Long? = null
+        var emptyTailCursor: Long? = null
 
         // issued 재확인 중에도 최신 누적 ACK 한 개만 보관하고, 검증 전에는 제출하지 않는다.
         var pendingAck: MatchingFundsSettledAck? = null
@@ -185,7 +196,7 @@ internal class MatchingResultDeliveryAgent(
             connectionFactory = connectionFactory,
             isCurrentGeneration = { generation != null && source.activeResultGeneration() == generation },
             onFundsReply = ::receiveFunds,
-            onMatchingReply = ::receiveRecordedAck,
+            onMatchingReply = ::receiveMatching,
             onReconnectRequired = ::reconnect,
             nanoTime = nanoTime,
         )
@@ -201,9 +212,12 @@ internal class MatchingResultDeliveryAgent(
     private var prepared: Prepared? = null
     private var ackRequest: AckSubmission? = null
     private var progressRequest: ProgressQuery? = null
+    private var expiryRequest: Frame? = null
+    private var retryExpiryAt: Long? = null
     private var generation: Long? = null
     private var nextStream = 0
-    private var thread: Thread? = null
+
+    @Volatile private var thread: Thread? = null
     private var owner: Thread? = null
     private val stopping = AtomicBoolean()
     private val failureRef = AtomicReference<Throwable?>()
@@ -232,10 +246,19 @@ internal class MatchingResultDeliveryAgent(
         return this
     }
 
+    internal fun wake() = LockSupport.unpark(thread)
+
     private fun run() {
         val idle = TradingAeronRuntime.idleStrategy()
         try {
-            while (!stopping.get()) idle.idle(doWork())
+            while (!stopping.get()) {
+                val work = doWork()
+                if (configuration.directResultReads && generation == null && work == 0) {
+                    LockSupport.parkNanos(this, TradingAeronRuntime.FOLLOWER_RECHECK_NS)
+                } else {
+                    idle.idle(work)
+                }
+            }
             val flushNs = minOf(limits.attemptTimeoutNs, TimeUnit.MILLISECONDS.toNanos((limits.shutdownTimeoutMs - 200).coerceAtLeast(0)))
             val started = nanoTime()
             // 종료 기한 안에서 이미 받은 ACK만 환류한다. 새 결과나 조회는 만들지 않는다.
@@ -276,6 +299,7 @@ internal class MatchingResultDeliveryAgent(
             clearGeneration()
             return work
         }
+        work += confirmDueExpirations(active, now)
         if (!transport.ready) return work
         if (flights.values.any { now - it.sentAt >= limits.attemptTimeoutNs } ||
             ackRequest?.let { now - it.frame.createdAt >= limits.attemptTimeoutNs } == true ||
@@ -294,6 +318,31 @@ internal class MatchingResultDeliveryAgent(
         work += sendResults(now)
         work += readNextResults(now)
         return work
+    }
+
+    private fun confirmDueExpirations(
+        active: Long,
+        now: Long,
+    ): Int {
+        if (!transport.matchingReady) return 0
+        val deadline = source.expirationDeadline(active) ?: return 0
+        // 작업 스레드의 시각은 깨울 때만 쓴다. 주문 만료는 확정된 매칭 로그에서 판단한다.
+        if (deadline > System.currentTimeMillis() || retryExpiryAt?.let { now - it < 0 } == true) return 0
+        var request = expiryRequest
+        if (request == null || now - request.createdAt >= limits.attemptTimeoutNs) {
+            request = transport.newFrame(SplitResultDeliveryCommand.ExpireDue, now)
+            expiryRequest = request
+        }
+        return if (request.accepted) 0 else transport.offerMatching(request, now)
+    }
+
+    private fun receiveMatching(reply: SplitResultDeliveryReply) {
+        if (expiryRequest?.correlation == reply.correlationId) {
+            expiryRequest = null
+            retryExpiryAt = nanoTime() + limits.busyMaxDelayNs
+            return
+        }
+        receiveRecordedAck(reply)
     }
 
     private fun receiveFunds(reply: SplitResultDeliveryReply) {
@@ -498,13 +547,28 @@ internal class MatchingResultDeliveryAgent(
                     failStream(stream, "source result read exceeded its bounds or cursor contract")
                     return 1
                 }
-                stream.batch = result.entries.filter { it.resultSequence > stream.confirmed }
+                stream.batch =
+                    if (result.entries
+                            .firstOrNull()
+                            ?.resultSequence
+                            ?.let { it <= stream.confirmed } == true
+                    ) {
+                        result.entries.dropWhile { it.resultSequence <= stream.confirmed }
+                    } else {
+                        result.entries
+                    }
                 stream.batchIndex = 0
                 stream.batchNext = result.nextSequence
                 stream.cursor =
                     if (stream.batch.isEmpty()) after(stream.confirmed).let { maxCursor(it, result.nextSequence) } else stream.cursor
                 stream.gap = null
-                if (stream.batch.isEmpty()) stream.retryAt = now + limits.busyMinDelayNs
+                if (stream.batch.isEmpty()) {
+                    stream.retryAt = now + limits.busyMinDelayNs
+                    stream.emptyTailCursor = stream.cursor
+                } else {
+                    stream.emptyTailCursor = null
+                    stream.retryAt = null
+                }
             }
 
             MatchingResultReadStatus.BATCH_TOO_SMALL -> {
@@ -537,9 +601,12 @@ internal class MatchingResultDeliveryAgent(
             val stream = streams[nextStream]
             nextStream = (nextStream + 1) % streams.size
             val cursor = stream.cursor
-            if (stream.failure == null && cursor != null && !stream.needsProgress && stream.retryAt?.let { now - it >= 0 } != false) {
-                val future =
-                    source.readResults(checkNotNull(generation), stream.identity, cursor, limits.maxReadEntries, limits.maxReadBytes)
+            if (stream.failure != null || cursor == null || stream.needsProgress) return@repeat
+            val active = checkNotNull(generation)
+            val waiting = stream.retryAt?.let { now - it < 0 } == true
+            if (!waiting || (stream.emptyTailCursor == cursor && source.hasResultAt(active, stream.identity, cursor))) {
+                stream.emptyTailCursor = null
+                val future = source.readResults(active, stream.identity, cursor, limits.maxReadEntries, limits.maxReadBytes)
                 read = Read(stream, stream.epoch, cursor, now, null, future)
                 return 1
             }
@@ -549,8 +616,8 @@ internal class MatchingResultDeliveryAgent(
 
     private fun sendResults(now: Long): Int {
         var work = 0
-        // 한 번에 최대8건만 발행한 뒤 polling과 ACK 제어 경로로 돌아간다.
-        repeat(limits.maxInFlightEntries) {
+        // 조회 한 묶음만 발행한 뒤 polling과 ACK 제어 경로로 돌아간다.
+        repeat(limits.maxReadEntries) {
             if (source.activeResultGeneration() != generation || !transport.ready) return work
             val available = limits.maxInFlightEntries - inFlightEntries
             if (available <= 0) return work
@@ -587,13 +654,24 @@ internal class MatchingResultDeliveryAgent(
         available: Int,
     ): Prepared? {
         val byteLimit = minOf(resultByteBudget - resultBytes, SplitResultDeliveryCodec.MAX_MESSAGE_BYTES.toLong())
-        val maxEntries = if (configuration.transferBatchEnabled) minOf(available, SplitResultDeliveryCodec.MAX_BATCH_ENTRIES) else 1
+        val batchLimit =
+            if (configuration.compactResultBatchEnabled) {
+                SplitResultDeliveryCodec.MAX_COMPACT_BATCH_ENTRIES
+            } else {
+                SplitResultDeliveryCodec.MAX_BATCH_ENTRIES
+            }
+        val maxEntries = if (configuration.transferBatchEnabled) minOf(available, batchLimit) else 1
         val end = minOf(stream.batch.size, stream.batchIndex + maxEntries)
         var next = stream.batchIndex
         var size = 0L
         while (next < end) {
             val result = stream.batch[next]
-            val maximum = SplitResultDeliveryCodec.maximumResultFrameBytes(result.canonicalBytes, maxOf(1, result.eventCount))
+            val maximum =
+                SplitResultDeliveryCodec.maximumResultFrameBytes(
+                    result.canonicalBytes,
+                    maxOf(1, result.eventCount),
+                    configuration.inputContractVersion,
+                )
             // 단건의 보수적인 크기 합으로 배치 프레임의 예산도 잡는다.
             if (maximum > byteLimit - size) break
             size += maximum
@@ -601,7 +679,17 @@ internal class MatchingResultDeliveryAgent(
         }
         if (next == stream.batchIndex) return null
 
-        val results = stream.batch.subList(stream.batchIndex, next)
+        if (configuration.compactResultBatchEnabled) {
+            for (count in listOf(SplitResultDeliveryCodec.MAX_COMPACT_BATCH_ENTRIES, SplitResultDeliveryCodec.MAX_BATCH_ENTRIES)) {
+                if (next - stream.batchIndex < count) continue
+                val batch = stream.batch.subList(stream.batchIndex, stream.batchIndex + count)
+                val frame = transport.newCompactFrame(batch, byteLimit.toInt(), now) ?: continue
+                return Prepared(stream, count, frame)
+            }
+        }
+
+        val standardEnd = minOf(next, stream.batchIndex + SplitResultDeliveryCodec.MAX_BATCH_ENTRIES)
+        val results = stream.batch.subList(stream.batchIndex, standardEnd)
         val command =
             if (results.size == 1) SplitResultDeliveryCommand.Apply(results.single()) else SplitResultDeliveryCommand.ApplyBatch(results)
         val frame = transport.newFrame(command, now)
@@ -704,6 +792,7 @@ internal class MatchingResultDeliveryAgent(
         stream.batchIndex = 0
         stream.cursor = cursor
         stream.retryAt = retryAt
+        stream.emptyTailCursor = null
         stream.gap = null
         stream.needsProgress = false
         clearPendingAck(stream)
@@ -734,17 +823,21 @@ internal class MatchingResultDeliveryAgent(
     private fun reconnect(
         now: Long,
         reason: String,
+        role: TradingServiceRole? = null,
     ) {
         diagnostic = reason
-        transport.close()
+        transport.close(role)
+        if (role != TradingServiceRole.FUNDS) expiryRequest = null
         for (stream in streams) {
             if (stream.failure == null) resetStream(stream, 1, now + limits.reconnectDelayNs)
         }
-        transport.retryAfter(now + limits.reconnectDelayNs)
+        transport.retryAfter(now + limits.reconnectDelayNs, role)
     }
 
     private fun clearGeneration() {
         generation = null
+        expiryRequest = null
+        retryExpiryAt = null
         for (stream in streams) {
             resetStream(stream, 1, null)
             stream.confirmed = 0
@@ -771,6 +864,7 @@ internal class MatchingResultDeliveryAgent(
             check(owner == null || owner === Thread.currentThread()) { "only the result delivery owner can close its clients" }
             clearGeneration()
         } else if (worker !== Thread.currentThread()) {
+            LockSupport.unpark(worker)
             val firstWaitMs = (limits.shutdownTimeoutMs - 100).coerceAtLeast(1)
             worker.join(firstWaitMs)
             if (worker.isAlive) {

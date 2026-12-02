@@ -10,16 +10,21 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
 import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
+import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.CancelIntent
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.OrderIntent
 import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.TradingLifecycle
 import io.aeron.Publication
+import org.agrona.concurrent.SleepingMillisIdleStrategy
 import org.agrona.concurrent.UnsafeBuffer
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -32,6 +37,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -39,6 +45,17 @@ internal class BoundedGatewayException(
     val code: String,
     val possiblySubmitted: Boolean,
 ) : IllegalStateException(code)
+
+internal class BoundedGatewayConnectionLost(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+internal enum class TradingDrainOutcome {
+    COMPLETED,
+    TIMED_OUT,
+    UNCONFIRMED,
+}
 
 /** HTTP 경계의 송수신은 선택한 wire와 무관하게 연결 소유 스레드 하나가 담당한다. */
 internal interface BoundedGatewayTransport : AutoCloseable {
@@ -85,7 +102,7 @@ internal class BoundedAeronGateway(
         var recoveryApproval: HttpOrderRecoveryGate.State? = null
         val terminal = AtomicBoolean()
 
-        val requiresRecoveryApproval: Boolean
+        val isOrderOrCancellation: Boolean
             get() = this is Cancellation || (this is Control && command is BoundedTradingCommand.Admit)
 
         fun isExpired(): Boolean = System.nanoTime() - deadline >= 0
@@ -99,6 +116,22 @@ internal class BoundedAeronGateway(
             val command: SplitOrderDeliveryCommand.Cancel,
             deadline: Long,
         ) : Pending<SplitOrderDeliveryReply>(deadline)
+    }
+
+    private class Shutdown(
+        val deadline: Long,
+        val term: Long?,
+    ) {
+        val result = CompletableFuture<TradingDrainOutcome>()
+        val finished = AtomicBoolean()
+        var progress: Pending.Control? = null
+        var nextPollAt: Long? = null
+
+        @Volatile var target: Map<String, Long>? = null
+
+        @Volatile var settled: Map<String, Long> = emptyMap()
+
+        fun hasEnded(): Boolean = finished.get() || System.nanoTime() - deadline >= 0
     }
 
     private val queue = ArrayBlockingQueue<Pending<*>>(settings.queueCapacity)
@@ -115,10 +148,14 @@ internal class BoundedAeronGateway(
 
     @Volatile private var closing = false
 
+    @Volatile private var shutdown: Shutdown? = null
+
     @Volatile private var available = false
 
     @Volatile private var observedFundsTerm: Long? = null
 
+    private var unconfirmedSend = false
+    private var unconfirmedPriorTerm = false
     private var nextCorrelation = 1L
     private val worker: Thread
     val protectionProfile: String get() = if (durabilityGate == null) "LOCAL_QUORUM" else "REMOTE_RECOVERY"
@@ -153,9 +190,14 @@ internal class BoundedAeronGateway(
                     submission.side,
                     submission.orderType,
                     submission.timeInForce,
-                    Price(submission.price),
-                    Quantity(submission.quantity),
+                    submission.price?.let(::Price),
+                    submission.quantity?.let(::Quantity),
+                    submission.quoteBudget?.let(::Amount),
+                    submission.expiresAtEpochMillis,
                 ),
+                // 예전 로그에 기록된 미지원 IOC와 새 접수를 재생할 때도 구별한다.
+                allowLimitIoc = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.IOC,
+                allowLimitFok = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.FOK,
             ),
         ).handle(::applicationResult)
 
@@ -250,8 +292,10 @@ internal class BoundedAeronGateway(
 
     private fun <T> enqueue(pending: Pending<T>): CompletableFuture<T> {
         synchronized(admissionLock) {
-            val recovery = if (recoveryGate != null && pending.requiresRecoveryApproval) recoveryGate.current else null
-            if (closing || !available) {
+            val tokenChange = pending is Pending.Control && pending.command != BoundedTradingCommand.Progress
+            val needsRecoveryApproval = pending.isOrderOrCancellation || (recoveryGate?.protectTokenChanges == true && tokenChange)
+            val recovery = if (needsRecoveryApproval) recoveryGate?.current else null
+            if (closing || shutdown != null || !available) {
                 pending.result.completeExceptionally(BoundedGatewayException("GATEWAY_UNAVAILABLE", false))
             } else if (recovery != null && !recovery.isReadyFor(observedFundsTerm)) {
                 pending.result.completeExceptionally(BoundedGatewayException(recovery.refusalReason, false))
@@ -288,7 +332,7 @@ internal class BoundedAeronGateway(
     ) {
         val correlation = pending.correlation
         inFlight.remove(correlation)
-        if (pending.isExpired()) {
+        if (pending.isExpired() || shutdown?.hasEnded() == true) {
             complete(pending, null, BoundedGatewayException("RESULT_UNCONFIRMED", true))
             return
         }
@@ -300,6 +344,11 @@ internal class BoundedAeronGateway(
             complete(pending, null, BoundedGatewayException("PROTECTION_LINEAGE_MISMATCH", true))
             return
         }
+        if (pending is Pending.Control && pending.command == BoundedTradingCommand.Progress) {
+            // 내부 조회를 새 사용자 응답처럼 원격 보관할 이유는 없다.
+            complete(pending, response, null)
+            return
+        }
         protectionWaiting[correlation] = pending
         try {
             durabilityGate
@@ -309,7 +358,7 @@ internal class BoundedAeronGateway(
                 .orTimeout(maxOf(0L, pending.deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
                 .whenComplete { _, failure ->
                     protectionWaiting.remove(correlation, pending)
-                    if (failure == null && !pending.isExpired()) {
+                    if (failure == null && !pending.isExpired() && shutdown?.hasEnded() != true) {
                         complete(pending, response, null)
                     } else {
                         complete(pending, null, BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true))
@@ -323,96 +372,49 @@ internal class BoundedAeronGateway(
 
     private fun run() {
         var client: BoundedGatewayTransport? = null
-        val idle = TradingAeronRuntime.idleStrategy()
+        val replies = BoundedGatewayReplies(::receiveControl, ::receiveCancellation)
         try {
-            client = openTransport(BoundedGatewayReplies(::receiveControl, ::receiveCancellation))
-            observeFundsTerm(client)
-            available = true
+            client = openTransport(replies)
+            acceptRequests(client)
             startup.countDown()
             while (!closing) {
-                var work = client.poll()
-                observeFundsTerm(client)
-                val now = System.nanoTime()
-                val iterator = inFlight.values.iterator()
-                while (iterator.hasNext()) {
-                    val pending = iterator.next()
-                    if (now - pending.deadline >= 0) {
-                        iterator.remove()
-                        complete(pending, null, BoundedGatewayException("RESULT_UNCONFIRMED", true))
-                        work++
+                val connected = checkNotNull(client)
+                try {
+                    runConnected(connected)
+                    break
+                } catch (error: BoundedGatewayConnectionLost) {
+                    synchronized(admissionLock) {
+                        available = false
+                        observedFundsTerm = null
                     }
+                    shutdown?.let { finishShutdown(it, TradingDrainOutcome.UNCONFIRMED) }
+                    // 새 세션의 진행 조회로 이전 세션의 미확인 금융 요청을 확정할 수 없다.
+                    if (unconfirmedSend || inFlight.values.any { it.isOrderOrCancellation }) unconfirmedPriorTerm = true
+                    unconfirmedSend = false
+                    failTransportRequests()
+                    client = null
+                    connected.close()
+                    if (closing) break
+                    logger.warn("Aeron 자금 연결이 끊어져 새 세션을 엽니다", error)
+                    client = reconnect(replies) ?: break
+                    acceptRequests(client)
+                    if (!closing) logger.info("Aeron 자금 세션을 다시 연결했습니다")
                 }
-                while (inFlight.size < settings.maxInFlight) {
-                    val pending = queue.peek() ?: break
-                    if (pending.bytes == null && !pending.isExpired()) {
-                        pending.correlation = nextCorrelation.also { nextCorrelation = Math.addExact(it, 1) }
-                        // 외부 입력의 인코딩 실패만 이 요청의 실패로 처리한다. 카운터·전송·내부 오류는
-                        // 계속 바깥으로 전파해 소유자를 중단시킨다.
-                        try {
-                            pending.bytes =
-                                when (pending) {
-                                    is Pending.Control -> commandEncoder(pending.correlation, pending.command)
-                                    is Pending.Cancellation -> checkNotNull(cancelEncoder)(pending.correlation, pending.command)
-                                }
-                        } catch (_: IllegalArgumentException) {
-                            check(queue.poll() === pending) { "gateway queue owner changed" }
-                            complete(pending, null, BoundedGatewayException("INVALID_REQUEST", false))
-                            work++
-                            continue
-                        }
-                    }
-                    if (pending.isExpired()) {
-                        queue.poll()
-                        complete(pending, null, BoundedGatewayException("QUEUE_TIMEOUT", false))
-                        work++
-                        continue
-                    }
-                    val bytes = checkNotNull(pending.bytes)
-                    val approval = pending.recoveryApproval
-                    val offered =
-                        if (approval == null) {
-                            client.offer(bytes)
-                        } else {
-                            checkNotNull(recoveryGate).tryOffer(approval, client, bytes)
-                        }
-                    // NOT_CONNECTED는 다음 poll을 기다리기 전에 Aeron 송신 경로를 닫을 수 있다.
-                    if (offered == null || offered < 0) observeFundsTerm(client)
-                    if (offered == null) {
-                        queue.poll()
-                        val refusalReason = checkNotNull(recoveryGate).current.refusalReason
-                        complete(pending, null, BoundedGatewayException(refusalReason, false))
-                        work++
-                        continue
-                    }
-                    if (offered > 0) {
-                        queue.poll()
-                        inFlight[pending.correlation] = pending
-                        work++
-                    } else {
-                        check(
-                            offered == Publication.BACK_PRESSURED || offered == Publication.ADMIN_ACTION ||
-                                offered == Publication.NOT_CONNECTED,
-                        ) { "bounded transport closed: $offered" }
-                        break
-                    }
-                }
-                idle.idle(work)
             }
         } catch (error: Throwable) {
-            startupFailure.compareAndSet(null, error)
+            if (startup.count > 0) {
+                startupFailure.compareAndSet(null, error)
+            } else {
+                logger.error("Aeron 자금 연결 작업이 중단됐습니다", error)
+            }
         } finally {
             try {
                 synchronized(admissionLock) { available = false }
+                shutdown?.let { finishShutdown(it, TradingDrainOutcome.UNCONFIRMED) }
                 startup.countDown()
-                inFlight.values.forEach { complete(it, null, BoundedGatewayException("RESULT_UNCONFIRMED", true)) }
-                inFlight.clear()
+                failTransportRequests()
                 protectionWaiting.values.forEach { complete(it, null, BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true)) }
                 protectionWaiting.clear()
-                while (true) {
-                    val pending =
-                        queue.poll() ?: break
-                    complete(pending, null, BoundedGatewayException("GATEWAY_UNAVAILABLE", false))
-                }
             } finally {
                 try {
                     client?.close()
@@ -423,10 +425,268 @@ internal class BoundedAeronGateway(
         }
     }
 
+    private fun acceptRequests(client: BoundedGatewayTransport) {
+        synchronized(admissionLock) {
+            observeFundsTerm(client)
+            available = !closing && shutdown == null
+        }
+    }
+
+    private fun reconnect(replies: BoundedGatewayReplies): BoundedGatewayTransport? {
+        val wait = SleepingMillisIdleStrategy(100)
+        while (!closing) {
+            try {
+                return openTransport(replies)
+            } catch (error: BoundedGatewayConnectionLost) {
+                logger.debug("Aeron 자금 연결을 열 수 없어 접수를 차단한 채 재시도합니다", error)
+                wait.idle()
+            }
+        }
+        return null
+    }
+
+    private fun failTransportRequests() {
+        inFlight.values.forEach { complete(it, null, BoundedGatewayException("RESULT_UNCONFIRMED", true)) }
+        inFlight.clear()
+        while (true) {
+            val pending = queue.poll() ?: break
+            complete(pending, null, BoundedGatewayException("GATEWAY_UNAVAILABLE", false))
+        }
+    }
+
+    private fun runConnected(client: BoundedGatewayTransport) {
+        val idle = TradingAeronRuntime.idleStrategy()
+        while (!closing) {
+            var work = client.poll()
+            observeFundsTerm(client)
+            val now = System.nanoTime()
+            val stopping = shutdown
+            if (stopping != null && !checkShutdownConnection(stopping, client, now)) break
+            val iterator = inFlight.values.iterator()
+            while (iterator.hasNext()) {
+                val pending = iterator.next()
+                if (now - pending.deadline >= 0) {
+                    iterator.remove()
+                    if (pending.isOrderOrCancellation) unconfirmedSend = true
+                    complete(pending, null, BoundedGatewayException("RESULT_UNCONFIRMED", true))
+                    work++
+                }
+            }
+            while (!closing && inFlight.size < settings.maxInFlight) {
+                val pending = queue.peek() ?: break
+                if (pending.bytes == null && !pending.isExpired()) {
+                    pending.correlation = nextCorrelation.also { nextCorrelation = Math.addExact(it, 1) }
+                    // 외부 입력의 인코딩 실패만 이 요청의 실패로 처리한다. 카운터·전송·내부 오류는
+                    // 계속 바깥으로 전파해 소유자를 중단시킨다.
+                    try {
+                        pending.bytes =
+                            when (pending) {
+                                is Pending.Control -> commandEncoder(pending.correlation, pending.command)
+                                is Pending.Cancellation -> checkNotNull(cancelEncoder)(pending.correlation, pending.command)
+                            }
+                    } catch (_: IllegalArgumentException) {
+                        check(queue.poll() === pending) { "gateway queue owner changed" }
+                        complete(pending, null, BoundedGatewayException("INVALID_REQUEST", false))
+                        work++
+                        continue
+                    }
+                }
+                if (pending.isExpired()) {
+                    queue.poll()
+                    complete(pending, null, BoundedGatewayException("QUEUE_TIMEOUT", false))
+                    work++
+                    continue
+                }
+                val bytes = checkNotNull(pending.bytes)
+                if (closing || shutdown?.hasEnded() == true) break
+                val approval = pending.recoveryApproval
+                val offered =
+                    if (approval == null) {
+                        client.offer(bytes)
+                    } else {
+                        checkNotNull(recoveryGate).tryOffer(approval, client) {
+                            // 복구 판정 잠금을 기다리는 사이에도 제출 기한은 흐른다.
+                            if (closing || shutdown?.hasEnded() == true || pending.isExpired()) null else client.offer(bytes)
+                        }
+                    }
+                // NOT_CONNECTED는 다음 poll을 기다리기 전에 Aeron 송신 경로를 닫을 수 있다.
+                if (offered == null || offered < 0) observeFundsTerm(client)
+                if (offered == Publication.NOT_CONNECTED && stopping != null) {
+                    finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+                    break
+                }
+                if (offered == null) {
+                    if (closing || shutdown?.hasEnded() == true) break
+                    queue.poll()
+                    val refusalReason = if (pending.isExpired()) "QUEUE_TIMEOUT" else checkNotNull(recoveryGate).current.refusalReason
+                    complete(pending, null, BoundedGatewayException(refusalReason, false))
+                    work++
+                    continue
+                }
+                if (offered > 0) {
+                    queue.poll()
+                    inFlight[pending.correlation] = pending
+                    work++
+                } else {
+                    check(
+                        offered == Publication.BACK_PRESSURED || offered == Publication.ADMIN_ACTION ||
+                            offered == Publication.NOT_CONNECTED,
+                    ) { "bounded transport closed: $offered" }
+                    break
+                }
+            }
+            if (!closing && stopping != null) work += advanceShutdown(stopping, client)
+            idle.idle(work)
+        }
+    }
+
+    private fun checkShutdownConnection(
+        stopping: Shutdown,
+        client: BoundedGatewayTransport,
+        now: Long,
+    ): Boolean {
+        if (now - stopping.deadline >= 0) {
+            finishShutdown(stopping, TradingDrainOutcome.TIMED_OUT)
+            return false
+        }
+        val term = client.leadershipTermId
+        if (term == null || stopping.term != term || unconfirmedPriorTerm) {
+            finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+            return false
+        }
+        return true
+    }
+
+    private fun advanceShutdown(
+        stopping: Shutdown,
+        client: BoundedGatewayTransport,
+    ): Int {
+        val now = System.nanoTime()
+        if (!checkShutdownConnection(stopping, client, now) || queue.isNotEmpty()) return 0
+        if (completionPermits.availablePermits() != settings.queueCapacity + settings.maxInFlight) return 0
+
+        val pending = stopping.progress
+        if (pending != null) {
+            stopping.progress = null
+            stopping.nextPollAt = now + TimeUnit.MILLISECONDS.toNanos(20)
+            val reply =
+                try {
+                    pending.result.getNow(null)
+                } catch (_: CompletionException) {
+                    // 같은 세션에서만 이미 만료된 진행 조회를 다시 보낼 수 있다.
+                    return 1
+                }
+            assessShutdownProgress(stopping, checkNotNull(reply))
+            return 1
+        }
+        if (stopping.nextPollAt?.let { now - it < 0 } == true) return 0
+
+        // 같은 세션에서 기존 제출 뒤에 읽은 첫 응답이 마켓별 종료 목표가 된다.
+        val remainingNs = stopping.deadline - now
+        val readTimeoutNs = minOf(remainingNs, TimeUnit.MILLISECONDS.toNanos(settings.resultTimeoutMs))
+        val progress = Pending.Control(BoundedTradingCommand.Progress, now + readTimeoutNs)
+        progress.correlation = nextCorrelation.also { nextCorrelation = Math.addExact(it, 1) }
+        val bytes = commandEncoder(progress.correlation, progress.command)
+        if (stopping.hasEnded()) return 0
+        val offered = client.offer(bytes)
+        when {
+            offered > 0 -> {
+                check(completionPermits.tryAcquire())
+                inFlight[progress.correlation] = progress
+                stopping.progress = progress
+                return 1
+            }
+
+            offered == Publication.BACK_PRESSURED || offered == Publication.ADMIN_ACTION -> {
+                stopping.nextPollAt = now + TimeUnit.MILLISECONDS.toNanos(20)
+            }
+
+            else -> {
+                finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+            }
+        }
+        return 0
+    }
+
+    private fun assessShutdownProgress(
+        stopping: Shutdown,
+        reply: BoundedTradingReply,
+    ) {
+        if (reply.code != "PROGRESS" || reply.lifecycle != TradingLifecycle.RUNNING.name || reply.markets.isEmpty()) {
+            finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+            return
+        }
+        val issued = mutableMapOf<String, Long>()
+        val settled = mutableMapOf<String, Long>()
+        for (market in reply.markets) {
+            val marketIssued = market.dispatchIssued
+            val marketSettled = market.settledDispatchThrough
+            if (marketIssued == null || marketSettled == null || marketSettled !in 0..marketIssued || market.marketId in issued) {
+                finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+                return
+            }
+            issued[market.marketId] = marketIssued
+            settled[market.marketId] = marketSettled
+        }
+        val target = stopping.target ?: issued
+        if (target.keys != issued.keys || target.any { (market, through) -> issued.getValue(market) < through }) {
+            finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+            return
+        }
+        stopping.target = target
+        stopping.settled = settled
+        if (target.all { (market, through) -> settled.getValue(market) >= through }) {
+            finishShutdown(stopping, TradingDrainOutcome.COMPLETED)
+        }
+    }
+
+    private fun finishShutdown(
+        stopping: Shutdown,
+        outcome: TradingDrainOutcome,
+    ) {
+        if (!stopping.finished.compareAndSet(false, true)) return
+        closing = true
+        val result =
+            if (System.nanoTime() - stopping.deadline >= 0) {
+                TradingDrainOutcome.TIMED_OUT
+            } else {
+                outcome
+            }
+        logger.info("거래 종료 결과={} 대상 순번={} 정산 순번={}", result, stopping.target, stopping.settled)
+        stopping.result.complete(result)
+    }
+
+    internal fun beginShutdown(): CompletableFuture<TradingDrainOutcome> =
+        synchronized(admissionLock) {
+            shutdown?.let { return it.result }
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(settings.drainTimeoutMs)
+            val stopping = Shutdown(deadline, observedFundsTerm)
+            shutdown = stopping
+            if (closing || !available) finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+            stopping.result
+        }
+
+    internal fun awaitShutdown() {
+        val result = beginShutdown()
+        if (Thread.currentThread() === worker || completionContext.get() == true) return
+        val stopping = checkNotNull(shutdown)
+        try {
+            result.get(maxOf(0L, stopping.deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            finishShutdown(stopping, TradingDrainOutcome.TIMED_OUT)
+        } catch (_: InterruptedException) {
+            finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
+            Thread.currentThread().interrupt()
+        }
+    }
+
     private fun observeFundsTerm(client: BoundedGatewayTransport) {
-        if (recoveryGate == null) return
         val leadershipTerm = client.leadershipTermId
-        if (observedFundsTerm != leadershipTerm) observedFundsTerm = leadershipTerm
+        if (observedFundsTerm == leadershipTerm) return
+        // 이전 임기의 결과 미확인 송신은 새 임기의 조회로 종료 순서를 증명할 수 없다.
+        if (unconfirmedSend || inFlight.values.any { it.isOrderOrCancellation }) unconfirmedPriorTerm = true
+        unconfirmedSend = false
+        observedFundsTerm = leadershipTerm
     }
 
     private fun <T> complete(
@@ -480,11 +740,14 @@ internal class BoundedAeronGateway(
 
     override fun close() {
         synchronized(admissionLock) {
-            closing = true
-            available = false
+            if (shutdown == null) {
+                closing = true
+                available = false
+            }
         }
         // 동기 완료 콜백은 자기 실행기의 종료나 그것을 기다리는 소유 스레드와 서로 기다리지 않는다.
         if (Thread.currentThread() !== worker && completionContext.get() != true) {
+            if (shutdown != null) awaitShutdown()
             worker.join(settings.startupTimeoutMs + settings.resultTimeoutMs + 2_000)
             check(!worker.isAlive) { "bounded gateway did not stop" }
             shutdownFailure.get()?.let { throw IllegalStateException("Bounded Aeron 완료 처리를 종료하지 못했습니다", it) }

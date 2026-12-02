@@ -654,7 +654,7 @@ internal class DockerFundsOrderDeliveryVerification(
     private fun recordFragmentedDispatchEvidence() {
         val bytes = Files.readAllBytes(control.resolve("dispatch-1.bin"))
         val command = SplitOrderDeliveryCodec().decode(bytes).command as SplitOrderDeliveryCommand.Apply
-        check(command.input.dispatchSequence == 1L && command.input.order.quantity.value == 6L)
+        check(command.input.dispatchSequence == 1L && requireNotNull(command.input.order.quantity).value == 6L)
         val userBytes =
             command.input.order.userId.value
                 .toByteArray(Charsets.UTF_8)
