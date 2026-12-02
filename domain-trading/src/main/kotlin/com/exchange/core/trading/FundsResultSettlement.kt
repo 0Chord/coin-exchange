@@ -5,7 +5,9 @@ import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.order.OrderReservation
@@ -386,11 +388,12 @@ internal fun fundsResultReleaseTransaction(
     require(
         (result.outcome == MatchingOutcome.NOT_EXECUTED && lastEvent == null) ||
             (result.outcome == MatchingOutcome.CANCELLED && result.events.singleOrNull() is OrderCancelled) ||
-            (result.outcome == MatchingOutcome.MATCHED && (lastEvent is MarketOrderTerminated || lastEvent is LimitIocTerminated)),
+            (result.outcome == MatchingOutcome.MATCHED && (lastEvent is MarketOrderTerminated || lastEvent is LimitOrderTerminated)),
     )
     val settlementId = TradingIdentifiers.settlement(result.stream.fundsLineage, result.input.context.ordinal, result.resultSequence)
     val (id, source) =
         when (lastEvent) {
+            is LimitFokTerminated -> "F7" + settlementId.substring(2) to "LIMIT_FOK_TERMINATED"
             is LimitIocTerminated -> "F6" + settlementId.substring(2) to "LIMIT_IOC_TERMINATED"
             is MarketOrderTerminated -> "F5" + settlementId.substring(2) to "MARKET_ORDER_TERMINATED"
             is OrderCancelled -> "F4" + checkNotNull(result.input.cancel).cancelId.substring(2) to "ORDER_CANCELLED"

@@ -87,6 +87,34 @@ class OrderQueryModelTest {
     }
 
     @Test
+    fun `지정가 FOK 조회는 전량 체결과 전량 취소 및 실행 거절을 구분한다`() {
+        val submitted = pending().copy(timeInForce = TimeInForce.FOK)
+        val filled = confirmed(OrderQueryOrderState.FILLED, 3, 0).copy(timeInForce = TimeInForce.FOK)
+        val terminated =
+            confirmed(OrderQueryOrderState.CANCELLED, 0, 0, cancelled = 3).copy(
+                state = OrderQueryOrderState.TERMINATED,
+                timeInForce = TimeInForce.FOK,
+            )
+        val notExecuted = confirmed(OrderQueryOrderState.NOT_EXECUTED, 0, 0, notExecuted = 3).copy(timeInForce = TimeInForce.FOK)
+        for (result in listOf(filled, terminated, notExecuted)) {
+            result.requireSuccessorOf(submitted)
+            assertEquals(OrderQueryFinancialStatus.PENDING, result.financialStatus)
+            assertEquals(OrderQueryFinancialStatus.APPLIED, result.copy(financialThrough = 7).financialStatus)
+        }
+        assertEquals(listOf(3L, 3L, 0L, 0L, 0L), filled.quantities())
+        assertEquals(listOf(3L, 0L, 0L, 3L, 0L), terminated.quantities())
+        assertEquals(listOf(3L, 0L, 0L, 0L, 3L), notExecuted.quantities())
+        assertEquals(OrderQueryPendingReason.SETTLEMENT, filled.pendingReason)
+        assertEquals(OrderQueryPendingReason.RELEASE, terminated.pendingReason)
+        assertEquals(OrderQueryPendingReason.RELEASE, notExecuted.pendingReason)
+        assertFailsWith<IllegalArgumentException> { terminated.copy(filledQuantity = 1, cancelledQuantity = 2) }
+        assertFailsWith<IllegalArgumentException> { confirmed(OrderQueryOrderState.RESTING, 0, 3).copy(timeInForce = TimeInForce.FOK) }
+        assertFailsWith<IllegalArgumentException> {
+            confirmed(OrderQueryOrderState.PARTIALLY_FILLED, 1, 2).copy(timeInForce = TimeInForce.FOK)
+        }
+    }
+
+    @Test
     fun `결과 위치는 같은 funds lineage와 마켓의 매칭 확인 상태에만 존재한다`() {
         val resting = confirmed(OrderQueryOrderState.RESTING, 0, 3)
         assertFailsWith<IllegalArgumentException> { pending().copy(resultStream = STREAM) }

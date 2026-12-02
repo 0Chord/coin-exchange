@@ -196,6 +196,7 @@ internal class BoundedAeronGateway(
                 ),
                 // 예전 로그에 기록된 미지원 IOC와 새 접수를 재생할 때도 구별한다.
                 allowLimitIoc = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.IOC,
+                allowLimitFok = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.FOK,
             ),
         ).handle(::applicationResult)
 

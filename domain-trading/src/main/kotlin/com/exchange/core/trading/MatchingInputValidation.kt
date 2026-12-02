@@ -6,7 +6,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.CancelOrderCommand
-import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingResultState
@@ -84,7 +84,7 @@ internal object MatchingInputValidation {
         }
         when (order.orderType) {
             OrderType.LIMIT -> {
-                require(order.timeInForce == TimeInForce.GTC || (inputContractVersion == 2 && order.timeInForce == TimeInForce.IOC))
+                require(order.timeInForce == TimeInForce.GTC || inputContractVersion == 2)
             }
 
             OrderType.MARKET -> {
@@ -252,7 +252,7 @@ internal object MatchingInputValidation {
                 val lastEvent = result.events.last()
                 val enteredBook = lastEvent is OrderEnteredBook
                 val terminated = lastEvent as? MarketOrderTerminated
-                val iocTermination = lastEvent as? LimitIocTerminated
+                val limitTermination = lastEvent as? LimitOrderTerminated
                 val tradeCount = if (lastEvent is TradeExecuted) result.eventCount else result.eventCount - 1
                 require(result.effects.size == tradeCount + 1)
                 var takerRemaining = taker.beforeQuantity?.value
@@ -330,11 +330,19 @@ internal object MatchingInputValidation {
                             previousQuote = 0,
                         )
                     }
-                } else if (iocTermination != null) {
-                    require(result.input.order.orderType == OrderType.LIMIT && result.input.order.timeInForce == TimeInForce.IOC)
-                    require(taker.disposition == MatchingOrderDisposition.IOC_TERMINATED)
-                    require(iocTermination.filledQuantity.value == executedQuantity)
-                    require(iocTermination.cancelledQuantity.value == takerRemaining)
+                } else if (limitTermination != null) {
+                    require(
+                        result.input.order.orderType == OrderType.LIMIT && result.input.order.timeInForce == limitTermination.timeInForce,
+                    )
+                    val disposition =
+                        if (limitTermination.timeInForce == TimeInForce.FOK) {
+                            MatchingOrderDisposition.FOK_TERMINATED
+                        } else {
+                            MatchingOrderDisposition.IOC_TERMINATED
+                        }
+                    require(taker.disposition == disposition)
+                    require(limitTermination.filledQuantity.value == executedQuantity)
+                    require(limitTermination.cancelledQuantity.value == takerRemaining)
                 } else {
                     require(result.input.order.orderType == OrderType.LIMIT && result.input.order.timeInForce == TimeInForce.GTC)
                     val expectedDisposition =

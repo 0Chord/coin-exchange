@@ -979,6 +979,7 @@ internal class SplitTradingClusterAdapter(
                         admittedAt ?: Instant.ofEpochMilli(timestamp),
                         atLogPosition = appliedLogPosition,
                         allowLimitIoc = command.allowLimitIoc,
+                        allowLimitFok = command.allowLimitFok,
                     )
                 when (result) {
                     is AdmissionReply.Refused -> reply(result.reason)

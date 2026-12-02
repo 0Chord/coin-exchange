@@ -46,7 +46,7 @@ class OrderSettlementCalculator(
         executions: List<SettlementExecution>,
         reservations: List<OrderReservation>,
         balances: List<Balance>,
-    ): OrderSettlementCandidate = calculate(order, market, executions, reservations, balances, allowLimitIoc = false)
+    ): OrderSettlementCandidate = calculate(order, market, executions, reservations, balances, allowedImmediateLimit = null)
 
     internal fun calculate(
         order: OrderAdmissionInput,
@@ -54,9 +54,9 @@ class OrderSettlementCalculator(
         executions: List<SettlementExecution>,
         reservations: List<OrderReservation>,
         balances: List<Balance>,
-        allowLimitIoc: Boolean,
+        allowedImmediateLimit: TimeInForce?,
     ): OrderSettlementCandidate {
-        validateOrder(order, market, allowLimitIoc)
+        validateOrder(order, market, allowedImmediateLimit)
         val trades = executions.toList()
         val initialReservations = uniqueIndex(reservations) { it.orderKey() }
         val initialBalances = uniqueIndex(balances) { BalanceKey(it.userId, it.assetId) }
@@ -161,20 +161,20 @@ class OrderSettlementCalculator(
     internal fun calculateEmpty(
         order: OrderAdmissionInput,
         market: MarketDefinition,
-        allowLimitIoc: Boolean = false,
+        allowedImmediateLimit: TimeInForce? = null,
     ): OrderSettlementCandidate {
-        validateOrder(order, market, allowLimitIoc)
+        validateOrder(order, market, allowedImmediateLimit)
         return emptyCandidate(order, market)
     }
 
     private fun validateOrder(
         order: OrderAdmissionInput,
         market: MarketDefinition,
-        allowLimitIoc: Boolean,
+        allowedImmediateLimit: TimeInForce?,
     ) {
         require(order.marketId == market.marketId)
         if (order.orderType == OrderType.LIMIT) {
-            require(order.timeInForce == TimeInForce.GTC || (allowLimitIoc && order.timeInForce == TimeInForce.IOC))
+            require(order.timeInForce == TimeInForce.GTC || order.timeInForce == allowedImmediateLimit)
             require(order.price != null && order.quoteBudget == null)
             require(requireNotNull(order.quantity).value > 0)
         } else {
@@ -210,10 +210,10 @@ class OrderSettlementCalculator(
         taker: OrderReservation,
         recordFeeProof: ((Long) -> Unit)?,
         expectedTakerFee: Amount? = null,
-        allowLimitIoc: Boolean = false,
+        allowedImmediateLimit: TimeInForce? = null,
         balanceFor: (UserId, AssetId) -> Balance,
     ): OrderSettlementCandidate {
-        validateOrder(order, market, allowLimitIoc)
+        validateOrder(order, market, allowedImmediateLimit)
         validateExecution(order, trade)
         require(maker.orderId == trade.makerOrderId && taker.orderId == trade.takerOrderId)
         require(maker.userId != taker.userId)

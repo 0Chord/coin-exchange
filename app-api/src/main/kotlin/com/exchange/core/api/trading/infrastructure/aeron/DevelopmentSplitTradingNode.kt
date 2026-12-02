@@ -405,6 +405,13 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors),
             )
+        // 같은 로그를 재생하는 노드가 FOK 메시지와 압축 형식을 동일하게 해석해야 한다.
+        val tradingAppVersion =
+            when {
+                settings.configuration.compactResultBatchEnabled -> SemanticVersion.compose(4, 0, 0)
+                settings.configuration.inputContractVersion == 2 -> SemanticVersion.compose(3, 0, 0)
+                else -> null
+            }
         consensus =
             ConsensusModule.launch(
                 ConsensusModule
@@ -434,7 +441,7 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .sessionTimeoutNs(TimeUnit.MILLISECONDS.toNanos(config.sessionTimeoutMs))
                     .fileSyncLevel(2)
                     .apply {
-                        if (settings.configuration.compactResultBatchEnabled) appVersion(SemanticVersion.compose(2, 0, 0))
+                        if (tradingAppVersion != null) appVersion(tradingAppVersion)
                         if (settings.role == TradingServiceRole.FUNDS && settings.fundsFragmentLimit == 24 &&
                             System.getProperty(ClusteredServiceContainer.Configuration.LOG_FRAGMENT_LIMIT_PROP_NAME) == null
                         ) {
@@ -456,7 +463,7 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .snapshotChannel("aeron:ipc?term-length=64k|alias=split-snapshot")
                     .clusteredService(serviceDecorator(service))
                     .apply {
-                        if (settings.configuration.compactResultBatchEnabled) appVersion(SemanticVersion.compose(2, 0, 0))
+                        if (tradingAppVersion != null) appVersion(tradingAppVersion)
                     }.idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors)
                     .terminationHook { fail(IllegalStateException("분리 서비스가 종료됐습니다")) },

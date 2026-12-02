@@ -4,6 +4,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.BoundedSubmitPreparation
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MatchingCheckpoint
@@ -282,7 +283,8 @@ class ReservedMatchingState(
             for (effect in result.effects) {
                 if (effect.disposition == MatchingOrderDisposition.TERMINAL ||
                     effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED ||
-                    effect.disposition == MatchingOrderDisposition.IOC_TERMINATED
+                    effect.disposition == MatchingOrderDisposition.IOC_TERMINATED ||
+                    effect.disposition == MatchingOrderDisposition.FOK_TERMINATED
                 ) {
                     state.engine.releaseTerminalOrderIdentity(input.stream.marketId, effect.orderId)
                 }
@@ -974,7 +976,8 @@ class ReservedMatchingState(
                 }
                 if (effect.disposition == MatchingOrderDisposition.TERMINAL ||
                     effect.disposition == MatchingOrderDisposition.MARKET_TERMINATED ||
-                    effect.disposition == MatchingOrderDisposition.IOC_TERMINATED
+                    effect.disposition == MatchingOrderDisposition.IOC_TERMINATED ||
+                    effect.disposition == MatchingOrderDisposition.FOK_TERMINATED
                 ) {
                     engine.releaseTerminalOrderIdentity(row.stream.marketId, effect.orderId)
                 }
@@ -1105,6 +1108,7 @@ class ReservedMatchingState(
                 when (plan.events.lastOrNull()) {
                     is MarketOrderTerminated -> MatchingOrderDisposition.MARKET_TERMINATED
                     is LimitIocTerminated -> MatchingOrderDisposition.IOC_TERMINATED
+                    is LimitFokTerminated -> MatchingOrderDisposition.FOK_TERMINATED
                     else -> if (remaining == 0L) MatchingOrderDisposition.TERMINAL else MatchingOrderDisposition.RESTING
                 },
             ),

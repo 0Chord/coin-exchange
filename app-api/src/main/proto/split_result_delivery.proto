@@ -84,6 +84,7 @@ enum SplitOrderDisposition {
   SPLIT_ORDER_CANCELLED = 4;
   SPLIT_MARKET_TERMINATED = 5;
   SPLIT_IOC_TERMINATED = 6;
+  SPLIT_FOK_TERMINATED = 7;
 }
 
 message SplitMatchingResult {
@@ -107,7 +108,8 @@ message SplitMatchingEvent {
     SplitOrderCancelled cancelled = 3;
     SplitOrderCancelRejected cancel_rejected = 4;
     SplitMarketOrderTerminated market_terminated = 5;
-    SplitLimitIocTerminated limit_ioc_terminated = 6;
+    SplitLimitOrderTerminated limit_ioc_terminated = 6;
+    SplitLimitOrderTerminated limit_fok_terminated = 7;
   }
 }
 
@@ -165,7 +167,7 @@ enum SplitMarketTerminationReason {
   SPLIT_PRICE_PROTECTION = 4;
 }
 
-message SplitLimitIocTerminated {
+message SplitLimitOrderTerminated {
   optional string market_id = 1;
   optional int64 engine_sequence = 2;
   optional string order_id = 3;

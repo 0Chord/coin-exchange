@@ -11,6 +11,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultR
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitRole
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
+import com.exchange.core.api.trading.infrastructure.history.MatchingResultSnapshotCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -23,6 +24,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
@@ -67,6 +69,10 @@ import com.google.protobuf.Message
 import com.google.protobuf.UnknownFieldSet
 import net.jpountz.lz4.LZ4Factory
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
@@ -260,6 +266,66 @@ class SplitResultDeliveryCodecTest {
 
         val single = cancellationCodec.encode(91, SplitResultDeliveryCommand.Apply(last))
         assertFailsWith<AdmissionMessageException> { codec.decode(single) }
+    }
+
+    @Test
+    fun `지정가 FOK 전량 체결과 미체결은 wire와 스냅샷에서 그대로 복원한다`() {
+        val baseline = compactResults(64, limitIoc = { true })
+        assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, baseline, 2_700))
+        val full = baseline.map { fokResult(it, filled = true) }
+        val killed = fokResult(baseline.first(), filled = false)
+        assertNull(cancellationCodec.tryEncodeCompactBatch(91, full, 2_700))
+
+        val batch = SplitResultDeliveryCommand.ApplyBatch(full)
+        val ordinaryBytes = cancellationCodec.encode(91, batch)
+        assertEquals(0, flags(ordinaryBytes))
+        assertEquals(SplitResultDeliveryEnvelope(91, batch), cancellationCodec.decode(ordinaryBytes))
+
+        for (result in listOf(full.first(), killed)) {
+            val command = SplitResultDeliveryCommand.Apply(result)
+            val frame = cancellationCodec.encode(91, command)
+            assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(frame))
+            assertFailsWith<AdmissionMessageException> { codec.decode(frame) }
+        }
+
+        // 기존 지정가 원문의 스냅샷 순서와 종료 종류도 함께 확인한다.
+        assertEquals(0, TimeInForce.GTC.ordinal)
+        assertEquals(1, TimeInForce.IOC.ordinal)
+        val snapshots = MatchingResultSnapshotCodec()
+        val gtc = compactResults(64).first()
+        for (result in listOf(gtc, baseline.first(), full.first(), killed)) {
+            val bytes = ByteArrayOutputStream()
+            snapshots.writeResult(DataOutputStream(bytes), result, 2)
+            val restored =
+                snapshots.readResult(DataInputStream(ByteArrayInputStream(bytes.toByteArray())), result.input.stream, context, 2, 2)
+            assertEquals(result, restored)
+        }
+    }
+
+    private fun fokResult(
+        original: MatchingResultEnvelope,
+        filled: Boolean,
+    ): MatchingResultEnvelope {
+        val input = original.input.copy(order = original.input.order.copy(timeInForce = TimeInForce.FOK))
+        val quantity = requireNotNull(input.order.quantity)
+        val filledQuantity = if (filled) quantity else Quantity.ZERO
+        val cancelledQuantity = quantity - filledQuantity
+        val terminalSequence = original.engineSequenceBefore + if (filled) 2 else 1
+        val terminal = LimitFokTerminated(stream.marketId, terminalSequence, input.order.orderId, filledQuantity, cancelledQuantity)
+        val events = if (filled) listOf(original.events.first(), terminal) else listOf(terminal)
+        val taker = MatchingOrderEffect(input, quantity, cancelledQuantity, MatchingOrderDisposition.FOK_TERMINATED)
+        val effects = if (filled) listOf(taker, original.effects[1]) else listOf(taker)
+        return MatchingResultEnvelope(
+            stream = stream,
+            resultSequence = original.resultSequence,
+            input = input,
+            outcome = MatchingOutcome.MATCHED,
+            reason = null,
+            engineSequenceBefore = original.engineSequenceBefore,
+            engineSequenceAfter = terminalSequence,
+            events = events,
+            effects = effects,
+        )
     }
 
     @Test

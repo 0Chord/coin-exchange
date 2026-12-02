@@ -77,6 +77,34 @@ class BoundedTradingCodecTest {
     }
 
     @Test
+    fun `지정가 FOK 접수는 명시적으로 표시하고 구형 marker 없는 원문을 거절한다`() {
+        val fok = intent.copy(timeInForce = TimeInForce.FOK)
+        val supported = BoundedTradingCommand.Admit(token, fok, allowLimitFok = true)
+        val supportedBody = codec.encodeCommandBody(17, supported)
+        assertEquals(3, supportedBody.admission.timeInForceValue)
+        assertEquals(true, supportedBody.admission.allowLimitFok)
+        assertEquals(BoundedCommandEnvelope(17, supported), codec.decodeCommandBody(supportedBody))
+        assertFailsWith<IllegalArgumentException> { codec.encode(17, supported) }
+        assertFailsWith<AdmissionMessageException> { codec.decode(boundedFrame(20, supportedBody)) }
+
+        val old = BoundedTradingCommand.Admit(token, intent.copy(timeInForce = TimeInForce.IOC), allowLimitIoc = true)
+        val oldBody = codec.encodeCommandBody(17, old)
+        assertEquals(2, oldBody.admission.timeInForceValue)
+        assertEquals(false, oldBody.admission.hasAllowLimitFok())
+        assertEquals(old, codec.decode(codec.encode(17, old)).command)
+
+        for (unmarked in listOf(
+            supportedBody.admission.toBuilder().clearAllowLimitFok(),
+            supportedBody.admission.toBuilder().setAllowLimitFok(false),
+        )) {
+            val raw = supportedBody.toBuilder().setAdmission(unmarked).build()
+            assertFailsWith<AdmissionMessageException> { codec.decodeCommandBody(raw) }
+        }
+        val wrongMarker = oldBody.toBuilder().setAdmission(oldBody.admission.toBuilder().setAllowLimitFok(true)).build()
+        assertFailsWith<AdmissionMessageException> { codec.decodeCommandBody(wrongMarker) }
+    }
+
+    @Test
     fun `body reader도 unknown 필드와 필수값 누락을 공개 wrapper와 같이 거절한다`() {
         val unknown =
             UnknownFieldSet

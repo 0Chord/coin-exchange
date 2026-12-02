@@ -114,11 +114,11 @@ data class OrderQueryRecord(
         require(admissionSequence > 0 && marketAdmissionSequence > 0)
         if (orderType == OrderType.LIMIT) {
             require(price != null && price > 0 && initialQuantity != null && initialQuantity > 0)
-            if (timeInForce == TimeInForce.IOC) {
+            if (timeInForce == TimeInForce.IOC || timeInForce == TimeInForce.FOK) {
                 require(
                     state == OrderQueryOrderState.MATCHING_PENDING || state == OrderQueryOrderState.FILLED ||
                         state == OrderQueryOrderState.TERMINATED || state == OrderQueryOrderState.NOT_EXECUTED,
-                ) { "limit IOC orders cannot rest or use a user cancellation state" }
+                ) { "immediate limit orders cannot rest or use a user cancellation state" }
             } else {
                 require(timeInForce == TimeInForce.GTC) { "unsupported limit order condition" }
             }
@@ -216,8 +216,14 @@ data class OrderQueryRecord(
                 }
 
                 OrderQueryOrderState.TERMINATED -> {
-                    timeInForce == TimeInForce.IOC && filledQuantity < requestedQuantity &&
-                        remainingQuantity == 0L && cancelledQuantity == requestedQuantity - filledQuantity && notExecutedQuantity == 0L
+                    val validFill =
+                        when (timeInForce) {
+                            TimeInForce.IOC -> filledQuantity < requestedQuantity
+                            TimeInForce.FOK -> filledQuantity == 0L
+                            TimeInForce.GTC -> false
+                        }
+                    validFill && remainingQuantity == 0L &&
+                        cancelledQuantity == requestedQuantity - filledQuantity && notExecutedQuantity == 0L
                 }
             }
         require(valid) { "order quantities contradict its state" }

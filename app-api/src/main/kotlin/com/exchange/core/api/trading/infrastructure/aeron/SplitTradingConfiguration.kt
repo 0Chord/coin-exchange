@@ -304,6 +304,7 @@ internal class SplitTradingConfiguration(
             if (dispatchBatchCompressionEnabled) out.writeUTF("compressed-dispatch-batch-v1")
             if (compactMarketBatchesEnabled) out.writeUTF("market-transport-batches-v1")
             if (compactResultBatchEnabled) out.writeUTF("limit-ioc-admission-batch-v1")
+            if (inputContractVersion == 2) out.writeUTF("limit-fok-v1")
         }
     }
 

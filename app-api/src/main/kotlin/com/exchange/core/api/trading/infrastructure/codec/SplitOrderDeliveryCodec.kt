@@ -1157,6 +1157,9 @@ internal class SplitOrderDeliveryCodec(
     }
 
     private fun order(value: OrderAdmissionInput): SplitOrderInput {
+        if (value.timeInForce == TimeInForce.FOK) {
+            require(inputContractVersion == 2 && value.orderType == OrderType.LIMIT) { "FOK requires split limit order contract 2" }
+        }
         val requestedQuantity = value.quantity
         require(requestedQuantity == null || requestedQuantity.value > 0)
         return SplitOrderInput
@@ -1179,8 +1182,13 @@ internal class SplitOrderDeliveryCodec(
             wire.hasMarketId() && wire.hasOrderId() && wire.hasUserId() && wire.hasSide() && wire.hasOrderType() && wire.hasTimeInForce(),
         ) { "missing split SplitOrderInput field" }
         require(!wire.hasQuantity() || wire.quantity > 0)
+        val orderType = OrderType.valueOf(wire.orderType.name)
+        val timeInForce = TimeInForce.valueOf(wire.timeInForce.name)
+        if (timeInForce == TimeInForce.FOK) {
+            require(inputContractVersion == 2 && orderType == OrderType.LIMIT) { "FOK requires split limit order contract 2" }
+        }
         requireOrderInputFields(
-            OrderType.valueOf(wire.orderType.name),
+            orderType,
             Side.valueOf(wire.side.name),
             wire.hasPrice(),
             wire.hasQuantity(),
@@ -1191,8 +1199,8 @@ internal class SplitOrderDeliveryCodec(
             OrderId(text(wire.orderId)),
             UserId(text(wire.userId)),
             Side.valueOf(wire.side.name),
-            OrderType.valueOf(wire.orderType.name),
-            TimeInForce.valueOf(wire.timeInForce.name),
+            orderType,
+            timeInForce,
             if (wire.hasPrice()) Price(wire.price) else null,
             if (wire.hasQuantity()) Quantity(wire.quantity) else null,
             if (wire.hasQuoteBudget()) Amount(wire.quoteBudget) else null,
@@ -1357,6 +1365,10 @@ internal class SplitOrderDeliveryCodec(
             "integrated execution and quarantine cannot enter split wire"
         }
         when (command) {
+            is BoundedTradingCommand.Admit -> {
+                require(!command.allowLimitFok || inputContractVersion == 2) { "FOK requires split input contract 2" }
+            }
+
             is BoundedTradingCommand.Acknowledge -> {
                 text(command.userId.value)
                 require(command.channel >= 0 && command.epoch > 0 && command.through >= 0)

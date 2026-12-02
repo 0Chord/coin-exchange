@@ -39,6 +39,7 @@ data class BoundedTradingOrderRequest(
                         }
                 }
             }
+        require(timeInForce != TimeInForce.FOK || orderType == OrderType.LIMIT) { "지정가 주문에만 FOK를 사용할 수 있습니다" }
         require(validFields) { "주문 방식과 방향에 맞는 가격·수량·예산이 필요합니다" }
     }
 

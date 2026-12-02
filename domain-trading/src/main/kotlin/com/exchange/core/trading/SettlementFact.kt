@@ -3,7 +3,7 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.MarketDefinition
@@ -105,7 +105,7 @@ class SettlementFact(
             }
             val hasRelease =
                 when (val termination = result.events.lastOrNull()) {
-                    is LimitIocTerminated -> {
+                    is LimitOrderTerminated -> {
                         !termination.cancelledQuantity.isZero()
                     }
 

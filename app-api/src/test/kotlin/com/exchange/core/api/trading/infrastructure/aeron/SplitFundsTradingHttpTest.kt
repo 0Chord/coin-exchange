@@ -341,7 +341,14 @@ class SplitFundsTradingHttpTest {
                         archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
                             val url = wasUrl(was)
                             val (filledMaker, outsideMaker) =
-                                prepareLimitIocBook(harness, http, url, makerUser = "seller", makerSide = "SELL", outsidePrice = 110)
+                                prepareLimitOrderBook(
+                                    harness,
+                                    http,
+                                    url,
+                                    makerUser = "seller",
+                                    makerSide = "SELL",
+                                    levels = listOf(100L to 1L, 110L to 2L),
+                                )
                             harness.settlementGate.paused.set(true)
                             val response = post(http, url, orderPath, request)
                             assertEquals(202, response.statusCode(), response.body())
@@ -390,9 +397,12 @@ class SplitFundsTradingHttpTest {
                             val repeated = post(http, url, orderPath, request)
                             assertEquals(202, repeated.statusCode(), repeated.body())
                             assertEquals(orderId, json.readTree(repeated.body()).path("orderId").asString())
-                            val changedCondition = post(http, url, orderPath, orderBody("buyer", "BUY", quantity = 3))
-                            assertEquals(409, changedCondition.statusCode(), changedCondition.body())
-                            assertEquals("REQUEST_CONTENT_CONFLICT", json.readTree(changedCondition.body()).path("status").asString())
+                            for (condition in listOf(TimeInForce.GTC, TimeInForce.FOK)) {
+                                val changed = orderBody("buyer", "BUY", quantity = 3, timeInForce = condition)
+                                val conflict = post(http, url, orderPath, changed)
+                                assertEquals(409, conflict.statusCode(), conflict.body())
+                                assertEquals("REQUEST_CONTENT_CONFLICT", json.readTree(conflict.body()).path("status").asString())
+                            }
                             awaitOrderBook(http, url, through = 3, askQuantity = 2, askPrice = 110)
                             assertEquals(fill, readOrderFills(http, url, orderId).fills.single())
                             assertEquals(committedLedger, storedLedgerRows(harness))
@@ -417,7 +427,14 @@ class SplitFundsTradingHttpTest {
                 archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
                     val url = wasUrl(was)
                     val (filledMaker, outsideMaker) =
-                        prepareLimitIocBook(harness, http, url, makerUser = "buyer", makerSide = "BUY", outsidePrice = 90)
+                        prepareLimitOrderBook(
+                            harness,
+                            http,
+                            url,
+                            makerUser = "buyer",
+                            makerSide = "BUY",
+                            levels = listOf(100L to 1L, 90L to 2L),
+                        )
                     val request = orderBody("seller", "SELL", quantity = 3, timeInForce = TimeInForce.IOC)
                     val response = post(http, url, "/markets/BTC-USDT/orders", request)
                     assertEquals(202, response.statusCode(), response.body())
@@ -436,20 +453,207 @@ class SplitFundsTradingHttpTest {
         }
     }
 
-    private fun prepareLimitIocBook(
+    @Test
+    fun `지정가 FOK 매수는 두 개의 호가를 그대로 두고 재기동 뒤 예약을 한 번만 반환한다`() {
+        withTradingNodes(
+            archiveQuery = true,
+            sourceRestart = true,
+            takerFeeRate = FeeRate(10_000),
+            buyerOpeningAmount = 10_000,
+            sellerOpeningAmount = 10,
+        ) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                val orderPath = "/markets/BTC-USDT/orders"
+                val request = orderBody("buyer", "BUY", quantity = 3, price = 1_000, timeInForce = TimeInForce.FOK)
+                try {
+                    val (orderId, makers) =
+                        archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                            val url = wasUrl(was)
+                            val makers =
+                                prepareLimitOrderBook(
+                                    harness,
+                                    http,
+                                    url,
+                                    makerUser = "seller",
+                                    makerSide = "SELL",
+                                    levels = listOf(900L to 1L, 900L to 1L),
+                                    buyerOpeningAmount = 10_000,
+                                )
+                            harness.settlementGate.paused.set(true)
+                            val accepted = post(http, url, orderPath, request)
+                            assertEquals(202, accepted.statusCode(), accepted.body())
+                            val id = json.readTree(accepted.body()).path("orderId").asString()
+                            awaitLimitFokOrder(http, url, id, "TERMINATED", "PENDING", filled = 0, cancelled = 3)
+                            awaitBalance(http, url, "USDT", sequence = 5, available = 6_970, reserved = 3_030)
+                            awaitOrderBook(http, url, through = 3, askQuantity = 2, askPrice = 900)
+                            assertTrue(readOrderFills(http, url, id).fills.isEmpty())
+                            for (maker in makers) {
+                                awaitQuery(harness, http, url, maker, "RESTING", filled = 0, remaining = 1, cancelled = 0)
+                            }
+
+                            takeSnapshot(harness.fundsNode, harness.funds)
+                            takeSnapshot(harness.matchingNode, harness.funds)
+                            id to makers
+                        }
+
+                    harness.funds.close()
+                    harness.fundsNode.close()
+                    harness.matchingNode.close()
+                    withRestartedTradingNodes(harness, expectedResultThrough = 2) {
+                        archiveBalanceWas(harness, run = 1, orderBookEnabled = true).use { was ->
+                            val url = wasUrl(was)
+                            awaitLimitFokOrder(http, url, orderId, "TERMINATED", "PENDING", filled = 0, cancelled = 3)
+                            awaitBalance(http, url, "USDT", sequence = 5, available = 6_970, reserved = 3_030)
+                            val beforeRelease = storedLedgerRows(harness)
+                            val repeatedPending = post(http, url, orderPath, request)
+                            assertEquals(202, repeatedPending.statusCode(), repeatedPending.body())
+                            assertEquals(orderId, json.readTree(repeatedPending.body()).path("orderId").asString())
+                            assertEquals(beforeRelease, storedLedgerRows(harness))
+
+                            harness.settlementGate.paused.set(false)
+                            awaitLimitFokOrder(http, url, orderId, "TERMINATED", "APPLIED", filled = 0, cancelled = 3)
+                            awaitBalance(http, url, "USDT", sequence = 6, available = 10_000, reserved = 0)
+                            awaitBalance(http, url, "BTC", sequence = 6, available = 8, reserved = 2, userId = "seller")
+                            awaitOrderBook(http, url, through = 3, askQuantity = 2, askPrice = 900)
+
+                            val ledger = storedLedgerRows(harness)
+                            assertEquals((1L..6L).toList(), ledger.map { it.getValue("sequence") })
+                            val transactions = ledger.flatMap { readRecoveryTransactions(it.getValue("transactions") as String) }
+                            assertEquals(3, transactions.count { it.transactionType == LedgerTransactionType.RESERVE })
+                            val buyerReserve =
+                                transactions.single {
+                                    it.transactionType == LedgerTransactionType.RESERVE &&
+                                        it.postings.any { posting -> posting.accountId == "USER:buyer:USDT:HOLD" }
+                                }
+                            assertEquals(listOf(Amount(3_030), Amount(3_030)), buyerReserve.postings.map { it.amount })
+                            assertFalse(transactions.any { it.transactionType == LedgerTransactionType.SETTLEMENT })
+                            val release = transactions.single { it.transactionType == LedgerTransactionType.RELEASE }
+                            assertEquals(
+                                listOf(
+                                    LedgerPosting("USER:buyer:USDT:HOLD", AssetId("USDT"), LedgerPostingSide.DEBIT, Amount(3_030)),
+                                    LedgerPosting("USER:buyer:USDT:AVAILABLE", AssetId("USDT"), LedgerPostingSide.CREDIT, Amount(3_030)),
+                                ),
+                                release.postings,
+                            )
+
+                            val newAsk = orderBody("seller", "SELL", quantity = 1, price = 900, sequence = 3)
+                            val accepted = post(http, url, orderPath, newAsk)
+                            assertEquals(202, accepted.statusCode(), accepted.body())
+                            awaitOrderBook(http, url, through = 4, askQuantity = 3, askPrice = 900)
+                            awaitBalance(http, url, "BTC", sequence = 7, available = 7, reserved = 3, userId = "seller")
+                            val ledgerWithNewAsk = storedLedgerRows(harness)
+                            val repeated = post(http, url, orderPath, request)
+                            assertEquals(202, repeated.statusCode(), repeated.body())
+                            assertEquals(orderId, json.readTree(repeated.body()).path("orderId").asString())
+                            awaitLimitFokOrder(http, url, orderId, "TERMINATED", "APPLIED", filled = 0, cancelled = 3)
+                            awaitBalance(http, url, "USDT", sequence = 7, available = 10_000, reserved = 0)
+                            awaitOrderBook(http, url, through = 4, askQuantity = 3, askPrice = 900)
+                            val fills = readOrderFills(http, url, orderId)
+                            assertTrue(fills.fills.isEmpty())
+                            assertNull(fills.settledFeeTotal)
+                            for (maker in makers) assertTrue(readOrderFills(http, url, maker).fills.isEmpty())
+                            assertEquals(ledgerWithNewAsk, storedLedgerRows(harness))
+                        }
+                    }
+                } finally {
+                    harness.settlementGate.paused.set(false)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `지정가 FOK 매도는 여러 상대 호가에 전량 체결하고 실제 수수료를 반영한다`() {
+        withTradingNodes(
+            archiveQuery = true,
+            takerFeeRate = FeeRate(10_000),
+            buyerOpeningAmount = 10_000,
+            sellerOpeningAmount = 10,
+        ) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                    val url = wasUrl(was)
+                    val makers =
+                        prepareLimitOrderBook(
+                            harness,
+                            http,
+                            url,
+                            makerUser = "buyer",
+                            makerSide = "BUY",
+                            levels = listOf(1_100L to 1L, 1_000L to 2L),
+                            buyerOpeningAmount = 10_000,
+                        )
+                    val orderPath = "/markets/BTC-USDT/orders"
+                    val changedCondition = orderBody("buyer", "BUY", quantity = 1, price = 1_100, timeInForce = TimeInForce.FOK)
+                    val conflict = post(http, url, orderPath, changedCondition)
+                    assertEquals(409, conflict.statusCode(), conflict.body())
+                    assertEquals("REQUEST_CONTENT_CONFLICT", json.readTree(conflict.body()).path("status").asString())
+
+                    val request = orderBody("seller", "SELL", quantity = 3, price = 1_000, timeInForce = TimeInForce.FOK)
+                    val accepted = post(http, url, orderPath, request)
+                    assertEquals(202, accepted.statusCode(), accepted.body())
+                    val orderId = json.readTree(accepted.body()).path("orderId").asString()
+                    awaitLimitFokOrder(http, url, orderId, "FILLED", "APPLIED", filled = 3, cancelled = 0)
+                    awaitBalance(http, url, "BTC", sequence = 6, available = 7, reserved = 0, userId = "seller")
+                    awaitBalance(http, url, "USDT", sequence = 6, available = 3_069, reserved = 0, userId = "seller")
+                    awaitOrderBook(http, url, through = 3)
+
+                    val fills = readOrderFills(http, url, orderId)
+                    val makerTrades = makers.map { readOrderFills(http, url, it).fills.single().tradeId }
+                    assertEquals(
+                        listOf(
+                            HttpOrderFill(makerTrades[0], 1_100, 1, "TAKER", "COMPLETED", usdtFee(11)),
+                            HttpOrderFill(makerTrades[1], 1_000, 2, "TAKER", "COMPLETED", usdtFee(20)),
+                        ),
+                        fills.fills,
+                    )
+                    assertEquals(usdtFee(31), fills.settledFeeTotal)
+                    val ledger = storedLedgerRows(harness)
+                    val transactions = ledger.flatMap { readRecoveryTransactions(it.getValue("transactions") as String) }
+                    assertEquals(2, transactions.count { it.transactionType == LedgerTransactionType.SETTLEMENT })
+                    assertFalse(transactions.any { it.transactionType == LedgerTransactionType.RELEASE })
+                }
+            }
+        }
+    }
+
+    private fun awaitLimitFokOrder(
+        http: HttpClient,
+        url: String,
+        orderId: String,
+        state: String,
+        financialStatus: String,
+        filled: Long,
+        cancelled: Long,
+    ) {
+        var last: HttpResponse<String>? = null
+        await("지정가 FOK $orderId $state 체결 $filled·자동 취소 $cancelled·정산 $financialStatus", { last?.body().orEmpty() }) {
+            val response = getQuery(http, url, orderId)
+            last = response
+            val order = json.readTree(response.body())
+            response.statusCode() == 200 &&
+                order.path("orderType").asString() == "LIMIT" && order.path("timeInForce").asString() == "FOK" &&
+                order.path("state").asString() == state && order.path("financialStatus").asString() == financialStatus &&
+                order.path("initialQuantity").longValue(-1) == 3L && order.path("filledQuantity").longValue(-1) == filled &&
+                order.path("remainingQuantity").longValue(-1) == 0L && order.path("cancelledQuantity").longValue(-1) == cancelled
+        }
+    }
+
+    private fun prepareLimitOrderBook(
         harness: TradingHarness,
         http: HttpClient,
         url: String,
         makerUser: String,
         makerSide: String,
-        outsidePrice: Long,
+        levels: List<Pair<Long, Long>>,
+        buyerOpeningAmount: Long = 1_000,
     ): List<String> {
-        awaitBalance(http, url, "USDT", sequence = 2, available = 1_000, reserved = 0)
+        awaitBalance(http, url, "USDT", sequence = 2, available = buyerOpeningAmount, reserved = 0)
         for (user in listOf("buyer", "seller")) {
             val epoch = post(http, url, "/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""")
             assertEquals(200, epoch.statusCode(), epoch.body())
         }
-        return listOf(100L to 1L, outsidePrice to 2L).mapIndexed { index, (price, quantity) ->
+        return levels.mapIndexed { index, (price, quantity) ->
             val request = orderBody(makerUser, makerSide, quantity, price = price, sequence = index + 1L)
             val response = post(http, url, "/markets/BTC-USDT/orders", request)
             assertEquals(202, response.statusCode(), response.body())
@@ -573,6 +777,9 @@ class SplitFundsTradingHttpTest {
                             orderBody("buyer", "BUY", quantity = 0),
                             orderBody("buyer", "BUY", quantity = 1, timeInForce = TimeInForce.IOC)
                                 .dropLast(1) + ""","quoteBudget":300}""",
+                            orderBody("buyer", "BUY", quantity = 1, timeInForce = TimeInForce.FOK)
+                                .dropLast(1) + ""","quoteBudget":300}""",
+                            marketOrderBody("buyer", "BUY", quoteBudget = 300).replace("\"IOC\"", "\"FOK\""),
                         )
                     for (request in invalidInputs) {
                         assertRefused(request, 400, "INVALID_INPUT", "INVALID_REQUEST")
@@ -4971,6 +5178,7 @@ class SplitFundsTradingHttpTest {
         archiveQuery: Boolean = false,
         market: MarketDefinition? = null,
         sellerOpeningAmount: Long = 3,
+        buyerOpeningAmount: Long = 1_000,
         decorateFunds: (ClusteredService) -> ClusteredService = { it },
         verify: (TradingHarness) -> Unit,
     ) {
@@ -5035,7 +5243,7 @@ class SplitFundsTradingHttpTest {
                                         }
                                         val openingInputs =
                                             listOf(
-                                                Triple("buyer", "USDT", 1_000L),
+                                                Triple("buyer", "USDT", buyerOpeningAmount),
                                                 Triple("seller", "BTC", sellerOpeningAmount),
                                             ).map { (user, asset, amount) ->
                                                 val opening =

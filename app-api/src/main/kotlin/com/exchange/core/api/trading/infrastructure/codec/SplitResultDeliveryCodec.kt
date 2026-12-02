@@ -2,7 +2,7 @@ package com.exchange.core.api.trading.infrastructure.codec
 
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitFundsSettledAck
-import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLimitIocTerminated
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLimitOrderTerminated
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketOrderTerminated
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketTerminationReason
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEffect
@@ -27,7 +27,9 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.matching.LimitFokTerminated
 import com.exchange.core.matching.LimitIocTerminated
+import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminationReason
 import com.exchange.core.matching.MatchingEvent
@@ -1072,10 +1074,10 @@ internal class SplitResultDeliveryCodec(
                         .build()
             }
 
-            is LimitIocTerminated -> {
+            is LimitOrderTerminated -> {
                 require(inputContractVersion == 2)
-                builder.limitIocTerminated =
-                    SplitLimitIocTerminated
+                val termination =
+                    SplitLimitOrderTerminated
                         .newBuilder()
                         .setMarketId(text(value.marketId.value))
                         .setEngineSequence(value.engineSequence)
@@ -1083,6 +1085,11 @@ internal class SplitResultDeliveryCodec(
                         .setFilledQuantity(value.filledQuantity.value)
                         .setCancelledQuantity(value.cancelledQuantity.value)
                         .build()
+                if (value is LimitFokTerminated) {
+                    builder.limitFokTerminated = termination
+                } else {
+                    builder.limitIocTerminated = termination
+                }
             }
 
             is MarketOrderTerminated -> {
@@ -1172,17 +1179,20 @@ internal class SplitResultDeliveryCodec(
                 }
             }
 
-            SplitMatchingEvent.BodyCase.LIMIT_IOC_TERMINATED -> {
+            SplitMatchingEvent.BodyCase.LIMIT_IOC_TERMINATED, SplitMatchingEvent.BodyCase.LIMIT_FOK_TERMINATED -> {
                 require(inputContractVersion == 2)
-                val event = wire.limitIocTerminated
+                val isFok = wire.bodyCase == SplitMatchingEvent.BodyCase.LIMIT_FOK_TERMINATED
+                val event = if (isFok) wire.limitFokTerminated else wire.limitIocTerminated
                 complete(event)
-                LimitIocTerminated(
-                    marketId = MarketId(text(event.marketId)),
-                    engineSequence = event.engineSequence,
-                    orderId = OrderId(text(event.orderId)),
-                    filledQuantity = Quantity(event.filledQuantity),
-                    cancelledQuantity = Quantity(event.cancelledQuantity),
-                )
+                val marketId = MarketId(text(event.marketId))
+                val orderId = OrderId(text(event.orderId))
+                val filled = Quantity(event.filledQuantity)
+                val cancelled = Quantity(event.cancelledQuantity)
+                if (isFok) {
+                    LimitFokTerminated(marketId, event.engineSequence, orderId, filled, cancelled)
+                } else {
+                    LimitIocTerminated(marketId, event.engineSequence, orderId, filled, cancelled)
+                }
             }
 
             SplitMatchingEvent.BodyCase.MARKET_TERMINATED -> {
@@ -1240,6 +1250,11 @@ internal class SplitResultDeliveryCodec(
                         SplitOrderDisposition.SPLIT_IOC_TERMINATED
                     }
 
+                    MatchingOrderDisposition.FOK_TERMINATED -> {
+                        require(inputContractVersion == 2)
+                        SplitOrderDisposition.SPLIT_FOK_TERMINATED
+                    }
+
                     MatchingOrderDisposition.CANCELLED -> {
                         require(inputContractVersion == 2)
                         SplitOrderDisposition.SPLIT_ORDER_CANCELLED
@@ -1273,6 +1288,11 @@ internal class SplitResultDeliveryCodec(
                 SplitOrderDisposition.SPLIT_IOC_TERMINATED -> {
                     require(inputContractVersion == 2)
                     MatchingOrderDisposition.IOC_TERMINATED
+                }
+
+                SplitOrderDisposition.SPLIT_FOK_TERMINATED -> {
+                    require(inputContractVersion == 2)
+                    MatchingOrderDisposition.FOK_TERMINATED
                 }
 
                 SplitOrderDisposition.SPLIT_ORDER_CANCELLED -> {
@@ -1345,14 +1365,23 @@ internal class SplitResultDeliveryCodec(
                 }
 
                 is OrderEnteredBook -> {
-                    require(it.remainingQuantity.value > 0)
+                    require(it.remainingQuantity.value > 0 && value.input.order.timeInForce != TimeInForce.FOK)
                 }
 
-                is LimitIocTerminated -> {
+                is LimitOrderTerminated -> {
                     require(inputContractVersion == 2 && it === value.events.last())
-                    require(value.input.order.orderType == OrderType.LIMIT && value.input.order.timeInForce == TimeInForce.IOC)
+                    require(value.input.order.orderType == OrderType.LIMIT && value.input.order.timeInForce == it.timeInForce)
                     require(it.orderId == value.input.order.orderId)
-                    require(value.effects.first().disposition == MatchingOrderDisposition.IOC_TERMINATED)
+                    val disposition =
+                        if (it is LimitFokTerminated) MatchingOrderDisposition.FOK_TERMINATED else MatchingOrderDisposition.IOC_TERMINATED
+                    require(effects.first().disposition == disposition)
+                    if (it is LimitFokTerminated) {
+                        val requested = requireNotNull(value.input.order.quantity)
+                        require(
+                            (it.filledQuantity == requested && it.cancelledQuantity.isZero() && value.events.size > 1) ||
+                                (it.filledQuantity.isZero() && it.cancelledQuantity == requested && value.events.size == 1),
+                        ) { "FOK result must fill all or cancel all" }
+                    }
                 }
 
                 is MarketOrderTerminated -> {
@@ -1379,6 +1408,9 @@ internal class SplitResultDeliveryCodec(
 
             MatchingOutcome.MATCHED -> {
                 require(value.reason == null && value.eventCount > 0)
+                if (value.input.order.timeInForce == TimeInForce.FOK) {
+                    require(value.events.last() is LimitFokTerminated) { "FOK result requires a termination event" }
+                }
                 // 외부 원문의 범위 오류가 ArithmeticException으로 서비스 소유자 실패 경계를 넘지 않게 한다.
                 require(value.eventCount.toLong() <= Long.MAX_VALUE - value.engineSequenceBefore) { "result engine frontier overflows" }
                 require(value.engineSequenceAfter == value.engineSequenceBefore + value.eventCount.toLong())
@@ -1804,9 +1836,9 @@ internal class SplitResultDeliveryCodec(
             check(strings(terminated.descriptorForType) == 3)
             check(terminated.serializedSize - 3 * 256 + 8 - (88 + 3 * 4) <= 32)
             if (inputContractVersion == 2) {
-                val iocTerminated = maximum(SplitLimitIocTerminated.getDefaultInstance())
-                check(strings(iocTerminated.descriptorForType) == 2)
-                check(iocTerminated.serializedSize - 2 * 256 + 8 - (24 + 2 * 4) <= 32)
+                val limitTerminated = maximum(SplitLimitOrderTerminated.getDefaultInstance())
+                check(strings(limitTerminated.descriptorForType) == 2)
+                check(limitTerminated.serializedSize - 2 * 256 + 8 - (24 + 2 * 4) <= 32)
                 val cancelled = maximum(SplitOrderCancelled.getDefaultInstance())
                 val rejected = maximum(SplitOrderCancelRejected.getDefaultInstance())
                 check(strings(cancelled.descriptorForType) == 3 && strings(rejected.descriptorForType) == 4)

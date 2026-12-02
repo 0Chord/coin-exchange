@@ -47,9 +47,11 @@ sealed interface BoundedTradingCommand {
         val token: RequestToken,
         val intent: OrderIntent,
         val allowLimitIoc: Boolean = false,
+        val allowLimitFok: Boolean = false,
     ) : BoundedTradingCommand {
         init {
             require(!allowLimitIoc || (intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.IOC))
+            require(!allowLimitFok || (intent.orderType == OrderType.LIMIT && intent.timeInForce == TimeInForce.FOK))
         }
     }
 
@@ -120,7 +122,12 @@ class BoundedTradingCodec {
     fun encode(
         correlationId: Long,
         command: BoundedTradingCommand,
-    ): ByteArray = frame(COMMAND_KIND, encodeCommandBody(correlationId, command))
+    ): ByteArray {
+        require(command !is BoundedTradingCommand.Admit || command.intent.timeInForce != TimeInForce.FOK) {
+            "FOK requires split input contract 2"
+        }
+        return frame(COMMAND_KIND, encodeCommandBody(correlationId, command))
+    }
 
     internal fun encodeCommandBody(
         correlationId: Long,
@@ -136,6 +143,7 @@ class BoundedTradingCodec {
             is BoundedTradingCommand.Admit -> {
                 val t = command.token
                 val i = command.intent
+                require((i.timeInForce == TimeInForce.FOK) == command.allowLimitFok) { "FOK admission marker differs" }
                 builder.admission =
                     BoundedOrderCommand
                         .newBuilder()
@@ -153,6 +161,7 @@ class BoundedTradingCodec {
                             i.quantity?.let { quantity = it.value }
                             i.quoteBudget?.let { quoteBudget = it.value }
                             if (command.allowLimitIoc) allowLimitIoc = true
+                            if (command.allowLimitFok) allowLimitFok = true
                         }.build()
             }
 
@@ -231,7 +240,10 @@ class BoundedTradingCodec {
         AdmissionMessageFormat.readValues {
             validate(bytes, offset, length, COMMAND_KIND)
             val wire = WireCommand.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
-            decodeCommandBody(wire)
+            val envelope = decodeCommandBody(wire)
+            val admission = envelope.command as? BoundedTradingCommand.Admit
+            require(admission == null || admission.intent.timeInForce != TimeInForce.FOK) { "FOK requires split input contract 2" }
+            envelope
         }
 
     internal fun decodeCommandBody(wire: WireCommand): BoundedCommandEnvelope =
@@ -263,6 +275,8 @@ class BoundedTradingCodec {
                             w.hasQuantity(),
                             w.hasQuoteBudget(),
                         )
+                        val timeInForce = TimeInForce.valueOf(w.timeInForce.name)
+                        require((timeInForce == TimeInForce.FOK) == w.allowLimitFok) { "FOK admission marker differs" }
                         BoundedTradingCommand.Admit(
                             RequestToken(UserId(text(w.userId)), w.channel, w.epoch, w.sequence),
                             OrderIntent(
@@ -270,12 +284,13 @@ class BoundedTradingCodec {
                                 w.configurationVersion,
                                 Side.valueOf(w.side.name),
                                 OrderType.valueOf(w.orderType.name),
-                                TimeInForce.valueOf(w.timeInForce.name),
+                                timeInForce,
                                 if (w.hasPrice()) Price(w.price) else null,
                                 if (w.hasQuantity()) Quantity(w.quantity) else null,
                                 if (w.hasQuoteBudget()) Amount(w.quoteBudget) else null,
                             ),
                             allowLimitIoc = w.allowLimitIoc,
+                            allowLimitFok = w.allowLimitFok,
                         )
                     }
 
