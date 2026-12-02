@@ -2,13 +2,13 @@
 
 Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거래를 지원합니다. 공통 자금 클러스터가 여러 마켓의 예약과 정산을 맡고, 매칭 클러스터는 마켓별 주문장의 체결 순서를 관리합니다.
 
-**기본 구현과 실행 안내는 `main` 기준입니다.** 강제 종료 복원과 기존 WAS 자동 재연결을 검증한 [Phase 3 통합 브랜치](https://github.com/0Chord/coin-exchange/tree/feature/phase-3/integration)는 아직 `main`에 병합하지 않았습니다. [#221 원래 로그 복원](https://github.com/0Chord/coin-exchange/pull/221)과 [#222 WAS 자동 재연결](https://github.com/0Chord/coin-exchange/pull/222)의 테스트·실행 기록은 [Phase 3 복구 검증 근거](#phase-3-복구-검증-근거)에서 바로 확인할 수 있습니다.
+**기본 구현과 실행 안내는 `main` 기준입니다.** 주문·복구 검증, 시장가와 지정가 IOC·FOK·GTD 및 전송 성능 개선을 포함한 Phase 3를 [#234](https://github.com/0Chord/coin-exchange/pull/234)로 `main`에 통합했습니다. [#221 원래 로그 복원](https://github.com/0Chord/coin-exchange/pull/221)과 [#222 WAS 자동 재연결](https://github.com/0Chord/coin-exchange/pull/222)의 테스트·실행 기록은 [Phase 3 복구 검증 근거](#phase-3-복구-검증-근거)에서 바로 확인할 수 있습니다.
 
 | 5분 평균 정산 | 정산 p99 관측 상한 | 최종 전량 정산 |
 | :---: | :---: | :---: |
-| **51,349.61 TPS** | **51.3 ms** | **15,406,387건** |
+| **54,379 TPS** | **36.5 ms** | **16,314,803건** |
 
-자금 3노드 + 매칭 3노드 · `sync=2` · 현물 단일 마켓 Aeron 직접 입력 · 당시 로컬 고정 빌드. [측정 조건·분별 결과·Archive 대조](engineering/results/split-3x3-aeron-20261123/README.md)
+자금 3노드 + 매칭 3노드 · `sync=2` · 단일 마켓 GTC · Mac 한 대의 Aeron 직접 입력 · HTTP·PostgreSQL 제외. 선택한 배치·전송 설정으로 75만 건 예열 뒤 300초를 한 차례 측정했습니다. [조건·분별 결과·사본 대조](engineering/settlement-throughput-performance-226.md#지속-측정)
 
 [기술 스택](#기술-스택) · [Phase 3 검증](#phase-3-복구-검증-근거) · [전체 설계 (HLD)](#전체-설계-hld) · [주문 한 건의 흐름](#주문-한-건의-흐름) · [상세 설계 (LLD)](#상세-설계-lld) · [성능 기록](#공개-성능-기록) · [테스트 실행](#설정과-실행)
 
@@ -22,13 +22,13 @@ Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거
 
 ## 구현 현황
 
-- **주문·거래** — 지정가 GTC, 가격·시간 우선 매칭, 부분·후속 체결, 잔량 취소·반환.
+- **주문·거래** — 시장가 매수·매도, 지정가 GTC·IOC·FOK·GTD, 가격·시간 우선 매칭, 부분·후속 체결, 잔량 취소·만료와 예약 반환.
 - **사용자 조회** — 주문 상세·목록, 체결별 수수료, 사용 가능·예약 잔고.
 - **공개 시장 조회** — 최근 정산 체결가, 8개 주기 차트, 매수·매도 상위 10호가.
 
 ## Phase 3 복구 검증 근거
 
-매칭의 확정 로그 복원과 기존 WAS의 자동 재연결을 검증한 근거입니다. [Phase 3 전체 코드](https://github.com/0Chord/coin-exchange/tree/feature/phase-3/integration)에서 구현을 탐색할 수 있고, 아래 테스트·기록 링크는 각 PR의 병합 커밋으로 고정했습니다.
+매칭의 확정 로그 복원과 기존 WAS의 자동 재연결을 검증한 근거입니다. 구현은 `main`에 통합했고, 아래 테스트·기록 링크는 각 PR의 병합 커밋으로 고정했습니다. [잔고 통합 검증 #217](https://github.com/0Chord/coin-exchange/pull/217)과 [외부 복구·접수 보호 #223](https://github.com/0Chord/coin-exchange/pull/223)도 포함합니다.
 
 | 확인한 동작 | 테스트에서 확인한 결과 | 코드와 실행 기록 |
 | --- | --- | --- |
@@ -169,17 +169,22 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 ## 공개 성능 기록
 
+최신 Phase 3의 5분 단회 측정은 평균 **54,379 정산 TPS**, 정산 p95 **30.0ms**·p99 **36.5ms** 관측 상한입니다. 측정창 안에서 정산 16,313,651건을 관측했고, 종료 후 남은 요청까지 최종 16,314,803건을 정산했습니다. [측정 설정과 원시 근거](engineering/settlement-throughput-performance-226.md#지속-측정)
+
+아래 그래프와 51,349.61 TPS는 이전 로컬 고정 빌드의 별도 측정입니다.
+
 ![분별 정산 처리량. 1분 46,410, 2분 53,067, 3분 52,853, 4분 53,698, 5분 50,720건/s](.github/assets/settlement-throughput-5min.svg)
 
 15초 예열 뒤 300초 동안 **정산 15,404,883건**을 관측했습니다. 종료 후 대기분까지 정산해 최종 접수 건수와 일치했습니다. 자금 리더의 Archive를 재생해 잔고·원장·수수료·스냅샷과 자금 복제본 3개의 적용 위치를 대조했습니다. [분별 집계와 Archive 검증 기록](engineering/results/split-3x3-aeron-20261123/README.md)
 
 | 측정 조건 | 관측 결과 |
 | --- | --- |
-| 분리형 자금 3노드·매칭 3노드 · `sync=2` · Aeron 직접 입력 5분 | 로컬 고정 빌드에서 평균 **51,349.61 정산 TPS**. 정산 p95 **36.7ms**·p99 **51.3ms** 관측 상한. [접수·정산 지표](engineering/results/split-3x3-aeron-20261123/README.md#처리량과-지연) |
+| 최신 Phase 3 · 자금 3노드·매칭 3노드 · `sync=2` · Aeron 직접 입력 5분 | 선택한 배치·전송 설정에서 평균 **54,379 정산 TPS**. 정산 p95 **30.0ms**·p99 **36.5ms** 관측 상한. [조건·검증 결과](engineering/settlement-throughput-performance-226.md#지속-측정) |
+| 이전 분리형 자금 3노드·매칭 3노드 · `sync=2` · Aeron 직접 입력 5분 | 로컬 고정 빌드에서 평균 **51,349.61 정산 TPS**. 정산 p95 **36.7ms**·p99 **51.3ms** 관측 상한. [접수·정산 지표](engineering/results/split-3x3-aeron-20261123/README.md#처리량과-지연) |
 | 이전 통합형 거래 클러스터 3노드 · `sync=2` · Aeron 직접 입력 10분 | 평균 **35,487.4건/s**. 세 복제본의 매칭·정산 완료 관측 p99 **87.29ms**. 한 Mac의 Docker에서 실행했고 HTTP Gateway와 PostgreSQL 조회 반영은 측정 경로에서 제외했습니다. [측정 방법·원시 집계](engineering/trading-performance-summary-142.md) |
 | 분리형 자금 3노드·매칭 3노드 · `sync=2` · 주문 입력 200건/s | 공개 호가 HTTP GET p99 **4.65ms**, 매칭 적용부터 WAS 메모리 갱신까지 p99 **224.14ms**. [호가 측정](engineering/public-order-book-archive-spec.md#동일-입출력을-확인한-200건s-비교) |
 
-5분 결과는 Mac Docker의 로컬 고정 빌드에서 Aeron 입력부터 정산까지를 측정한 값입니다. 현재 기본 브랜치와 HTTP·PostgreSQL을 포함하는 경로의 처리량은 별도 측정 범위입니다.
+두 5분 결과는 모두 한 Mac의 Docker에서 단일 마켓 주문을 Aeron에 직접 넣은 측정입니다. 실행물·예열·전송 및 메모리 설정이 달라 두 수치의 차이를 특정 변경의 개선율로 해석하지 않습니다. HTTP·PostgreSQL 포함 처리량, 다중 마켓과 반복 5분 회차의 변동폭은 별도 측정 범위입니다.
 
 ## API와 조회 기준
 
@@ -188,7 +193,7 @@ API 경로의 공통 접두사는 `/api/trading/v3`입니다.
 | 기능 | API | 확인할 수 있는 동작 |
 | --- | --- | --- |
 | 요청 세대·응답 확인 | `POST /channels/{channel}/epoch`<br>`POST /channels/{channel}/ack` | 요청에 쓸 세대를 발급하고, 확인한 연속 요청 순번까지 접수 결과를 정리합니다. [요청 번호 계약](engineering/order-admission-protocol.md) |
-| 주문·잔량 취소 | `POST /markets/{marketId}/orders`<br>`POST /markets/{marketId}/orders/{orderId}/cancel` | 지정가 GTC 접수, 부분·후속 체결, 잔량 취소와 예약금 반환. [주문 시험](engineering/gtc-follow-up-fill-spec.md) · [취소 계약](engineering/split-cancel-http-spec.md) |
+| 주문·잔량 취소 | `POST /markets/{marketId}/orders`<br>`POST /markets/{marketId}/orders/{orderId}/cancel` | 시장가와 지정가 GTC·IOC·FOK·GTD 접수, 부분·후속 체결, 잔량 취소·만료와 예약 반환. [주문 시험](engineering/gtc-follow-up-fill-spec.md) · [취소 계약](engineering/split-cancel-http-spec.md) |
 | 주문·체결·수수료 | `GET /markets/{marketId}/orders/{orderId}`<br>`GET /markets/{marketId}/orders/{orderId}/fills` | 주문 상태, 체결별 ID, 정산 대기·완료, 실제 청구 수수료. [체결 조회](engineering/order-fill-query-spec-61.md) · [수수료](engineering/order-fill-fee-query-spec-62.md) |
 | 자산 잔고 | `GET /users/{userId}/balances/{assetId}` | Archive 조회 모드에서 PostgreSQL에 반영한 사용 가능액과 예약액. [잔고 조회](https://github.com/0Chord/coin-exchange/pull/206) |
 | 최근 체결가·차트 | `GET /markets/{marketId}/trades/latest`<br>`GET /markets/{marketId}/candles` | 최근 정산 체결가와 1분·5분·15분·1시간·일·주·월·연봉. 차트는 정산 적용 시각 기준입니다. [체결가](https://github.com/0Chord/coin-exchange/pull/208) · [차트](engineering/settled-candle-query-spec-209.md) |
@@ -217,10 +222,8 @@ PR의 Checks에서 실패한 작업 이름과 로그를 확인합니다. 구조 
 
 ## 남은 범위
 
-`main` 기준의 남은 범위와 Phase 3에 반영된 후속 검증을 구분합니다.
+`main`에 통합한 Phase 3 이후 남은 범위입니다.
 
 - 선물 거래 지원을 후속 기능으로 계획하고 있습니다.
 - 사용자별 주문·잔고 조회는 개발용입니다. 인증·인가와 공개 호가 WebSocket·다중 WAS 배포는 후속 범위입니다.
-- Archive 조회와 공개 호가 복구는 전체 로그가 남아 있는 동일 호스트의 단일 마켓 구성에서 검증했습니다. 별도 호스트의 저장소 전체 유실 복구는 후속 설계 범위입니다. [외부 보존](https://github.com/0Chord/coin-exchange/issues/139)
-- 외부 복구 보호(`split-remote`) 모드에서 Archive 대사와 HTTP 주문·취소 접수 제한을 연결한 변경은 Phase 3에 반영했으며, `main`에는 아직 병합하지 않았습니다. [접수 보호 구현](https://github.com/0Chord/coin-exchange/blob/cff103077645b4a9da99085060cd1932c3733c05/app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L55) · [외부 복구·접수 보호 #223](https://github.com/0Chord/coin-exchange/pull/223)
-- 잔고 API는 `main`에 통합돼 있습니다. 양쪽 주문의 부분 체결·잔량 반환·WAS 재시작을 잔고 HTTP로 대조한 검증은 Phase 3에 반영했으며, `main` 병합이 남아 있습니다. 이 사례에서는 자금·매칭 노드를 유지합니다. [잔고 통합 검증 #217](https://github.com/0Chord/coin-exchange/pull/217) · [Phase 3 검증 기록](https://github.com/0Chord/coin-exchange/blob/cff103077645b4a9da99085060cd1932c3733c05/engineering/balance-query-spec-63.md#L179)
+- Archive 조회와 공개 호가 복구는 전체 로그가 남아 있는 동일 호스트의 단일 마켓 구성에서 검증했습니다. 외부 보존·거래 볼륨 전체 유실 복구는 같은 Mac의 별도 VM 전용 디스크까지 확인했으며, 별도 물리 장비 검증은 남아 있습니다. [남은 외부 복구 검증 #141](https://github.com/0Chord/coin-exchange/issues/141)
