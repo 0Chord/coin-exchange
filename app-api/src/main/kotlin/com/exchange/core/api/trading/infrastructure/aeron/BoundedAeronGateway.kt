@@ -193,6 +193,7 @@ internal class BoundedAeronGateway(
                     submission.price?.let(::Price),
                     submission.quantity?.let(::Quantity),
                     submission.quoteBudget?.let(::Amount),
+                    submission.expiresAtEpochMillis,
                 ),
                 // 예전 로그에 기록된 미지원 IOC와 새 접수를 재생할 때도 구별한다.
                 allowLimitIoc = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.IOC,
@@ -619,7 +620,7 @@ internal class BoundedAeronGateway(
         val settled = mutableMapOf<String, Long>()
         for (market in reply.markets) {
             val marketIssued = market.dispatchIssued
-            val marketSettled = market.settledResultThrough
+            val marketSettled = market.settledDispatchThrough
             if (marketIssued == null || marketSettled == null || marketSettled !in 0..marketIssued || market.marketId in issued) {
                 finishShutdown(stopping, TradingDrainOutcome.UNCONFIRMED)
                 return

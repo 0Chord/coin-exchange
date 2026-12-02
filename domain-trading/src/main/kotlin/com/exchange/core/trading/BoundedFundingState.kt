@@ -4,6 +4,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
+import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerPostingSide
@@ -163,6 +164,12 @@ class BoundedFundingState(
         if (context == null || intent.expectedConfigurationVersion != current.manifest.configurationVersion) {
             return AdmissionReply.Refused("EXECUTION_CONTEXT_MISMATCH")
         }
+        val expiration = intent.expiresAtEpochMillis
+        if (expiration != null && dispatchConfiguration?.inputContractVersion == 2 && at.toEpochMilli() >= expiration) {
+            val receipt = AdmissionReceipt(AdmissionCode.REJECTED, reason = OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION)
+            boundedMutation { current.inbox.remember(token, intent, receipt) }
+            return AdmissionReply.Recorded(receipt, newlyRecorded = true)
+        }
         val progress = current.markets.getValue(intent.marketId)
         val limits = current.manifest.limits
         if (current.liveBySequence.size >= limits.maxActiveOrders || progress.activeCount >= limits.maxMarketActiveOrders ||
@@ -198,6 +205,7 @@ class BoundedFundingState(
                 intent.price,
                 intent.quantity,
                 intent.quoteBudget,
+                intent.expiresAtEpochMillis,
             )
         if (queryAdmissions?.canRecord(input.marketId, FundsDispatchCharge.dispatch(input, context)) == false) {
             return AdmissionReply.Refused("RETRYABLE_CAPACITY")
@@ -214,6 +222,7 @@ class BoundedFundingState(
                     TimeInForce.GTC -> null
                     TimeInForce.IOC -> if (allowLimitIoc) TimeInForce.IOC else null
                     TimeInForce.FOK -> if (allowLimitFok) TimeInForce.FOK else null
+                    TimeInForce.GTD -> TimeInForce.GTD
                 }
             } else {
                 null
@@ -653,7 +662,7 @@ class BoundedFundingState(
         if (!currentResults.matches(result.stream)) return FundsResultReply(FundsResultStatus.INVALID_STREAM)
         val context = configuration.context(result.stream.marketId)
         val inputStream = configuration.stream(result.stream.marketId)
-        if (result.resultSequence <= 0 || result.input.dispatchSequence != result.resultSequence ||
+        if (result.resultSequence <= 0 || result.input.dispatchSequence !in 1..result.resultSequence ||
             result.formatVersion != configuration.inputContractVersion ||
             (configuration.inputContractVersion == 1 && result.input.marketAdmissionSequence != result.resultSequence) ||
             result.input.marketAdmissionSequence !in 1..result.resultSequence || result.input.admissionSequence <= 0 ||
@@ -688,7 +697,16 @@ class BoundedFundingState(
         currentResults.repeated(result)?.let { return FundsResultReply(it) }
         val next = Math.addExact(currentResults.through(result.stream.marketId), 1L)
         if (result.resultSequence != next) return FundsResultReply(FundsResultStatus.GAP, expectedSequence = next)
-        if (result.input.isCancellation) return applyCancellationResult(result, appliedAt, atLogPosition)
+        val settledDispatch = currentResults.dispatchedThrough(result.stream.marketId)
+        val dispatchedInput = result.dispatchedInput
+        if (dispatchedInput == null) {
+            if (result.input.dispatchSequence > settledDispatch) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+        } else if (settledDispatch == Long.MAX_VALUE || dispatchedInput.dispatchSequence != settledDispatch + 1) {
+            return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+        }
+        if (result.input.isCancellation || result.outcome == MatchingOutcome.EXPIRED) {
+            return applyRestingOrderRelease(result, appliedAt, atLogPosition)
+        }
         val progress = current.markets.getValue(result.stream.marketId)
         val candidate =
             try {
@@ -873,8 +891,8 @@ class BoundedFundingState(
                             require(after.status == OrderReservationStatus.RELEASED)
                         }
 
-                        MatchingOrderDisposition.CANCELLED -> {
-                            error("cancellation effect in a submit result")
+                        MatchingOrderDisposition.CANCELLED, MatchingOrderDisposition.EXPIRED -> {
+                            error("resting order release effect in a submit result")
                         }
 
                         MatchingOrderDisposition.MARKET_TERMINATED,
@@ -991,7 +1009,7 @@ class BoundedFundingState(
         return appliedFundsResult
     }
 
-    private fun applyCancellationResult(
+    private fun applyRestingOrderRelease(
         result: MatchingResultEnvelope,
         appliedAt: Instant,
         atLogPosition: Long,
@@ -999,7 +1017,9 @@ class BoundedFundingState(
         val current = runningBounded()
         val currentResults = checkNotNull(results)
         val key = result.input.order.marketId to result.input.order.orderId
-        val obligation = cancellations[key] ?: return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+        val automaticExpiration = result.outcome == MatchingOutcome.EXPIRED
+        val obligation = cancellations[key]
+        if (!automaticExpiration && obligation == null) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
         val live = current.liveByOrder[key]
         val context = checkNotNull(dispatchConfiguration).context(key.first)
         var released: OrderReservation? = null
@@ -1014,20 +1034,22 @@ class BoundedFundingState(
         try {
             currentResults.requireResult(result)
             require(result.engineSequenceBefore == currentResults.engine(key.first))
-            require(obligation.input == result.input) { "cancellation input differs from recorded obligation" }
+            if (!automaticExpiration) require(obligation?.input == result.input) { "cancellation input differs from recorded obligation" }
             settlementFact?.let {
                 if (querySettlements?.canRecord(key.first, it.canonicalBytes) == false) {
                     return FundsResultReply(FundsResultStatus.RETRYABLE_CAPACITY)
                 }
             }
             when (result.outcome) {
-                MatchingOutcome.CANCELLED -> {
-                    require(live != null && obligation.terminalStatus == null && live.phase == LiveOrderPhase.RESTING)
+                MatchingOutcome.CANCELLED, MatchingOutcome.EXPIRED -> {
+                    require(live != null && obligation?.terminalStatus == null && live.phase == LiveOrderPhase.RESTING)
                     val effect = result.effects.single()
                     require(effect.origin == approvalInputs[live.admissionSequence])
                     requireFundsOriginal(effect.origin, live.snapshot())
                     require(effect.beforeQuantity == live.reservation.remainingQuantity)
-                    require(requireNotNull(effect.afterQuantity).value == 0L && effect.disposition == MatchingOrderDisposition.CANCELLED)
+                    val expectedDisposition =
+                        if (automaticExpiration) MatchingOrderDisposition.EXPIRED else MatchingOrderDisposition.CANCELLED
+                    require(effect.afterQuantity == Quantity.ZERO && effect.disposition == expectedDisposition)
                     require(live.reservation.status == OrderReservationStatus.ACTIVE)
                     val previous = live.reservation
                     val balance = requireNotNull(current.balances[TradingBalanceKey(previous.userId, previous.assetId)])
@@ -1047,7 +1069,7 @@ class BoundedFundingState(
                 }
 
                 MatchingOutcome.CANCEL_REJECTED -> {
-                    require(live == null && obligation.terminalReservation != null)
+                    require(live == null && obligation != null && obligation.terminalReservation != null)
                     require(obligation.terminalReservation.remainingAmount == Amount.ZERO)
                     require(obligation.terminalReservation.remainingFeeReserveAmount == Amount.ZERO)
                     require(checkNotNull(obligation.terminalResultSequence) <= currentResults.through(key.first))
@@ -1090,12 +1112,23 @@ class BoundedFundingState(
                 checkNotNull(dispatch).finish(order.order.marketId, order.activeDispatchBytes)
                 approvalInputs.remove(order.admissionSequence)
             }
-            check(cancellations.remove(key) == obligation)
-            cancellationBytes -= obligation.canonicalBytes
+            if (obligation != null) {
+                if (automaticExpiration) {
+                    cancellations[key] =
+                        obligation.copy(
+                            terminalReservation = checkNotNull(released),
+                            terminalResultSequence = result.resultSequence,
+                            terminalEngineSequence = result.engineSequenceAfter,
+                        )
+                } else {
+                    check(cancellations.remove(key) == obligation)
+                    cancellationBytes -= obligation.canonicalBytes
+                }
+            }
             currentResults.record(receipt)
             settlementFact?.let { querySettlements?.record(it) }
             ledgerBatch?.let { checkNotNull(ledger).record(it) }
-            checkNotNull(dispatch).acknowledgeSettled(key.first, result.input.dispatchSequence)
+            if (!automaticExpiration) checkNotNull(dispatch).acknowledgeSettled(key.first, result.input.dispatchSequence)
         }
         if (archiveFacts != null) {
             archiveFacts.settlement(checkNotNull(settlementFact))
@@ -1405,9 +1438,9 @@ class BoundedFundingState(
             require(input.dispatchSequence in 1..issued.getValue(key.first).issued)
             requireFundsOriginal(input, live.getValue(key))
             if (live.getValue(key).phase == LiveOrderPhase.RESTING) {
-                require(input.dispatchSequence <= restoredResults.through(key.first))
+                require(input.dispatchSequence <= restoredResults.dispatchedThrough(key.first))
             } else {
-                require(input.dispatchSequence > restoredResults.through(key.first))
+                require(input.dispatchSequence > restoredResults.dispatchedThrough(key.first))
             }
             MatchingInputValidation.requireValid(
                 configuration.manifest,
@@ -1458,6 +1491,10 @@ class BoundedFundingState(
                 .flatMap { channel ->
                     channel.entries.filter { it.receipt.code == AdmissionCode.ACCEPTED }.map { entry -> channel to entry }
                 }.associateBy { it.second.receipt.admissionSequence }
+        val retainedResultsByMarket =
+            saved.results?.receipts.orEmpty().groupBy { it.result.stream.marketId }.mapValues { (_, receipts) ->
+                receipts.associate { receipt -> receipt.result.resultSequence to receipt.result }
+            }
         val retainedOrigins = linkedMapOf<Long, FundsOrderDispatch>()
         val retainedTerminals = linkedMapOf<Long, OrderReservationStatus>()
 
@@ -1475,7 +1512,7 @@ class BoundedFundingState(
                         retainedTerminals[effect.origin.admissionSequence] = OrderReservationStatus.SETTLED
                     }
 
-                    MatchingOrderDisposition.NOT_EXECUTED, MatchingOrderDisposition.CANCELLED -> {
+                    MatchingOrderDisposition.NOT_EXECUTED, MatchingOrderDisposition.CANCELLED, MatchingOrderDisposition.EXPIRED -> {
                         retainedTerminals[effect.origin.admissionSequence] = OrderReservationStatus.RELEASED
                     }
 
@@ -1514,7 +1551,8 @@ class BoundedFundingState(
                 configuration.inputContractVersion,
             )
             require(
-                input.dispatchSequence > restoredResults.through(key.first) && input.dispatchSequence <= issued.getValue(key.first).issued,
+                input.dispatchSequence > restoredResults.dispatchedThrough(key.first) &&
+                    input.dispatchSequence <= issued.getValue(key.first).issued,
             )
             val delivery = issued.getValue(key.first)
             if (input.dispatchSequence > delivery.matchingAppliedThrough) {
@@ -1539,6 +1577,7 @@ class BoundedFundingState(
                             sourceOrder.price,
                             sourceOrder.quantity,
                             sourceOrder.quoteBudget,
+                            sourceOrder.expiresAtEpochMillis,
                         ),
                 ) {
                     "cancellation origin differs from retained admission"
@@ -1582,9 +1621,18 @@ class BoundedFundingState(
                         terminal.feePolicySnapshot == initial.feePolicySnapshot &&
                         terminal.initialFeeReserveAmount == initial.initialFeeReserveAmount,
                 ) { "terminal cancellation evidence differs from original reservation" }
-                require(checkNotNull(cancel.terminalResultSequence) in identity.targetInputSequence until input.dispatchSequence)
-                require(checkNotNull(cancel.terminalResultSequence) <= restoredResults.through(key.first))
-                require(checkNotNull(cancel.terminalEngineSequence) in 0..restoredResults.engine(key.first))
+                val terminalSequence = checkNotNull(cancel.terminalResultSequence)
+                val terminalEngineSequence = checkNotNull(cancel.terminalEngineSequence)
+                require(terminalSequence in identity.targetInputSequence..restoredResults.through(key.first))
+                require(terminalEngineSequence in 0..restoredResults.engine(key.first))
+                retainedResultsByMarket[key.first]?.get(terminalSequence)?.let { result ->
+                    require(result.engineSequenceAfter == terminalEngineSequence)
+                    require(
+                        result.effects.any { effect ->
+                            effect.orderId == input.order.orderId && effect.disposition != MatchingOrderDisposition.RESTING
+                        },
+                    )
+                }
             }
             bytes = Math.addExact(bytes, cancel.canonicalBytes)
         }
@@ -1602,7 +1650,7 @@ class BoundedFundingState(
                 }
             }
             for (entry in entries) require(unsettled.add(entry.input.dispatchSequence))
-            require(unsettled.size.toLong() == issued.getValue(marketId).issued - restoredResults.through(marketId)) {
+            require(unsettled.size.toLong() == issued.getValue(marketId).issued - restoredResults.dispatchedThrough(marketId)) {
                 "unsettled input suffix contains a missing obligation"
             }
         }
@@ -1631,7 +1679,7 @@ class BoundedFundingState(
                     cancellationByRequest[token]?.let(::requireSameReceipt)
                     cancellationById[id]?.let(::requireSameReceipt)
                     cancellationByInput[entry.intent.marketId to sequence]?.let(::requireSameReceipt)
-                    if (sequence > restoredResults.through(entry.intent.marketId)) {
+                    if (sequence > restoredResults.dispatchedThrough(entry.intent.marketId)) {
                         val pending =
                             requireNotNull(
                                 saved.cancellations.singleOrNull {
@@ -1918,6 +1966,7 @@ class BoundedFundingState(
                     executedThrough = state.executedThrough,
                     dispatchIssued = dispatch?.issued(market),
                     settledResultThrough = results?.through(market),
+                    settledDispatchThrough = results?.dispatchedThrough(market),
                 )
             },
         )
@@ -1992,7 +2041,7 @@ class BoundedFundingState(
                 val timeInForce = order.order.timeInForce
                 val allowedImmediateLimit = if (allowImmediateLimit) timeInForce else null
                 require(admissionCalculator.supports(order.order.orderType, timeInForce, allowedImmediateLimit))
-                if (order.order.orderType == OrderType.LIMIT && timeInForce != TimeInForce.GTC) {
+                if (order.order.orderType == OrderType.LIMIT && (timeInForce == TimeInForce.IOC || timeInForce == TimeInForce.FOK)) {
                     require(order.phase == LiveOrderPhase.PENDING) { "immediate limit cannot restore as a resting order" }
                 }
                 val activeDispatchBytes =
@@ -2111,6 +2160,7 @@ class BoundedFundingState(
                                 entry.intent.price,
                                 entry.intent.quantity,
                                 entry.intent.quoteBudget,
+                                entry.intent.expiresAtEpochMillis,
                             ),
                             context.market,
                             context.feePolicySnapshot,
@@ -2123,7 +2173,8 @@ class BoundedFundingState(
                                     live.order.side == entry.intent.side &&
                                     live.order.orderType == entry.intent.orderType && live.order.timeInForce == entry.intent.timeInForce &&
                                     live.order.price == entry.intent.price && live.order.quantity == entry.intent.quantity &&
-                                    live.order.quoteBudget == entry.intent.quoteBudget,
+                                    live.order.quoteBudget == entry.intent.quoteBudget &&
+                                    live.order.expiresAtEpochMillis == entry.intent.expiresAtEpochMillis,
                             )
                         }
                     }

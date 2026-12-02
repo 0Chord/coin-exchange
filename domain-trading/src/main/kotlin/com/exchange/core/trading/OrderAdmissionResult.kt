@@ -30,5 +30,6 @@ sealed class OrderAdmissionResult {
         DUPLICATE_ORDER,
         INVALID_REQUEST_IDENTIFIER,
         REQUEST_CONTENT_CONFLICT,
+        EXPIRED_AT_ADMISSION,
     }
 }

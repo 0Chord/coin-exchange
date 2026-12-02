@@ -72,6 +72,7 @@ sealed interface AdmissionResultPayload {
                             OrderAdmissionResult.Reason.DUPLICATE_ORDER -> Reason.DUPLICATE_ORDER
                             OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER -> Reason.INVALID_REQUEST_IDENTIFIER
                             OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT -> Reason.REQUEST_CONTENT_CONFLICT
+                            OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION -> error("GTD requires split input contract 2")
                         },
                         result.insufficientBalance,
                     )

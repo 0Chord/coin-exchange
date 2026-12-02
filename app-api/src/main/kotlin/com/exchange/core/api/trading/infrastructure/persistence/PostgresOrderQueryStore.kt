@@ -383,7 +383,10 @@ class PostgresOrderQueryStore(
     private fun record(rows: ResultSet): OrderQueryRecord =
         stored {
             val payload = mapper.readTree(rows.getString("record_payload"))
-            require(payload.isObject && payload.propertyNames().toSet() == RECORD_FIELDS)
+            val isExpiringOrder = payload.path("timeInForce").asString() == "GTD"
+            val fields = if (isExpiringOrder) GTD_RECORD_FIELDS else RECORD_FIELDS
+            require(payload.isObject && payload.propertyNames().toSet() == fields)
+            if (isExpiringOrder) require(payload.path("expiresAtEpochMillis").isIntegralNumber)
             val stream = payload.path("resultStream")
             if (!stream.isNull) require(stream.isObject && stream.propertyNames().toSet() == STREAM_FIELDS)
             val record = mapper.treeToValue(payload, OrderQueryRecord::class.java)
@@ -444,42 +447,46 @@ class PostgresOrderQueryStore(
         )
 
     // 생성자 필드만 저장한다. orderId·금전 상태 같은 파생 getter를 역직렬화하며 무시하지 않는다.
-    private fun recordPayload(record: OrderQueryRecord): Map<String, Any?> =
-        mapOf(
-            "fundsLineage" to record.fundsLineage,
-            "marketId" to record.marketId,
-            "userId" to record.userId,
-            "side" to record.side,
-            "orderType" to record.orderType,
-            "timeInForce" to record.timeInForce,
-            "price" to record.price,
-            "initialQuantity" to record.initialQuantity,
-            "admissionSequence" to record.admissionSequence,
-            "marketAdmissionSequence" to record.marketAdmissionSequence,
-            "filledQuantity" to record.filledQuantity,
-            "remainingQuantity" to record.remainingQuantity,
-            "cancelledQuantity" to record.cancelledQuantity,
-            "notExecutedQuantity" to record.notExecutedQuantity,
-            "state" to record.state,
-            "resultStream" to
-                record.resultStream?.let {
-                    mapOf(
-                        "matchingLineage" to it.matchingLineage,
-                        "fundsLineage" to it.fundsLineage,
-                        "marketId" to it.marketId.value,
-                        "ownershipEpoch" to it.ownershipEpoch,
-                        "configurationVersion" to it.configurationVersion,
-                    )
-                },
-            "lastAffectedResultSequence" to record.lastAffectedResultSequence,
-            "financialThrough" to record.financialThrough,
-            "quoteBudget" to record.quoteBudget,
-            "executedQuoteAmount" to record.executedQuoteAmount,
-            "actualFee" to record.actualFee,
-            "unusedQuoteBudget" to record.unusedQuoteBudget,
-            "terminationReason" to record.terminationReason?.name,
-            "referencePrice" to record.referencePrice,
-        )
+    private fun recordPayload(record: OrderQueryRecord): Map<String, Any?> {
+        val payload =
+            mapOf(
+                "fundsLineage" to record.fundsLineage,
+                "marketId" to record.marketId,
+                "userId" to record.userId,
+                "side" to record.side,
+                "orderType" to record.orderType,
+                "timeInForce" to record.timeInForce,
+                "price" to record.price,
+                "initialQuantity" to record.initialQuantity,
+                "admissionSequence" to record.admissionSequence,
+                "marketAdmissionSequence" to record.marketAdmissionSequence,
+                "filledQuantity" to record.filledQuantity,
+                "remainingQuantity" to record.remainingQuantity,
+                "cancelledQuantity" to record.cancelledQuantity,
+                "notExecutedQuantity" to record.notExecutedQuantity,
+                "state" to record.state,
+                "resultStream" to
+                    record.resultStream?.let {
+                        mapOf(
+                            "matchingLineage" to it.matchingLineage,
+                            "fundsLineage" to it.fundsLineage,
+                            "marketId" to it.marketId.value,
+                            "ownershipEpoch" to it.ownershipEpoch,
+                            "configurationVersion" to it.configurationVersion,
+                        )
+                    },
+                "lastAffectedResultSequence" to record.lastAffectedResultSequence,
+                "financialThrough" to record.financialThrough,
+                "quoteBudget" to record.quoteBudget,
+                "executedQuoteAmount" to record.executedQuoteAmount,
+                "actualFee" to record.actualFee,
+                "unusedQuoteBudget" to record.unusedQuoteBudget,
+                "terminationReason" to record.terminationReason?.name,
+                "referencePrice" to record.referencePrice,
+            )
+        val expiry = record.expiresAtEpochMillis ?: return payload
+        return payload + ("expiresAtEpochMillis" to expiry)
+    }
 
     private fun <T> write(action: () -> T): T =
         try {
@@ -535,6 +542,7 @@ class PostgresOrderQueryStore(
                 "terminationReason",
                 "referencePrice",
             )
+        val GTD_RECORD_FIELDS = RECORD_FIELDS + "expiresAtEpochMillis"
         val STREAM_FIELDS = setOf("matchingLineage", "fundsLineage", "marketId", "ownershipEpoch", "configurationVersion")
     }
 }

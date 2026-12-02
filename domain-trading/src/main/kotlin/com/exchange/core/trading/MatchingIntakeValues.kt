@@ -209,7 +209,13 @@ class MatchingIntakeConfiguration(
                     ) { "matching result budget cannot retain the largest input rejection" }
                     require(!exceedsResultBudget(rejected)) { "settlement query budget cannot retain an empty result" }
                     if (inputContractVersion == 2 && orderType == OrderType.LIMIT) {
-                        val target = maximal.copy(dispatchSequence = Long.MAX_VALUE - 1, marketAdmissionSequence = Long.MAX_VALUE - 1)
+                        // GTD의 만료 시각을 가진 원문도 가장 큰 수동 취소와 독립 만료 결과에 들어갈 수 있어야 한다.
+                        val target =
+                            maximal.copy(
+                                dispatchSequence = Long.MAX_VALUE - 1,
+                                marketAdmissionSequence = Long.MAX_VALUE - 1,
+                                order = maximal.order.copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = 1L),
+                            )
                         val cancellation =
                             target.copy(
                                 dispatchSequence = Long.MAX_VALUE,
@@ -398,11 +404,20 @@ data class MatchingResultStream(
     }
 }
 
-enum class MatchingOutcome { MATCHED, NOT_EXECUTED, CANCELLED, CANCEL_REJECTED }
+enum class MatchingOutcome { MATCHED, NOT_EXECUTED, CANCELLED, CANCEL_REJECTED, EXPIRED }
 
-enum class MatchingNotExecutedReason { ACTIVE_ORDER_LIMIT, RESULT_TOO_LARGE }
+enum class MatchingNotExecutedReason { ACTIVE_ORDER_LIMIT, RESULT_TOO_LARGE, EXPIRED }
 
-enum class MatchingOrderDisposition { RESTING, TERMINAL, NOT_EXECUTED, CANCELLED, MARKET_TERMINATED, IOC_TERMINATED, FOK_TERMINATED }
+enum class MatchingOrderDisposition {
+    RESTING,
+    TERMINAL,
+    NOT_EXECUTED,
+    CANCELLED,
+    MARKET_TERMINATED,
+    IOC_TERMINATED,
+    FOK_TERMINATED,
+    EXPIRED,
+}
 
 data class MatchingOrderEffect(
     val origin: FundsOrderDispatch,
@@ -426,10 +441,12 @@ class MatchingResultEnvelope(
     val engineSequenceAfter: Long,
     events: List<MatchingEvent>,
     effects: List<MatchingOrderEffect>,
+    val expiredAtEpochMillis: Long? = null,
 ) {
     val events: List<MatchingEvent> = Collections.unmodifiableList(events.toList())
     val effects: List<MatchingOrderEffect> = Collections.unmodifiableList(effects.toList())
     val formatVersion: Int get() = input.inputContractVersion
+    val dispatchedInput: FundsOrderDispatch? get() = input.takeUnless { outcome == MatchingOutcome.EXPIRED }
     val eventCount: Int get() = events.size
     val resultId: String get() =
         "M$formatVersion:${stream.matchingLineage.high}:${stream.matchingLineage.low}:" +
@@ -453,10 +470,22 @@ class MatchingResultEnvelope(
         other is MatchingResultEnvelope && stream == other.stream && resultSequence == other.resultSequence &&
             input == other.input && outcome == other.outcome && reason == other.reason &&
             engineSequenceBefore == other.engineSequenceBefore &&
-            engineSequenceAfter == other.engineSequenceAfter && events == other.events && effects == other.effects
+            engineSequenceAfter == other.engineSequenceAfter && events == other.events && effects == other.effects &&
+            expiredAtEpochMillis == other.expiredAtEpochMillis
 
     override fun hashCode(): Int =
-        listOf(stream, resultSequence, input, outcome, reason, engineSequenceBefore, engineSequenceAfter, events, effects).hashCode()
+        listOf(
+            stream,
+            resultSequence,
+            input,
+            outcome,
+            reason,
+            engineSequenceBefore,
+            engineSequenceAfter,
+            events,
+            effects,
+            expiredAtEpochMillis,
+        ).hashCode()
 }
 
 /** 원본을 공유해도 보존 의무마다 같은 논리 바이트를 따로 센다. 기존 v1 charge는 유지한다. */
@@ -470,7 +499,8 @@ object MatchingResultCharge {
 
     fun result(result: MatchingResultEnvelope): Long {
         // format/stream(두 lineage·epoch·version·direction)/seq/outcome/reason/범위/count/list 길이.
-        val headerBytes = RESULT_FIXED_BYTES + text(result.stream.marketId.value) + text(result.resultId)
+        val expiryBytes = if (result.expiredAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong()
+        val headerBytes = RESULT_FIXED_BYTES + text(result.stream.marketId.value) + text(result.resultId) + expiryBytes
         val inputBytes = result.input.dispatchCanonicalBytes
         var bytes = Math.addExact(headerBytes, inputBytes)
         for (event in result.events) bytes = Math.addExact(bytes, event(event))
@@ -530,6 +560,7 @@ data class MatchingIntakeReply(
     val result: MatchingResultEnvelope? = null,
     val ack: FundsMatchingAppliedAck? = null,
     val expectedSequence: Long? = null,
+    val expirations: List<MatchingResultEnvelope> = emptyList(),
 )
 
 enum class MatchingResultReadStatus { BATCH, PRUNED, INVALID_QUERY, INVALID_STREAM, BATCH_TOO_SMALL }
@@ -570,6 +601,7 @@ class MatchingStreamRecovery(
     val activeOrders: Int,
     val activeBytes: Long,
     val lastSourceMarketAdmissionSequence: Long = appliedThrough,
+    val settledDispatchThrough: Long = fundsSettledThrough,
 ) {
     val outstanding: List<MatchingResultEnvelope> = Collections.unmodifiableList(outstanding.toList())
 }
@@ -585,6 +617,7 @@ class MatchingRoleRecoveryState(
     val activeOrders: Int,
     val activeBytes: Long,
     queryResults: Map<MarketId, QueryFactsRecovery<MatchingResultEnvelope>> = emptyMap(),
+    val lastMatchingTimeEpochMillis: Long = 0L,
 ) {
     val queryResults: Map<MarketId, QueryFactsRecovery<MatchingResultEnvelope>> = Collections.unmodifiableMap(LinkedHashMap(queryResults))
     val active: List<FundsOrderDispatch> = Collections.unmodifiableList(active.toList())

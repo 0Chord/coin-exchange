@@ -297,6 +297,24 @@ class OrderQuerySourceCodecTest {
     }
 
     @Test
+    fun `복구 증거는 자동 만료 뒤 주문 전달보다 앞선 정산 순번을 보존한다`() {
+        val recovery = OrderQueryRecovery(1_024, 2, 2, 3, emptyList())
+        val matching = metadata(TradingServiceRole.MATCHING).copy(code = "RECOVERY", capabilityVersion = 2, recovery = recovery)
+        val funds =
+            metadata().copy(
+                code = "RECOVERY",
+                capabilityVersion = 2,
+                recovery = recovery,
+                ledgerProgress = FundsLedgerProgress(0, 0, true, FundsLedgerBatch.GENESIS_DIGEST),
+            )
+        for (reply in listOf(funds, matching)) {
+            assertEquals(recovery, codec.decodeReply(codec.encodeReply(reply)).recovery)
+        }
+        assertFailsWith<IllegalArgumentException> { recovery.copy(issued = 0, matchingAppliedThrough = 0) }
+        assertFailsWith<IllegalArgumentException> { recovery.copy(matchingAppliedThrough = 3) }
+    }
+
+    @Test
     fun `금액형 미완료 예약의 복구 증거는 수량을 만들지 않고 자산과 남은 hold를 보존한다`() {
         val budgetOrder =
             OrderQueryRecoveryOrder(

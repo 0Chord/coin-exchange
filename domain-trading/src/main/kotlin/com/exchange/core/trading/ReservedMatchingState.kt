@@ -15,6 +15,7 @@ import com.exchange.core.matching.RestingOrderSnapshot
 import com.exchange.core.matching.SubmitOrderPlan
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import java.util.TreeSet
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 /** 단일 서비스 스레드에서 입력 prefix·주문장·결과 전달 의무를 함께 변경하는 매칭 소유자다. */
@@ -30,13 +31,35 @@ class ReservedMatchingState(
         var lastSourceMarketAdmissionSequence = 0L
         var resultIssued = 0L
         var fundsSettledThrough = 0L
+        var settledDispatchThrough = 0L
         var settledEngineSequence = 0L
         var resultBytes = 0L
         var activeOrders = 0
         var activeBytes = 0L
         private val ring = if (ringCapacity > 0) AtomicReferenceArray<MatchingResultEnvelope>(ringCapacity) else null
         private val outstanding = if (ring == null) linkedMapOf<Long, MatchingResultEnvelope>() else null
+        private var shiftedDispatchResults: MutableMap<Long, MatchingResultEnvelope>? = null
+        private var expirations: TreeSet<FundsOrderDispatch>? = null
         val outstandingCount: Long get() = resultIssued - fundsSettledThrough
+
+        fun resultForDispatch(sequence: Long): MatchingResultEnvelope? =
+            shiftedDispatchResults?.get(sequence)
+                ?: resultAt(sequence)?.takeIf { it.dispatchedInput?.dispatchSequence == sequence }
+
+        fun nextExpiration(): FundsOrderDispatch? = expirations?.first()
+
+        fun trackExpiration(input: FundsOrderDispatch) {
+            if (input.order.expiresAtEpochMillis == null) return
+            val deadlines = expirations ?: TreeSet(expirationOrder).also { expirations = it }
+            check(deadlines.add(input))
+        }
+
+        fun forgetExpiration(input: FundsOrderDispatch) {
+            if (input.order.expiresAtEpochMillis == null) return
+            val deadlines = checkNotNull(expirations)
+            check(deadlines.remove(input))
+            if (deadlines.isEmpty()) expirations = null
+        }
 
         fun resultAt(sequence: Long): MatchingResultEnvelope? {
             val slots = ring ?: return checkNotNull(outstanding)[sequence]
@@ -46,6 +69,11 @@ class ReservedMatchingState(
         }
 
         fun retain(result: MatchingResultEnvelope) {
+            val dispatch = result.dispatchedInput?.dispatchSequence
+            if (dispatch != null && dispatch != result.resultSequence) {
+                val index = shiftedDispatchResults ?: HashMap<Long, MatchingResultEnvelope>().also { shiftedDispatchResults = it }
+                check(index.put(dispatch, result) == null)
+            }
             val slots = ring
             if (slots == null) {
                 check(checkNotNull(outstanding).put(result.resultSequence, result) == null)
@@ -57,6 +85,12 @@ class ReservedMatchingState(
         }
 
         fun retire(result: MatchingResultEnvelope) {
+            val dispatch = result.dispatchedInput?.dispatchSequence
+            if (dispatch != null && dispatch != result.resultSequence) {
+                val index = checkNotNull(shiftedDispatchResults)
+                check(index.remove(dispatch) === result)
+                if (index.isEmpty()) shiftedDispatchResults = null
+            }
             val slots = ring
             if (slots == null) {
                 check(checkNotNull(outstanding).remove(result.resultSequence) === result)
@@ -77,6 +111,11 @@ class ReservedMatchingState(
             sequence: Long,
             capacity: Int,
         ): Int = ((sequence - 1) % capacity).toInt()
+
+        companion object {
+            val expirationOrder =
+                compareBy<FundsOrderDispatch> { checkNotNull(it.order.expiresAtEpochMillis) }.thenBy { it.dispatchSequence }
+        }
     }
 
     private class Data(
@@ -99,6 +138,12 @@ class ReservedMatchingState(
         var resultEntries = 0
         var resultBytes = 0L
         var activeBytes = 0L
+        var lastMatchingTimeEpochMillis = 0L
+
+        fun observeTime(timestamp: Long): Long {
+            lastMatchingTimeEpochMillis = maxOf(lastMatchingTimeEpochMillis, timestamp)
+            return lastMatchingTimeEpochMillis
+        }
     }
 
     private class PublishedResults(
@@ -153,7 +198,10 @@ class ReservedMatchingState(
         return InitializationReceipt.INITIALIZED
     }
 
-    fun apply(input: FundsOrderDispatch): MatchingIntakeReply {
+    fun apply(
+        input: FundsOrderDispatch,
+        timestamp: Long = 0L,
+    ): MatchingIntakeReply {
         val state = usable()
         if (input.formatVersion != configuration.inputContractVersion || input.dispatchSequence <= 0 ||
             !configuration.matches(input.stream)
@@ -164,12 +212,11 @@ class ReservedMatchingState(
 
         fun ack() = FundsMatchingAppliedAck(input.stream, progress.appliedThrough, configuration.context(input.stream.marketId))
         if (input.dispatchSequence <= progress.appliedThrough) {
-            val old = progress.resultAt(input.dispatchSequence)
-            return when {
-                old == null -> MatchingIntakeReply(MatchingIntakeStatus.PRUNED, ack = ack())
-                old.input != input -> MatchingIntakeReply(MatchingIntakeStatus.CONTENT_CONFLICT)
-                else -> MatchingIntakeReply(MatchingIntakeStatus.DUPLICATE, old, ack())
-            }
+            val old = progress.resultForDispatch(input.dispatchSequence)
+            if (old != null && old.input != input) return MatchingIntakeReply(MatchingIntakeStatus.CONTENT_CONFLICT)
+            observeTime(state, timestamp)
+            if (old == null) return MatchingIntakeReply(MatchingIntakeStatus.PRUNED, ack = ack())
+            return MatchingIntakeReply(MatchingIntakeStatus.DUPLICATE, old, ack())
         }
         val next = next(progress.appliedThrough)
         if (next == null) return MatchingIntakeReply(MatchingIntakeStatus.SEQUENCE_EXHAUSTED)
@@ -180,7 +227,7 @@ class ReservedMatchingState(
                 require(input.admissionSequence <= progress.lastSourceAdmissionSequence) { "cancellation precedes its admission" }
                 require(input.marketAdmissionSequence <= progress.lastSourceMarketAdmissionSequence)
                 val target = requireNotNull(input.cancel).targetInputSequence
-                val known = state.active[input.stream.marketId to input.order.orderId] ?: progress.resultAt(target)?.input
+                val known = state.active[input.stream.marketId to input.order.orderId] ?: progress.resultForDispatch(target)?.input
                 known?.let { MatchingInputValidation.requireCancellationOrigin(input, it) }
             } else {
                 require(input.admissionSequence > progress.lastSourceAdmissionSequence) { "source admission does not advance" }
@@ -193,27 +240,51 @@ class ReservedMatchingState(
         } catch (_: ArithmeticException) {
             return MatchingIntakeReply(MatchingIntakeStatus.INVALID_INPUT)
         }
+        val matchingTime = observeTime(state, timestamp)
+        val expirations = expireDue(state, progress, matchingTime)
+        val nextDeadline = progress.nextExpiration()?.order?.expiresAtEpochMillis
         val before = state.engine.lastEngineSequence(input.stream.marketId)
-        if (before == Long.MAX_VALUE || progress.resultIssued == Long.MAX_VALUE) {
-            return MatchingIntakeReply(MatchingIntakeStatus.SEQUENCE_EXHAUSTED)
-        }
-        if (input.isCancellation) return applyCancellation(state, progress, input, before)
+        val resultSequence = next(progress.resultIssued)
+        val reply =
+            when {
+                before == Long.MAX_VALUE || resultSequence == null -> MatchingIntakeReply(MatchingIntakeStatus.SEQUENCE_EXHAUSTED)
+                nextDeadline != null && nextDeadline <= matchingTime -> MatchingIntakeReply(MatchingIntakeStatus.BUSY)
+                else -> applyNext(state, progress, input, matchingTime, before, resultSequence)
+            }
+        return if (expirations.isEmpty()) reply else reply.copy(expirations = expirations)
+    }
+
+    private fun applyNext(
+        state: Data,
+        progress: Progress,
+        input: FundsOrderDispatch,
+        matchingTime: Long,
+        before: Long,
+        resultSequence: Long,
+    ): MatchingIntakeReply {
+        if (input.isCancellation) return applyCancellation(state, progress, input, before, resultSequence)
+        val deadline = input.order.expiresAtEpochMillis
+        val expiredAt = matchingTime.takeIf { deadline != null && deadline <= it }
         // 어떤 제출 이벤트도 고정폭만으로 32 byte 이상이다. 이 보수적 하한을 넘는 계획은
         // 전체 결과에도 들어갈 수 없으므로 작은 byte 예산에서 거대한 임시 목록을 만들지 않는다.
         val candidateEvents = minOf(configuration.limits.maxResultEvents.toLong(), configuration.limits.maxSingleResultBytes / 32).toInt()
-        val prepared = state.engine.prepareSubmitBounded(MatchingInputValidation.command(input), candidateEvents)
+        val prepared =
+            if (expiredAt == null) {
+                state.engine.prepareSubmitBounded(MatchingInputValidation.command(input), candidateEvents)
+            } else {
+                null
+            }
         if (prepared is BoundedSubmitPreparation.SequenceExhausted) return MatchingIntakeReply(MatchingIntakeStatus.SEQUENCE_EXHAUSTED)
         var plan = (prepared as? BoundedSubmitPreparation.Prepared)?.plan
         var result =
-            if (plan ==
-                null
-            ) {
-                rejected(input, before, MatchingNotExecutedReason.RESULT_TOO_LARGE)
-            } else {
-                matched(state, input, plan, before)
+            when {
+                expiredAt != null -> rejected(input, before, resultSequence, MatchingNotExecutedReason.EXPIRED, expiredAt)
+                plan == null -> rejected(input, before, resultSequence, MatchingNotExecutedReason.RESULT_TOO_LARGE)
+                else -> matched(state, input, plan, before, resultSequence)
             }
         if (configuration.exceedsResultBudget(result)) {
-            result = rejected(input, before, MatchingNotExecutedReason.RESULT_TOO_LARGE)
+            check(expiredAt == null) { "matching result budget cannot retain an expired admission" }
+            result = rejected(input, before, resultSequence, MatchingNotExecutedReason.RESULT_TOO_LARGE)
             plan = null
         }
         var removed =
@@ -242,20 +313,13 @@ class ReservedMatchingState(
             progress.activeOrders.toLong() - removed.size + (if (add) 1 else 0) > local.maxActiveOrders ||
             activeBytesAfter() > configuration.limits.maxActiveBytes || localBytesAfter() > local.maxActiveBytes
         ) {
-            result = rejected(input, before, MatchingNotExecutedReason.ACTIVE_ORDER_LIMIT)
+            result = rejected(input, before, resultSequence, MatchingNotExecutedReason.ACTIVE_ORDER_LIMIT)
             plan = null
             removed = emptyList()
             add = false
         }
         val bytes = result.canonicalBytes
-        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstandingCount >= local.maxResultEntries ||
-            bytes > configuration.limits.maxResultBytes - state.resultBytes || bytes > local.maxResultBytes - progress.resultBytes
-        ) {
-            return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
-        }
-        if (state.queryResults != null && !state.queryResults.canRecord(input.stream.marketId, configuration.queryResultCharge(result))) {
-            return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
-        }
+        if (!canRetain(state, progress, result)) return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
         MatchingInputValidation.requireResult(configuration, result)
         val newActiveBytes = activeBytesAfter()
         val newLocalBytes = localBytesAfter()
@@ -266,8 +330,14 @@ class ReservedMatchingState(
         // 여기부터는 일부 쓰기가 끝났을 수 있다. 예상 밖 오류는 롤백 성공으로 꾸미지 않고 소유자를 차단한다.
         mutate {
             if (plan != null) state.engine.apply(plan)
-            for (effect in removed) state.active.remove(input.stream.marketId to effect.orderId)
-            if (add) check(state.active.put(input.stream.marketId to input.order.orderId, input) == null)
+            for (effect in removed) {
+                check(state.active.remove(input.stream.marketId to effect.orderId) == effect.origin)
+                progress.forgetExpiration(effect.origin)
+            }
+            if (add) {
+                check(state.active.put(input.stream.marketId to input.order.orderId, input) == null)
+                progress.trackExpiration(input)
+            }
             progress.retain(result)
             state.queryResults?.record(result)
             progress.appliedThrough = input.dispatchSequence
@@ -290,7 +360,70 @@ class ReservedMatchingState(
                 }
             }
         }
-        return MatchingIntakeReply(MatchingIntakeStatus.APPLIED, result, ack())
+        val ack = FundsMatchingAppliedAck(input.stream, progress.appliedThrough, configuration.context(input.stream.marketId))
+        return MatchingIntakeReply(MatchingIntakeStatus.APPLIED, result, ack)
+    }
+
+    /** 이미 관측한 마감은 구 리더보다 시계가 느린 새 리더에서도 즉시 처리할 수 있다. */
+    fun nextExpirationEpochMillis(): Long? {
+        val state = usable()
+        var earliest: Long? = null
+        for (progress in state.markets.values) {
+            val deadline = progress.nextExpiration()?.order?.expiresAtEpochMillis ?: continue
+            if (deadline <= state.lastMatchingTimeEpochMillis) return 0L
+            if (earliest == null || deadline < earliest) earliest = deadline
+        }
+        return earliest
+    }
+
+    fun expireDue(
+        marketId: MarketId,
+        timestamp: Long,
+    ): List<MatchingResultEnvelope> {
+        val state = usable()
+        val progress = state.markets.getValue(marketId)
+        return expireDue(state, progress, observeTime(state, timestamp))
+    }
+
+    private fun observeTime(
+        state: Data,
+        timestamp: Long,
+    ): Long = if (configuration.inputContractVersion == 2) state.observeTime(timestamp) else 0L
+
+    private fun expireDue(
+        state: Data,
+        progress: Progress,
+        matchingTime: Long,
+    ): List<MatchingResultEnvelope> {
+        var origin = progress.nextExpiration() ?: return emptyList()
+        if (checkNotNull(origin.order.expiresAtEpochMillis) > matchingTime) return emptyList()
+        val expirations = ArrayList<MatchingResultEnvelope>()
+        while (checkNotNull(origin.order.expiresAtEpochMillis) <= matchingTime) {
+            val before = state.engine.lastEngineSequence(origin.stream.marketId)
+            val resultSequence = next(progress.resultIssued) ?: break
+            if (before == Long.MAX_VALUE) break
+            val reply = applyCancellation(state, progress, origin, before, resultSequence, expiredAt = matchingTime)
+            if (reply.status == MatchingIntakeStatus.BUSY) break
+            expirations += checkNotNull(reply.result)
+            origin = progress.nextExpiration() ?: break
+        }
+        return expirations
+    }
+
+    private fun canRetain(
+        state: Data,
+        progress: Progress,
+        result: MatchingResultEnvelope,
+    ): Boolean {
+        val local = configuration.limits.marketLimits.getValue(result.stream.marketId)
+        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstandingCount >= local.maxResultEntries) {
+            return false
+        }
+        val bytes = result.canonicalBytes
+        if (bytes > configuration.limits.maxResultBytes - state.resultBytes || bytes > local.maxResultBytes - progress.resultBytes) {
+            return false
+        }
+        return state.queryResults?.canRecord(result.stream.marketId, configuration.queryResultCharge(result)) != false
     }
 
     /** 전체 결과의 단일건·누적 예산을 확인한 뒤에만 취소 후보와 prefix를 함께 반영한다. */
@@ -299,43 +432,49 @@ class ReservedMatchingState(
         progress: Progress,
         input: FundsOrderDispatch,
         before: Long,
+        resultSequence: Long,
+        expiredAt: Long? = null,
     ): MatchingIntakeReply {
-        val plan = state.engine.prepareCancel(MatchingInputValidation.cancelCommand(input))
+        val command =
+            if (expiredAt == null) MatchingInputValidation.cancelCommand(input) else MatchingInputValidation.expirationCommand(input)
+        val plan = state.engine.prepareCancel(command)
         val origin = state.active[input.stream.marketId to input.order.orderId]
         val event = plan.event
-        check(event !is OrderCancelRejected || event.reason == "order not found") { "matching cancellation owner differs" }
+        check(event !is OrderCancelRejected || (expiredAt == null && event.reason == "order not found")) {
+            "matching cancellation owner differs"
+        }
+        val disposition = if (expiredAt == null) MatchingOrderDisposition.CANCELLED else MatchingOrderDisposition.EXPIRED
         val effects =
             if (event is OrderCancelled) {
                 listOf(
-                    MatchingOrderEffect(checkNotNull(origin), event.remainingQuantity, Quantity.ZERO, MatchingOrderDisposition.CANCELLED),
+                    MatchingOrderEffect(checkNotNull(origin), event.remainingQuantity, Quantity.ZERO, disposition),
                 )
             } else {
                 check(origin == null) { "matching cancellation origin remains without an order" }
                 emptyList()
             }
+        val outcome =
+            when {
+                expiredAt != null -> MatchingOutcome.EXPIRED
+                event is OrderCancelled -> MatchingOutcome.CANCELLED
+                else -> MatchingOutcome.CANCEL_REJECTED
+            }
         val result =
             MatchingResultEnvelope(
                 configuration.resultStream(input.stream.marketId),
-                input.dispatchSequence,
+                resultSequence,
                 input,
-                if (event is OrderCancelled) MatchingOutcome.CANCELLED else MatchingOutcome.CANCEL_REJECTED,
+                outcome,
                 null,
                 before,
                 plan.lastEngineSequence,
                 plan.events,
                 effects,
+                expiredAtEpochMillis = expiredAt,
             )
         MatchingInputValidation.requireResult(configuration, result)
         val bytes = result.canonicalBytes
-        val local = configuration.limits.marketLimits.getValue(input.stream.marketId)
-        if (state.resultEntries >= configuration.limits.maxResultEntries || progress.outstandingCount >= local.maxResultEntries ||
-            bytes > configuration.limits.maxResultBytes - state.resultBytes || bytes > local.maxResultBytes - progress.resultBytes
-        ) {
-            return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
-        }
-        if (state.queryResults != null && !state.queryResults.canRecord(input.stream.marketId, configuration.queryResultCharge(result))) {
-            return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
-        }
+        if (!canRetain(state, progress, result)) return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
         val releasedBytes = if (effects.isEmpty()) 0L else MatchingResultCharge.active(checkNotNull(origin))
         val activeBytes = Math.subtractExact(state.activeBytes, releasedBytes)
         val localActiveBytes = Math.subtractExact(progress.activeBytes, releasedBytes)
@@ -346,12 +485,13 @@ class ReservedMatchingState(
             state.engine.apply(plan)
             if (effects.isNotEmpty()) {
                 check(state.active.remove(input.stream.marketId to input.order.orderId) == origin)
+                progress.forgetExpiration(checkNotNull(origin))
                 progress.activeOrders--
                 state.engine.releaseTerminalOrderIdentity(input.stream.marketId, input.order.orderId)
             }
             progress.retain(result)
             state.queryResults?.record(result)
-            progress.appliedThrough = input.dispatchSequence
+            if (expiredAt == null) progress.appliedThrough = input.dispatchSequence
             progress.resultIssued = result.resultSequence
             progress.resultBytes = localResultBytes
             progress.activeBytes = localActiveBytes
@@ -359,11 +499,13 @@ class ReservedMatchingState(
             state.resultBytes = resultBytes
             state.resultEntries = resultEntries
         }
-        return MatchingIntakeReply(
-            MatchingIntakeStatus.APPLIED,
-            result,
-            FundsMatchingAppliedAck(input.stream, progress.appliedThrough, configuration.context(input.stream.marketId)),
-        )
+        val ack =
+            if (expiredAt == null) {
+                FundsMatchingAppliedAck(input.stream, progress.appliedThrough, configuration.context(input.stream.marketId))
+            } else {
+                null
+            }
+        return MatchingIntakeReply(MatchingIntakeStatus.APPLIED, result, ack)
     }
 
     val queryRetentionConfiguration: QueryRetentionConfiguration? get() = configuration.queryRetention
@@ -530,10 +672,15 @@ class ReservedMatchingState(
                 retired.last().resultSequence == ack.through,
         )
         var expected = progress.fundsSettledThrough
+        var settledDispatch = progress.settledDispatchThrough
         var bytes = 0L
         for (result in retired) {
             check(result.resultSequence == Math.addExact(expected, 1))
             expected = result.resultSequence
+            result.dispatchedInput?.let { input ->
+                check(input.dispatchSequence == Math.addExact(settledDispatch, 1))
+                settledDispatch = input.dispatchSequence
+            }
             bytes = Math.addExact(bytes, result.canonicalBytes)
         }
         val remainingBytes = Math.subtractExact(progress.resultBytes, bytes)
@@ -542,6 +689,7 @@ class ReservedMatchingState(
         mutate {
             for (result in retired) progress.retire(result)
             progress.fundsSettledThrough = ack.through
+            progress.settledDispatchThrough = settledDispatch
             progress.settledEngineSequence = retired.last().engineSequenceAfter
             progress.resultBytes = remainingBytes
             state.resultBytes = totalBytes
@@ -603,6 +751,7 @@ class ReservedMatchingState(
                     progress.activeOrders,
                     progress.activeBytes,
                     progress.lastSourceMarketAdmissionSequence,
+                    progress.settledDispatchThrough,
                 )
             },
             state.resultEntries,
@@ -612,6 +761,7 @@ class ReservedMatchingState(
             state.queryResults?.let { retained ->
                 configuration.markets.associate { it.market.marketId to retained.snapshot(it.market.marketId) }
             } ?: emptyMap(),
+            state.lastMatchingTimeEpochMillis,
         )
     }
 
@@ -622,7 +772,10 @@ class ReservedMatchingState(
             require(saved.configuration == configuration && saved.lifecycle == TradingLifecycle.RUNNING) {
                 "matching recovery configuration or lifecycle differs"
             }
+            require(saved.lastMatchingTimeEpochMillis >= 0L)
+            require(configuration.inputContractVersion == 2 || saved.lastMatchingTimeEpochMillis == 0L)
             val restored = Data(configuration, ringCapacity)
+            restored.observeTime(saved.lastMatchingTimeEpochMillis)
             validateRecovery(saved, restored)
             restoreQueryResults(saved, restored)
             data = restored
@@ -652,9 +805,13 @@ class ReservedMatchingState(
             var marketAdmission =
                 Math.subtractExact(
                     row.lastSourceMarketAdmissionSequence,
-                    query.entries.count { !it.input.isCancellation }.toLong(),
+                    query.entries.count { it.dispatchedInput?.isCancellation == false }.toLong(),
                 )
-            require(marketAdmission in 0..query.retiredThrough) { "query result source market frontier differs" }
+            val retiredDispatch = Math.subtractExact(row.appliedThrough, query.entries.count { it.dispatchedInput != null }.toLong())
+            require(retiredDispatch in 0..query.retiredThrough && marketAdmission in 0..retiredDispatch) {
+                "query result source market frontier differs"
+            }
+            var appliedDispatch = retiredDispatch
             if (query.retiredThrough == 0L) {
                 require(query.entries.isEmpty() || query.entries.first().engineSequenceBefore == 0L) {
                     "initial query result frontier contains past matching events"
@@ -668,7 +825,15 @@ class ReservedMatchingState(
                 engine = result.engineSequenceAfter
                 row.outstanding.firstOrNull { it.resultSequence == result.resultSequence }?.let { require(it == result) }
                 require(result.input.admissionSequence <= row.lastSourceAdmissionSequence)
-                if (result.input.isCancellation) {
+                result.expiredAtEpochMillis?.let { require(it <= restored.lastMatchingTimeEpochMillis) }
+                val dispatchedInput = result.dispatchedInput
+                if (dispatchedInput == null) {
+                    require(result.input.dispatchSequence <= appliedDispatch)
+                } else {
+                    appliedDispatch = Math.addExact(appliedDispatch, 1L)
+                    require(dispatchedInput.dispatchSequence == appliedDispatch)
+                }
+                if (dispatchedInput?.isCancellation != false) {
                     require(result.input.marketAdmissionSequence <= marketAdmission)
                     if (sourceAdmission > 0L) require(result.input.admissionSequence <= sourceAdmission)
                 } else {
@@ -681,7 +846,7 @@ class ReservedMatchingState(
                 }
             }
             require(sourceAdmission == 0L || sourceAdmission == row.lastSourceAdmissionSequence)
-            require(marketAdmission == row.lastSourceMarketAdmissionSequence)
+            require(marketAdmission == row.lastSourceMarketAdmissionSequence && appliedDispatch == row.appliedThrough)
             engine?.let { require(it == restored.engine.lastEngineSequence(row.stream.marketId)) }
             if (query.entries.isNotEmpty()) {
                 validateSuffix(
@@ -697,6 +862,7 @@ class ReservedMatchingState(
                         row.activeOrders,
                         row.activeBytes,
                         row.lastSourceMarketAdmissionSequence,
+                        retiredDispatch,
                     ),
                     restored.engine.restingOrders(row.stream.marketId),
                     restored.active,
@@ -739,7 +905,12 @@ class ReservedMatchingState(
         for (row in saved.streams) {
             val progress = restored.markets.getValue(row.stream.marketId)
             val local = configuration.limits.marketLimits.getValue(row.stream.marketId)
-            require(row.appliedThrough >= 0 && row.resultIssued == row.appliedThrough && row.fundsSettledThrough in 0..row.resultIssued)
+            require(row.appliedThrough in 0..row.resultIssued && row.fundsSettledThrough in 0..row.resultIssued)
+            require(row.settledDispatchThrough in 0..minOf(row.appliedThrough, row.fundsSettledThrough))
+            val expirations = row.resultIssued - row.appliedThrough
+            require(expirations <= row.lastSourceMarketAdmissionSequence)
+            require(expirations == 0L || restored.lastMatchingTimeEpochMillis > 0L)
+            require(row.fundsSettledThrough - row.settledDispatchThrough <= row.settledEngineSequence)
             require(
                 row.lastSourceMarketAdmissionSequence in 0..row.appliedThrough &&
                     row.lastSourceAdmissionSequence >= row.lastSourceMarketAdmissionSequence &&
@@ -747,7 +918,8 @@ class ReservedMatchingState(
                     (row.appliedThrough == 0L) == (row.lastSourceAdmissionSequence == 0L),
             )
             if (configuration.inputContractVersion == 1) {
-                require(row.lastSourceMarketAdmissionSequence == row.appliedThrough)
+                require(row.lastSourceMarketAdmissionSequence == row.appliedThrough && row.resultIssued == row.appliedThrough)
+                require(row.settledDispatchThrough == row.fundsSettledThrough)
             }
             require(row.settledEngineSequence >= 0 && row.settledEngineSequence <= restored.engine.lastEngineSequence(row.stream.marketId))
             require(row.fundsSettledThrough != 0L || row.settledEngineSequence == 0L) {
@@ -759,21 +931,30 @@ class ReservedMatchingState(
                     row.outstanding.size.toLong() == row.resultIssued - row.fundsSettledThrough,
             )
             var previous = row.fundsSettledThrough
+            var appliedDispatch = row.settledDispatchThrough
             var engine = row.settledEngineSequence
             var source = 0L
             var marketSource =
                 Math.subtractExact(
                     row.lastSourceMarketAdmissionSequence,
-                    row.outstanding.count { !it.input.isCancellation }.toLong(),
+                    row.outstanding.count { it.dispatchedInput?.isCancellation == false }.toLong(),
                 )
-            require(marketSource in 0..row.fundsSettledThrough) { "matching recovery source market frontier differs" }
+            require(marketSource in 0..row.settledDispatchThrough) { "matching recovery source market frontier differs" }
             var bytes = 0L
             for (result in row.outstanding) {
                 MatchingInputValidation.requireResult(configuration, result)
                 require(!configuration.exceedsResultBudget(result)) { "outstanding result exceeds the permanent budget" }
                 require(result.input.stream == row.stream && result.resultSequence == Math.addExact(previous, 1))
                 require(result.engineSequenceBefore == engine && result.input.admissionSequence <= row.lastSourceAdmissionSequence)
-                if (!result.input.isCancellation) {
+                result.expiredAtEpochMillis?.let { require(it <= restored.lastMatchingTimeEpochMillis) }
+                val dispatchedInput = result.dispatchedInput
+                if (dispatchedInput == null) {
+                    require(result.input.dispatchSequence <= appliedDispatch)
+                } else {
+                    appliedDispatch = Math.addExact(appliedDispatch, 1L)
+                    require(dispatchedInput.dispatchSequence == appliedDispatch)
+                }
+                if (dispatchedInput?.isCancellation == false) {
                     require(result.input.admissionSequence > source)
                     require(result.input.marketAdmissionSequence == Math.addExact(marketSource, 1))
                     source = result.input.admissionSequence
@@ -781,9 +962,10 @@ class ReservedMatchingState(
                 } else {
                     require(result.input.marketAdmissionSequence <= marketSource)
                     if (source > 0L) require(result.input.admissionSequence <= source)
-                    val target = requireNotNull(result.input.cancel).targetInputSequence
-                    row.outstanding.firstOrNull { it.resultSequence == target }?.let {
-                        MatchingInputValidation.requireCancellationOrigin(result.input, it.input)
+                    result.input.cancel?.let { cancellation ->
+                        progress.resultForDispatch(cancellation.targetInputSequence)?.let { original ->
+                            MatchingInputValidation.requireCancellationOrigin(result.input, original.input)
+                        }
                     }
                 }
                 previous = result.resultSequence
@@ -793,12 +975,14 @@ class ReservedMatchingState(
             }
             require(engine == restored.engine.lastEngineSequence(row.stream.marketId)) { "matching recovery event frontier differs" }
             require(source == 0L || source == row.lastSourceAdmissionSequence)
+            require(appliedDispatch == row.appliedThrough && marketSource == row.lastSourceMarketAdmissionSequence)
             require(bytes == row.resultBytes && bytes <= local.maxResultBytes)
             progress.appliedThrough = row.appliedThrough
             progress.lastSourceAdmissionSequence = row.lastSourceAdmissionSequence
             progress.lastSourceMarketAdmissionSequence = row.lastSourceMarketAdmissionSequence
             progress.resultIssued = row.resultIssued
             progress.fundsSettledThrough = row.fundsSettledThrough
+            progress.settledDispatchThrough = row.settledDispatchThrough
             progress.settledEngineSequence = row.settledEngineSequence
             progress.resultBytes = bytes
             restored.resultEntries = Math.addExact(restored.resultEntries, row.outstanding.size)
@@ -811,7 +995,8 @@ class ReservedMatchingState(
             require(input.dispatchSequence <= progress.appliedThrough && input.admissionSequence <= progress.lastSourceAdmissionSequence)
             require(input.marketAdmissionSequence <= progress.lastSourceMarketAdmissionSequence)
             require(restored.active.put(input.stream.marketId to input.order.orderId, input) == null)
-            progress.resultAt(input.dispatchSequence)?.let { require(it.input == input) }
+            progress.resultForDispatch(input.dispatchSequence)?.let { require(it.input == input) }
+            progress.trackExpiration(input)
             val charge = MatchingResultCharge.active(input)
             progress.activeOrders = Math.addExact(progress.activeOrders, 1)
             progress.activeBytes = Math.addExact(progress.activeBytes, charge)
@@ -866,9 +1051,9 @@ class ReservedMatchingState(
         val remaining = book.associate { it.orderId to it.remainingQuantity }.toMutableMap()
         val origins = active.filterKeys { it.first == row.stream.marketId }.mapKeys { it.key.second }.toMutableMap()
         for (result in row.outstanding.asReversed()) {
-            if (result.input.isCancellation) {
-                require(result.input.order.orderId !in remaining) { "cancelled or rejected target remains active" }
-                if (result.outcome == MatchingOutcome.CANCELLED) {
+            if (result.input.isCancellation || result.outcome == MatchingOutcome.EXPIRED) {
+                require(result.input.order.orderId !in remaining) { "removed or rejected target remains active" }
+                if (result.outcome != MatchingOutcome.CANCEL_REJECTED) {
                     val effect = result.effects.single()
                     remaining[effect.orderId] = requireNotNull(effect.beforeQuantity)
                     origins[effect.orderId] = effect.origin
@@ -898,7 +1083,10 @@ class ReservedMatchingState(
         }
         val prefixOrigins = origins.values.toList()
         val settledAdmissions =
-            Math.subtractExact(row.lastSourceMarketAdmissionSequence, row.outstanding.count { !it.input.isCancellation }.toLong())
+            Math.subtractExact(
+                row.lastSourceMarketAdmissionSequence,
+                row.outstanding.count { it.dispatchedInput?.isCancellation == false }.toLong(),
+            )
         require(prefixOrigins.map { it.dispatchSequence }.distinct().size == prefixOrigins.size) {
             "matching recovery prefix input identity differs"
         }
@@ -919,7 +1107,7 @@ class ReservedMatchingState(
                             }
                         }.thenBy { it.marketAdmissionSequence },
                 ).map { origin ->
-                    require(origin.dispatchSequence <= row.fundsSettledThrough)
+                    require(origin.dispatchSequence <= row.settledDispatchThrough)
                     require(origin.marketAdmissionSequence <= settledAdmissions) { "matching recovery prefix admission is not issued" }
                     MatchingCheckpoint.Order(
                         origin.order.orderId,
@@ -940,11 +1128,35 @@ class ReservedMatchingState(
                 MatchingCheckpoint(listOf(MatchingCheckpoint.Market(row.stream.marketId, row.settledEngineSequence, beforeOrders))),
             )
         }
+        var expiryFloor = 0L
         for (result in row.outstanding) {
-            if (result.input.isCancellation) {
-                val plan = engine.prepareCancel(MatchingInputValidation.cancelCommand(result.input))
-                require(plan.events == result.events) { "matching recovery cancellation differs from its book prefix" }
-                if (result.outcome == MatchingOutcome.CANCELLED) {
+            val expiredAt = result.expiredAtEpochMillis
+            if (expiredAt != null) {
+                require(expiredAt >= expiryFloor) { "matching recovery expiry time regressed" }
+                expiryFloor = expiredAt
+            }
+            val expiration = result.outcome == MatchingOutcome.EXPIRED
+            if (expiration) {
+                val next =
+                    origins.values.asSequence().filter { it.order.expiresAtEpochMillis != null }.minWithOrNull(
+                        Progress.expirationOrder,
+                    )
+                require(next == result.input) { "matching recovery expiry is not the next due order" }
+            } else if (expiryFloor > 0L) {
+                require(origins.values.none { origin -> origin.order.expiresAtEpochMillis?.let { it <= expiryFloor } == true }) {
+                    "matching recovery applied an input before clearing due orders"
+                }
+            }
+            if (result.input.isCancellation || expiration) {
+                val command =
+                    if (expiration) {
+                        MatchingInputValidation.expirationCommand(result.input)
+                    } else {
+                        MatchingInputValidation.cancelCommand(result.input)
+                    }
+                val plan = engine.prepareCancel(command)
+                require(plan.events == result.events) { "matching recovery removal differs from its book prefix" }
+                if (result.outcome != MatchingOutcome.CANCEL_REJECTED) {
                     val effect = result.effects.single()
                     require(origins[effect.orderId] == effect.origin) { "matching recovery cancellation origin differs" }
                     origins.remove(effect.orderId)
@@ -952,13 +1164,13 @@ class ReservedMatchingState(
                     require(result.input.order.orderId !in origins)
                 }
                 engine.apply(plan)
-                if (result.outcome == MatchingOutcome.CANCELLED) {
+                if (result.outcome != MatchingOutcome.CANCEL_REJECTED) {
                     engine.releaseTerminalOrderIdentity(row.stream.marketId, result.input.order.orderId)
                 }
                 continue
             }
             if (result.outcome == MatchingOutcome.NOT_EXECUTED) {
-                validateRejection(result, engine, origins)
+                if (result.reason != MatchingNotExecutedReason.EXPIRED) validateRejection(result, engine, origins)
                 continue
             }
             val plan = engine.prepareSubmit(MatchingInputValidation.command(result.input))
@@ -1049,7 +1261,9 @@ class ReservedMatchingState(
                 order.price == input.order.price &&
                 order.originalQuantity == input.order.quantity,
         )
-        require(input.order.timeInForce == TimeInForce.GTC) { "only GTC may rest in the order book" }
+        require(input.order.timeInForce == TimeInForce.GTC || input.order.timeInForce == TimeInForce.GTD) {
+            "only GTC or GTD may rest in the order book"
+        }
         require(order.remainingQuantity.value > 0 && order.remainingQuantity <= input.order.quantity)
         configuration.context(input.stream.marketId).market.requireOrderUnits(order.price, order.remainingQuantity)
     }
@@ -1059,10 +1273,11 @@ class ReservedMatchingState(
         input: FundsOrderDispatch,
         plan: SubmitOrderPlan,
         before: Long,
+        resultSequence: Long,
     ): MatchingResultEnvelope =
         MatchingResultEnvelope(
             configuration.resultStream(input.stream.marketId),
-            input.dispatchSequence,
+            resultSequence,
             input,
             MatchingOutcome.MATCHED,
             null,
@@ -1119,11 +1334,13 @@ class ReservedMatchingState(
     private fun rejected(
         input: FundsOrderDispatch,
         before: Long,
+        resultSequence: Long,
         reason: MatchingNotExecutedReason,
+        expiredAt: Long? = null,
     ): MatchingResultEnvelope =
         MatchingResultEnvelope(
             configuration.resultStream(input.stream.marketId),
-            input.dispatchSequence,
+            resultSequence,
             input,
             MatchingOutcome.NOT_EXECUTED,
             reason,
@@ -1131,6 +1348,7 @@ class ReservedMatchingState(
             before,
             emptyList(),
             listOf(MatchingOrderEffect(input, input.order.quantity, input.order.quantity, MatchingOrderDisposition.NOT_EXECUTED)),
+            expiredAtEpochMillis = expiredAt,
         )
 
     private fun usable(): Data {

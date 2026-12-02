@@ -44,6 +44,7 @@ message SplitMarketSettlementProgress {
   optional string market_id = 1;
   optional int64 dispatch_issued = 2;
   optional int64 settled_result_through = 3;
+  optional int64 settled_dispatch_through = 4;
 }
 
 enum SplitRole {
@@ -139,6 +140,7 @@ message SplitOrderInput {
   optional int64 price = 7;
   optional int64 quantity = 8;
   optional int64 quote_budget = 9;
+  optional int64 expires_at_epoch_millis = 10;
 }
 
 message SplitFeePolicy {

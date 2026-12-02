@@ -39,7 +39,7 @@ internal class PublicOrderBook(
     fun apply(result: MatchingResultEnvelope) {
         require(result.stream == expectedStream) { "호가 매칭 결과의 출처가 다릅니다" }
         val sequence = result.resultSequence
-        require(sequence > 0 && sequence - 1 == appliedThrough && sequence == result.input.dispatchSequence) {
+        require(sequence > 0 && sequence - 1 == appliedThrough) {
             "호가 매칭 결과가 연속되지 않습니다: 처리=$appliedThrough, 수신=$sequence"
         }
 
@@ -58,7 +58,7 @@ internal class PublicOrderBook(
                 }
             }
 
-            MatchingOutcome.CANCELLED -> {
+            MatchingOutcome.CANCELLED, MatchingOutcome.EXPIRED -> {
                 val cancelled = result.effects.single()
                 stageQuantity(updated, cancelled, -requireNotNull(cancelled.beforeQuantity).value)
             }

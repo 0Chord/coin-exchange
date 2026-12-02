@@ -85,8 +85,12 @@ internal class BoundedTradingStateCodec {
         val hasMarketOrders =
             state.liveOrders.any { it.order.orderType == OrderType.MARKET } ||
                 state.inbox.channels.any { channel -> channel.entries.any { it.intent.orderType == OrderType.MARKET } }
+        val hasExpiringOrders =
+            state.liveOrders.any { it.order.timeInForce == TimeInForce.GTD } ||
+                state.inbox.channels.any { channel -> channel.entries.any { it.intent.timeInForce == TimeInForce.GTD } }
         val version =
             when {
+                hasExpiringOrders -> 5
                 hasMarketOrders -> 4
                 state.inbox.channels.any { it.cancelEntries.isNotEmpty() } -> 3
                 else -> 2
@@ -195,7 +199,7 @@ internal class BoundedTradingStateCodec {
         val input = DataInputStream(checked)
         require(input.readInt() == MAGIC) { "unsupported bounded snapshot" }
         val version = input.readInt()
-        require(version in 2..4) { "unsupported bounded snapshot" }
+        require(version in 2..5) { "unsupported bounded snapshot" }
         require(input.readLong() == expectedPosition) { "snapshot framework position differs" }
         val manifest = decodeManifest(input.blob(MAX_MANIFEST_BYTES))
         require(manifest == expected) { "snapshot execution manifest differs" }
@@ -429,6 +433,7 @@ internal class BoundedTradingStateCodec {
         out.writeLong(o.price?.value ?: -1L)
         out.writeLong(o.quantity?.value ?: -1L)
         if (o.orderType == OrderType.MARKET) out.nullableLong(o.quoteBudget?.value)
+        if (o.timeInForce == TimeInForce.GTD) out.writeLong(requireNotNull(o.expiresAtEpochMillis))
     }
 
     private fun readOrder(
@@ -445,6 +450,13 @@ internal class BoundedTradingStateCodec {
         val quantity = i.readLong()
         require(orderType != OrderType.MARKET || version >= 4) { "market order in a legacy snapshot" }
         val budget = if (orderType == OrderType.MARKET) i.nullableLong()?.let(::Amount) else null
+        val expiresAt =
+            if (timeInForce == TimeInForce.GTD) {
+                require(version >= 5)
+                i.readLong()
+            } else {
+                null
+            }
         return OrderAdmissionInput(
             market,
             orderId,
@@ -455,6 +467,7 @@ internal class BoundedTradingStateCodec {
             price.takeIf { it != -1L }?.let(::Price),
             quantity.takeIf { it != -1L }?.let(::Quantity),
             budget,
+            expiresAtEpochMillis = expiresAt,
         )
     }
 
@@ -470,6 +483,7 @@ internal class BoundedTradingStateCodec {
         o.writeLong(i.price?.value ?: -1L)
         o.writeLong(i.quantity?.value ?: -1L)
         if (i.orderType == OrderType.MARKET) o.nullableLong(i.quoteBudget?.value)
+        if (i.timeInForce == TimeInForce.GTD) o.writeLong(requireNotNull(i.expiresAtEpochMillis))
     }
 
     private fun readIntent(
@@ -485,6 +499,13 @@ internal class BoundedTradingStateCodec {
         val quantity = i.readLong()
         require(orderType != OrderType.MARKET || version >= 4) { "market intent in a legacy snapshot" }
         val budget = if (orderType == OrderType.MARKET) i.nullableLong()?.let(::Amount) else null
+        val expiresAt =
+            if (timeInForce == TimeInForce.GTD) {
+                require(version >= 5)
+                i.readLong()
+            } else {
+                null
+            }
         return OrderIntent(
             marketId,
             configurationVersion,
@@ -494,6 +515,7 @@ internal class BoundedTradingStateCodec {
             price.takeIf { it != -1L }?.let(::Price),
             quantity.takeIf { it != -1L }?.let(::Quantity),
             budget,
+            expiresAtEpochMillis = expiresAt,
         )
     }
 

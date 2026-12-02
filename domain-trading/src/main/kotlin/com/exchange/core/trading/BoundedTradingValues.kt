@@ -209,6 +209,7 @@ data class BoundedMarketExecutionProgress(
     val executedThrough: Long,
     val dispatchIssued: Long? = null,
     val settledResultThrough: Long? = null,
+    val settledDispatchThrough: Long? = settledResultThrough,
 )
 
 data class BoundedTradingProgress(

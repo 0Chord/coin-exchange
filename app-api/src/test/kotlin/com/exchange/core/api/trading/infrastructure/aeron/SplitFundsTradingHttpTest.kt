@@ -393,7 +393,7 @@ class SplitFundsTradingHttpTest {
                             val fill = readOrderFills(http, url, orderId).fills.single()
                             assertEquals(HttpOrderFill(tradeId, 100, 1, "TAKER", "COMPLETED", usdtFee(1)), fill)
                             val committedLedger = storedLedgerRows(harness)
-                            assertLimitIocRelease(committedLedger, user = "buyer", asset = "USDT", amount = 202)
+                            assertPartialFillRelease(committedLedger, user = "buyer", asset = "USDT", amount = 202)
 
                             val repeated = post(http, url, orderPath, request)
                             assertEquals(202, repeated.statusCode(), repeated.body())
@@ -448,9 +448,213 @@ class SplitFundsTradingHttpTest {
                     val fill = readOrderFills(http, url, orderId).fills.single()
                     assertEquals(HttpOrderFill(fill.tradeId, 100, 1, "TAKER", "COMPLETED", usdtFee(1)), fill)
                     assertEquals(fill.tradeId, readOrderFills(http, url, filledMaker).fills.single().tradeId)
-                    assertLimitIocRelease(storedLedgerRows(harness), user = "seller", asset = "BTC", amount = 2)
+                    assertPartialFillRelease(storedLedgerRows(harness), user = "seller", asset = "BTC", amount = 2)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `지정가 GTD 매수는 부분 체결 뒤 유휴 상태에서 만료되고 재기동 뒤 200을 한 번 반환한다`() {
+        withTradingNodes(archiveQuery = true, sourceRestart = true) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                val ordersPath = "/markets/BTC-USDT/orders"
+                try {
+                    val (orderId, request) =
+                        archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                            val url = wasUrl(was)
+                            prepareLimitOrderBook(harness, http, url, "seller", "SELL", listOf(100L to 1L))
+                            val expiry = Instant.ofEpochMilli(System.currentTimeMillis() + 12_000)
+                            val body = orderBody("buyer", "BUY", quantity = 3, timeInForce = TimeInForce.GTD, expiresAt = expiry)
+                            val submit = post(http, url, ordersPath, body)
+                            assertEquals(202, submit.statusCode(), submit.body())
+                            val id = json.readTree(submit.body()).path("orderId").asString()
+                            awaitQuery(harness, http, url, id, "PARTIALLY_FILLED", filled = 1, remaining = 2, cancelled = 0)
+                            awaitBalance(http, url, "USDT", sequence = 5, available = 700, reserved = 200)
+                            awaitOrderBook(http, url, through = 2, bidQuantity = 2)
+                            harness.settlementGate.paused.set(true)
+                            takeSnapshot(harness.fundsNode, harness.funds)
+                            takeSnapshot(harness.matchingNode, harness.funds)
+                            awaitExpiredGtd(http, url, id, "PENDING", filled = 1, cancelled = 2)
+                            awaitOrderBook(http, url, through = 3)
+                            awaitBalance(http, url, "USDT", sequence = 5, available = 700, reserved = 200)
+                            id to body
+                        }
+
+                    harness.funds.close()
+                    harness.fundsNode.close()
+                    harness.matchingNode.close()
+                    withRestartedTradingNodes(harness, expectedResultThrough = 2) {
+                        archiveBalanceWas(harness, run = 1, orderBookEnabled = true).use { was ->
+                            val url = wasUrl(was)
+                            awaitExpiredGtd(http, url, orderId, "PENDING", filled = 1, cancelled = 2)
+                            harness.settlementGate.paused.set(false)
+                            awaitExpiredGtd(http, url, orderId, "APPLIED", filled = 1, cancelled = 2)
+                            awaitBalance(http, url, "USDT", sequence = 6, available = 900, reserved = 0)
+                            awaitBalance(http, url, "BTC", sequence = 6, available = 1, reserved = 0)
+                            awaitOrderBook(http, url, through = 3)
+                            val ledger = storedLedgerRows(harness)
+                            assertPartialFillRelease(ledger, user = "buyer", asset = "USDT", amount = 200)
+                            assertEquals(1, readOrderFills(http, url, orderId).fills.size)
+
+                            val repeated = post(http, url, ordersPath, request)
+                            assertEquals(202, repeated.statusCode(), repeated.body())
+                            assertEquals(orderId, json.readTree(repeated.body()).path("orderId").asString())
+                            val changed =
+                                orderBody(
+                                    "buyer",
+                                    "BUY",
+                                    quantity = 3,
+                                    timeInForce = TimeInForce.GTD,
+                                    expiresAt = Instant.ofEpochMilli(System.currentTimeMillis() + 50_000),
+                                )
+                            val conflict = post(http, url, ordersPath, changed)
+                            assertEquals(409, conflict.statusCode(), conflict.body())
+                            assertEquals(ledger, storedLedgerRows(harness))
+                        }
+                    }
+                } finally {
+                    harness.settlementGate.paused.set(false)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `지정가 GTD 매도는 무입력 만료 뒤 미체결 자산을 돌려주고 주문 목록에 마감을 표시한다`() {
+        withTradingNodes(archiveQuery = true) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                    val url = wasUrl(was)
+                    prepareLimitOrderBook(harness, http, url, "buyer", "BUY", listOf(100L to 1L))
+                    val expiry = Instant.ofEpochMilli(System.currentTimeMillis() + 6_000)
+                    val body = orderBody("seller", "SELL", quantity = 3, timeInForce = TimeInForce.GTD, expiresAt = expiry)
+                    val submit = post(http, url, "/markets/BTC-USDT/orders", body)
+                    assertEquals(202, submit.statusCode(), submit.body())
+                    val orderId = json.readTree(submit.body()).path("orderId").asString()
+                    awaitOrderBook(http, url, through = 2, askQuantity = 2)
+                    awaitExpiredGtd(http, url, orderId, "APPLIED", filled = 1, cancelled = 2)
+                    awaitBalance(http, url, "BTC", sequence = 6, available = 2, reserved = 0, userId = "seller")
+                    awaitBalance(http, url, "USDT", sequence = 6, available = 100, reserved = 0, userId = "seller")
+                    awaitOrderBook(http, url, through = 3)
+                    val listRequest =
+                        HttpRequest
+                            .newBuilder(URI.create("$url/api/trading/v3/orders?userId=seller"))
+                            .timeout(Duration.ofSeconds(5))
+                            .GET()
+                            .build()
+                    val list = http.send(listRequest, HttpResponse.BodyHandlers.ofString())
+                    assertEquals(200, list.statusCode(), list.body())
+                    val order = json.readTree(list.body()).path("orders").first()
+                    assertEquals(orderId, order.path("orderId").asString())
+                    assertEquals("EXPIRED", order.path("state").asString())
+                    assertEquals(expiry, Instant.parse(order.path("expiresAt").asString()))
+                    assertPartialFillRelease(storedLedgerRows(harness), user = "seller", asset = "BTC", amount = 2)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `지정가 GTD는 매칭 리더가 바뀌어도 새 주문 없이 잔량을 만료한다`() {
+        val basePort = testSettings.availablePorts(ArchiveReplayCluster.additionalPortOffsets)
+        val fees = MakerTakerFeeRates(makerFeeRate = FeeRate.ZERO, takerFeeRate = FeeRate.ZERO)
+        val manifest = directory.resolve("gtd-failover.bin")
+        Files.write(manifest, BoundedTradingStateCodec().encodeManifest(testSettings.manifest(fees, 8)))
+        val funds = settings(manifest, TradingServiceRole.FUNDS, basePort, archiveQuery = true)
+        val matching = settings(manifest, TradingServiceRole.MATCHING, basePort, archiveQuery = true)
+        val (fundsCluster, matchingCluster) = ArchiveReplayCluster.startBoth(funds, matching)
+        fundsCluster.use {
+            matchingCluster.use {
+                MediaDriver
+                    .launch(
+                        MediaDriver
+                            .Context()
+                            .aeronDirectoryName(directory.resolve("gtd-failover-client").toString())
+                            .dirDeleteOnShutdown(true)
+                            .threadingMode(ThreadingMode.SHARED),
+                    ).use { driver ->
+                        val endpoint = prepareArchiveTrading(driver, fundsCluster, matchingCluster, tradeCount = 5)
+                        val expiry = System.currentTimeMillis() + 12_000
+                        val (buy, first) =
+                            SplitOrderDeliveryClient(endpoint, 10_000).use { client ->
+                                for (user in listOf("buyer", "seller")) {
+                                    val rotate = BoundedTradingCommand.Rotate(UserId(user), 0, 0)
+                                    assertEquals("ISSUED", client.request(SplitOrderDeliveryCommand.Control(rotate)).code)
+                                }
+                                val market = MarketId("BTC-USDT")
+                                val buyIntent =
+                                    OrderIntent(
+                                        market,
+                                        1,
+                                        Side.BUY,
+                                        OrderType.LIMIT,
+                                        TimeInForce.GTD,
+                                        Price(100),
+                                        Quantity(3),
+                                        expiresAtEpochMillis = expiry,
+                                    )
+                                val sellIntent =
+                                    OrderIntent(
+                                        market,
+                                        1,
+                                        Side.SELL,
+                                        OrderType.LIMIT,
+                                        TimeInForce.GTC,
+                                        Price(100),
+                                        Quantity(1),
+                                    )
+                                val buy = BoundedTradingCommand.Admit(RequestToken(UserId("buyer"), 0, 1, 1), buyIntent)
+                                val sell = BoundedTradingCommand.Admit(RequestToken(UserId("seller"), 0, 1, 1), sellIntent)
+                                val first = client.request(SplitOrderDeliveryCommand.Control(buy))
+                                assertEquals("ACCEPTED", first.code)
+                                assertEquals("ACCEPTED", client.request(SplitOrderDeliveryCommand.Control(sell)).code)
+                                buy to first
+                            }
+                        awaitArchiveSettlement(endpoint, 2)
+                        val oldLeader = matchingCluster.awaitLeader()
+                        matchingCluster.stopLeader(oldLeader)
+                        matchingCluster.awaitLeader(after = oldLeader)
+                        assertTrue(System.currentTimeMillis() < expiry, "새 리더가 만료 전에 선출되어야 한다")
+                        SplitOrderDeliveryClient(endpoint, 10_000).use { client ->
+                            val progress = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Progress)
+                            await("새 리더가 유휴 GTD를 만료하고 자금이 결과 3까지 처리") {
+                                val marketProgress =
+                                    client
+                                        .request(progress)
+                                        .control
+                                        ?.markets
+                                        ?.singleOrNull()
+                                marketProgress?.dispatchIssued == 2L && marketProgress.settledDispatchThrough == 2L &&
+                                    marketProgress.settledResultThrough == 3L
+                            }
+                            val repeated = client.request(SplitOrderDeliveryCommand.Control(buy))
+                            assertEquals(first.control?.admission, repeated.control?.admission)
+                            matchingCluster.assertHealthy()
+                            fundsCluster.assertHealthy()
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun awaitExpiredGtd(
+        http: HttpClient,
+        url: String,
+        orderId: String,
+        financialStatus: String,
+        filled: Long,
+        cancelled: Long,
+    ) {
+        var last: HttpResponse<String>? = null
+        await("GTD $orderId 만료 $cancelled·반환 $financialStatus", { last?.body().orEmpty() }) {
+            val response = getQuery(http, url, orderId)
+            last = response
+            val order = json.readTree(response.body())
+            response.statusCode() == 200 && order.path("timeInForce").asString() == "GTD" &&
+                order.path("state").asString() == "EXPIRED" && order.path("financialStatus").asString() == financialStatus &&
+                order.path("filledQuantity").longValue(-1) == filled && order.path("remainingQuantity").longValue(-1) == 0L &&
+                order.path("cancelledQuantity").longValue(-1) == cancelled
         }
     }
 
@@ -683,7 +887,7 @@ class SplitFundsTradingHttpTest {
         }
     }
 
-    private fun assertLimitIocRelease(
+    private fun assertPartialFillRelease(
         ledger: List<Map<String, Any?>>,
         user: String,
         asset: String,
@@ -5531,8 +5735,12 @@ class SplitFundsTradingHttpTest {
         price: Long = 100,
         sequence: Long = 1,
         timeInForce: TimeInForce = TimeInForce.GTC,
-    ) = """{"userId":"$user","channel":0,"epoch":$epoch,"sequence":$sequence,"expectedConfigurationVersion":1,""" +
-        """"side":"$side","orderType":"LIMIT","timeInForce":"$timeInForce","price":$price,"quantity":$quantity}"""
+        expiresAt: Instant? = null,
+    ): String {
+        val expiryField = if (expiresAt == null) "" else ""","expiresAt":"$expiresAt""""
+        return """{"userId":"$user","channel":0,"epoch":$epoch,"sequence":$sequence,"expectedConfigurationVersion":1,""" +
+            """"side":"$side","orderType":"LIMIT","timeInForce":"$timeInForce","price":$price,"quantity":$quantity$expiryField}"""
+    }
 
     private fun awaitQuery(
         harness: TradingHarness,

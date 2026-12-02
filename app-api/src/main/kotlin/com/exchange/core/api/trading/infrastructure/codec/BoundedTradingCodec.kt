@@ -95,11 +95,17 @@ data class BoundedMarketProgress(
     val executedThrough: Long,
     val dispatchIssued: Long? = null,
     val settledResultThrough: Long? = null,
+    val settledDispatchThrough: Long? = settledResultThrough,
 ) {
     init {
-        require((dispatchIssued == null) == (settledResultThrough == null)) { "분리 정산 진척의 순번 두 개가 함께 필요합니다" }
-        if (dispatchIssued != null && settledResultThrough != null) {
-            require(settledResultThrough in 0..dispatchIssued) { "정산 순번이 주문·취소 전달 순번의 범위를 벗어났습니다" }
+        val split = dispatchIssued != null
+        require(split == (settledResultThrough != null) && split == (settledDispatchThrough != null)) {
+            "분리 정산 진척의 순번이 함께 필요합니다"
+        }
+        if (dispatchIssued != null && settledResultThrough != null && settledDispatchThrough != null) {
+            require(settledDispatchThrough in 0..dispatchIssued && settledResultThrough >= settledDispatchThrough) {
+                "정산된 주문·취소 전달 순번이 범위를 벗어났습니다"
+            }
         }
     }
 }
@@ -118,13 +124,15 @@ data class BoundedTradingReply(
     val lineage: ClusterLineage? = null,
 )
 
+private val splitOnlyLimitDurations = setOf(TimeInForce.FOK, TimeInForce.GTD)
+
 class BoundedTradingCodec {
     fun encode(
         correlationId: Long,
         command: BoundedTradingCommand,
     ): ByteArray {
-        require(command !is BoundedTradingCommand.Admit || command.intent.timeInForce != TimeInForce.FOK) {
-            "FOK requires split input contract 2"
+        require(command !is BoundedTradingCommand.Admit || command.intent.timeInForce !in splitOnlyLimitDurations) {
+            "FOK and GTD require split input contract 2"
         }
         return frame(COMMAND_KIND, encodeCommandBody(correlationId, command))
     }
@@ -160,6 +168,7 @@ class BoundedTradingCodec {
                             i.price?.let { price = it.value }
                             i.quantity?.let { quantity = it.value }
                             i.quoteBudget?.let { quoteBudget = it.value }
+                            i.expiresAtEpochMillis?.let { expiresAtEpochMillis = it }
                             if (command.allowLimitIoc) allowLimitIoc = true
                             if (command.allowLimitFok) allowLimitFok = true
                         }.build()
@@ -242,7 +251,9 @@ class BoundedTradingCodec {
             val wire = WireCommand.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
             val envelope = decodeCommandBody(wire)
             val admission = envelope.command as? BoundedTradingCommand.Admit
-            require(admission == null || admission.intent.timeInForce != TimeInForce.FOK) { "FOK requires split input contract 2" }
+            require(admission == null || admission.intent.timeInForce !in splitOnlyLimitDurations) {
+                "FOK and GTD require split input contract 2"
+            }
             envelope
         }
 
@@ -288,6 +299,7 @@ class BoundedTradingCodec {
                                 if (w.hasPrice()) Price(w.price) else null,
                                 if (w.hasQuantity()) Quantity(w.quantity) else null,
                                 if (w.hasQuoteBudget()) Amount(w.quoteBudget) else null,
+                                if (w.hasExpiresAtEpochMillis()) w.expiresAtEpochMillis else null,
                             ),
                             allowLimitIoc = w.allowLimitIoc,
                             allowLimitFok = w.allowLimitFok,

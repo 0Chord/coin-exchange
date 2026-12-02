@@ -321,6 +321,7 @@ internal class SplitOrderDeliveryCodec(
                         TimeInForce.GTC -> true
                         TimeInForce.IOC -> admission.allowLimitIoc
                         TimeInForce.FOK -> admission.allowLimitFok
+                        TimeInForce.GTD -> false
                     }
             }
 
@@ -702,13 +703,18 @@ internal class SplitOrderDeliveryCodec(
                 require(inputContractVersion == 2)
                 require(reply.role == TradingServiceRole.FUNDS && reply.code == "PROGRESS" && control.code == "PROGRESS")
                 for (market in control.markets) {
-                    builder.addSettlementProgress(
+                    val issued = requireNotNull(market.dispatchIssued)
+                    val settledResult = requireNotNull(market.settledResultThrough)
+                    val settledDispatch = market.settledDispatchThrough ?: settledResult
+                    require(settledDispatch in 0..minOf(issued, settledResult)) { "settled dispatch exceeds its frontier" }
+                    val progress =
                         SplitMarketSettlementProgress
                             .newBuilder()
                             .setMarketId(text(market.marketId))
-                            .setDispatchIssued(requireNotNull(market.dispatchIssued))
-                            .setSettledResultThrough(requireNotNull(market.settledResultThrough)),
-                    )
+                            .setDispatchIssued(issued)
+                            .setSettledResultThrough(settledResult)
+                    if (settledResult != settledDispatch) progress.settledDispatchThrough = settledDispatch
+                    builder.addSettlementProgress(progress)
                 }
             }
         }
@@ -764,9 +770,18 @@ internal class SplitOrderDeliveryCodec(
         require(wire.settlementProgressCount == control.markets.size)
         val markets =
             control.markets.zip(wire.settlementProgressList) { market, settled ->
-                complete(settled)
+                complete(settled, setOf("settled_dispatch_through"))
                 require(market.marketId == settled.marketId)
-                market.copy(dispatchIssued = settled.dispatchIssued, settledResultThrough = settled.settledResultThrough)
+                val settledDispatch =
+                    if (settled.hasSettledDispatchThrough()) settled.settledDispatchThrough else settled.settledResultThrough
+                require(settledDispatch in 0..minOf(settled.dispatchIssued, settled.settledResultThrough)) {
+                    "settled dispatch exceeds its frontier"
+                }
+                market.copy(
+                    dispatchIssued = settled.dispatchIssued,
+                    settledResultThrough = settled.settledResultThrough,
+                    settledDispatchThrough = settledDispatch,
+                )
             }
         return control.copy(markets = markets)
     }
@@ -1165,6 +1180,7 @@ internal class SplitOrderDeliveryCodec(
         if (value.timeInForce == TimeInForce.FOK) {
             require(inputContractVersion == 2 && value.orderType == OrderType.LIMIT) { "FOK requires split limit order contract 2" }
         }
+        requireExpiry(value.orderType, value.timeInForce, value.expiresAtEpochMillis)
         val requestedQuantity = value.quantity
         require(requestedQuantity == null || requestedQuantity.value > 0)
         return SplitOrderInput
@@ -1179,6 +1195,7 @@ internal class SplitOrderDeliveryCodec(
                 value.price?.let { price = it.value }
                 value.quantity?.let { quantity = it.value }
                 value.quoteBudget?.let { quoteBudget = it.value }
+                value.expiresAtEpochMillis?.let { expiresAtEpochMillis = it }
             }.build()
     }
 
@@ -1192,6 +1209,8 @@ internal class SplitOrderDeliveryCodec(
         if (timeInForce == TimeInForce.FOK) {
             require(inputContractVersion == 2 && orderType == OrderType.LIMIT) { "FOK requires split limit order contract 2" }
         }
+        val expiresAt = if (wire.hasExpiresAtEpochMillis()) wire.expiresAtEpochMillis else null
+        requireExpiry(orderType, timeInForce, expiresAt)
         requireOrderInputFields(
             orderType,
             Side.valueOf(wire.side.name),
@@ -1209,7 +1228,22 @@ internal class SplitOrderDeliveryCodec(
             if (wire.hasPrice()) Price(wire.price) else null,
             if (wire.hasQuantity()) Quantity(wire.quantity) else null,
             if (wire.hasQuoteBudget()) Amount(wire.quoteBudget) else null,
+            expiresAtEpochMillis = expiresAt,
         )
+    }
+
+    private fun requireExpiry(
+        orderType: OrderType,
+        timeInForce: TimeInForce,
+        expiresAt: Long?,
+    ) {
+        if (timeInForce == TimeInForce.GTD) {
+            require(inputContractVersion == 2 && orderType == OrderType.LIMIT && expiresAt != null) {
+                "GTD requires an expiry and split limit order contract 2"
+            }
+        } else {
+            require(expiresAt == null) { "only GTD may carry an expiry" }
+        }
     }
 
     private fun fee(value: TradingFeePolicySnapshot): SplitFeePolicy =
@@ -1372,6 +1406,9 @@ internal class SplitOrderDeliveryCodec(
         when (command) {
             is BoundedTradingCommand.Admit -> {
                 require(!command.allowLimitFok || inputContractVersion == 2) { "FOK requires split input contract 2" }
+                require(command.intent.timeInForce != TimeInForce.GTD || inputContractVersion == 2) {
+                    "GTD requires split input contract 2"
+                }
             }
 
             is BoundedTradingCommand.Acknowledge -> {
@@ -1623,6 +1660,7 @@ internal class SplitOrderDeliveryCodec(
                 val builder = message.toBuilder()
                 for (field in message.descriptorForType.fields) {
                     if (inputContractVersion == 1 && message is SplitDispatch && field.number >= 9) continue
+                    if (inputContractVersion == 1 && message is SplitOrderInput && field.number == 10) continue
                     check(!field.isRepeated)
                     val value: Any =
                         when (field.javaType) {

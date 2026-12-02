@@ -174,7 +174,10 @@ class OrderSettlementCalculator(
     ) {
         require(order.marketId == market.marketId)
         if (order.orderType == OrderType.LIMIT) {
-            require(order.timeInForce == TimeInForce.GTC || order.timeInForce == allowedImmediateLimit)
+            require(
+                order.timeInForce == TimeInForce.GTC || order.timeInForce == TimeInForce.GTD ||
+                    order.timeInForce == allowedImmediateLimit,
+            )
             require(order.price != null && order.quoteBudget == null)
             require(requireNotNull(order.quantity).value > 0)
         } else {

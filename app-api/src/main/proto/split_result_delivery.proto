@@ -17,6 +17,7 @@ message SplitResultCommand {
     SplitSettlementProgress progress = 12;
     SplitFundsSettledAck record_ack = 13;
     SplitMatchingResultBatch apply_batch = 14;
+    bool expire_due = 15;
   }
 }
 
@@ -68,12 +69,14 @@ enum SplitMatchingOutcome {
   SPLIT_NOT_EXECUTED = 2;
   SPLIT_CANCELLED = 3;
   SPLIT_CANCEL_REJECTED = 4;
+  SPLIT_EXPIRED = 5;
 }
 
 enum SplitNotExecutedReason {
   SPLIT_NOT_EXECUTED_REASON_UNSPECIFIED = 0;
   SPLIT_ACTIVE_ORDER_LIMIT = 1;
   SPLIT_RESULT_TOO_LARGE = 2;
+  SPLIT_EXPIRED_AT_MATCHING = 3;
 }
 
 enum SplitOrderDisposition {
@@ -85,6 +88,7 @@ enum SplitOrderDisposition {
   SPLIT_MARKET_TERMINATED = 5;
   SPLIT_IOC_TERMINATED = 6;
   SPLIT_FOK_TERMINATED = 7;
+  SPLIT_ORDER_EXPIRED = 8;
 }
 
 message SplitMatchingResult {
@@ -99,6 +103,7 @@ message SplitMatchingResult {
   optional int32 event_count = 9;
   repeated SplitMatchingEvent events = 10;
   repeated SplitMatchingEffect effects = 11;
+  optional int64 expired_at_epoch_millis = 12;
 }
 
 message SplitMatchingEvent {

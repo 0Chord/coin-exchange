@@ -27,7 +27,7 @@ class OrderQueryNamespace(
     }
 }
 
-enum class OrderQueryOrderState { MATCHING_PENDING, RESTING, PARTIALLY_FILLED, FILLED, CANCELLED, NOT_EXECUTED, TERMINATED }
+enum class OrderQueryOrderState { MATCHING_PENDING, RESTING, PARTIALLY_FILLED, FILLED, CANCELLED, NOT_EXECUTED, TERMINATED, EXPIRED }
 
 enum class OrderQueryFinancialStatus { PENDING, APPLIED }
 
@@ -63,6 +63,7 @@ data class OrderQueryRecord(
     val unusedQuoteBudget: Long? = null,
     val terminationReason: MarketOrderTerminationReason? = null,
     val referencePrice: Long? = null,
+    val expiresAtEpochMillis: Long? = null,
 ) {
     val orderId: String get() = TradingIdentifiers.order(fundsLineage, admissionSequence).value
 
@@ -92,7 +93,7 @@ data class OrderQueryRecord(
                         OrderQueryPendingReason.SETTLEMENT
                     }
 
-                    OrderQueryOrderState.CANCELLED, OrderQueryOrderState.NOT_EXECUTED -> {
+                    OrderQueryOrderState.CANCELLED, OrderQueryOrderState.NOT_EXECUTED, OrderQueryOrderState.EXPIRED -> {
                         OrderQueryPendingReason.RELEASE
                     }
 
@@ -112,6 +113,9 @@ data class OrderQueryRecord(
         requireOrderQueryText(marketId)
         requireOrderQueryText(userId)
         require(admissionSequence > 0 && marketAdmissionSequence > 0)
+        require((timeInForce == TimeInForce.GTD) == (expiresAtEpochMillis != null))
+        require(expiresAtEpochMillis == null || expiresAtEpochMillis > 0)
+        require(state != OrderQueryOrderState.EXPIRED || timeInForce == TimeInForce.GTD)
         if (orderType == OrderType.LIMIT) {
             require(price != null && price > 0 && initialQuantity != null && initialQuantity > 0)
             if (timeInForce == TimeInForce.IOC || timeInForce == TimeInForce.FOK) {
@@ -120,7 +124,7 @@ data class OrderQueryRecord(
                         state == OrderQueryOrderState.TERMINATED || state == OrderQueryOrderState.NOT_EXECUTED,
                 ) { "immediate limit orders cannot rest or use a user cancellation state" }
             } else {
-                require(timeInForce == TimeInForce.GTC) { "unsupported limit order condition" }
+                require(timeInForce == TimeInForce.GTC || timeInForce == TimeInForce.GTD) { "unsupported limit order condition" }
             }
             require(quoteBudget == null && executedQuoteAmount == null && actualFee == null && unusedQuoteBudget == null)
             require(terminationReason == null && referencePrice == null)
@@ -152,7 +156,8 @@ data class OrderQueryRecord(
             fundsLineage == previous.fundsLineage && marketId == previous.marketId && userId == previous.userId &&
                 side == previous.side && orderType == previous.orderType && timeInForce == previous.timeInForce &&
                 price == previous.price && initialQuantity == previous.initialQuantity && quoteBudget == previous.quoteBudget &&
-                admissionSequence == previous.admissionSequence && marketAdmissionSequence == previous.marketAdmissionSequence,
+                admissionSequence == previous.admissionSequence && marketAdmissionSequence == previous.marketAdmissionSequence &&
+                expiresAtEpochMillis == previous.expiresAtEpochMillis,
         ) { "immutable order origin changed" }
         require(filledQuantity >= previous.filledQuantity && cancelledQuantity >= previous.cancelledQuantity)
         require(notExecutedQuantity >= previous.notExecutedQuantity)
@@ -206,7 +211,7 @@ data class OrderQueryRecord(
                     filledQuantity == requestedQuantity && remainingQuantity == 0L && cancelledQuantity == 0L && notExecutedQuantity == 0L
                 }
 
-                OrderQueryOrderState.CANCELLED -> {
+                OrderQueryOrderState.CANCELLED, OrderQueryOrderState.EXPIRED -> {
                     filledQuantity < requestedQuantity && cancelledQuantity == requestedQuantity - filledQuantity &&
                         remainingQuantity == 0L && notExecutedQuantity == 0L
                 }
@@ -220,7 +225,7 @@ data class OrderQueryRecord(
                         when (timeInForce) {
                             TimeInForce.IOC -> filledQuantity < requestedQuantity
                             TimeInForce.FOK -> filledQuantity == 0L
-                            TimeInForce.GTC -> false
+                            TimeInForce.GTC, TimeInForce.GTD -> false
                         }
                     validFill && remainingQuantity == 0L &&
                         cancelledQuantity == requestedQuantity - filledQuantity && notExecutedQuantity == 0L
@@ -277,7 +282,7 @@ data class OrderQueryRecord(
             OrderQueryOrderState.PARTIALLY_FILLED -> next in PARTIAL_SUCCESSORS
 
             OrderQueryOrderState.FILLED, OrderQueryOrderState.CANCELLED, OrderQueryOrderState.NOT_EXECUTED,
-            OrderQueryOrderState.TERMINATED,
+            OrderQueryOrderState.TERMINATED, OrderQueryOrderState.EXPIRED,
             -> next == previous
         }
 
@@ -288,6 +293,7 @@ data class OrderQueryRecord(
                 OrderQueryOrderState.CANCELLED,
                 OrderQueryOrderState.NOT_EXECUTED,
                 OrderQueryOrderState.TERMINATED,
+                OrderQueryOrderState.EXPIRED,
             )
         val RESTING_SUCCESSORS =
             setOf(
@@ -295,9 +301,15 @@ data class OrderQueryRecord(
                 OrderQueryOrderState.PARTIALLY_FILLED,
                 OrderQueryOrderState.FILLED,
                 OrderQueryOrderState.CANCELLED,
+                OrderQueryOrderState.EXPIRED,
             )
         val PARTIAL_SUCCESSORS =
-            setOf(OrderQueryOrderState.PARTIALLY_FILLED, OrderQueryOrderState.FILLED, OrderQueryOrderState.CANCELLED)
+            setOf(
+                OrderQueryOrderState.PARTIALLY_FILLED,
+                OrderQueryOrderState.FILLED,
+                OrderQueryOrderState.CANCELLED,
+                OrderQueryOrderState.EXPIRED,
+            )
     }
 }
 

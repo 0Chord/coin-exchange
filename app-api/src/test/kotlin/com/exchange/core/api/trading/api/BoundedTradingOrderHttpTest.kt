@@ -89,6 +89,23 @@ class BoundedTradingOrderHttpTest {
         assertEquals(offers, probe.requests.size)
     }
 
+    @Test fun `GTD 마감 시각 누락이나 잘못된 정밀도의 주문은 HTTP에서 거절한다`() {
+        val path = "/api/trading/v3/markets/BTC-USDT/orders"
+        val probe = context.getBean(BoundedHttpProbe::class.java)
+        val offers = probe.requests.size
+        val gtd = order().replace("\"GTC\"", "\"GTD\"")
+        for (invalid in listOf(
+            gtd,
+            gtd.dropLast(1) + ""","expiresAt":"2026-12-02T15:00:00"}""",
+            gtd.dropLast(1) + ""","expiresAt":"2026-12-02T15:00:00.1234Z"}""",
+            gtd.dropLast(1) + ""","expiresAt":1796248800000}""",
+            order().dropLast(1) + ""","expiresAt":"2026-12-02T15:00:00Z"}""",
+        )) {
+            assertEquals(400, post(path, invalid).statusCode())
+        }
+        assertEquals(offers, probe.requests.size)
+    }
+
     @Test fun `HTTP v3 preserves token and returns the server issued order identity`() {
         val response = post("/api/trading/v3/markets/BTC-USDT/orders", order())
         assertEquals(202, response.statusCode())
