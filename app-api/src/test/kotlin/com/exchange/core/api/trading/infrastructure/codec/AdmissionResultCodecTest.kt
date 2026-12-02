@@ -75,7 +75,7 @@ class AdmissionResultCodecTest {
     }
 
     @Test
-    fun `기존 도메인의 여덟 사유는 공개 응답 사유로 명시적으로 변환한다`() {
+    fun `기존 접수 코덱은 지원하는 도메인 거절 사유를 공개 응답으로 변환한다`() {
         val expectedReasons =
             mapOf(
                 OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION to AdmissionResultPayload.Reason.UNSUPPORTED_ORDER_CONDITION,
@@ -87,7 +87,10 @@ class AdmissionResultCodecTest {
                 OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER to AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER,
                 OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT to AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT,
             )
-        assertEquals(OrderAdmissionResult.Reason.entries.toSet(), expectedReasons.keys)
+        assertEquals(
+            OrderAdmissionResult.Reason.entries.toSet() - OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION,
+            expectedReasons.keys,
+        )
         val command = admissionCommand()
         expectedReasons.forEach { (domainReason, publicReason) ->
             val detail =
@@ -101,6 +104,16 @@ class AdmissionResultCodecTest {
 
             assertEquals(AdmissionResultPayload.Rejected("user-1", "R1", "BTC-USDT", "O1", publicReason, detail), payload)
         }
+    }
+
+    @Test
+    fun `GTD 만료 거절은 기존 접수 코덱으로 변환할 수 없다`() {
+        val command = admissionCommand()
+        val rejection = OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION)
+
+        val failure = assertFailsWith<IllegalStateException> { AdmissionResultPayload.from(command, rejection) }
+
+        assertEquals("GTD requires split input contract 2", failure.message)
     }
 
     @Test
