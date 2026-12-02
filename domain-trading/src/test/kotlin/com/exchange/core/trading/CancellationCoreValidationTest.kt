@@ -117,7 +117,7 @@ class CancellationCoreValidationTest {
                         )
                     changedResult(result, input = result.input.copy(cancel = altered))
                 },
-                "result identity sequence" to { result -> changedResult(result, sequence = 3) },
+                "invalid result sequence" to { result -> changedResult(result, sequence = 0) },
                 "engine boundary" to { result ->
                     val event = assertIs<OrderCancelled>(result.events.single())
                     changedResult(result, before = 0, after = 1, events = listOf(event.copy(engineSequence = 1)))

@@ -108,7 +108,7 @@ class SplitResultDeliveryCodecTest {
                         "engine_sequence_before",
                         "engine_sequence_after",
                         "event_count",
-                    ) to setOf("reason", "events", "effects")
+                    ) to setOf("reason", "events", "effects", "expired_at_epoch_millis")
                 ),
             SplitResultStream.getDescriptor() to
                 (
@@ -249,6 +249,63 @@ class SplitResultDeliveryCodecTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `GTD 만료 원문과 초기 마감 거절을 전송과 스냅샷에 보존한다`() {
+        val deadline = 5_000L
+        val admitted = input(1, quantity = 3).copy(inputContractVersion = 2)
+        val gtd = admitted.copy(order = admitted.order.copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = deadline))
+        val remaining = Quantity(2)
+        val expiration =
+            MatchingResultEnvelope(
+                stream,
+                resultSequence = 3,
+                input = gtd,
+                outcome = MatchingOutcome.EXPIRED,
+                reason = null,
+                engineSequenceBefore = 2,
+                engineSequenceAfter = 3,
+                events = listOf(OrderCancelled(stream.marketId, 3, gtd.order.orderId, gtd.order.userId, remaining)),
+                effects = listOf(MatchingOrderEffect(gtd, remaining, Quantity.ZERO, MatchingOrderDisposition.EXPIRED)),
+                expiredAtEpochMillis = deadline,
+            )
+        val lateInput =
+            MatchingResultEnvelope(
+                stream,
+                resultSequence = 2,
+                input = gtd,
+                outcome = MatchingOutcome.NOT_EXECUTED,
+                reason = MatchingNotExecutedReason.EXPIRED,
+                engineSequenceBefore = 1,
+                engineSequenceAfter = 1,
+                events = emptyList(),
+                effects = listOf(MatchingOrderEffect(gtd, gtd.order.quantity, gtd.order.quantity, MatchingOrderDisposition.NOT_EXECUTED)),
+                expiredAtEpochMillis = deadline,
+            )
+        assertNull(expiration.dispatchedInput)
+        assertEquals(gtd, lateInput.dispatchedInput)
+        for (result in listOf(expiration, lateInput)) {
+            val apply = SplitResultDeliveryCommand.Apply(result)
+            val bytes = cancellationCodec.encode(29, apply)
+            assertEquals(SplitResultDeliveryEnvelope(29, apply), cancellationCodec.decode(bytes))
+            val wire = command(bytes)
+            val early = wire.apply.toBuilder().setExpiredAtEpochMillis(deadline - 1)
+            assertFailsWith<AdmissionMessageException> {
+                cancellationCodec.decode(frame(1, wire.toBuilder().setApply(early).build(), version = 2))
+            }
+
+            val snapshots = MatchingResultSnapshotCodec()
+            val snapshot = ByteArrayOutputStream()
+            snapshots.writeResult(DataOutputStream(snapshot), result, 2)
+            assertEquals(
+                result,
+                snapshots.readResult(DataInputStream(ByteArrayInputStream(snapshot.toByteArray())), gtd.stream, context, 1, 2),
+            )
+        }
+        val wake = SplitResultDeliveryCommand.ExpireDue
+        assertEquals(SplitResultDeliveryEnvelope(31, wake), cancellationCodec.decode(cancellationCodec.encode(31, wake)))
+        assertFailsWith<IllegalArgumentException> { codec.encode(31, wake) }
     }
 
     @Test

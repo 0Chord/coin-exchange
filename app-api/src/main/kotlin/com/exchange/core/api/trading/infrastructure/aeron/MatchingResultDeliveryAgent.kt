@@ -10,6 +10,7 @@ import com.exchange.core.trading.MatchingResultRead
 import com.exchange.core.trading.MatchingResultReadStatus
 import com.exchange.core.trading.MatchingResultStream
 import com.exchange.core.trading.TradingMarketContext
+import com.exchange.core.trading.TradingServiceRole
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +20,8 @@ import java.util.concurrent.locks.LockSupport
 /** 매칭 서비스 소유 스레드가 복원과 tail replay를 마친 세대의 불변 결과만 게시한다. */
 internal interface MatchingResultSource {
     fun activeResultGeneration(): Long?
+
+    fun expirationDeadline(generation: Long): Long? = null
 
     fun hasResultAt(
         generation: Long,
@@ -193,7 +196,7 @@ internal class MatchingResultDeliveryAgent(
             connectionFactory = connectionFactory,
             isCurrentGeneration = { generation != null && source.activeResultGeneration() == generation },
             onFundsReply = ::receiveFunds,
-            onMatchingReply = ::receiveRecordedAck,
+            onMatchingReply = ::receiveMatching,
             onReconnectRequired = ::reconnect,
             nanoTime = nanoTime,
         )
@@ -209,6 +212,8 @@ internal class MatchingResultDeliveryAgent(
     private var prepared: Prepared? = null
     private var ackRequest: AckSubmission? = null
     private var progressRequest: ProgressQuery? = null
+    private var expiryRequest: Frame? = null
+    private var retryExpiryAt: Long? = null
     private var generation: Long? = null
     private var nextStream = 0
 
@@ -294,6 +299,7 @@ internal class MatchingResultDeliveryAgent(
             clearGeneration()
             return work
         }
+        work += confirmDueExpirations(active, now)
         if (!transport.ready) return work
         if (flights.values.any { now - it.sentAt >= limits.attemptTimeoutNs } ||
             ackRequest?.let { now - it.frame.createdAt >= limits.attemptTimeoutNs } == true ||
@@ -312,6 +318,31 @@ internal class MatchingResultDeliveryAgent(
         work += sendResults(now)
         work += readNextResults(now)
         return work
+    }
+
+    private fun confirmDueExpirations(
+        active: Long,
+        now: Long,
+    ): Int {
+        if (!transport.matchingReady) return 0
+        val deadline = source.expirationDeadline(active) ?: return 0
+        // 작업 스레드의 시각은 깨울 때만 쓴다. 주문 만료는 확정된 매칭 로그에서 판단한다.
+        if (deadline > System.currentTimeMillis() || retryExpiryAt?.let { now - it < 0 } == true) return 0
+        var request = expiryRequest
+        if (request == null || now - request.createdAt >= limits.attemptTimeoutNs) {
+            request = transport.newFrame(SplitResultDeliveryCommand.ExpireDue, now)
+            expiryRequest = request
+        }
+        return if (request.accepted) 0 else transport.offerMatching(request, now)
+    }
+
+    private fun receiveMatching(reply: SplitResultDeliveryReply) {
+        if (expiryRequest?.correlation == reply.correlationId) {
+            expiryRequest = null
+            retryExpiryAt = nanoTime() + limits.busyMaxDelayNs
+            return
+        }
+        receiveRecordedAck(reply)
     }
 
     private fun receiveFunds(reply: SplitResultDeliveryReply) {
@@ -792,17 +823,21 @@ internal class MatchingResultDeliveryAgent(
     private fun reconnect(
         now: Long,
         reason: String,
+        role: TradingServiceRole? = null,
     ) {
         diagnostic = reason
-        transport.close()
+        transport.close(role)
+        if (role != TradingServiceRole.FUNDS) expiryRequest = null
         for (stream in streams) {
             if (stream.failure == null) resetStream(stream, 1, now + limits.reconnectDelayNs)
         }
-        transport.retryAfter(now + limits.reconnectDelayNs)
+        transport.retryAfter(now + limits.reconnectDelayNs, role)
     }
 
     private fun clearGeneration() {
         generation = null
+        expiryRequest = null
+        retryExpiryAt = null
         for (stream in streams) {
             resetStream(stream, 1, null)
             stream.confirmed = 0

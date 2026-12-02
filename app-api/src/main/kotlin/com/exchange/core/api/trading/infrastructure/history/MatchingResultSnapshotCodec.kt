@@ -73,6 +73,15 @@ internal class MatchingResultSnapshotCodec {
         dispatch(value.input, version)
         writeInt(value.outcome.ordinal)
         writeInt(value.reason?.ordinal ?: -1)
+        if (value.outcome == MatchingOutcome.EXPIRED || value.reason == MatchingNotExecutedReason.EXPIRED) {
+            require(version == 2)
+            val expiresAt = requireNotNull(value.input.order.expiresAtEpochMillis)
+            val expiredAt = requireNotNull(value.expiredAtEpochMillis)
+            require(expiredAt >= expiresAt)
+            writeLong(expiredAt)
+        } else {
+            require(value.expiredAtEpochMillis == null)
+        }
         writeLong(value.engineSequenceBefore)
         writeLong(value.engineSequenceAfter)
         writeInt(value.events.size)
@@ -178,6 +187,13 @@ internal class MatchingResultSnapshotCodec {
             } else {
                 requireNotNull(MatchingNotExecutedReason.entries.getOrNull(reasonCode)) { "invalid matching rejection reason" }
             }
+        val expiredAt =
+            if (outcome == MatchingOutcome.EXPIRED || reason == MatchingNotExecutedReason.EXPIRED) {
+                require(version == 2)
+                readLong().also { require(it >= requireNotNull(original.order.expiresAtEpochMillis)) }
+            } else {
+                null
+            }
         val before = readLong()
         val after = readLong()
         val events =
@@ -273,6 +289,7 @@ internal class MatchingResultSnapshotCodec {
             after,
             events,
             effects,
+            expiredAtEpochMillis = expiredAt,
         )
     }
 
@@ -301,6 +318,12 @@ internal class MatchingResultSnapshotCodec {
         writeLong(order.price?.value ?: -1L)
         writeLong(order.quantity?.value ?: -1L)
         if (order.orderType == OrderType.MARKET) nullableLong(order.quoteBudget?.value)
+        if (order.timeInForce == TimeInForce.GTD) {
+            require(version == 2 && order.orderType == OrderType.LIMIT)
+            writeLong(requireNotNull(order.expiresAtEpochMillis))
+        } else {
+            require(order.expiresAtEpochMillis == null)
+        }
         blob(reservations.encodeReservation(value.reservation), MAX_RESERVATION_BYTES)
         if (version == 2) {
             value.cancel?.let {
@@ -343,6 +366,13 @@ internal class MatchingResultSnapshotCodec {
         val price = readLong()
         val quantity = readLong()
         val budget = if (orderType == OrderType.MARKET) nullableLong()?.let(::Amount) else null
+        val expiresAt =
+            if (timeInForce == TimeInForce.GTD) {
+                require(version == 2 && orderType == OrderType.LIMIT)
+                readLong()
+            } else {
+                null
+            }
         val order =
             OrderAdmissionInput(
                 orderMarketId,
@@ -354,6 +384,7 @@ internal class MatchingResultSnapshotCodec {
                 price.takeIf { it != -1L }?.let(::Price),
                 quantity.takeIf { it != -1L }?.let(::Quantity),
                 budget,
+                expiresAtEpochMillis = expiresAt,
             )
         val reservation = reservations.decodeReservation(blob(MAX_RESERVATION_BYTES))
         val cancel =

@@ -326,7 +326,7 @@ class FundsResultSettlementTest {
 
     @Test
     fun `매칭 최종 거절은 예약을 한번 반환하고 사건 순번은 늘리지 않는다`() {
-        for (reason in MatchingNotExecutedReason.entries) {
+        for (reason in listOf(MatchingNotExecutedReason.ACTIVE_ORDER_LIMIT, MatchingNotExecutedReason.RESULT_TOO_LARGE)) {
             val f = FundsResultTestFixture()
             val funds = f.owner()
             f.fund(funds, f.buyer, f.quote, 1000)

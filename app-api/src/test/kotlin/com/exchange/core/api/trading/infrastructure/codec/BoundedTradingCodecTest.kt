@@ -105,6 +105,24 @@ class BoundedTradingCodecTest {
     }
 
     @Test
+    fun `지정가 GTD 시각을 split 원문에 보존하고 누락 또는 잘못된 주문 조합을 거절한다`() {
+        val gtd = intent.copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = 1_799_000_000_123)
+        val command = BoundedTradingCommand.Admit(token, gtd)
+        val body = codec.encodeCommandBody(17, command)
+        assertEquals(4, body.admission.timeInForceValue)
+        assertEquals(gtd.expiresAtEpochMillis, body.admission.expiresAtEpochMillis)
+        assertEquals(BoundedCommandEnvelope(17, command), codec.decodeCommandBody(body))
+        assertFailsWith<IllegalArgumentException> { codec.encode(17, command) }
+        assertFailsWith<AdmissionMessageException> { codec.decode(boundedFrame(20, body)) }
+
+        val missing = body.toBuilder().setAdmission(body.admission.toBuilder().clearExpiresAtEpochMillis()).build()
+        assertFailsWith<AdmissionMessageException> { codec.decodeCommandBody(missing) }
+        val gtc = codec.encodeCommandBody(17, BoundedTradingCommand.Admit(token, intent))
+        val unexpected = gtc.toBuilder().setAdmission(gtc.admission.toBuilder().setExpiresAtEpochMillis(1)).build()
+        assertFailsWith<AdmissionMessageException> { codec.decodeCommandBody(unexpected) }
+    }
+
+    @Test
     fun `body reader도 unknown 필드와 필수값 누락을 공개 wrapper와 같이 거절한다`() {
         val unknown =
             UnknownFieldSet

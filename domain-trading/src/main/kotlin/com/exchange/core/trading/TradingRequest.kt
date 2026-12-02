@@ -38,9 +38,12 @@ data class OrderIntent(
     val price: Price?,
     val quantity: Quantity?,
     val quoteBudget: Amount? = null,
+    val expiresAtEpochMillis: Long? = null,
 ) {
     init {
         require(expectedConfigurationVersion > 0)
+        require((timeInForce == TimeInForce.GTD) == (expiresAtEpochMillis != null)) { "GTD expiration differs from order policy" }
+        require(expiresAtEpochMillis == null || orderType == OrderType.LIMIT) { "GTD requires a limit order" }
         require(tradingTextBytes(marketId.value) in 1..MAX_TRADING_TEXT_BYTES)
     }
 }

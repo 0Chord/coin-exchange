@@ -959,6 +959,28 @@ class MatchingResultDeliveryAgentTest {
     }
 
     @Test
+    fun `자금 연결이 닫혀도 매칭 연결에서 예정된 만료를 요청한다`() {
+        val fixture = Fixture(batchEnabled = true)
+        fixture.agent.use {
+            fixture.cycles(8)
+            val matching = fixture.transport.connections.single { it.role == TradingServiceRole.MATCHING }
+            fixture.transport.fundsConnection.closed = true
+            fixture.source.deadline = 1
+            fixture.cycles(1)
+            assertEquals(1, fixture.transport.expirations)
+            fixture.cycles(1)
+            fixture.advance(fixture.config.resultDeliveryLimits.busyMaxDelayNs - 1)
+            fixture.cycles(1)
+            assertEquals(1, fixture.transport.expirations)
+            fixture.advance(1)
+            fixture.cycles(1)
+            assertEquals(2, fixture.transport.expirations)
+            assertFalse(matching.closed)
+            assertNull(fixture.agent.failure)
+        }
+    }
+
+    @Test
     fun `연결 생성 offer poll keepalive close는 결과 작업 스레드 하나가 소유한다`() {
         val f = Fixture()
         f.produce()
@@ -1134,6 +1156,10 @@ class MatchingResultDeliveryAgentTest {
 
         override fun activeResultGeneration() = generation
 
+        var deadline: Long? = null
+
+        override fun expirationDeadline(generation: Long): Long? = deadline.takeIf { this.generation == generation }
+
         override fun readResults(
             generation: Long,
             stream: MatchingResultStream,
@@ -1161,6 +1187,7 @@ class MatchingResultDeliveryAgentTest {
         val offeredApply = CountDownLatch(1)
         val applies = mutableListOf<SplitResultDeliveryEnvelope>()
         val recordedAcks = mutableListOf<MatchingFundsSettledAck>()
+        var expirations = 0
         var progressQueries = 0
         var holdFunds = false
         var dropMatchingReplies = false
@@ -1292,6 +1319,11 @@ class MatchingResultDeliveryAgentTest {
                         ready +=
                             overrideProgress?.invoke(envelope)
                                 ?: reply(envelope, role, "PROGRESS", f.funds.matchingSettlementAck(command.stream))
+                    }
+
+                    SplitResultDeliveryCommand.ExpireDue -> {
+                        expirations++
+                        if (!dropMatchingReplies) ready += reply(envelope, role, "APPLIED")
                     }
 
                     is SplitResultDeliveryCommand.RecordAck -> {

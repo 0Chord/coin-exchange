@@ -102,6 +102,41 @@ class MatchingRoleSnapshotCodecTest {
     }
 
     @Test
+    fun `GTD 만료 시각과 분리된 정산 경계를 스냅샷 뒤에도 보존한다`() {
+        val expected = configuration(inputContractVersion = 2)
+        val original = owner(expected)
+        val deadline = 5_000L
+        val input = input(1, expected = expected).copy(inputContractVersion = 2)
+        val gtd = input.copy(order = input.order.copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = deadline))
+        assertEquals(MatchingIntakeStatus.APPLIED, original.apply(gtd, deadline - 1).status)
+
+        val saved = read(bytes(original.recoveryState()), expected)
+        assertEquals(
+            deadline,
+            saved.active
+                .single()
+                .order.expiresAtEpochMillis,
+        )
+        assertEquals(deadline - 1, saved.lastMatchingTimeEpochMillis)
+        val restored = ReservedMatchingState(expected).also { it.restore(saved) }
+        val expire = restored.expireDue(a.marketId, deadline).single()
+        assertEquals(MatchingOutcome.EXPIRED, expire.outcome)
+        assertEquals(2L, expire.resultSequence)
+        assertEquals(deadline, expire.expiredAtEpochMillis)
+        assertTrue(restored.restingOrders(a.marketId).isEmpty())
+
+        restored.acknowledgeFundsSettled(MatchingFundsSettledAck(expected.resultStream(a.marketId), 2, contexts[0]))
+        val settled = read(bytes(restored.recoveryState()), expected)
+        val stream = settled.streams.single { it.stream.marketId == a.marketId }
+        assertEquals(1L, stream.appliedThrough)
+        assertEquals(1L, stream.settledDispatchThrough)
+        assertEquals(2L, stream.fundsSettledThrough)
+        val afterAck = ReservedMatchingState(expected).also { it.restore(settled) }
+        assertEquals(MatchingIntakeStatus.PRUNED, afterAck.apply(gtd, deadline).status)
+        assertTrue(afterAck.expireDue(a.marketId, deadline + 1).isEmpty())
+    }
+
+    @Test
     fun `여러 체결과 부분 잔량을 실제 바이트에서 복원하고 최초 결과를 재사용한다`() {
         val original = owner()
         val sell1 = input(1, Side.SELL, 90, 1, user = "seller")
@@ -421,6 +456,7 @@ class MatchingRoleSnapshotCodecTest {
         definition: TradingClusterManifest = manifest,
         destination: ClusterLineage = matching,
         epoch: Long = 1,
+        inputContractVersion: Int = 1,
     ): MatchingIntakeConfiguration {
         val layout =
             TradingRoleTopology(definition, definition.markets.map { TradingMarketAssignment(it.market.marketId, destination, epoch) })
@@ -432,7 +468,7 @@ class MatchingRoleSnapshotCodecTest {
                 definition.markets,
                 definition.markets.associate { it.market.marketId to epoch },
             )
-        return MatchingIntakeConfiguration(layout, declaration, limits)
+        return MatchingIntakeConfiguration(layout, declaration, limits, inputContractVersion = inputContractVersion)
     }
 
     private fun owner(expected: MatchingIntakeConfiguration = configuration) = ReservedMatchingState(expected).also { it.initialize() }

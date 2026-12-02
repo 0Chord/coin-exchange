@@ -115,6 +115,32 @@ class OrderQueryModelTest {
     }
 
     @Test
+    fun `지정가 GTD 만료는 체결을 보존하고 남은 예약 반환을 기다린다`() {
+        val deadline = 2_000L
+        val partial =
+            confirmed(OrderQueryOrderState.PARTIALLY_FILLED, 1, 2).copy(
+                timeInForce = TimeInForce.GTD,
+                expiresAtEpochMillis = deadline,
+            )
+        val expired =
+            partial.copy(
+                state = OrderQueryOrderState.EXPIRED,
+                remainingQuantity = 0,
+                cancelledQuantity = 2,
+                lastAffectedResultSequence = 8,
+            )
+        expired.requireSuccessorOf(partial)
+        assertEquals(Long.MAX_VALUE, partial.copy(expiresAtEpochMillis = Long.MAX_VALUE).expiresAtEpochMillis)
+        assertEquals(listOf(3L, 1L, 0L, 2L, 0L), expired.quantities())
+        assertEquals(OrderQueryPendingReason.RELEASE, expired.pendingReason)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, expired.copy(financialThrough = 8).financialStatus)
+        assertFailsWith<IllegalArgumentException> { expired.copy(expiresAtEpochMillis = null) }
+        assertFailsWith<IllegalArgumentException> { expired.copy(timeInForce = TimeInForce.GTC, expiresAtEpochMillis = null) }
+        assertFailsWith<IllegalArgumentException> { expired.copy(expiresAtEpochMillis = deadline + 1).requireSuccessorOf(partial) }
+        assertFailsWith<IllegalArgumentException> { expired.copy(cancelledQuantity = 1, remainingQuantity = 1) }
+    }
+
+    @Test
     fun `결과 위치는 같은 funds lineage와 마켓의 매칭 확인 상태에만 존재한다`() {
         val resting = confirmed(OrderQueryOrderState.RESTING, 0, 3)
         assertFailsWith<IllegalArgumentException> { pending().copy(resultStream = STREAM) }

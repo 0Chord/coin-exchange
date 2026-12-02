@@ -15,6 +15,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderCa
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderCancelled
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderDisposition
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderEnteredBook
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderInput
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultDirection
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultReply
@@ -71,6 +72,8 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.Side as Wire
 
 internal sealed interface SplitResultDeliveryCommand {
     data object DescribePeer : SplitResultDeliveryCommand
+
+    data object ExpireDue : SplitResultDeliveryCommand
 
     data class Apply(
         val result: MatchingResultEnvelope,
@@ -133,6 +136,11 @@ internal class SplitResultDeliveryCodec(
         when (command) {
             SplitResultDeliveryCommand.DescribePeer -> {
                 builder.describePeer = true
+            }
+
+            SplitResultDeliveryCommand.ExpireDue -> {
+                require(inputContractVersion == 2)
+                builder.expireDue = true
             }
 
             is SplitResultDeliveryCommand.Apply -> {
@@ -202,6 +210,11 @@ internal class SplitResultDeliveryCodec(
                     SplitResultCommand.BodyCase.DESCRIBE_PEER -> {
                         require(wire.describePeer)
                         SplitResultDeliveryCommand.DescribePeer
+                    }
+
+                    SplitResultCommand.BodyCase.EXPIRE_DUE -> {
+                        require(inputContractVersion == 2 && wire.expireDue)
+                        SplitResultDeliveryCommand.ExpireDue
                     }
 
                     SplitResultCommand.BodyCase.APPLY -> {
@@ -280,6 +293,7 @@ internal class SplitResultDeliveryCodec(
         var containsLimitFok = false
         for ((index, result) in results.withIndex()) {
             val timeInForce = result.input.order.timeInForce
+            if (timeInForce == TimeInForce.GTD) return null
             val eventCount = if (market || timeInForce != TimeInForce.GTC) 2 else 1
             if (result.stream != first.stream || result.resultSequence != firstSequence + index ||
                 result.input.dispatchSequence != firstDispatch + index || result.engineSequenceBefore != expectedEngine ||
@@ -379,6 +393,7 @@ internal class SplitResultDeliveryCodec(
                                 TimeInForce.GTC -> side
                                 TimeInForce.IOC -> side + LIMIT_IOC_ORIGIN_OFFSET
                                 TimeInForce.FOK -> side + LIMIT_FOK_ORIGIN_OFFSET
+                                TimeInForce.GTD -> error("compact origin cannot contain a GTD deadline")
                             }
                         output.writeEnumNoTag(orderKind)
                         output.writeUInt64NoTag(checkNotNull(origin.order.price).value)
@@ -738,7 +753,7 @@ internal class SplitResultDeliveryCodec(
 
     private fun limitTakerDisposition(timeInForce: TimeInForce): MatchingOrderDisposition =
         when (timeInForce) {
-            TimeInForce.GTC -> MatchingOrderDisposition.TERMINAL
+            TimeInForce.GTC, TimeInForce.GTD -> MatchingOrderDisposition.TERMINAL
             TimeInForce.IOC -> MatchingOrderDisposition.IOC_TERMINATED
             TimeInForce.FOK -> MatchingOrderDisposition.FOK_TERMINATED
         }
@@ -864,6 +879,7 @@ internal class SplitResultDeliveryCodec(
                     TimeInForce.GTC -> true
                     TimeInForce.IOC -> allowLimitIoc
                     TimeInForce.FOK -> allowLimitFok
+                    TimeInForce.GTD -> false
                 }
             order.orderType == OrderType.LIMIT && supportedDuration && order.price != null &&
                 order.quantity != null && order.quoteBudget == null
@@ -995,7 +1011,15 @@ internal class SplitResultDeliveryCodec(
                 .setEngineSequenceBefore(value.engineSequenceBefore)
                 .setEngineSequenceAfter(value.engineSequenceAfter)
                 .setEventCount(value.eventCount)
-        value.reason?.let { builder.reason = SplitNotExecutedReason.valueOf("SPLIT_${it.name}") }
+        value.reason?.let { reason ->
+            builder.reason =
+                if (reason == MatchingNotExecutedReason.EXPIRED) {
+                    SplitNotExecutedReason.SPLIT_EXPIRED_AT_MATCHING
+                } else {
+                    SplitNotExecutedReason.valueOf("SPLIT_${reason.name}")
+                }
+        }
+        value.expiredAtEpochMillis?.let { builder.expiredAtEpochMillis = it }
         value.events.forEach { builder.addEvents(event(it)) }
         value.effects.forEach { builder.addEffects(effect(it)) }
         return builder.build()
@@ -1007,17 +1031,24 @@ internal class SplitResultDeliveryCodec(
                 wire.hasOutcome() && wire.hasEngineSequenceBefore() && wire.hasEngineSequenceAfter() && wire.hasEventCount(),
         ) { "missing result SplitMatchingResult field" }
         require(wire.formatVersion == inputContractVersion && wire.eventCount == wire.eventsCount)
+        val reason =
+            when {
+                !wire.hasReason() -> null
+                wire.reason == SplitNotExecutedReason.SPLIT_EXPIRED_AT_MATCHING -> MatchingNotExecutedReason.EXPIRED
+                else -> MatchingNotExecutedReason.valueOf(wire.reason.name.removePrefix("SPLIT_"))
+            }
         val result =
             MatchingResultEnvelope(
                 stream(wire.stream),
                 wire.resultSequence,
                 fields.dispatch(wire.input),
                 MatchingOutcome.valueOf(wire.outcome.name.removePrefix("SPLIT_")),
-                if (wire.hasReason()) MatchingNotExecutedReason.valueOf(wire.reason.name.removePrefix("SPLIT_")) else null,
+                reason,
                 wire.engineSequenceBefore,
                 wire.engineSequenceAfter,
                 wire.eventsList.map(::event),
                 wire.effectsList.map(::effect),
+                expiredAtEpochMillis = if (wire.hasExpiredAtEpochMillis()) wire.expiredAtEpochMillis else null,
             )
         requireResult(result)
         return result
@@ -1312,6 +1343,11 @@ internal class SplitResultDeliveryCodec(
                         require(inputContractVersion == 2)
                         SplitOrderDisposition.SPLIT_ORDER_CANCELLED
                     }
+
+                    MatchingOrderDisposition.EXPIRED -> {
+                        require(inputContractVersion == 2)
+                        SplitOrderDisposition.SPLIT_ORDER_EXPIRED
+                    }
                 },
             ).build()
 
@@ -1353,6 +1389,11 @@ internal class SplitResultDeliveryCodec(
                     MatchingOrderDisposition.CANCELLED
                 }
 
+                SplitOrderDisposition.SPLIT_ORDER_EXPIRED -> {
+                    require(inputContractVersion == 2)
+                    MatchingOrderDisposition.EXPIRED
+                }
+
                 else -> {
                     throw IllegalArgumentException("unknown result disposition")
                 }
@@ -1364,6 +1405,14 @@ internal class SplitResultDeliveryCodec(
         require(value.formatVersion == inputContractVersion)
         require(value.resultSequence > 0 && value.input.dispatchSequence in 1..value.resultSequence)
         if (inputContractVersion == 1) require(value.input.dispatchSequence == value.resultSequence)
+        val expired = value.outcome == MatchingOutcome.EXPIRED || value.reason == MatchingNotExecutedReason.EXPIRED
+        if (expired) {
+            require(inputContractVersion == 2 && value.input.order.timeInForce == TimeInForce.GTD && !value.input.isCancellation)
+            val deadline = requireNotNull(value.input.order.expiresAtEpochMillis)
+            require(requireNotNull(value.expiredAtEpochMillis) >= deadline)
+        } else {
+            require(value.expiredAtEpochMillis == null)
+        }
         require(value.eventCount <= MAX_RESULT_EVENTS && value.effects.size <= MAX_RESULT_EVENTS + 1)
         require(value.engineSequenceBefore >= 0 && value.engineSequenceAfter >= value.engineSequenceBefore)
         requireContext(value.stream, value.input.context)
@@ -1387,6 +1436,7 @@ internal class SplitResultDeliveryCodec(
         value.effects.forEach {
             if (it.origin !== value.input) original(it.origin)
             require(!it.origin.isCancellation) { "result effect must contain an admission origin" }
+            require(it.disposition != MatchingOrderDisposition.EXPIRED || value.outcome == MatchingOutcome.EXPIRED)
             val before = it.beforeQuantity
             val after = it.afterQuantity
             val initial = it.origin.order.quantity
@@ -1400,7 +1450,7 @@ internal class SplitResultDeliveryCodec(
         value.events.forEach {
             require(it.marketId == value.stream.marketId && it.engineSequence > 0)
         }
-        if (value.input.isCancellation) {
+        if (value.input.isCancellation || value.outcome == MatchingOutcome.EXPIRED) {
             require(inputContractVersion == 2)
             requireCancellationResult(value)
             return
@@ -1457,14 +1507,19 @@ internal class SplitResultDeliveryCodec(
             }
         }
         when (value.outcome) {
-            MatchingOutcome.CANCELLED, MatchingOutcome.CANCEL_REJECTED -> {
+            MatchingOutcome.CANCELLED, MatchingOutcome.CANCEL_REJECTED, MatchingOutcome.EXPIRED -> {
                 throw IllegalArgumentException("submit input contains a cancellation result")
             }
 
             MatchingOutcome.NOT_EXECUTED -> {
                 require(value.reason != null && value.events.isEmpty() && value.effects.size == 1)
                 require(value.engineSequenceAfter == value.engineSequenceBefore)
-                require(value.effects.first().disposition == MatchingOrderDisposition.NOT_EXECUTED)
+                val effect = value.effects.single()
+                require(effect.disposition == MatchingOrderDisposition.NOT_EXECUTED)
+                if (value.reason == MatchingNotExecutedReason.EXPIRED) {
+                    require(effect.origin == value.input && effect.beforeQuantity == value.input.order.quantity)
+                    require(effect.afterQuantity == effect.beforeQuantity)
+                }
             }
 
             MatchingOutcome.MATCHED -> {
@@ -1491,6 +1546,14 @@ internal class SplitResultDeliveryCodec(
         val event = value.events.single()
         require(event.engineSequence == value.engineSequenceAfter)
         when (value.outcome) {
+            MatchingOutcome.EXPIRED -> {
+                require(event is OrderCancelled && value.effects.size == 1 && !value.input.isCancellation)
+                require(event.orderId == value.input.order.orderId && event.userId == value.input.order.userId)
+                val effect = value.effects.single()
+                require(effect.origin == value.input && effect.disposition == MatchingOrderDisposition.EXPIRED)
+                require(effect.beforeQuantity == event.remainingQuantity && effect.afterQuantity == Quantity.ZERO)
+            }
+
             MatchingOutcome.CANCELLED -> {
                 require(event is OrderCancelled && value.effects.size == 1)
                 require(event.orderId == value.input.order.orderId && event.userId == value.input.order.userId)
@@ -1838,7 +1901,12 @@ internal class SplitResultDeliveryCodec(
 
         private fun validateSizingContract(inputContractVersion: Int) {
             fun included(field: FieldDescriptor): Boolean =
-                inputContractVersion == 2 || field.containingType != SplitDispatch.getDescriptor() || field.number < 9
+                inputContractVersion == 2 ||
+                    when (field.containingType) {
+                        SplitDispatch.getDescriptor() -> field.number < 9
+                        SplitOrderInput.getDescriptor() -> field.number < 10
+                        else -> true
+                    }
 
             fun maximum(message: Message): Message {
                 val builder = message.toBuilder()
@@ -1931,12 +1999,13 @@ internal class SplitResultDeliveryCodec(
                         "event_count",
                         "events",
                         "effects",
+                        "expired_at_epoch_millis",
                     ),
             )
             check(rootFields.all { it.number < 16 })
             val stream = maximum(SplitResultStream.getDefaultInstance())
-            // root는 최대 stream(태그·길이 포함), 스칼라8개, input wrapper, command/correlation/header로도1024 미만이다.
-            check(stream.serializedSize + 4 + 8 * 11 + 4 + 4 + 11 + HEADER_BYTES <= 1_024)
+            // root는 최대 stream(태그·길이 포함), 스칼라9개, input wrapper, command/correlation/header로도1024 미만이다.
+            check(stream.serializedSize + 4 + 9 * 11 + 4 + 4 + 11 + HEADER_BYTES <= 1_024)
         }
     }
 }

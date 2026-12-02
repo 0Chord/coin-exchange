@@ -32,7 +32,9 @@ class AdmissionCommandCodec {
     private var marketDefinitions: List<MarketDefinition> = emptyList()
 
     fun encode(command: AdmissionCommandPayload): ByteArray {
-        require(command.order.timeInForce != TimeInForce.FOK) { "FOK requires split input contract 2" }
+        require(command.order.timeInForce != TimeInForce.FOK && command.order.timeInForce != TimeInForce.GTD) {
+            "FOK and GTD require split input contract 2"
+        }
         val message =
             AdmissionCommand
                 .newBuilder()
@@ -79,7 +81,9 @@ class AdmissionCommandCodec {
             val reader = AdmissionMessageReader(bytes, offset, length)
             AdmissionMessageFormat.verify(reader.kind == AdmissionMessageFormat.COMMAND, "명령 메시지가 아닙니다")
             val message = reader.parse(AdmissionCommand.parser())
-            require(message.timeInForce != WireTimeInForce.FOK) { "FOK requires split input contract 2" }
+            require(message.timeInForce != WireTimeInForce.FOK && message.timeInForce != WireTimeInForce.GTD) {
+                "FOK and GTD require split input contract 2"
+            }
             // optional 필드의 기본값으로 누락된 입력을 채우면 원래 명령과 다른 판단을 할 수 있다.
             AdmissionMessageFormat.verify(
                 message.hasSide() && message.hasOrderType() && message.hasTimeInForce() &&

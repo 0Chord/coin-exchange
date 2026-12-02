@@ -126,6 +126,11 @@ class FundsDispatchConfiguration(
                                 .UserId("u".repeat(manifest.limits.maxIdentifierBytes)),
                     )
                 val maximalInputs = mutableListOf(maximal, maximal.copy(side = Side.SELL))
+                if (inputContractVersion == 2) {
+                    val gtd = maximal.copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = 1L)
+                    maximalInputs.add(gtd)
+                    maximalInputs.add(gtd.copy(side = Side.SELL))
+                }
                 if (context.market.marketOrderProtectionBps != null) {
                     maximalInputs.add(
                         maximal.copy(
@@ -315,7 +320,9 @@ object FundsDispatchCharge {
         val quoteBytes = text(market.quoteAssetId.value)
         val reserveAssetBytes = if (order.side == Side.BUY) quoteBytes else baseBytes
         val contextMarketBytes = if (market.marketId == order.marketId) orderMarketBytes else text(market.marketId.value)
-        val orderBytes = 28L + orderIdentifiers + if (order.orderType == OrderType.MARKET) 64L else 0L
+        val orderBytes =
+            28L + orderIdentifiers + (if (order.orderType == OrderType.MARKET) 64L else 0L) +
+                (if (order.expiresAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong())
         val reservationBytes = 81L + orderIdentifiers + reserveAssetBytes
         val contextBytes =
             56L + contextMarketBytes + baseBytes + quoteBytes +

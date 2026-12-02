@@ -22,6 +22,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.OpeningBalanceConflictException
 import com.exchange.core.ledger.OpeningBalanceRequestConflictException
 import com.exchange.core.order.OrderType
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.AdmissionReply
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.FundsArchiveFacts
@@ -138,6 +139,9 @@ internal class SplitTradingClusterAdapter(
 
     @Volatile
     private var generation: Long? = null
+
+    @Volatile
+    private var expirationDeadline: Long? = null
 
     init {
         require(role == TradingServiceRole.FUNDS || role == TradingServiceRole.MATCHING) { "split service requires a split role" }
@@ -425,7 +429,7 @@ internal class SplitTradingClusterAdapter(
                             }
 
                             else -> {
-                                val applied = applyMatchingInput(command.input)
+                                val applied = applyMatchingInput(command.input, timestamp)
                                 publishMatchingResults()
                                 // 전체 결과는 매칭 소유자에 남긴다. 원격으로는 적용 prefix와 GAP 위치만 보낸다.
                                 response(
@@ -437,7 +441,7 @@ internal class SplitTradingClusterAdapter(
                     }
 
                     is SplitOrderDeliveryCommand.ApplyBatch -> {
-                        applyOrderBatch(envelope.correlationId, command.inputs).also { publishMatchingResults() }
+                        applyOrderBatch(envelope.correlationId, command.inputs, timestamp).also { publishMatchingResults() }
                     }
 
                     is SplitOrderDeliveryCommand.RecordAck -> {
@@ -470,10 +474,15 @@ internal class SplitTradingClusterAdapter(
         }
     }
 
-    private fun applyMatchingInput(input: FundsOrderDispatch): MatchingIntakeReply {
-        val applied = checkNotNull(matching).apply(input)
-        if (onMatchingArchiveResult != null && applied.status == MatchingIntakeStatus.APPLIED) {
-            onMatchingArchiveResult.invoke(checkNotNull(applied.result))
+    private fun applyMatchingInput(
+        input: FundsOrderDispatch,
+        timestamp: Long,
+    ): MatchingIntakeReply {
+        val applied = checkNotNull(matching).apply(input, timestamp)
+        val archive = onMatchingArchiveResult
+        if (archive != null) {
+            applied.expirations.forEach(archive)
+            if (applied.status == MatchingIntakeStatus.APPLIED) archive(checkNotNull(applied.result))
         }
         return applied
     }
@@ -481,6 +490,7 @@ internal class SplitTradingClusterAdapter(
     private fun applyOrderBatch(
         correlation: Long,
         inputs: List<FundsOrderDispatch>,
+        timestamp: Long,
     ): SplitOrderDeliveryReply {
         if (role != TradingServiceRole.MATCHING) return response(correlation, "WRONG_ROLE")
         if (!tradingReady) return response(correlation, "NOT_READY")
@@ -488,7 +498,7 @@ internal class SplitTradingClusterAdapter(
         var ack: FundsMatchingAppliedAck? = null
         var status = MatchingIntakeStatus.APPLIED
         for (input in inputs) {
-            val applied = applyMatchingInput(input)
+            val applied = applyMatchingInput(input, timestamp)
             status = applied.status
             when (status) {
                 MatchingIntakeStatus.APPLIED, MatchingIntakeStatus.DUPLICATE, MatchingIntakeStatus.PRUNED -> {
@@ -583,6 +593,20 @@ internal class SplitTradingClusterAdapter(
                                 } else {
                                     resultResponse(correlation, "PROGRESS").copy(ack = ack)
                                 }
+                            }
+                        }
+
+                        SplitResultDeliveryCommand.ExpireDue -> {
+                            if (role != TradingServiceRole.MATCHING) {
+                                resultResponse(correlation, "WRONG_ROLE")
+                            } else {
+                                val owner = checkNotNull(matching)
+                                for (marketId in queryContexts.keys.sorted()) {
+                                    val expirations = owner.expireDue(MarketId(marketId), timestamp)
+                                    if (onMatchingArchiveResult != null) expirations.forEach(onMatchingArchiveResult)
+                                }
+                                publishMatchingResults()
+                                resultResponse(correlation, "APPLIED")
                             }
                         }
 
@@ -972,6 +996,7 @@ internal class SplitTradingClusterAdapter(
             }
 
             is BoundedTradingCommand.Admit -> {
+                if (command.intent.timeInForce == TimeInForce.GTD && !resultDeliveryEnabled) return reply("UNSUPPORTED_COMMAND")
                 val result =
                     owner.admit(
                         command.token,
@@ -1065,8 +1090,16 @@ internal class SplitTradingClusterAdapter(
         directResultReads && activeResultGeneration() == generation &&
             checkNotNull(matching).hasCommittedResultAt(stream, fromSequence) && activeResultGeneration() == generation
 
+    override fun expirationDeadline(generation: Long): Long? = if (activeResultGeneration() == generation) expirationDeadline else null
+
     private fun publishMatchingResults() {
-        if (directResultReads && generation != null) checkNotNull(matching).publishCommittedResults()
+        if (generation == null || matching == null) return
+        if (directResultReads) matching.publishCommittedResults()
+        val deadline = matching.nextExpirationEpochMillis()
+        if (expirationDeadline != deadline) {
+            expirationDeadline = deadline
+            onDeliveryGeneration?.invoke()
+        }
     }
 
     override fun readDispatch(
@@ -1237,6 +1270,7 @@ internal class SplitTradingClusterAdapter(
             synchronized(reads) {
                 generationCounter = Math.addExact(generationCounter, 1L)
                 if (directResultReads) checkNotNull(matching).publishCommittedResults()
+                expirationDeadline = matching?.nextExpirationEpochMillis()
                 generation = generationCounter
             }
             onDeliveryGeneration?.invoke()
@@ -1247,6 +1281,7 @@ internal class SplitTradingClusterAdapter(
         val waiting =
             synchronized(reads) {
                 generation = null
+                expirationDeadline = null
                 if (directResultReads) checkNotNull(matching).invalidateCommittedResults()
                 (reads.map { it.result } + resultReads.map { it.result }).also {
                     reads.clear()

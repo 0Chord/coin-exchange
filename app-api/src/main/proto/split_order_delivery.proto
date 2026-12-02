@@ -140,6 +140,7 @@ message SplitOrderInput {
   optional int64 price = 7;
   optional int64 quantity = 8;
   optional int64 quote_budget = 9;
+  optional int64 expires_at_epoch_millis = 10;
 }
 
 message SplitFeePolicy {

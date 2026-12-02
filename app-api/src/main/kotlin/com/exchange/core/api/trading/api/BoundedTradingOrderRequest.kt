@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
+import java.time.Instant
 
 data class BoundedTradingOrderRequest(
     @field:NotBlank @field:Size(max = 256) val userId: String,
@@ -23,7 +24,15 @@ data class BoundedTradingOrderRequest(
     @field:Positive val price: Long? = null,
     @field:Positive val quantity: Long? = null,
     @field:Positive val quoteBudget: Long? = null,
+    val expiresAt: String? = null,
 ) {
+    private val expiresAtEpochMillis =
+        expiresAt?.let {
+            val expiration = Instant.parse(it)
+            require(expiration.nano % 1_000_000 == 0) { "만료 시각은 밀리초 단위입니다" }
+            expiration.toEpochMilli()
+        }
+
     init {
         val validFields =
             when (orderType) {
@@ -40,6 +49,8 @@ data class BoundedTradingOrderRequest(
                 }
             }
         require(timeInForce != TimeInForce.FOK || orderType == OrderType.LIMIT) { "지정가 주문에만 FOK를 사용할 수 있습니다" }
+        require((timeInForce == TimeInForce.GTD) == (expiresAtEpochMillis != null)) { "GTD 주문에만 만료 시각이 필요합니다" }
+        require(expiresAtEpochMillis == null || orderType == OrderType.LIMIT) { "지정가 주문에만 GTD를 사용할 수 있습니다" }
         require(validFields) { "주문 방식과 방향에 맞는 가격·수량·예산이 필요합니다" }
     }
 
@@ -57,6 +68,7 @@ data class BoundedTradingOrderRequest(
             price,
             quantity,
             quoteBudget,
+            expiresAtEpochMillis,
         )
 }
 

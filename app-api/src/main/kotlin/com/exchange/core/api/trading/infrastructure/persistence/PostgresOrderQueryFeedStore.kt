@@ -33,6 +33,7 @@ import com.exchange.core.trading.FundsLedgerProgress
 import com.exchange.core.trading.FundsLedgerRecovery
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingFundsSettledAck
+import com.exchange.core.trading.MatchingNotExecutedReason
 import com.exchange.core.trading.MatchingOrderDisposition
 import com.exchange.core.trading.MatchingOrderEffect
 import com.exchange.core.trading.MatchingOutcome
@@ -787,6 +788,7 @@ class PostgresOrderQueryFeedStore(
             notExecutedQuantity = 0,
             state = OrderQueryOrderState.MATCHING_PENDING,
             quoteBudget = origin.order.quoteBudget?.value,
+            expiresAtEpochMillis = origin.order.expiresAtEpochMillis,
         )
 
     private fun project(
@@ -859,13 +861,19 @@ class PostgresOrderQueryFeedStore(
         val notExecuted: Long
         val state: OrderQueryOrderState
         when (effect.disposition) {
-            MatchingOrderDisposition.CANCELLED -> {
-                require(result.outcome == MatchingOutcome.CANCELLED && afterQuantity == 0L)
+            MatchingOrderDisposition.CANCELLED, MatchingOrderDisposition.EXPIRED -> {
+                val expired = effect.disposition == MatchingOrderDisposition.EXPIRED
+                val expectedOutcome = if (expired) MatchingOutcome.EXPIRED else MatchingOutcome.CANCELLED
+                require(result.outcome == expectedOutcome && afterQuantity == 0L)
+                if (expired) {
+                    require(previous.state == OrderQueryOrderState.RESTING || previous.state == OrderQueryOrderState.PARTIALLY_FILLED)
+                    require(requireNotNull(result.expiredAtEpochMillis) >= requireNotNull(origin.expiresAtEpochMillis))
+                }
                 filled = previous.filledQuantity
                 remaining = 0
                 cancelled = beforeQuantity
                 notExecuted = 0
-                state = OrderQueryOrderState.CANCELLED
+                state = if (expired) OrderQueryOrderState.EXPIRED else OrderQueryOrderState.CANCELLED
             }
 
             MatchingOrderDisposition.NOT_EXECUTED -> {
@@ -875,9 +883,11 @@ class PostgresOrderQueryFeedStore(
                 )
                 filled = 0
                 remaining = 0
-                cancelled = 0
-                notExecuted = requireNotNull(origin.initialQuantity)
-                state = OrderQueryOrderState.NOT_EXECUTED
+                val expired = result.reason == MatchingNotExecutedReason.EXPIRED
+                if (expired) require(requireNotNull(result.expiredAtEpochMillis) >= requireNotNull(origin.expiresAtEpochMillis))
+                cancelled = if (expired) beforeQuantity else 0L
+                notExecuted = if (expired) 0L else beforeQuantity
+                state = if (expired) OrderQueryOrderState.EXPIRED else OrderQueryOrderState.NOT_EXECUTED
             }
 
             MatchingOrderDisposition.RESTING, MatchingOrderDisposition.TERMINAL -> {

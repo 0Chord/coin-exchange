@@ -156,7 +156,8 @@ internal class SplitRemoteRecoveryWriter(
             if (matchingOrigin == null) matchingOrigin = splitRecoveryOrigin(frame)
             val facts = matchingReplay.apply(frame)
             for (result in facts.matching) {
-                dispatches.consume(result.input.dispatchSequence, orderDigest(result.input))
+                val input = result.dispatchedInput
+                if (input != null) dispatches.consume(input.dispatchSequence, orderDigest(input))
                 settlements.issue(result.resultSequence, resultDigest(result))
             }
         }

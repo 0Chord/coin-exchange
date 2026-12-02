@@ -18,6 +18,7 @@ import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.fasterxml.jackson.annotation.JsonInclude
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import java.time.Instant
 
 @RestController
 @RequestMapping("/api/trading/v3")
@@ -97,6 +99,7 @@ internal class OrderQueryController(
                     releasedAmount = releasedMarketAmount(order),
                     terminationReason = order.terminationReason?.name,
                     referencePrice = order.referencePrice,
+                    expiresAt = order.expiresAtEpochMillis?.let(Instant::ofEpochMilli),
                 )
             }
         val response =
@@ -258,6 +261,7 @@ internal class OrderQueryController(
             releasedAmount = record?.let(::releasedMarketAmount),
             terminationReason = record?.terminationReason?.name,
             referencePrice = record?.referencePrice,
+            expiresAt = record?.expiresAtEpochMillis?.let(Instant::ofEpochMilli),
         )
     }
 
@@ -298,4 +302,6 @@ internal data class OrderListItemResponse(
     val releasedAmount: Long?,
     val terminationReason: String?,
     val referencePrice: Long?,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val expiresAt: Instant? = null,
 )

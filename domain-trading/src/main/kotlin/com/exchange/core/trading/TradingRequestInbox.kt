@@ -117,7 +117,7 @@ class TradingRequestInbox(
         }
         // Long.MAX_VALUE 근처에서도 넘치지 않도록 뺄셈으로 비교한다.
         if (token.sequence - state.retiredThrough > limits.requestWindow) return rejected(InboxRejection.RETRYABLE_CAPACITY)
-        return onReady(state, canonicalEntryBytes(userIdBytes, marketIdBytes, intent.quoteBudget != null))
+        return onReady(state, canonicalEntryBytes(userIdBytes, marketIdBytes, intent))
     }
 
     private fun hasReceiptCapacity(bytes: Long): Boolean =
@@ -365,14 +365,15 @@ class TradingRequestInbox(
         fun canonicalEntryBytes(
             userId: UserId,
             intent: OrderIntent,
-        ): Long = canonicalEntryBytes(tradingTextBytes(userId.value), tradingTextBytes(intent.marketId.value), intent.quoteBudget != null)
+        ): Long = canonicalEntryBytes(tradingTextBytes(userId.value), tradingTextBytes(intent.marketId.value), intent)
 
         private fun canonicalEntryBytes(
             userIdBytes: Int,
             marketIdBytes: Int,
-            hasQuoteBudget: Boolean,
+            intent: OrderIntent,
         ): Long =
             64L + Int.SIZE_BYTES * 2 + userIdBytes + marketIdBytes + 384L +
-                (if (hasQuoteBudget) Long.SIZE_BYTES.toLong() else 0L)
+                (if (intent.quoteBudget == null) 0L else Long.SIZE_BYTES.toLong()) +
+                (if (intent.expiresAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong())
     }
 }

@@ -82,6 +82,12 @@ internal object MatchingInputValidation {
                 "matching cancellation must follow its target input"
             }
         }
+        val deadline = order.expiresAtEpochMillis
+        if (order.timeInForce == TimeInForce.GTD) {
+            require(inputContractVersion == 2 && order.orderType == OrderType.LIMIT && deadline != null && deadline > 0L)
+        } else {
+            require(deadline == null)
+        }
         when (order.orderType) {
             OrderType.LIMIT -> {
                 require(order.timeInForce == TimeInForce.GTC || inputContractVersion == 2)
@@ -135,7 +141,7 @@ internal object MatchingInputValidation {
             userId = order.userId,
             side = order.side,
             orderType = order.orderType,
-            timeInForce = order.timeInForce,
+            timeInForce = if (order.timeInForce == TimeInForce.GTD) TimeInForce.GTC else order.timeInForce,
             price = order.price,
             quantity = order.quantity,
             quoteBudget = order.quoteBudget,
@@ -147,6 +153,11 @@ internal object MatchingInputValidation {
     fun cancelCommand(input: FundsOrderDispatch): CancelOrderCommand {
         require(input.isCancellation)
         return CancelOrderCommand(input.order.marketId, input.order.orderId, requireNotNull(input.cancel).requestToken.userId)
+    }
+
+    fun expirationCommand(input: FundsOrderDispatch): CancelOrderCommand {
+        require(!input.isCancellation && input.order.timeInForce == TimeInForce.GTD)
+        return CancelOrderCommand(input.order.marketId, input.order.orderId, input.order.userId)
     }
 
     fun requireCancellationOrigin(
@@ -195,11 +206,23 @@ internal object MatchingInputValidation {
         require(result.stream == expectedStream)
         require(result.eventCount <= maxResultEvents && result.effects.size <= maxResultEvents.toLong() + 1L)
         requireValid(manifest, context, inputStream, result.input, inputContractVersion)
-        require(result.resultSequence > 0 && result.resultSequence == result.input.dispatchSequence)
+        require(result.resultSequence >= result.input.dispatchSequence)
+        if (inputContractVersion == 1) require(result.resultSequence == result.input.dispatchSequence)
         require(result.engineSequenceBefore in 0 until Long.MAX_VALUE && result.engineSequenceAfter >= result.engineSequenceBefore)
         require(
             result.eventCount <= maxResultEvents && result.canonicalBytes <= maxSingleResultBytes,
         )
+        val isExpiration = result.outcome == MatchingOutcome.EXPIRED || result.reason == MatchingNotExecutedReason.EXPIRED
+        if (isExpiration) {
+            val deadline = requireNotNull(result.input.order.expiresAtEpochMillis)
+            require(requireNotNull(result.expiredAtEpochMillis) >= deadline && !result.input.isCancellation)
+        } else {
+            require(result.expiredAtEpochMillis == null)
+        }
+        if (result.outcome == MatchingOutcome.EXPIRED) {
+            requireExpirationResult(result, context)
+            return 0
+        }
         if (result.input.isCancellation) {
             requireCancellationResult(manifest, context, inputStream, result, inputContractVersion)
             return 0
@@ -271,7 +294,7 @@ internal object MatchingInputValidation {
                     require(
                         maker.orderId == trade.makerOrderId && maker.userId == trade.makerUserId && maker.side != result.input.order.side,
                     )
-                    require(maker.origin.order.orderType == OrderType.LIMIT && maker.origin.order.timeInForce == TimeInForce.GTC) {
+                    require(isRestingLimit(maker.origin.order)) {
                         "a market order cannot be a resting maker"
                     }
                     require(trade.price == maker.origin.order.price && trade.quantity <= makerBefore)
@@ -344,7 +367,7 @@ internal object MatchingInputValidation {
                     require(limitTermination.filledQuantity.value == executedQuantity)
                     require(limitTermination.cancelledQuantity.value == takerRemaining)
                 } else {
-                    require(result.input.order.orderType == OrderType.LIMIT && result.input.order.timeInForce == TimeInForce.GTC)
+                    require(isRestingLimit(result.input.order))
                     val expectedDisposition =
                         if (takerRemaining ==
                             0L
@@ -359,6 +382,36 @@ internal object MatchingInputValidation {
                 tradeCount
             }
         }
+    }
+
+    private fun isRestingLimit(order: OrderAdmissionInput): Boolean =
+        order.orderType == OrderType.LIMIT && (order.timeInForce == TimeInForce.GTC || order.timeInForce == TimeInForce.GTD)
+
+    private fun requireExpirationResult(
+        result: MatchingResultEnvelope,
+        context: TradingMarketContext,
+    ) {
+        require(
+            result.resultSequence > result.input.dispatchSequence && result.reason == null &&
+                result.eventCount == 1 && result.effects.size == 1,
+        )
+        require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, 1))
+        MatchingResultState.validateCompleteEvents(
+            expirationCommand(result.input),
+            1,
+            result.engineSequenceAfter,
+            result.engineSequenceAfter,
+            result.events,
+        )
+        val event = result.events.single() as? OrderCancelled ?: throw IllegalArgumentException("missing expiration event")
+        val effect = result.effects.single()
+        val remaining = requireNotNull(effect.beforeQuantity)
+        require(
+            effect.origin == result.input && effect.disposition == MatchingOrderDisposition.EXPIRED &&
+                remaining.value > 0L && remaining == event.remainingQuantity &&
+                remaining <= requireNotNull(result.input.order.quantity) && effect.afterQuantity == Quantity.ZERO,
+        )
+        context.market.requireOrderUnits(requireNotNull(result.input.order.price), remaining)
     }
 
     /** 마지막 maker의 수량이 남으면 한 step을 더 살 예산이 없는지 확인한다. */
