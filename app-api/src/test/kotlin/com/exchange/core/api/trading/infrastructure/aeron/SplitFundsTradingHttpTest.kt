@@ -87,12 +87,13 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext
+import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.event.ContextClosedEvent
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
-import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
@@ -2895,6 +2896,7 @@ class SplitFundsTradingHttpTest {
 
     private fun verifyTradingDrain(expected: TradingDrainOutcome) {
         val shutdownProgress = CountDownLatch(1)
+        val beforeWebServerShutdown = CallbackGate()
         withTradingNodes(
             consumerId = "query-test",
             persistSettlements = true,
@@ -2942,28 +2944,42 @@ class SplitFundsTradingHttpTest {
                         assertPendingTradingDrain(harness)
 
                         val gateway = was.getBean(BoundedAeronGateway::class.java)
+                        if (expected == TradingDrainOutcome.COMPLETED) {
+                            // 접수는 종료 이벤트에서 닫히고, HTTP 커넥터는 이벤트 전달이 끝난 뒤 정지한다.
+                            was.addApplicationListener(
+                                object : ApplicationListener<ContextClosedEvent> {
+                                    override fun supportsAsyncExecution(): Boolean = false
+
+                                    override fun onApplicationEvent(event: ContextClosedEvent) {
+                                        if (event.applicationContext === was) beforeWebServerShutdown.pause()
+                                    }
+                                },
+                            )
+                        }
                         val contextClosed =
                             CompletableFuture.supplyAsync {
                                 was.close()
                                 checkNotNull(harness.fundsSnapshot.get())
                             }
                         assertTrue(shutdownProgress.await(10, TimeUnit.SECONDS), "Spring 종료가 자금에 진행 조회를 보내야 한다")
-                        val outcome = gateway.beginShutdown()
-                        assertSame(outcome, gateway.beginShutdown())
                         if (expected == TradingDrainOutcome.COMPLETED) {
-                            assertFalse(outcome.isDone, "정산과 반환 전에는 완료로 판단할 수 없다")
-                            assertFalse(contextClosed.isDone, "정산과 반환이 끝나기 전 WAS가 닫힐 수 없다")
-                            assertShutdownRejected {
-                                post(http, url, ordersPath, orderBody("buyer", "BUY", 1, sequence = 3))
-                            }
-                            assertShutdownRejected {
+                            assertTrue(beforeWebServerShutdown.reached.await(10, TimeUnit.SECONDS), "HTTP 서버 정지 직전이어야 한다")
+                            val rejectedOrder = post(http, url, ordersPath, orderBody("buyer", "BUY", 1, sequence = 3))
+                            assertShutdownRejected(rejectedOrder)
+                            val rejectedCancel =
                                 post(
                                     http,
                                     url,
                                     "$ordersPath/${restingSellId.value}/cancel",
                                     """{"userId":"seller","channel":0,"epoch":1,"sequence":3,"expectedConfigurationVersion":1}""",
                                 )
-                            }
+                            assertShutdownRejected(rejectedCancel)
+                        }
+                        val outcome = gateway.beginShutdown()
+                        assertSame(outcome, gateway.beginShutdown())
+                        if (expected == TradingDrainOutcome.COMPLETED) {
+                            assertFalse(outcome.isDone, "정산과 반환 전에는 완료로 판단할 수 없다")
+                            beforeWebServerShutdown.release.countDown()
                             assertPendingTradingDrain(harness)
                             harness.settlementGate.pauseCancellations.set(true)
                             harness.settlementGate.paused.set(false)
@@ -2988,6 +3004,7 @@ class SplitFundsTradingHttpTest {
                             assertPendingTradingDrain(harness)
                         }
                     } finally {
+                        beforeWebServerShutdown.release.countDown()
                         harness.settlementGate.paused.set(false)
                         harness.settlementGate.pauseCancellations.set(false)
                     }
@@ -3005,14 +3022,7 @@ class SplitFundsTradingHttpTest {
         }
     }
 
-    private fun assertShutdownRejected(send: () -> HttpResponse<String>) {
-        val response =
-            try {
-                send()
-            } catch (_: IOException) {
-                // Spring이 먼저 접수 소켓을 닫으면 새 HTTP 요청은 애플리케이션까지 오지 않는다.
-                return
-            }
+    private fun assertShutdownRejected(response: HttpResponse<String>) {
         assertEquals(503, response.statusCode(), response.body())
         assertEquals("NOT_SUBMITTED", json.readTree(response.body()).path("status").asString())
     }
