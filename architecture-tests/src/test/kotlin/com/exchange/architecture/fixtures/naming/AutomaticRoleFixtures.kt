@@ -85,6 +85,8 @@ class PersistentEventPublisher : EventPublisher
 
 class NoOpEventPublisher : EventPublisher
 
+class KafkaEventPublisher : EventPublisher
+
 class UnknownEventPublisher : EventPublisher
 
 @Configuration @SpringBootApplication

@@ -2,6 +2,8 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFactory
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
 import com.exchange.core.support.OrderQueryTestDatabase
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
@@ -53,7 +55,7 @@ internal class KafkaLedgerPublicationWas(
 
     fun start(
         instance: Int,
-        factory: LedgerPublicationProducerFactory,
+        factory: KafkaLedgerProducerFactory,
     ): ServletWebServerApplicationContext {
         val settings =
             shared +
@@ -103,7 +105,7 @@ internal class LedgerPublicationPause(
     private val allowedToReturn = CompletableFuture<Unit>()
 
     fun factory(instance: Int) =
-        LedgerPublicationProducerFactory { brokers, transactionalId ->
+        KafkaLedgerProducerFactory { brokers, transactionalId ->
             observe(instance, KafkaLedgerPublicationProducerFactory.open(brokers, transactionalId))
         }
 

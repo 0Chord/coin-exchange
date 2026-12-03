@@ -1,5 +1,8 @@
-package com.exchange.core.api.trading.infrastructure.aeron
+package com.exchange.core.api.trading.infrastructure.kafka
 
+import com.exchange.core.api.trading.infrastructure.aeron.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingConfiguration
 import com.exchange.core.trading.FundsLedgerBatch
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.ConsumerConfig
@@ -18,14 +21,14 @@ import org.apache.kafka.common.serialization.StringSerializer
 import org.slf4j.LoggerFactory
 import java.time.Duration
 
-internal fun interface LedgerPublicationProducerFactory {
+internal fun interface KafkaLedgerProducerFactory {
     fun open(
         bootstrapServers: String,
         transactionalId: String,
     ): Producer<String, ByteArray>
 }
 
-internal object KafkaLedgerPublicationProducerFactory : LedgerPublicationProducerFactory {
+internal object KafkaLedgerPublicationProducerFactory : KafkaLedgerProducerFactory {
     override fun open(
         bootstrapServers: String,
         transactionalId: String,
@@ -54,7 +57,7 @@ internal class KafkaFundsLedgerPublicationWorker(
     private val configuration: SplitTradingConfiguration,
     private val openSource: () -> SplitArchiveSource,
     private val newTopics: Boolean = false,
-    private val producerFactory: LedgerPublicationProducerFactory = KafkaLedgerPublicationProducerFactory,
+    private val producerFactory: KafkaLedgerProducerFactory = KafkaLedgerPublicationProducerFactory,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val positionPartition = TopicPartition(positionTopic, 0)
@@ -141,18 +144,19 @@ internal class KafkaFundsLedgerPublicationWorker(
             consumer(ownerGroup = false).use { reader ->
                 val producer = producerFactory.open(bootstrapServers, "funds-ledger-$sourceKey")
                 try {
-                    val publication =
-                        KafkaFundsLedgerPublication(
-                            source = source,
-                            configuration = configuration,
+                    val publisher =
+                        KafkaFundsLedgerPublisher(
+                            sourceLineage = configuration.fundsLineage,
                             producer = producer,
                             positionReader = reader,
                             ledgerTopic = ledgerTopic,
                             positionTopic = positionTopic,
                             readEndOffsets = { partitions -> group.endOffsets(partitions, METADATA_TIMEOUT) },
+                            newTopics = newTopics,
                             checkOwnership = checkOwnership,
                         )
-                    val saved = publication.start(newTopics)
+                    val publication = ArchiveFundsLedgerPublication(source, configuration, publisher) { checkOwnership() }
+                    val saved = publication.start()
                     logger.info("Kafka 원장 발행을 시작합니다. 출처={}, 확정 위치={}", sourceKey, saved)
                     while (!closed) {
                         if (!publication.publishNext()) group.poll(GROUP_POLL)

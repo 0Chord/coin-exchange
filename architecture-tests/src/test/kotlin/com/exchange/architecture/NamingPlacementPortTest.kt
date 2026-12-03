@@ -6,6 +6,7 @@ import com.exchange.architecture.fixtures.naming.FakeRepository
 import com.exchange.architecture.fixtures.naming.FakeWalletStore
 import com.exchange.architecture.fixtures.naming.JpaEvents
 import com.exchange.architecture.fixtures.naming.JpaWalletStore
+import com.exchange.architecture.fixtures.naming.KafkaEventPublisher
 import com.exchange.architecture.fixtures.naming.NoOpEventPublisher
 import com.exchange.architecture.fixtures.naming.PersistentEventPublisher
 import com.exchange.architecture.fixtures.naming.PersistentMatchingEventPublisher
@@ -171,11 +172,12 @@ class NamingPlacementPortTest {
     }
 
     @Test fun `Publisher의 실제 구현 접두사와 각각의 위치를 검사한다`() {
-        for ((impl, area) in listOf(
-            PersistentEventPublisher::class.java to "matching-persistence",
-            NoOpEventPublisher::class.java to "matching-publish",
+        for ((impl, portArea, area) in listOf(
+            Triple(PersistentEventPublisher::class.java, "matching-ports", "matching-persistence"),
+            Triple(NoOpEventPublisher::class.java, "matching-ports", "matching-publish"),
+            Triple(KafkaEventPublisher::class.java, "trading-ports", "trading-kafka"),
         )) {
-            val p = namingPolicy("matching-ports" to EventPublisher::class.java.packageName, area to namingPkg)
+            val p = namingPolicy(portArea to EventPublisher::class.java.packageName, area to namingPkg)
             val r = namingInspect(p, impl, EventPublisher::class.java)
             r.assertReady()
             assertEquals(emptyList(), r.violations)
@@ -199,6 +201,11 @@ class NamingPlacementPortTest {
             wrong.assertReady()
             assertEquals(setOf("package"), wrong.items(impl))
         }
+        val wrongPort = namingPolicy("matching-ports" to EventPublisher::class.java.packageName, "trading-kafka" to namingPkg)
+        assertEquals(
+            setOf("publisherArea"),
+            namingInspect(wrongPort, KafkaEventPublisher::class.java, EventPublisher::class.java).items(KafkaEventPublisher::class.java),
+        )
         val p = namingPolicy("matching-ports" to EventPublisher::class.java.packageName, "matching-persistence" to namingPkg)
         assertEquals(
             setOf("name"),

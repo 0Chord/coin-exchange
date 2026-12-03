@@ -1,8 +1,8 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerPublicationWorker
-import com.exchange.core.api.trading.infrastructure.aeron.KafkaLedgerPublicationProducerFactory
-import com.exchange.core.api.trading.infrastructure.aeron.LedgerPublicationProducerFactory
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFactory
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
@@ -17,7 +17,7 @@ class KafkaLedgerPublicationConfig {
     internal fun kafkaFundsLedgerPublicationWorker(
         archiveNodes: OrderQueryArchiveNodes,
         environment: Environment,
-        producerFactories: ObjectProvider<LedgerPublicationProducerFactory>,
+        producerFactories: ObjectProvider<KafkaLedgerProducerFactory>,
     ): KafkaFundsLedgerPublicationWorker {
         require(environment.getProperty("TRADING_GATEWAY_PROTECTION", "local") == "local") {
             "Kafka 원장 발행은 로컬 Archive 보호 설정에서만 사용할 수 있습니다"

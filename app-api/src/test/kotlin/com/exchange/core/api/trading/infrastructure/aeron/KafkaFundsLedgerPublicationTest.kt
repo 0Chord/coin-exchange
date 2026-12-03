@@ -1,10 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
+import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublisher
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -101,12 +105,15 @@ class KafkaFundsLedgerPublicationTest {
             kafka.start()
             val brokers = kafka.bootstrapServers
             createTopics(brokers)
-            KafkaLedgerPublicationProducerFactory.open(brokers, "funds-ledger-$sourceKey").use { producer ->
-                producer.initTransactions()
-                producer.beginTransaction()
-                producer.send(ProducerRecord(LEDGER_TOPIC, 0, sourceKey, payload)).get(timeout.toSeconds(), TimeUnit.SECONDS)
-                producer.commitTransaction()
+            val producer = KafkaLedgerPublicationProducerFactory.open(brokers, "funds-ledger-$sourceKey")
+            kafkaPublisher(lineage, brokers, producer, newTopics = true).use { publisher ->
+                assertNull(publisher.resumePosition())
+                val otherSource = FundsLedgerBatch(ClusterLineage(43, 44), batch.sequence, batch.logPosition, transactions)
+                assertFailsWith<IllegalArgumentException> { publisher.publish(LedgerPublicationFrame(listOf(otherSource))) }
+                publisher.publish(LedgerPublicationFrame(listOf(batch)))
             }
+            val position = readCommitted(brokers, POSITION_TOPIC) { true }.single()
+            assertEquals(LedgerPublicationPosition(64, 1), decodePosition(position))
             val committed = readCommitted(brokers, LEDGER_TOPIC) { true }
             assertContentEquals(payload, committed.single())
         }
@@ -150,8 +157,8 @@ class KafkaFundsLedgerPublicationTest {
                     }
 
                 val releasePosition =
-                    publisher(fundsSettings, brokers, interruptedProducer).use { publisher ->
-                        assertNull(publisher.start(newTopics = true))
+                    publisher(fundsSettings, brokers, interruptedProducer, newTopics = true).use { publisher ->
+                        assertNull(publisher.start())
                         val settled = LedgerPublicationPosition(settlementPosition, 5)
                         assertEquals(settled, publisher.publishThrough(settlementPosition))
 
@@ -187,8 +194,8 @@ class KafkaFundsLedgerPublicationTest {
             withTradingNodes { (settings, funds) ->
                 prepareBalances(funds)
                 val opening = awaitLedgerPosition(settings, 2)
-                publisher(settings, brokers, producer(brokers)).use { first ->
-                    first.start(newTopics = true)
+                publisher(settings, brokers, producer(brokers), newTopics = true).use { first ->
+                    first.start()
                     first.publishThrough(opening)
                 }
                 assertPublished(brokers, ledgerThrough = 2, logPosition = opening)
@@ -198,8 +205,8 @@ class KafkaFundsLedgerPublicationTest {
                 Admin.create(mapOf(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to brokers)).use { admin ->
                     admin.createTopics(listOf(NewTopic(blankPositionTopic, 1, 1))).all().get(timeout.toSeconds(), TimeUnit.SECONDS)
                 }
-                publisher(settings, brokers, producer(brokers), positionTopic = blankPositionTopic).use { restarted ->
-                    val failure = assertFailsWith<IllegalStateException> { restarted.start(newTopics = true) }
+                publisher(settings, brokers, producer(brokers), positionTopic = blankPositionTopic, newTopics = true).use { restarted ->
+                    val failure = assertFailsWith<IllegalStateException> { restarted.start() }
                     assertTrue(failure.message.orEmpty().contains("새 원장과 위치 토픽이 모두 비어 있을 때만"))
                 }
                 assertPublished(brokers, ledgerThrough = 2, logPosition = opening)
@@ -450,15 +457,27 @@ class KafkaFundsLedgerPublicationTest {
         producer: Producer<String, ByteArray>,
         source: SplitArchiveSource = archive(settings),
         positionTopic: String = POSITION_TOPIC,
-    ): KafkaFundsLedgerPublication =
-        KafkaFundsLedgerPublication(
-            source = source,
-            configuration = settings.configuration,
+        newTopics: Boolean = false,
+    ): ArchiveFundsLedgerPublication {
+        val publisher = kafkaPublisher(settings.configuration.fundsLineage, brokers, producer, positionTopic, newTopics)
+        return ArchiveFundsLedgerPublication(source, settings.configuration, publisher)
+    }
+
+    private fun kafkaPublisher(
+        sourceLineage: ClusterLineage,
+        brokers: String,
+        producer: Producer<String, ByteArray>,
+        positionTopic: String = POSITION_TOPIC,
+        newTopics: Boolean = false,
+    ): KafkaFundsLedgerPublisher =
+        KafkaFundsLedgerPublisher(
+            sourceLineage = sourceLineage,
             producer = producer,
             positionReader = consumer(brokers, "read_committed"),
             readEndOffsets = { partitions -> consumer(brokers, "read_uncommitted").use { it.endOffsets(partitions, timeout) } },
             ledgerTopic = LEDGER_TOPIC,
             positionTopic = positionTopic,
+            newTopics = newTopics,
         )
 
     private fun createTopics(brokers: String) {

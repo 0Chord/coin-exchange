@@ -2,6 +2,12 @@
 
 [#235](https://github.com/0Chord/coin-exchange/issues/235)에서는 WAS의 백그라운드 작업이 자금 Archive에서 확정 분개를 재구성해 Kafka로 보낸다. HTTP 요청을 받은 WAS와 해당 분개를 발행하는 WAS는 달라도 된다. 자금 엔진의 정산 기준, HTTP 응답 요건, 기존 PostgreSQL 조회 경로는 그대로다. Kafka에서 PostgreSQL로 저장하는 작업은 [#236](https://github.com/0Chord/coin-exchange/issues/236)에 남긴다.
 
+## 분개를 보내는 쪽이 알아야 할 것
+
+자금 Archive를 재생하는 `ArchiveFundsLedgerPublication`은 시작할 때 `FundsLedgerPublisher.resumePosition()`으로 마지막 확정 위치를 읽는다. 이후 한 로그 위치의 연속 분개를 모아 `publish(frame)`을 호출한다. 프레임의 마지막 분개가 다음 복구에 쓸 위치와 순번을 정한다. 호출이 실패하면 같은 작업에서 다음 순번을 보내지 않는다.
+
+Kafka 어댑터가 토픽, 직렬화, 트랜잭션, 이전 WAS의 커밋 거절을 맡는다. 다른 브로커를 붙일 때 Archive 쪽 호출은 그대로 쓸 수 있다. 새 어댑터도 분개와 발행 위치의 원자적 확정, 마지막 확정 위치 복구, 이전 발행자 차단을 보장해야 한다. 현재 구현된 브로커는 Kafka 하나다.
+
 ## 두 WAS에 같은 설정을 넣는다
 
 기존 단일 마켓 Archive 조회 WAS의 설정에 아래 값을 추가한다. Spring 프로필이나 WAS별 담당자 지정은 없다.
@@ -42,11 +48,13 @@ WAS마다 같은 소비자 그룹에 들어간다. Kafka가 발행 위치 파티
 ```bash
 cd "$(git rev-parse --show-toplevel)"
 ./gradlew --offline -PciTestGroup=general :app-api:test \
-  --tests '*KafkaFundsLedgerPublicationTest' --tests '*KafkaLedgerPublicationConfigTest' \
+  --tests '*ArchiveFundsLedgerPublicationTest' --tests '*KafkaFundsLedgerPublicationTest' --tests '*KafkaLedgerPublicationConfigTest' \
   --tests '*SplitTradingClusterAdapterTest' \
   --tests '*SplitFundsTradingHttpTest.Archive 잔고는 부분 체결과 잔량 반환 뒤 재시작에도 유지된다' \
   :app-api:verifyCiTestPartition :app-api:ktlintCheck \
-  :architecture-tests:test --tests '*ProductionArchitectureTest' --console=plain
+  :architecture-tests:test --tests '*ProductionArchitectureTest' --tests '*KafkaPublicationBoundaryTest' \
+  --tests '*NamingPlacementPortTest' --tests '*NamingPlacementScopeTest' --tests '*NamingPlacementIntegrationTest' \
+  --tests '*NamingPlacementSimplificationTest' --tests '*NamingPlacementRuleTest' :architecture-tests:ktlintCheck --console=plain
 ```
 
-로컬에서 발행·복구 및 큰 분개 전송 5건, WAS 등록 설정 3건, 기존 Archive/HTTP 회귀 39건, 구조 검사 9건이 통과했다. 건너뛴 테스트는 없었다. 전체 CI와 별도 JVM 강제 종료 시험은 이 결과에 포함하지 않았다.
+위 범위에서 101건이 통과했다. 브로커 없는 Archive 발행 3건, 실제 Kafka 발행·복구 5건, WAS 설정 3건, 기존 Archive·HTTP 회귀 39건, 패키지 의존과 구조 규칙 51건이다. 건너뛴 테스트는 0건이다.
