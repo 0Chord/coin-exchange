@@ -161,8 +161,8 @@ class OrderQueryConfig {
             namespace = namespace,
             consumerId = environment.getRequiredProperty("exchange.order-query.consumer-id"),
             configuration = configuration,
-            fundsSource = archiveSource(archiveNodes.funds),
-            matchingSources = mapOf(configuration.matchingLineage to archiveSource(archiveNodes.matching)),
+            fundsSource = archiveNodes.openFundsSource(),
+            matchingSources = mapOf(configuration.matchingLineage to archiveNodes.openMatchingSource()),
             applyBalances = { context -> balances.hasPendingPage() && balances.applyNextPage(context) },
             protection = protection.ifAvailable,
         )
@@ -176,8 +176,7 @@ class OrderQueryConfig {
         archiveNodes: OrderQueryArchiveNodes,
         protection: ObjectProvider<SplitRecoveryDurabilityGate>,
     ): PublicOrderBookWorker {
-        val matchingNodes = archiveNodes.matching
-        val configuration = matchingNodes.first().configuration
+        val configuration = archiveNodes.matching.first().configuration
         val context = configuration.matchingConfiguration.markets.single()
         val market = context.market.marketId.value
         require(namespace.fundsLineage == configuration.fundsLineage && namespace.markets == setOf(market)) {
@@ -193,7 +192,7 @@ class OrderQueryConfig {
                     if (ready) gate.cut?.matching?.appliedThrough else null
                 }
             }
-        return PublicOrderBookWorker(configuration, newSource = { archiveSource(matchingNodes, protectedThrough) })
+        return PublicOrderBookWorker(configuration, newSource = { archiveNodes.openMatchingSource(protectedThrough) })
     }
 
     @Bean
@@ -217,6 +216,15 @@ class OrderQueryConfig {
         require(funds.isNotEmpty() && matching.isNotEmpty()) { "자금·매칭 Archive 설정을 모두 지정해야 합니다" }
         return OrderQueryArchiveNodes(funds = funds, matching = matching)
     }
+}
+
+internal data class OrderQueryArchiveNodes(
+    val funds: List<SplitTradingNodeSettings>,
+    val matching: List<SplitTradingNodeSettings>,
+) {
+    fun openFundsSource(): AeronSplitArchiveSource = archiveSource(funds)
+
+    fun openMatchingSource(protectedThrough: (() -> Long?)? = null): AeronSplitArchiveSource = archiveSource(matching, protectedThrough)
 
     private fun archiveSource(
         nodes: List<SplitTradingNodeSettings>,
@@ -239,8 +247,3 @@ class OrderQueryConfig {
         )
     }
 }
-
-internal data class OrderQueryArchiveNodes(
-    val funds: List<SplitTradingNodeSettings>,
-    val matching: List<SplitTradingNodeSettings>,
-)
