@@ -44,13 +44,13 @@ sequenceDiagram
 
 ```properties
 exchange.order-query.source=live
-exchange.order-query.archive-node-configs=/trading/funds.properties,/trading/matching.properties
+exchange.order-query.archive-node-configs=/trading/funds.properties
 exchange.ledger-ingestion.enabled=true
 exchange.ledger-ingestion.bootstrap-servers=kafka:9092
 exchange.ledger-ingestion.ledger-topic=funds-ledger
 ```
 
-같은 인스턴스에서는 기존 `exchange.order-query.consumer-id`와 #235 발행 설정을 비워 둔다. 예시의 경로와 주소는 실행 환경의 값으로 지정한다. 노드 설정 파일에서 자금 계보와 마켓을 초기화하며, 저장 작업이 실행 중인 Archive를 열지는 않는다.
+같은 인스턴스에서는 기존 `exchange.order-query.consumer-id`와 #235 발행 설정을 비워 둔다. 예시의 경로와 주소는 실행 환경의 값으로 지정한다. 기존 설정 목록도 사용할 수 있다. Kafka 저장 작업은 목록의 첫 자금 설정에서 자금 출처와 마켓 구성을 읽고, 분개는 Kafka에서 가져온다. 자금·매칭 노드 목록과 Archive 실행 경로 검사는 Archive를 직접 읽는 쪽에서 수행한다.
 
 ## 3. 구현 계약
 

@@ -1,9 +1,11 @@
 package com.exchange.core.api.config
 
+import com.exchange.core.api.trading.infrastructure.aeron.readSplitTradingConfiguration
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresFundsLedgerIngestionStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.trading.TradingServiceRole
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -14,7 +16,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "exchange.ledger-ingestion", name = ["enabled"], havingValue = "true")
 class KafkaLedgerIngestionConfig {
-    @Bean(initMethod = "start", destroyMethod = "close")
+    @Bean(initMethod = "start")
     internal fun kafkaFundsLedgerIngestionWorker(
         environment: Environment,
         query: PostgresOrderQueryStore,
@@ -28,29 +30,29 @@ class KafkaLedgerIngestionConfig {
         val prefix = "exchange.ledger-ingestion."
         val bootstrapServers = environment.getRequiredProperty(prefix + "bootstrap-servers")
         val ledgerTopic = environment.getRequiredProperty(prefix + "ledger-topic")
-        val nodes = readOrderQueryArchiveNodes(environment)
-        val configuration = nodes.funds.first().configuration
-        val fundsManifest = configuration.topology.fundsManifest
-        val context = fundsManifest.markets.single()
+        val fundsProperties =
+            requireNotNull(readOrderQueryNodeProperties(environment).firstOrNull { it["SPLIT_ROLE"] == TradingServiceRole.FUNDS.name }) {
+                "자금 노드 설정이 필요합니다"
+            }
+        val configuration = readSplitTradingConfiguration(fundsProperties)
+        val context =
+            configuration.topology.fundsManifest.markets
+                .single()
         val market = context.market.marketId
         require(query.namespace.markets == setOf(market.value) && query.namespace.fundsLineage == configuration.fundsLineage) {
             "검증 DB의 자금 출처 또는 마켓이 원장 설정과 다릅니다"
         }
-        val stream = configuration.matchingConfiguration.resultStream(market)
-        val store = PostgresFundsLedgerIngestionStore(query, feed, jdbc)
-        val worker =
-            KafkaFundsLedgerIngestionWorker(
-                bootstrapServers = bootstrapServers,
-                ledgerTopic = ledgerTopic,
-                fundsLineage = configuration.fundsLineage,
-                store = store,
-            )
         feed.initialize(
             consumerId = "kafka-ledger-verification",
-            streams = mapOf(market.value to stream),
+            streams = mapOf(market.value to configuration.matchingConfiguration.resultStream(market)),
             contexts = mapOf(market.value to context),
             sourceIdentity = configuration.topologySha256,
         )
-        return worker
+        return KafkaFundsLedgerIngestionWorker(
+            bootstrapServers = bootstrapServers,
+            ledgerTopic = ledgerTopic,
+            fundsLineage = configuration.fundsLineage,
+            store = PostgresFundsLedgerIngestionStore(query, feed, jdbc),
+        )
     }
 }

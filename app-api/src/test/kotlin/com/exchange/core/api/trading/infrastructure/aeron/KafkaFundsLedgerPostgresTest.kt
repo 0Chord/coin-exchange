@@ -68,6 +68,7 @@ import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.TransactionSystemException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Properties
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -245,7 +246,13 @@ class KafkaFundsLedgerPostgresTest {
         admin: Admin,
     ) {
         val jdbc = database.jdbc()
-        val was = VerificationWas(database, directory, nodes, brokers)
+        val fundsProperties = Properties()
+        Files.newInputStream(nodes.files.first()).use(fundsProperties::load)
+        val runtimeKeys = setOf("SPLIT_MODE", "SPLIT_FUNDS_INGRESS", "SPLIT_MATCHING_INGRESS")
+        fundsProperties.keys.removeIf { it in runtimeKeys || it.toString().startsWith("FUNDING_") }
+        val fundsConfig = directory.resolve("ledger-funds.properties")
+        Files.newOutputStream(fundsConfig).use { fundsProperties.store(it, null) }
+        val was = VerificationWas(database, directory, nodes.copy(files = listOf(fundsConfig)), brokers)
         val position = initialPosition(admin)
         prepareBalances(nodes.funds)
         val buyOrder = admit(nodes.funds, buyer, Side.BUY, quantity = 3, requestSequence = 1)
@@ -277,39 +284,42 @@ class KafkaFundsLedgerPostgresTest {
         val throughSettlement = ledgerRecords(brokers, 5)
         val afterSettlement = position.after(throughSettlement.last())
         val pause = PauseAfterReleaseCommit(jdbc)
-        IngestionLog().use { log ->
-            was.start(log, pause).use { first ->
-                log.assertSeek(0)
-                awaitPosition(jdbc, afterSettlement)
-                rejectReleasePositionWrite(jdbc)
-                val records =
-                    try {
-                        val cancel = CancelIntent(market, buyOrder, 1)
-                        val command = SplitOrderDeliveryCommand.Cancel(RequestToken(buyer, 0, 1, 2), cancel)
-                        assertEquals("ACCEPTED", nodes.funds.request(command).code)
-                        val releasePosition = awaitLedgerPosition(nodes.settings, 6)
-                        assertEquals(LedgerPublicationPosition(releasePosition, 6), publication.publishThrough(releasePosition))
+        return IngestionLog().use { log ->
+            val releaseAfterClose =
+                was.start(log, pause).use { first ->
+                    log.assertSeek(0)
+                    awaitPosition(jdbc, afterSettlement)
+                    rejectReleasePositionWrite(jdbc)
+                    val records =
+                        try {
+                            val cancel = CancelIntent(market, buyOrder, 1)
+                            val command = SplitOrderDeliveryCommand.Cancel(RequestToken(buyer, 0, 1, 2), cancel)
+                            assertEquals("ACCEPTED", nodes.funds.request(command).code)
+                            val releasePosition = awaitLedgerPosition(nodes.settings, 6)
+                            assertEquals(LedgerPublicationPosition(releasePosition, 6), publication.publishThrough(releasePosition))
 
-                        val published = ledgerRecords(brokers, 6)
-                        log.assertRetry(published.last().offset())
-                        assertEquals(afterSettlement, readPosition(jdbc))
-                        assertLedger(first, throughSettlement, expectedAvailable = 700, expectedHold = 200)
-                        pause.arm()
-                        published
-                    } finally {
-                        jdbc.execute("drop trigger reject_test_release_position on order_query.kafka_funds_ledger_position")
-                        jdbc.execute("drop function order_query.reject_test_release_position()")
-                    }
+                            val published = ledgerRecords(brokers, 6)
+                            log.assertRetry(published.last().offset())
+                            assertEquals(afterSettlement, readPosition(jdbc))
+                            assertLedger(first, throughSettlement, expectedAvailable = 700, expectedHold = 200)
+                            pause.arm()
+                            published
+                        } finally {
+                            jdbc.execute("drop trigger reject_test_release_position on order_query.kafka_funds_ledger_position")
+                            jdbc.execute("drop function order_query.reject_test_release_position()")
+                        }
 
-                // WAS를 다시 시작하거나 Kafka에 재발행하지 않아도 같은 저장 작업이 DB 위치에서 6번을 다시 읽는다.
-                log.assertSeek(afterSettlement.nextOffset)
-                val release = records.last()
-                pause.awaitCommit()
-                assertEquals(position.after(release), readPosition(jdbc))
-                assertLedger(first, records, expectedAvailable = 900, expectedHold = 0)
-                // WAS를 닫을 때까지 저장 작업은 PostgreSQL 커밋 결과를 받지 못한다.
-                return release
-            }
+                    // WAS를 다시 시작하거나 Kafka에 재발행하지 않아도 같은 저장 작업이 DB 위치에서 6번을 다시 읽는다.
+                    log.assertSeek(afterSettlement.nextOffset)
+                    val release = records.last()
+                    pause.awaitCommit()
+                    assertEquals(position.after(release), readPosition(jdbc))
+                    assertLedger(first, records, expectedAvailable = 900, expectedHold = 0)
+                    // WAS를 닫을 때까지 저장 작업은 PostgreSQL 커밋 결과를 받지 못한다.
+                    release
+                }
+            pause.assertWorkerInterrupted()
+            releaseAfterClose
         }
     }
 
@@ -532,6 +542,7 @@ class KafkaFundsLedgerPostgresTest {
     ) {
         private val armed = AtomicBoolean(false)
         private val releaseCommitted = CountDownLatch(1)
+        private val workerInterrupted = CountDownLatch(1)
 
         fun arm() {
             armed.set(true)
@@ -539,6 +550,10 @@ class KafkaFundsLedgerPostgresTest {
 
         fun awaitCommit() {
             assertTrue(releaseCommitted.await(timeout.toSeconds(), TimeUnit.SECONDS), "6번 PostgreSQL 커밋을 확인하지 못했다")
+        }
+
+        fun assertWorkerInterrupted() {
+            assertEquals(0L, workerInterrupted.count, "WAS 종료가 커밋 응답을 기다리던 저장 작업을 깨워야 한다")
         }
 
         fun observe(manager: PlatformTransactionManager): PlatformTransactionManager =
@@ -551,6 +566,7 @@ class KafkaFundsLedgerPostgresTest {
                         // DB는 커밋을 반환했지만 저장 작업이 결과를 받기 전에 중단한다.
                         CountDownLatch(1).await(60, TimeUnit.SECONDS)
                     } catch (_: InterruptedException) {
+                        workerInterrupted.countDown()
                         Thread.currentThread().interrupt()
                     }
                     throw TransactionSystemException("PostgreSQL 커밋 이후 저장 작업을 중단했습니다")

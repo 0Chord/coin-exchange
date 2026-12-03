@@ -197,27 +197,30 @@ class OrderQueryConfig {
 
     @Bean
     @ConditionalOnProperty(prefix = "exchange.order-query", name = ["source"], havingValue = "archive")
-    internal fun orderQueryArchiveNodes(environment: Environment): OrderQueryArchiveNodes = readOrderQueryArchiveNodes(environment)
+    internal fun orderQueryArchiveNodes(environment: Environment): OrderQueryArchiveNodes {
+        val nodeProperties = readOrderQueryNodeProperties(environment)
+        require(nodeProperties.size >= 2)
+        val nodes = nodeProperties.map(::splitTradingSettings)
+        require(nodes.all { it.resultDeliveryEnabled && it.configuration.archiveQueryEnabled })
+        require(nodes.map { it.configuration.resultTopologySha256 }.distinct().size == 1) { "Archive 역할의 배치 설정이 다릅니다" }
+        require(nodes.map { it.transport.driverDirectory }.distinct().size == nodes.size) { "Archive 멤버 드라이버 경로가 겹칩니다" }
+        require(nodes.map { it.transport.clusterDirectory }.distinct().size == nodes.size) { "Archive 멤버 기록 경로가 겹칩니다" }
+        val funds = nodes.filter { it.role == TradingServiceRole.FUNDS }
+        val matching = nodes.filter { it.role == TradingServiceRole.MATCHING }
+        require(funds.isNotEmpty() && matching.isNotEmpty()) { "자금·매칭 Archive 설정을 모두 지정해야 합니다" }
+        return OrderQueryArchiveNodes(funds = funds, matching = matching)
+    }
 }
 
-internal fun readOrderQueryArchiveNodes(environment: Environment): OrderQueryArchiveNodes {
+internal fun readOrderQueryNodeProperties(environment: Environment): List<Map<String, String>> {
     val configFiles =
         environment.getRequiredProperty("exchange.order-query.archive-node-configs").split(',').map { Path.of(it.trim()).normalize() }
-    require(configFiles.size in 2..6 && configFiles.distinct().size == configFiles.size && configFiles.all(Path::isAbsolute))
-    val nodes =
-        configFiles.map { file ->
-            val values = Properties()
-            Files.newInputStream(file).use(values::load)
-            splitTradingSettings(values.stringPropertyNames().associateWith(values::getProperty))
-        }
-    require(nodes.all { it.resultDeliveryEnabled && it.configuration.archiveQueryEnabled })
-    require(nodes.map { it.configuration.resultTopologySha256 }.distinct().size == 1) { "Archive 역할의 배치 설정이 다릅니다" }
-    require(nodes.map { it.transport.driverDirectory }.distinct().size == nodes.size) { "Archive 멤버 드라이버 경로가 겹칩니다" }
-    require(nodes.map { it.transport.clusterDirectory }.distinct().size == nodes.size) { "Archive 멤버 기록 경로가 겹칩니다" }
-    val funds = nodes.filter { it.role == TradingServiceRole.FUNDS }
-    val matching = nodes.filter { it.role == TradingServiceRole.MATCHING }
-    require(funds.isNotEmpty() && matching.isNotEmpty()) { "자금·매칭 Archive 설정을 모두 지정해야 합니다" }
-    return OrderQueryArchiveNodes(funds = funds, matching = matching)
+    require(configFiles.size in 1..6 && configFiles.distinct().size == configFiles.size && configFiles.all(Path::isAbsolute))
+    return configFiles.map { file ->
+        val values = Properties()
+        Files.newInputStream(file).use(values::load)
+        values.stringPropertyNames().associateWith(values::getProperty)
+    }
 }
 
 internal data class OrderQueryArchiveNodes(
