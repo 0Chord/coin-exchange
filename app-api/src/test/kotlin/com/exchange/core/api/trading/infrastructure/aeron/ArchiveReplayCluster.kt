@@ -101,10 +101,16 @@ internal class ArchiveReplayCluster private constructor(
             funds: SplitTradingNodeSettings,
             matching: SplitTradingNodeSettings,
             fundsConnectionFactory: SplitOrderDeliveryConnectionFactory = AeronSplitOrderDeliveryConnectionFactory,
+            replicateMatching: Boolean = true,
         ): Pair<ArchiveReplayCluster, ArchiveReplayCluster> {
             val base = funds.transport.basePort
             val fundsPorts = listOf(base, base + replicaPortOffsets[0], base + replicaPortOffsets[1])
-            val matchingPorts = listOf(matching.transport.basePort, base + replicaPortOffsets[2], base + replicaPortOffsets[3])
+            val matchingPorts =
+                if (replicateMatching) {
+                    listOf(matching.transport.basePort, base + replicaPortOffsets[2], base + replicaPortOffsets[3])
+                } else {
+                    listOf(matching.transport.basePort)
+                }
             val fundsIngress = ingress(funds, fundsPorts)
             val matchingIngress = ingress(matching, matchingPorts)
             val fundsCluster = launch(members(funds, fundsPorts, fundsIngress, matchingIngress), fundsConnectionFactory)
