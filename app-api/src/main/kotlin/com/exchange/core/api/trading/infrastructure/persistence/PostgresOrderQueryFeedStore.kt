@@ -393,7 +393,14 @@ class PostgresOrderQueryFeedStore(
         return page
     }
 
-    override fun applyLedgerPage(batches: List<FundsLedgerBatch>): Long {
+    override fun applyLedgerPage(batches: List<FundsLedgerBatch>): Long = applyLedgerPage(batches, archive = false)
+
+    override fun applyArchiveLedgerPage(batches: List<FundsLedgerBatch>): Long = applyLedgerPage(batches, archive = true)
+
+    private fun applyLedgerPage(
+        batches: List<FundsLedgerBatch>,
+        archive: Boolean,
+    ): Long {
         require(batches.size in 1..MAX_LEDGER_PAGE_ENTRIES)
         require(batches.sumOf { it.canonicalBytes } <= FundsLedgerRecovery.MAX_RETAINED_BYTES)
         // 상위 트랜잭션에 참여하면 커밋 전에 확인 순번을 반환할 수 있다.
@@ -405,9 +412,49 @@ class PostgresOrderQueryFeedStore(
             // 같은 DB를 쓰는 수집기는 namespace 잠금 안에서 현재 원장 위치를 읽고 저장한다.
             query.lockedProgress()
             val head = readLedgerHead()
+            if (kafkaOwnsLedger()) {
+                if (!archive) throw OrderQueryWriteConflictException("Kafka가 이 원장을 쓰고 있다")
+                if (batches.first().sequence - 1L > head.sequence) {
+                    throw ledgerIncomplete("확인할 PostgreSQL 원장 순번이 Archive 원장 페이지보다 뒤에 있다")
+                }
+                val committed = batches.takeWhile { it.sequence <= head.sequence }
+                if (committed.isNotEmpty()) verifyStoredLedger(committed)
+                return@withTransaction minOf(head.sequence, batches.last().sequence)
+            }
             writeLedgerPageWithLock(batches, head)
             batches.last().sequence
         }
+    }
+
+    internal fun kafkaOwnsLedger(): Boolean =
+        checkNotNull(
+            jdbc.queryForObject(
+                "select exists (select 1 from order_query.kafka_funds_ledger_position where namespace = :namespace)",
+                parameters,
+                Boolean::class.javaObjectType,
+            ),
+        )
+
+    /** 전환 트랜잭션이 namespace를 잠근 상태에서 Kafka와 비교할 누적 분개 지문을 확인한다. */
+    internal fun verifyLedgerDigestThrough(
+        through: Long,
+        expectedDigest: String,
+    ) {
+        var sequence = 0L
+        var logPosition = 0L
+        var digest = FundsLedgerBatch.GENESIS_DIGEST
+        while (sequence < through) {
+            val page = readLedgerPage(sequence)
+            if (page.isEmpty()) throw ledgerIncomplete("전환에 필요한 원장 묶음 ${sequence + 1} 누락")
+            for (batch in page) {
+                if (batch.sequence != sequence + 1L) throw ledgerIncomplete("전환에 필요한 원장 묶음 ${sequence + 1} 누락")
+                if (!batch.followsLogPosition(logPosition)) throw ledgerMismatch("원장 묶음 ${batch.sequence} 적용 위치가 올바르지 않다")
+                digest = batch.digestAfter(digest)
+                sequence = batch.sequence
+                logPosition = batch.logPosition
+            }
+        }
+        if (digest != expectedDigest) throw ledgerMismatch("Kafka와 PostgreSQL 원장 내용이 다르다")
     }
 
     internal data class LedgerHead(

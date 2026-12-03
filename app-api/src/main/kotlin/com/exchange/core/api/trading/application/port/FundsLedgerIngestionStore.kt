@@ -6,6 +6,15 @@ internal interface FundsLedgerIngestionStore {
     /** 비어 있는 원장으로 시작할 수 있을 때만 null을 반환한다. */
     fun readPosition(): LedgerIngestionPosition?
 
+    /** 전환 모드에서는 기존 원장에 아직 Kafka 위치가 없을 수 있다. */
+    fun readCutoverPosition(): LedgerIngestionPosition?
+
+    /** 기존 원장과 Kafka의 연속 분개가 일치하면 쓰기 권한과 재개 위치를 함께 확정한다. */
+    fun handoff(
+        position: LedgerIngestionPosition,
+        prefixDigest: String,
+    ): LedgerIngestionPosition
+
     /** 분개와 다음 Kafka 읽기 위치가 함께 커밋된 뒤 위치를 반환한다. */
     fun append(
         expected: LedgerIngestionPosition?,

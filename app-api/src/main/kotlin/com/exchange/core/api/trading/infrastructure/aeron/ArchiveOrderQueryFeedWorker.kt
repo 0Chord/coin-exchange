@@ -29,7 +29,6 @@ import com.exchange.core.trading.FundsLedgerRecovery
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingFundsSettledAck
 import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.SettlementFact
 import com.exchange.core.trading.TradingMarketContext
 import com.exchange.core.trading.TradingServiceRole
 import org.slf4j.LoggerFactory
@@ -74,11 +73,12 @@ internal class ArchiveOrderQueryFeedWorker(
     private var matched = 0L
     private var settled = 0L
     private var ledgerThrough = 0L
+    private var waitingForKafkaLedger = false
     private var fundsOrigin: String? = null
     private var matchingOrigin: String? = null
     private val admissions = ArrayDeque<FundsOrderDispatch>()
     private val matches = ArrayDeque<MatchingResultEnvelope>()
-    private val settlements = ArrayDeque<SettlementFact>()
+    private val settlements = ArrayDeque<ArchiveSettlement>()
     private val ledger = ArrayDeque<FundsLedgerBatch>()
     private var saved = SavedSequences(0L, 0L, 0L, 0L, 0L)
 
@@ -162,8 +162,10 @@ internal class ArchiveOrderQueryFeedWorker(
                 }
                 saved = durable
                 val advanced = collect(cut)
-                val atProtectedBoundary = fundsRead.caughtUp && matchingRead.caughtUp && pendingEmpty() && funds.isReady && matching.isReady
-                if (!verified && atProtectedBoundary) {
+                val archiveCaughtUp = fundsRead.caughtUp && matchingRead.caughtUp && funds.isReady && matching.isReady
+                val queryCaughtUp = archiveCaughtUp && admissions.isEmpty() && matches.isEmpty()
+                val financeMayLag = protection == null && waitingForKafkaLedger
+                if (!verified && queryCaughtUp && ((ledger.isEmpty() && settlements.isEmpty()) || financeMayLag)) {
                     val ordersSettled = protection == null || protectedOrdersSettled()
                     if (cut != null) {
                         val protected = cut.progress
@@ -172,7 +174,7 @@ internal class ArchiveOrderQueryFeedWorker(
                                 ledgerThrough == protected.ledger,
                         ) { "Archive의 업무 진행 위치와 외부 복원 범위가 다릅니다" }
                     }
-                    verified = ordersSettled && verifyCatchUp()
+                    verified = ordersSettled && verifyCatchUp(financeMayLag)
                 }
                 val balancesAdvanced = projectBalances()
                 if (verified && balanceProjectionError == null && !balancesAdvanced) {
@@ -220,7 +222,12 @@ internal class ArchiveOrderQueryFeedWorker(
     private fun collect(cut: SplitRemoteRecoveryCut?): Boolean {
         val previousFunds = fundsRead.position
         val previousMatching = matchingRead.position
-        if (admissions.isEmpty() && ledger.isEmpty() && settlements.isEmpty()) {
+        // Kafka를 기다리는 중에도 주문을 읽되, 대기 분개가 기존 원장 한도에 닿으면 추가 읽기를 쉰다.
+        val canReadWhileKafkaLags =
+            waitingForKafkaLedger && ledger.size < FundsLedgerRecovery.MAX_RETAINED_ENTRIES &&
+                ledger.sumOf { it.canonicalBytes } < FundsLedgerRecovery.MAX_RETAINED_BYTES &&
+                settlements.size < FundsLedgerRecovery.MAX_RETAINED_ENTRIES
+        if (admissions.isEmpty() && ((ledger.isEmpty() && settlements.isEmpty()) || canReadWhileKafkaLags)) {
             checkRunning()
             fundsRead =
                 read(fundsSource, previousFunds, cut?.funds?.appliedThrough) { frame ->
@@ -231,10 +238,10 @@ internal class ArchiveOrderQueryFeedWorker(
                     val facts = funds.apply(frame)
                     admissions.addAll(facts.admissions)
                     ledger.addAll(facts.ledger)
-                    settlements.addAll(facts.settlements)
                     facts.admissions.lastOrNull()?.let { admitted = it.admissionSequence }
                     facts.ledger.lastOrNull()?.let { ledgerThrough = it.sequence }
-                    facts.settlements.lastOrNull()?.let { settled = it.resultSequence }
+                    settlements.addAll(facts.settlements)
+                    facts.settlements.lastOrNull()?.let { settled = it.fact.resultSequence }
                 }
             if (applyBalances != null) {
                 balanceStatus =
@@ -266,10 +273,11 @@ internal class ArchiveOrderQueryFeedWorker(
                 remainingBytes -= batch.canonicalBytes
             }
             require(page.isNotEmpty()) { "Archive 원장 분개가 DB 쓰기 한도를 초과했습니다" }
-            val through = store.applyLedgerPage(page)
-            check(through == page.last().sequence)
+            val through = store.applyArchiveLedgerPage(page)
             saved = saved.copy(ledger = maxOf(saved.ledger, through))
-            repeat(page.size) { ledger.removeFirst() }
+            while (ledger.isNotEmpty() && ledger.first().sequence <= through) ledger.removeFirst()
+            waitingForKafkaLedger = through < page.last().sequence
+            if (waitingForKafkaLedger) break
         }
 
         if (matches.isEmpty()) {
@@ -297,10 +305,12 @@ internal class ArchiveOrderQueryFeedWorker(
             matches.removeFirst()
         }
 
+        val confirmedLedgerThrough = ledger.firstOrNull()?.sequence?.minus(1) ?: ledgerThrough
         while (settlements.isNotEmpty()) {
-            val fact = settlements.first()
+            val pending = settlements.first()
+            val fact = pending.fact
             val through = fact.resultSequence
-            if (through > saved.matches) break
+            if (through > saved.matches || pending.ledgerThrough > confirmedLedgerThrough) break
             checkRunning()
             check(store.applySettlement(fact) == through)
             saved = saved.copy(settlements = maxOf(saved.settlements, through))
@@ -320,8 +330,6 @@ internal class ArchiveOrderQueryFeedWorker(
         consume: (RecordedApplicationFrame) -> Unit,
     ): SplitArchiveRead =
         if (protectedThrough == null) source.read(previous, consume) else source.readThrough(previous, protectedThrough, consume)
-
-    private fun pendingEmpty(): Boolean = admissions.isEmpty() && matches.isEmpty() && settlements.isEmpty() && ledger.isEmpty()
 
     private fun projectBalances(): Boolean {
         val applyPage = applyBalances ?: return false
@@ -378,6 +386,7 @@ internal class ArchiveOrderQueryFeedWorker(
         matched = 0
         settled = 0
         ledgerThrough = 0
+        waitingForKafkaLedger = false
         fundsOrigin = null
         matchingOrigin = null
         balanceProjectionError = null
@@ -387,7 +396,7 @@ internal class ArchiveOrderQueryFeedWorker(
         ledger.clear()
     }
 
-    private fun verifyCatchUp(): Boolean {
+    private fun verifyCatchUp(financeMayLag: Boolean): Boolean {
         checkRunning()
         val progress = store.progress()
         require(progress.lifecycle != OrderQueryLifecycle.BLOCKED)
@@ -403,18 +412,21 @@ internal class ArchiveOrderQueryFeedWorker(
             return false
         }
         require(progress.admissionThrough == admitted && storedMatching == matched)
-        require(storedSettlement == settled && storedFinancial == settled && storedLedger == ledgerThrough)
+        if (!financeMayLag) {
+            require(storedSettlement == settled && storedFinancial == settled && storedLedger == ledgerThrough)
+        }
         checkRunning()
-        store.verifyLedgerPrefix(ledgerThrough)
+        store.verifyLedgerPrefix(storedLedger)
         if (protection != null) reconcileProtectedLedger()
         checkRunning()
-        store.verifySources(
-            OrderQuerySourceBounds(admitted, 0, completeFromGenesis = true),
-            mapOf(market to OrderQuerySourceBounds(matched, 0, completeFromGenesis = true)),
-            mapOf(market to settled),
-            progress,
-        )
-        return true
+        val verified =
+            store.verifySources(
+                OrderQuerySourceBounds(admitted, 0, completeFromGenesis = true),
+                mapOf(market to OrderQuerySourceBounds(matched, 0, completeFromGenesis = true)),
+                mapOf(market to settled),
+                progress,
+            )
+        return verified.lifecycle == OrderQueryLifecycle.READY
     }
 
     private fun protectedOrdersSettled(): Boolean {

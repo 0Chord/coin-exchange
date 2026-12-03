@@ -14,10 +14,15 @@ import com.exchange.core.trading.TradingServiceRole
 internal data class ArchiveProjectionFacts(
     val admissions: List<FundsOrderDispatch>,
     val matching: List<MatchingResultEnvelope>,
-    val settlements: List<SettlementFact>,
+    val settlements: List<ArchiveSettlement>,
     val ledger: List<FundsLedgerBatch>,
     val cancellations: List<FundsOrderDispatch> = emptyList(),
     val appliedResults: List<MatchingResultEnvelope> = emptyList(),
+)
+
+internal data class ArchiveSettlement(
+    val fact: SettlementFact,
+    val ledgerThrough: Long,
 )
 
 /** 조회 전용 상태에서 확정 명령을 적용하고 그 프레임이 새로 만든 사실만 돌려준다. */
@@ -28,7 +33,7 @@ internal class SplitArchiveProjection(
 ) {
     private val admissions = ArrayList<FundsOrderDispatch>()
     private val matching = ArrayList<MatchingResultEnvelope>()
-    private val settlements = ArrayList<SettlementFact>()
+    private val settlements = ArrayList<ArchiveSettlement>()
     private val ledger = ArrayList<FundsLedgerBatch>()
     private val cancellations = ArrayList<FundsOrderDispatch>()
     private val appliedResults = ArrayList<MatchingResultEnvelope>()
@@ -47,8 +52,13 @@ internal class SplitArchiveProjection(
                         admissions.add(fact)
                     }
 
-                    override fun settlement(fact: SettlementFact) {
-                        settlements.add(fact)
+                    override fun settlement(
+                        fact: SettlementFact,
+                        position: Long,
+                        transactions: List<LedgerTransaction>,
+                    ) {
+                        if (transactions.isNotEmpty()) ledger(position, transactions)
+                        settlements.add(ArchiveSettlement(fact, ledgerThrough = ledgerSequence))
                     }
 
                     override fun cancellation(input: FundsOrderDispatch) {

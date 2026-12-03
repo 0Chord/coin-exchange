@@ -85,7 +85,10 @@ import org.springframework.aop.framework.ProxyFactory
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
 import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.transaction.support.TransactionTemplate
@@ -123,9 +126,14 @@ class PostgresOrderQueryFeedStoreTest {
         migratedFillFixture = storeFillHistoryBeforeUpgrade()
         migrations.target("15").load().migrate()
         migratedLedgerFixture = fixture()
-        migratedLedgerFixture.feed.applyLedgerPage(listOf(migratedLedgerFixture.ledgerBatch(1)))
         migratedBalanceFixture = fixture(supportedOnlyA = true)
-        migratedBalanceFixture.feed.applyLedgerPage(listOf(migratedBalanceFixture.ledgerBatch(1)))
+        for (fixture in listOf(migratedLedgerFixture, migratedBalanceFixture)) {
+            // V15 시점의 저장 경로로 V22에 추가된 Kafka 소유권 검사 전에 기존 데이터를 만든다.
+            fixture.query.withTransaction {
+                fixture.query.lockedProgress()
+                fixture.feed.writeLedgerPageWithLock(listOf(fixture.ledgerBatch(1)), fixture.feed.readLedgerHead())
+            }
+        }
         // 이전 실행 버전의 LIMIT JSON에는 시장가 필드가 없었다. 그 형식을 실제 migration에 넘긴다.
         jdbc.jdbcTemplate.execute(
             """
@@ -1239,6 +1247,103 @@ class PostgresOrderQueryFeedStoreTest {
         store.append(first, source, offset = 1, batch = f.ledgerBatch(2))
         jdbc.update("delete from order_query.funds_ledger_batch where namespace = :namespace and sequence = 1", f.parameters)
         assertFailsWith<OrderQueryLedgerException> { store.readPosition() }
+    }
+
+    @Test
+    fun `전환 대조가 다르거나 오래됐거나 재개 위치 쓰기가 실패하면 기존 원장이 계속 저장된다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val store = PostgresFundsLedgerIngestionStore(f.query, f.feed, jdbc)
+        val first = f.ledgerBatch(1)
+        val second = f.ledgerBatch(2)
+        val firstDigest = first.digestAfter(FundsLedgerBatch.GENESIS_DIGEST)
+        val secondDigest = second.digestAfter(firstDigest)
+        val throughSecond = LedgerIngestionPosition(source, nextOffset = 5, ledgerThrough = 2)
+        f.feed.applyArchiveLedgerPage(listOf(first, second))
+        assertNull(store.readCutoverPosition())
+
+        val changedFirst = f.ledgerBatch(1, amount = 101).digestAfter(FundsLedgerBatch.GENESIS_DIGEST)
+        val mismatch = assertFailsWith<OrderQueryLedgerException> { store.handoff(throughSecond, second.digestAfter(changedFirst)) }
+        assertEquals(OrderQueryRecoveryFailure.LEDGER_MISMATCH, mismatch.reason)
+        assertEquals(emptyList(), storedKafkaOffsets(jdbc, f))
+
+        val third = f.ledgerBatch(3)
+        assertEquals(3L, f.feed.applyArchiveLedgerPage(listOf(third)))
+        assertFailsWith<IllegalStateException> { store.handoff(throughSecond, secondDigest) }
+        assertEquals(emptyList(), storedKafkaOffsets(jdbc, f))
+
+        val observer = NamedParameterJdbcTemplate(dataSource())
+        observer.jdbcTemplate.execute(
+            """
+            create function order_query.reject_test_kafka_handoff() returns trigger language plpgsql as $$
+            begin
+                if new.namespace = tg_argv[0] then
+                    raise exception 'Kafka handoff rolled back after insert';
+                end if;
+                return new;
+            end;
+            $$;
+            create trigger reject_test_kafka_handoff after insert on order_query.kafka_funds_ledger_position
+                for each row execute function order_query.reject_test_kafka_handoff('${f.query.namespaceKey}');
+            """.trimIndent(),
+        )
+        try {
+            val throughThird = LedgerIngestionPosition(source, nextOffset = 7, ledgerThrough = 3)
+            val failure =
+                assertFailsWith<LedgerIngestionStoreUnavailableException> {
+                    store.handoff(throughThird, third.digestAfter(secondDigest))
+                }
+            assertTrue(assertNotNull(failure.cause?.message).contains("Kafka handoff rolled back after insert"))
+            assertEquals(emptyList(), storedKafkaOffsets(observer, f))
+            assertEquals(listOf(1L, 2L, 3L), storedLedgerSequences(observer, f))
+            assertEquals(4L, f.feed.applyArchiveLedgerPage(listOf(f.ledgerBatch(4))))
+        } finally {
+            observer.jdbcTemplate.execute("drop trigger reject_test_kafka_handoff on order_query.kafka_funds_ledger_position")
+            observer.jdbcTemplate.execute("drop function order_query.reject_test_kafka_handoff()")
+        }
+    }
+
+    @Test
+    fun `전환 커밋 응답을 잃어도 재개 위치가 남고 Archive는 더 쓰지 않는다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val first = f.ledgerBatch(1)
+        val second = f.ledgerBatch(2)
+        val third = f.ledgerBatch(3)
+        val digest = second.digestAfter(first.digestAfter(FundsLedgerBatch.GENESIS_DIGEST))
+        val cut = LedgerIngestionPosition(source, nextOffset = 5, ledgerThrough = 2)
+        f.feed.applyArchiveLedgerPage(listOf(first, second))
+
+        val manager = DataSourceTransactionManager(jdbc.jdbcTemplate.dataSource!!)
+        val connectionLostAfterCommit =
+            object : PlatformTransactionManager by manager {
+                override fun commit(status: TransactionStatus) {
+                    manager.commit(status)
+                    throw TransactionSystemException("전환 커밋 결과를 받기 전에 연결이 끊겼습니다")
+                }
+            }
+        val interruptedQuery = PostgresOrderQueryStore(f.namespace, jdbc, connectionLostAfterCommit)
+        val interruptedStore = PostgresFundsLedgerIngestionStore(interruptedQuery, f.feed, jdbc)
+        val failure = assertFailsWith<LedgerIngestionStoreUnavailableException> { interruptedStore.handoff(cut, digest) }
+        assertEquals("전환 커밋 결과를 받기 전에 연결이 끊겼습니다", failure.cause?.message)
+
+        val reopened = f.reopen()
+        val reopenedStore = PostgresFundsLedgerIngestionStore(reopened.query, reopened.feed, jdbc)
+        assertEquals(cut, reopenedStore.readCutoverPosition())
+        assertFailsWith<LedgerIngestionPositionChangedException> { reopenedStore.handoff(cut.copy(nextOffset = 6), digest) }
+        assertFailsWith<OrderQueryWriteConflictException> { reopened.feed.applyLedgerPage(listOf(third)) }
+        assertEquals(2L, reopened.feed.applyArchiveLedgerPage(listOf(second, third)))
+        val gap = assertFailsWith<OrderQueryLedgerException> { reopened.feed.applyArchiveLedgerPage(listOf(f.ledgerBatch(4))) }
+        assertEquals(OrderQueryRecoveryFailure.LEDGER_INCOMPLETE, gap.reason)
+        assertEquals(listOf(1L, 2L), storedLedgerSequences(jdbc, f))
+        assertEquals(listOf(5L to 2L), storedKafkaOffsets(jdbc, f))
+
+        assertEquals(3L, reopenedStore.append(cut, source, offset = 9, batch = third).ledgerThrough)
+        assertEquals(3L, reopened.feed.applyArchiveLedgerPage(listOf(second, third)))
+        val changedThird = f.ledgerBatch(3, amount = 301)
+        assertFailsWith<OrderQueryLedgerException> { reopened.feed.applyArchiveLedgerPage(listOf(changedThird)) }
+        assertEquals(listOf(1L, 2L, 3L), storedLedgerSequences(jdbc, f))
+        assertEquals(listOf(10L to 3L), storedKafkaOffsets(jdbc, f))
     }
 
     private fun storedLedgerSequences(

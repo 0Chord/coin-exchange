@@ -82,6 +82,9 @@ interface OrderQueryFeedStore {
     /** 연속된 분개 묶음을 한 트랜잭션으로 검증·저장하고 커밋 뒤 마지막 순번을 반환한다. */
     fun applyLedgerPage(batches: List<FundsLedgerBatch>): Long
 
+    /** Archive 직접 저장을 수행하거나 Kafka가 저장한 원문과 대조해 확인한 마지막 순번을 반환한다. */
+    fun applyArchiveLedgerPage(batches: List<FundsLedgerBatch>): Long = applyLedgerPage(batches)
+
     fun reconcileLedger(
         scope: LedgerReconciliationScope,
         logPosition: Long,

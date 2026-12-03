@@ -1052,6 +1052,57 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `정산 묶음을 재생하면 각 결과에 필요한 원장 순번을 기록한다`() {
+        val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val funds = SplitArchiveProjection(TradingServiceRole.FUNDS, settings)
+        val matching = SplitArchiveProjection(TradingServiceRole.MATCHING, settings)
+        val orders = SplitOrderDeliveryCodec(2)
+        val results = SplitResultDeliveryCodec(2)
+        var position = 0L
+
+        fun replay(
+            projection: SplitArchiveProjection,
+            bytes: ByteArray,
+        ): ArchiveProjectionFacts {
+            position += 64L
+            return projection.apply(RecordedApplicationFrame(bytes, position, 0, 1, timestamp))
+        }
+
+        val initialize = orders.encode(1, SplitOrderDeliveryCommand.InitializeRole(settings.topologySha256))
+        replay(funds, initialize)
+        replay(matching, initialize)
+        val seller = UserId("seller")
+        val buyerOpening = OpeningBalance("batch-buyer", user, quote, Amount(1_000))
+        val sellerOpening = OpeningBalance("batch-seller", seller, market.baseAssetId, Amount(3))
+        val buyerFunding = DevelopmentBalanceCommandPayload(buyerOpening, "unused-legacy-id", Instant.EPOCH)
+        val sellerFunding = DevelopmentBalanceCommandPayload(sellerOpening, "unused-legacy-id", Instant.EPOCH)
+        replay(funds, orders.encode(2, control(BoundedTradingCommand.Funding(buyerFunding))))
+        replay(funds, orders.encode(3, control(BoundedTradingCommand.Funding(sellerFunding))))
+        replay(funds, orders.encode(4, control(BoundedTradingCommand.Rotate(user, 0, 0))))
+        replay(funds, orders.encode(5, control(BoundedTradingCommand.Rotate(seller, 0, 0))))
+        val sell = OrderIntent(market.marketId, 7, Side.SELL, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(3))
+        val sellAdmission = control(BoundedTradingCommand.Admit(RequestToken(seller, 0, 1, 1), sell))
+        val entries =
+            listOf(
+                replay(funds, orders.encode(6, sellAdmission)).admissions.single(),
+                replay(funds, orders.encode(7, admit(1, 1))).admissions.single(),
+                replay(funds, orders.encode(8, admit(2, 2))).admissions.single(),
+            )
+        val matched = replay(matching, orders.encode(9, SplitOrderDeliveryCommand.ApplyBatch(entries))).matching
+
+        val replayed = replay(funds, results.encode(10, SplitResultDeliveryCommand.ApplyBatch(matched)))
+
+        assertEquals(listOf(1L, 2L, 3L), replayed.settlements.map { it.fact.resultSequence })
+        assertEquals(listOf(5L, 6L, 7L), replayed.settlements.map { it.ledgerThrough })
+        assertEquals(listOf(6L, 7L), replayed.ledger.map { it.sequence })
+        assertEquals(listOf(position, position), replayed.ledger.map { it.logPosition })
+        assertEquals(
+            replayed.settlements.flatMap { settlement -> settlement.fact.fills.map { it.transaction } },
+            replayed.ledger.flatMap { it.transactions },
+        )
+    }
+
+    @Test
     fun `잘못된 업무 메시지 뒤의 확정 접수도 Archive에서 재생한다`() {
         val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
         val live = fixture(TradingServiceRole.FUNDS, results = true, settings = settings)

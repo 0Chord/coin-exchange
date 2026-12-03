@@ -33,11 +33,17 @@ internal class KafkaFundsLedgerIngestionWorker(
     private val ledgerTopic: String,
     private val fundsLineage: ClusterLineage,
     private val store: FundsLedgerIngestionStore,
+    private val cutoverThrough: Long? = null,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val sourceKey = "${fundsLineage.high}:${fundsLineage.low}"
     private val partition = TopicPartition(ledgerTopic, 0)
     private val thread = Thread(::run, "kafka-funds-ledger-ingestion").apply { isDaemon = true }
+
+    private data class KafkaStart(
+        val source: LedgerIngestionSource,
+        val offset: Long,
+    )
 
     @Volatile
     private var closed = false
@@ -54,17 +60,23 @@ internal class KafkaFundsLedgerIngestionWorker(
         while (!closed) {
             var offset: Long? = null
             try {
-                var position = store.readPosition()
-                val nextOffset = position?.nextOffset ?: 0L
-                offset = nextOffset
-                val source = validateKafkaStart(position, nextOffset)
+                var position = if (cutoverThrough == null) store.readPosition() else store.readCutoverPosition()
+                val initialOffset = position?.nextOffset ?: if (cutoverThrough == null) 0L else null
+                offset = initialOffset
+                val start = validateKafkaStart(position, initialOffset)
+                offset = start.offset
 
                 val consumer = openConsumer()
                 activeConsumer = consumer
                 try {
                     if (closed) return
                     consumer.assign(listOf(partition))
+                    if (position == null && cutoverThrough != null) {
+                        position = compareAndHandoff(consumer, start, cutoverThrough)
+                    }
+                    val nextOffset = position?.nextOffset ?: 0L
                     consumer.seek(partition, nextOffset)
+                    offset = nextOffset
                     logger.info("Kafka 원장 저장을 시작합니다. 출처={}, 다음 오프셋={}", sourceKey, nextOffset)
 
                     while (!closed) {
@@ -74,7 +86,7 @@ internal class KafkaFundsLedgerIngestionWorker(
                             val recordOffset = record.offset()
                             offset = recordOffset
                             val batch = decodeRecord(record)
-                            position = store.append(expected = position, source = source, offset = recordOffset, batch = batch)
+                            position = store.append(expected = position, source = start.source, offset = recordOffset, batch = batch)
                             offset = position.nextOffset
                         }
                     }
@@ -114,10 +126,45 @@ internal class KafkaFundsLedgerIngestionWorker(
         }
     }
 
+    private fun compareAndHandoff(
+        consumer: KafkaConsumer<String, ByteArray>,
+        start: KafkaStart,
+        through: Long,
+    ): LedgerIngestionPosition {
+        consumer.seek(partition, start.offset)
+        val deadline = System.nanoTime() + CUTOVER_TIMEOUT.toNanos()
+        var sequence = 0L
+        var logPosition = 0L
+        var digest = FundsLedgerBatch.GENESIS_DIGEST
+        while (!closed && System.nanoTime() - deadline < 0L) {
+            for (record in consumer.poll(POLL_TIMEOUT)) {
+                val batch = decodeRecord(record)
+                check(batch.sequence == sequence + 1L && batch.followsLogPosition(logPosition)) {
+                    "Kafka 전환 대조 중 순번 ${sequence + 1L}의 원장 또는 Archive 위치가 연속되지 않습니다"
+                }
+                sequence = batch.sequence
+                logPosition = batch.logPosition
+                digest = batch.digestAfter(digest)
+                if (sequence == through) {
+                    val position =
+                        LedgerIngestionPosition(
+                            start.source,
+                            nextOffset = Math.addExact(record.offset(), 1L),
+                            ledgerThrough = sequence,
+                        )
+                    validateKafkaStart(position, position.nextOffset)
+                    check(!closed) { "Kafka 원장 저장이 종료되었습니다" }
+                    return store.handoff(position, digest)
+                }
+            }
+        }
+        error("Kafka 확정 원장에서 전환 순번 $through 까지 확인할 수 없습니다. 확인한 순번=$sequence")
+    }
+
     private fun validateKafkaStart(
         saved: LedgerIngestionPosition?,
-        nextOffset: Long,
-    ): LedgerIngestionSource {
+        nextOffset: Long?,
+    ): KafkaStart {
         val settings =
             mapOf(
                 AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to bootstrapServers,
@@ -149,10 +196,11 @@ internal class KafkaFundsLedgerIngestionWorker(
             val earliest = readOffset(admin, OffsetSpec.earliest())
             // 열린 트랜잭션에 가려진 위치도 로그에 있으므로, 재개 위치는 high watermark까지 허용한다.
             val highWatermark = readOffset(admin, OffsetSpec.latest())
-            check(nextOffset in earliest..highWatermark) {
+            val offset = nextOffset ?: earliest
+            check(offset in earliest..highWatermark) {
                 "Kafka 원장 오프셋이 보관 범위에 없습니다. 오프셋=$nextOffset, 보관 범위=$earliest..$highWatermark"
             }
-            return source
+            return KafkaStart(source, offset)
         } finally {
             admin.close(Duration.ZERO)
         }
@@ -209,5 +257,6 @@ internal class KafkaFundsLedgerIngestionWorker(
     private companion object {
         const val METADATA_TIMEOUT_MS = 5_000
         val POLL_TIMEOUT: Duration = Duration.ofMillis(100)
+        val CUTOVER_TIMEOUT: Duration = Duration.ofSeconds(20)
     }
 }
