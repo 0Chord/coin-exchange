@@ -399,7 +399,34 @@ class PostgresOrderQueryFeedStore(
         // 상위 트랜잭션에 참여하면 커밋 전에 확인 순번을 반환할 수 있다.
         val dataSource = checkNotNull(jdbc.jdbcTemplate.dataSource)
         check(!TransactionSynchronizationManager.hasResource(dataSource)) { "원장 페이지 저장은 독립적으로 커밋해야 한다" }
+        validateLedgerPageContents(batches)
 
+        return query.withTransaction {
+            // 같은 DB를 쓰는 수집기는 namespace 잠금 안에서 현재 원장 위치를 읽고 저장한다.
+            query.lockedProgress()
+            val head = readLedgerHead()
+            writeLedgerPageWithLock(batches, head)
+            batches.last().sequence
+        }
+    }
+
+    internal data class LedgerHead(
+        val sequence: Long,
+        val logPosition: Long,
+    )
+
+    internal fun readLedgerHead(): LedgerHead =
+        jdbc
+            .query(
+                """
+                select sequence, log_position from order_query.funds_ledger_batch
+                where namespace = :namespace order by sequence desc limit 1
+                """.trimIndent(),
+                parameters,
+            ) { row, _ -> LedgerHead(sequence = row.getLong("sequence"), logPosition = row.getLong("log_position")) }
+            .singleOrNull() ?: LedgerHead(sequence = 0L, logPosition = 0L)
+
+    internal fun validateLedgerPageContents(batches: List<FundsLedgerBatch>) {
         var previousSequence = batches.first().sequence - 1
         var previousPosition = 0L
         for (batch in batches) {
@@ -409,47 +436,38 @@ class PostgresOrderQueryFeedStore(
             previousSequence = batch.sequence
             previousPosition = batch.logPosition
         }
+    }
 
-        return query.withTransaction {
-            // 같은 DB를 쓰는 수집기는 namespace 잠금 안에서 현재 원장 위치를 읽고 저장한다.
-            query.lockedProgress()
-            val head =
-                jdbc
-                    .query(
-                        """
-                        select sequence, log_position from order_query.funds_ledger_batch
-                        where namespace = :namespace order by sequence desc limit 1
-                        """.trimIndent(),
-                        parameters,
-                    ) { row, _ -> row.getLong("sequence") to row.getLong("log_position") }
-                    .singleOrNull()
-            val (through, lastPosition) = head ?: (0L to 0L)
-            val overlapCount = batches.indexOfLast { it.sequence <= through } + 1
-            if (overlapCount > 0) verifyStoredLedger(batches.subList(0, overlapCount))
-            val firstNew = batches.getOrNull(overlapCount) ?: return@withTransaction batches.last().sequence
-            if (firstNew.sequence - 1 != through) throw ledgerIncomplete("원장 저장 순번 ${firstNew.sequence} 앞에 공백이 있다")
-            if (!firstNew.followsLogPosition(lastPosition)) throw ledgerMismatch("원장 묶음 ${firstNew.sequence}의 적용 위치가 올바르지 않다")
+    /** 호출자가 namespace를 잠근 트랜잭션에서 분개를 쓰고, 중복을 포함해 저장된 마지막 순번을 반환한다. */
+    internal fun writeLedgerPageWithLock(
+        batches: List<FundsLedgerBatch>,
+        head: LedgerHead,
+    ): Long {
+        val overlapCount = batches.indexOfLast { it.sequence <= head.sequence } + 1
+        if (overlapCount > 0) verifyStoredLedger(batches.subList(0, overlapCount))
+        val firstNew = batches.getOrNull(overlapCount) ?: return head.sequence
+        if (firstNew.sequence - 1 != head.sequence) throw ledgerIncomplete("원장 저장 순번 ${firstNew.sequence} 앞에 공백이 있다")
+        if (!firstNew.followsLogPosition(head.logPosition)) throw ledgerMismatch("원장 묶음 ${firstNew.sequence}의 적용 위치가 올바르지 않다")
 
-            val rows =
-                batches.subList(overlapCount, batches.size).map { batch ->
-                    parameters +
-                        mapOf(
-                            "sequence" to batch.sequence,
-                            "position" to batch.logPosition,
-                            "transactions" to mapper.writeValueAsString(batch.transactions.map(StoredLedgerTransaction::from)),
-                        )
-                }
-            val inserted =
-                jdbc.batchUpdate(
-                    """
-                    insert into order_query.funds_ledger_batch (namespace, sequence, log_position, transactions)
-                    values (:namespace, :sequence, :position, cast(:transactions as jsonb))
-                    """.trimIndent(),
-                    rows.toTypedArray(),
-                )
-            check(inserted.size == rows.size && inserted.all { it == 1 || it == Statement.SUCCESS_NO_INFO })
-            batches.last().sequence
-        }
+        val rows =
+            batches.subList(overlapCount, batches.size).map { batch ->
+                parameters +
+                    mapOf(
+                        "sequence" to batch.sequence,
+                        "position" to batch.logPosition,
+                        "transactions" to mapper.writeValueAsString(batch.transactions.map(StoredLedgerTransaction::from)),
+                    )
+            }
+        val inserted =
+            jdbc.batchUpdate(
+                """
+                insert into order_query.funds_ledger_batch (namespace, sequence, log_position, transactions)
+                values (:namespace, :sequence, :position, cast(:transactions as jsonb))
+                """.trimIndent(),
+                rows.toTypedArray(),
+            )
+        check(inserted.size == rows.size && inserted.all { it == 1 || it == Statement.SUCCESS_NO_INFO })
+        return batches.last().sequence
     }
 
     private fun verifyStoredLedger(batches: List<FundsLedgerBatch>) {
