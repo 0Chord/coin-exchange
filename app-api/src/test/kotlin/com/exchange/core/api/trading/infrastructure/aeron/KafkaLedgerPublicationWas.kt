@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFactory
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
 import com.exchange.core.support.OrderQueryTestDatabase
@@ -51,6 +52,7 @@ internal class KafkaLedgerPublicationWas(
                 "server.tomcat.threads.min-spare" to "2",
                 "spring.main.banner-mode" to "off",
                 "logging.level.root" to "ERROR",
+                "logging.level.${KafkaFundsLedgerPublicationWorker::class.java.name}" to "INFO",
             )
 
     fun start(

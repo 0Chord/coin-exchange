@@ -51,9 +51,12 @@ internal class KafkaFundsLedgerPublisher(
         val ends = readEndOffsets(partitions)
         val saved = readPublishedPosition(ends.getValue(positionPartition))
         if (saved == null) {
-            val beginnings = positionReader.beginningOffsets(partitions, POSITION_READ_TIMEOUT)
-            check(newTopics && partitions.all { beginnings.getValue(it) == 0L && ends.getValue(it) == 0L }) {
-                "Kafka 발행 위치가 없습니다. 새 원장과 위치 토픽이 모두 비어 있을 때만 처음부터 발행할 수 있습니다. 출처=$sourceKey"
+            // 실패한 첫 트랜잭션도 오프셋을 남긴다. 조회하는 동안 토픽 앞부분이 삭제됐는지 마지막에 확인한다.
+            val canStartFromFirst =
+                newTopics && !hasCommittedLedger(ends.getValue(ledgerPartition)) &&
+                    positionReader.beginningOffsets(partitions, POSITION_READ_TIMEOUT).values.all { it == 0L }
+            check(canStartFromFirst) {
+                "Kafka 발행 위치가 없습니다. 이력이 보존되고 확정 기록이 없는 새 토픽에서만 처음부터 발행할 수 있습니다. 출처=$sourceKey"
             }
         }
         state = State.READY
@@ -84,6 +87,20 @@ internal class KafkaFundsLedgerPublisher(
         }
         producer.commitTransaction()
         state = State.READY
+    }
+
+    private fun hasCommittedLedger(end: Long): Boolean {
+        if (end == 0L) return false
+        val partitions = listOf(ledgerPartition)
+        positionReader.assign(partitions)
+        positionReader.seekToBeginning(partitions)
+        val deadline = System.nanoTime() + POSITION_READ_TIMEOUT.toNanos()
+        while (positionReader.position(ledgerPartition, POSITION_READ_TIMEOUT) < end) {
+            checkOwnership?.invoke()
+            check(System.nanoTime() - deadline < 0L) { "Kafka 원장 토픽의 끝 오프셋 $end 에 도달하지 못했습니다" }
+            if (!positionReader.poll(Duration.ofMillis(100)).isEmpty) return true
+        }
+        return false
     }
 
     private fun readPublishedPosition(end: Long): LedgerPublicationPosition? {

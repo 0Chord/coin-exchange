@@ -36,6 +36,8 @@ import com.exchange.core.trading.TradingServiceRole
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.clients.admin.OffsetSpec
+import org.apache.kafka.clients.admin.RecordsToDelete
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.producer.KafkaProducer
@@ -43,6 +45,7 @@ import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.clients.producer.RecordMetadata
+import org.apache.kafka.common.GroupState
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.config.TopicConfig
 import org.apache.kafka.common.errors.InvalidProducerEpochException
@@ -67,6 +70,7 @@ import java.time.Instant
 import java.util.Properties
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -186,6 +190,37 @@ class KafkaFundsLedgerPublicationTest {
     }
 
     @Test
+    fun `첫 발행이 커밋 전에 중단되면 새 발행자가 빈 이력의 첫 분개부터 이어 간다`() {
+        kafkaContainer().use { kafka ->
+            kafka.start()
+            val brokers = kafka.bootstrapServers
+            createTopics(brokers)
+            withTradingNodes { (settings, funds) ->
+                prepareBalances(funds)
+                val opening = awaitLedgerPosition(settings, 2)
+                val producer = producer(brokers)
+                val interrupted =
+                    object : Producer<String, ByteArray> by producer {
+                        override fun commitTransaction() {
+                            // 분개와 위치 전송 성공 뒤 커밋 요청을 보내기 전에 첫 발행자가 멈춘다.
+                            throw PublicationInterrupted()
+                        }
+                    }
+                publisher(settings, brokers, interrupted, newTopics = true).use { first ->
+                    assertNull(first.start())
+                    assertFailsWith<PublicationInterrupted> { first.publishThrough(opening) }
+                }
+
+                publisher(settings, brokers, producer(brokers), newTopics = true).use { restarted ->
+                    assertNull(restarted.start())
+                    assertEquals(LedgerPublicationPosition(opening, 2), restarted.publishThrough(opening))
+                }
+                assertPublished(brokers, ledgerThrough = 2, logPosition = opening)
+            }
+        }
+    }
+
+    @Test
     fun `발행 위치가 사라져도 이미 분개가 있는 Kafka 원장을 새 토픽으로 시작할 수 없다`() {
         kafkaContainer().use { kafka ->
             kafka.start()
@@ -207,9 +242,22 @@ class KafkaFundsLedgerPublicationTest {
                 }
                 publisher(settings, brokers, producer(brokers), positionTopic = blankPositionTopic, newTopics = true).use { restarted ->
                     val failure = assertFailsWith<IllegalStateException> { restarted.start() }
-                    assertTrue(failure.message.orEmpty().contains("새 원장과 위치 토픽이 모두 비어 있을 때만"))
+                    assertTrue(failure.message.orEmpty().contains("확정 기록이 없는 새 토픽에서만"))
                 }
                 assertPublished(brokers, ledgerThrough = 2, logPosition = opening)
+
+                // 조회 결과가 비어도 원장의 시작 오프셋이 사라졌다면 이력을 다시 보낼 수 없다.
+                val partition = TopicPartition(LEDGER_TOPIC, 0)
+                Admin.create(mapOf(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to brokers)).use { admin ->
+                    val end = admin.listOffsets(mapOf(partition to OffsetSpec.latest())).partitionResult(partition)
+                    val offset = end.get(timeout.toSeconds(), TimeUnit.SECONDS).offset()
+                    val deletion = admin.deleteRecords(mapOf(partition to RecordsToDelete.beforeOffset(offset)))
+                    val deleted = deletion.lowWatermarks().getValue(partition).get(timeout.toSeconds(), TimeUnit.SECONDS)
+                    assertEquals(offset, deleted.lowWatermark())
+                }
+                publisher(settings, brokers, producer(brokers), positionTopic = blankPositionTopic, newTopics = true).use { restarted ->
+                    assertFailsWith<IllegalStateException> { restarted.start() }
+                }
             }
         }
     }
@@ -261,30 +309,39 @@ class KafkaFundsLedgerPublicationTest {
         val buyOrder = admit(nodes.funds, buyer, Side.BUY, quantity = 3, requestSequence = 1)
         admit(nodes.funds, seller, Side.SELL, quantity = 1, requestSequence = 1)
         val settlement = awaitLedgerPosition(nodes.settings, 5)
-        assertPublished(brokers, ledgerThrough = 5, logPosition = settlement)
-        val owner = pause.settlementCommit.get(timeout.toSeconds(), TimeUnit.SECONDS)
-        val standby = 1 - owner
-        HttpClient.newHttpClient().use { http ->
-            val cancelBody = """{"userId":"buyer","channel":0,"epoch":1,"sequence":2,"expectedConfigurationVersion":1}"""
-            http.postLedgerOrder(servers[owner], "/${buyOrder.value}/cancel", cancelBody)
-            assertEquals(owner, pause.pausedOwner.get(timeout.toSeconds(), TimeUnit.SECONDS))
-            val release = awaitLedgerPosition(nodes.settings, 6)
-            if (timing == LedgerCommitPause.BEFORE_COMMIT) {
-                assertPublished(brokers, ledgerThrough = 5, logPosition = settlement)
-            } else {
-                assertPublished(brokers, ledgerThrough = 6, logPosition = release)
-            }
-            val reserveBody =
-                """{"userId":"buyer","channel":0,"epoch":1,"sequence":3,"expectedConfigurationVersion":1,"side":"BUY",""" +
-                    """"orderType":"LIMIT","timeInForce":"GTC","price":100,"quantity":1}"""
-            http.postLedgerOrder(servers[standby], "", reserveBody)
+        try {
+            pause.settlementCommit.get(timeout.toSeconds(), TimeUnit.SECONDS)
+        } catch (failure: TimeoutException) {
+            throw AssertionError("Archive에 5번 정산이 있으나 Kafka 커밋을 확인하지 못했습니다. 확인한 커밋=${pause.commits}", failure)
         }
+        assertPublished(brokers, ledgerThrough = 5, logPosition = settlement)
+        val standby =
+            HttpClient.newHttpClient().use { http ->
+                val cancelBody = """{"userId":"buyer","channel":0,"epoch":1,"sequence":2,"expectedConfigurationVersion":1}"""
+                http.postLedgerOrder(servers.first(), "/${buyOrder.value}/cancel", cancelBody)
+                val paused = pause.pausedOwner.get(timeout.toSeconds(), TimeUnit.SECONDS)
+                val standby = 1 - paused
+                val release = awaitLedgerPosition(nodes.settings, 6)
+                if (timing == LedgerCommitPause.BEFORE_COMMIT) {
+                    assertPublished(brokers, ledgerThrough = 5, logPosition = settlement)
+                } else {
+                    assertPublished(brokers, ledgerThrough = 6, logPosition = release)
+                }
+                val reserveBody =
+                    """{"userId":"buyer","channel":0,"epoch":1,"sequence":3,"expectedConfigurationVersion":1,"side":"BUY",""" +
+                        """"orderType":"LIMIT","timeInForce":"GTC","price":100,"quantity":1}"""
+                http.postLedgerOrder(servers[standby], "", reserveBody)
+                standby
+            }
 
-        // 첫 WAS는 계속 멈춰 있다. 그룹에서 소유권이 만료되어야 두 번째 WAS가 7번을 확정할 수 있다.
+        // 기존 발행자가 계속 멈춰 있어야 대기 WAS가 소유권을 받아 7번을 확정하는지 확인할 수 있다.
         assertEquals(standby, pause.subsequentCommit.get(75, TimeUnit.SECONDS))
         val reservation = awaitLedgerPosition(nodes.settings, 7)
         assertPublished(brokers, ledgerThrough = 7, logPosition = reservation)
-        val inherited = pause.commits.filter { (instance, _) -> instance == standby }.map { it.second }
+        val inherited =
+            pause.commits
+                .filter { (instance, sequence) -> instance == standby && sequence > 5L }
+                .map { it.second }
         val expected = if (timing == LedgerCommitPause.BEFORE_COMMIT) listOf(6L, 7L) else listOf(7L)
         assertEquals(expected, inherited, "인계받은 WAS가 실제로 커밋한 원장 순번")
 
@@ -308,8 +365,10 @@ class KafkaFundsLedgerPublicationTest {
                 val groups = admin.listConsumerGroups().all().get(timeout.toSeconds(), TimeUnit.SECONDS)
                 if (groups.any { it.groupId() == group }) {
                     val descriptions = admin.describeConsumerGroups(listOf(group)).all().get(timeout.toSeconds(), TimeUnit.SECONDS)
-                    val assigned = descriptions.getValue(group).members().map { it.assignment().topicPartitions() }
-                    if (assigned.size == 2 && assigned.count { it == setOf(partition) } == 1 && assigned.count { it.isEmpty() } == 1) return
+                    val description = descriptions.getValue(group)
+                    val assigned = description.members().map { it.assignment().topicPartitions() }
+                    val hasOwnerAndStandby = assigned.size == 2 && setOf(partition) in assigned && emptySet<TopicPartition>() in assigned
+                    if (description.groupState() == GroupState.STABLE && hasOwnerAndStandby) return
                 }
                 Thread.sleep(100)
             } while (System.nanoTime() < deadline)
