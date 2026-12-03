@@ -43,7 +43,8 @@ object ProjectLayoutPolicy {
                 app("matching-publish", "$base/api/matching/infrastructure/publish", "명시한 미저장 발행 구현"),
                 app("trading-http", "$base/api/trading/api", "Aeron 주문 접수 HTTP·DTO 변환"),
                 app("trading-application", "$base/api/trading/application", "Aeron 주문 접수 진입점과 전송 결과 계약"),
-                app("trading-ports", "$base/api/trading/application/port", "주문 조회 저장 계약"),
+                app("trading-ports", "$base/api/trading/application/port", "주문 조회 저장·자금 원장 발행 계약"),
+                app("trading-kafka", "$base/api/trading/infrastructure/kafka", "자금 원장과 발행 위치를 Kafka에 함께 확정"),
                 app("trading-persistence", "$base/api/trading/infrastructure/persistence", "거래 주문 조회 기록과 반영 진행도 저장"),
                 app("admission-codec", "$base/api/trading/infrastructure/codec", "주문 접수 명령·응답 변환"),
                 app("trading-history", "$base/api/trading/infrastructure/history", "거래 이력의 로컬 영속 저장·정확한 재조회"),
@@ -70,7 +71,6 @@ object ProjectLayoutPolicy {
                         "market-ports" to "market-persistence",
                         "trading-ports" to "trading-persistence",
                     ),
-                publisherTargets = mapOf("Persistent" to "matching-persistence", "NoOp" to "matching-publish"),
             ),
         )
     }
