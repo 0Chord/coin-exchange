@@ -55,6 +55,7 @@ import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.IsolationLevel
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
 import org.junit.jupiter.api.io.TempDir
@@ -70,6 +71,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -438,8 +440,14 @@ class KafkaFundsLedgerPostgresTest {
         }
 
         admin.deleteTopics(listOf(LEDGER_TOPIC)).all().get(timeout.toSeconds(), TimeUnit.SECONDS)
-        admin.createTopics(listOf(NewTopic(LEDGER_TOPIC, 1, 1))).all().get(timeout.toSeconds(), TimeUnit.SECONDS)
-        assertNotEquals(position.topicId, topicId(admin))
+        val replacementId =
+            admin
+                .createTopics(listOf(NewTopic(LEDGER_TOPIC, 1, 1)))
+                .topicId(LEDGER_TOPIC)
+                .get(timeout.toSeconds(), TimeUnit.SECONDS)
+                .toString()
+        assertNotEquals(position.topicId, replacementId)
+        awaitTopicId(admin, replacementId)
         IngestionLog().use { log ->
             was.start(log).use { restarted ->
                 log.assertStopped(position.nextOffset, "출처가 저장된 위치와 다릅니다")
@@ -707,12 +715,32 @@ class KafkaFundsLedgerPostgresTest {
             assertEquals(expected, current)
         }
 
-        fun topicId(admin: Admin): String =
+        fun awaitTopicId(
+            admin: Admin,
+            expected: String,
+        ) {
+            val deadline = System.nanoTime() + timeout.toNanos()
+            while (true) {
+                val remaining = deadline - System.nanoTime()
+                check(remaining > 0) { "Kafka 원장 토픽에서 새 ID $expected 을 확인하지 못했다" }
+                try {
+                    if (topicId(admin, remaining) == expected) return
+                } catch (failure: ExecutionException) {
+                    if (failure.cause !is UnknownTopicOrPartitionException) throw failure
+                }
+                Thread.sleep(25)
+            }
+        }
+
+        fun topicId(
+            admin: Admin,
+            timeoutNanos: Long = timeout.toNanos(),
+        ): String =
             admin
                 .describeTopics(listOf(LEDGER_TOPIC))
                 .topicNameValues()
                 .getValue(LEDGER_TOPIC)
-                .get(timeout.toSeconds(), TimeUnit.SECONDS)
+                .get(timeoutNanos, TimeUnit.NANOSECONDS)
                 .topicId()
                 .toString()
 
