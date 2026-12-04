@@ -136,3 +136,33 @@ BTC-USDT 한 마켓에서 300 USDT 예약, 100 USDT 체결, 200 USDT 반환, 100
 [ledger-store]: https://github.com/0Chord/coin-exchange/blob/9c45af79fe52eb80e38f9416d256e8ddfa6b9c39/app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L396
 [ledger-table]: https://github.com/0Chord/coin-exchange/blob/9c45af79fe52eb80e38f9416d256e8ddfa6b9c39/app-api/src/main/resources/db/migration/V15__create_funds_recovery_ledger.sql#L2
 [example]: https://github.com/0Chord/coin-exchange/blob/9c45af79fe52eb80e38f9416d256e8ddfa6b9c39/app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/KafkaFundsLedgerPublicationTest.kt#L614
+
+## 기존 Archive 원장 전환
+
+[#239](https://github.com/0Chord/coin-exchange/issues/239)의 단일 마켓 전환은 기존 PostgreSQL 데이터소스와 Archive 조회 소비자 설정을 사용한다. Kafka 주소·토픽과 저장 활성화 설정을 지정하고, 확인하려는 기존 원장 마지막 순번을 `exchange.ledger-ingestion.cutover-through`에 넣는다. 예를 들어 순번 5에서 전환하는 설정은 다음과 같다.
+
+```properties
+exchange.order-query.source=archive
+exchange.ledger-ingestion.enabled=true
+exchange.ledger-ingestion.cutover-through=5
+```
+
+Kafka 보관 시작 위치부터 확정 분개 1번에서 설정 순번까지 읽고, PostgreSQL 잠금 안에서 마지막 순번과 누적 분개 지문을 대조한다. 대조가 일치하면 마지막 분개의 실제 Kafka 오프셋 + 1을 저장한다. 이 행이 커밋되는 순간부터 Kafka만 원장을 쓴다. 대조가 실패하면 기존 쓰기 권한을 보존한다. 재기동한 Kafka 저장기는 DB에 확정된 위치에서 재개한다.
+
+Archive는 주문과 체결을 계속 반영한다. 각 정산에 해당하는 분개를 PostgreSQL에서 확인한 뒤 금융 완료를 표시한다. 원장 반영이 밀린 동안 잔고의 API는 따라잡는 중임을 표시하고, 조회용 잔고는 이미 커밋된 순번까지 반영한다.
+
+실제 Aeron·Kafka·PostgreSQL 통합 시험에서 두 DB의 BTC-USDT 원장 1~5번을 비교한다. 6번 저장을 멈춘 채 취소와 후속 주문을 조회하고, 저장기를 재기동하면 6번 반환과 7번 재예약 뒤의 잔고를 각각 확인한다. 같은 분개를 새 Kafka 오프셋으로 다시 보내 기존 원장이 중복되지 않는지도 검증한다.
+
+2026-12-03 로컬 최종 실행에서 앱 테스트 45개와 구조 검사 10개가 모두 통과했다. Kotlin 서식과 CI 테스트 분류도 통과했다. 아래 명령은 Java 25와 로컬 Docker에서 실행했다.
+
+```bash
+./gradlew -p "$(git rev-parse --show-toplevel)" --offline -PciTestGroup=general :app-api:test \
+  --tests '*KafkaFundsLedgerCutoverTest' \
+  --tests '*PostgresOrderQueryFeedStoreTest' \
+  --tests '*KafkaFundsLedgerPostgresTest' \
+  :app-api:ktlintCheck :app-api:verifyCiTestPartition \
+  :architecture-tests:test --tests '*ProductionArchitectureTest' --tests '*KafkaPublicationBoundaryTest' \
+  :architecture-tests:verifyArchitectureReport --continue --console=plain
+```
+
+별도 회귀 실행에서 같은 프레임에 들어 있는 정산 결과별 원장 순번과 자금·매칭 3+3노드의 PostgreSQL 중단 후 Archive 조회 재개를 확인했다. 운영 전환과 다중 마켓 전환, 장시간 Kafka 장애는 이번 시험 범위 밖이다.

@@ -296,7 +296,9 @@ class KafkaFundsLedgerPostgresTest {
                         try {
                             val cancel = CancelIntent(market, buyOrder, 1)
                             val command = SplitOrderDeliveryCommand.Cancel(RequestToken(buyer, 0, 1, 2), cancel)
-                            assertEquals("ACCEPTED", nodes.funds.request(command).code)
+                            nodes.openFundsClient().use { funds ->
+                                assertEquals("ACCEPTED", funds.request(command).code)
+                            }
                             val releasePosition = awaitLedgerPosition(nodes.settings, 6)
                             assertEquals(LedgerPublicationPosition(releasePosition, 6), publication.publishThrough(releasePosition))
 
@@ -377,7 +379,9 @@ class KafkaFundsLedgerPostgresTest {
                     )
                 extraProducer.beginTransaction()
                 val uncommittedOffset = append(extraProducer, FundsLedgerBatchCodec.encode(invalidReservation))
-                admit(nodes.funds, buyer, Side.BUY, quantity = 1, requestSequence = 3)
+                nodes.openFundsClient().use { funds ->
+                    admit(funds, buyer, Side.BUY, quantity = 1, requestSequence = 3)
+                }
                 val reservationPosition = awaitLedgerPosition(nodes.settings, 7)
                 assertEquals(LedgerPublicationPosition(reservationPosition, 7), publication.publishThrough(reservationPosition))
 

@@ -28,7 +28,11 @@ private val appliedFundsResult = FundsResultReply(FundsResultStatus.APPLIED)
 interface FundsArchiveFacts {
     fun admission(fact: FundsOrderDispatch)
 
-    fun settlement(fact: SettlementFact)
+    fun settlement(
+        fact: SettlementFact,
+        position: Long,
+        transactions: List<LedgerTransaction>,
+    )
 
     fun cancellation(input: FundsOrderDispatch) = Unit
 
@@ -1002,9 +1006,8 @@ class BoundedFundingState(
             checkNotNull(dispatch).acknowledgeSettled(result.stream.marketId, result.input.dispatchSequence)
         }
         if (archiveFacts != null) {
-            archiveFacts.settlement(checkNotNull(candidate.settlementFact))
+            archiveFacts.settlement(checkNotNull(candidate.settlementFact), atLogPosition, candidate.ledgerTransactions)
             archiveFacts.appliedResult(result)
-            if (candidate.ledgerTransactions.isNotEmpty()) archiveFacts.ledger(atLogPosition, candidate.ledgerTransactions)
         }
         return appliedFundsResult
     }
@@ -1131,9 +1134,8 @@ class BoundedFundingState(
             if (!automaticExpiration) checkNotNull(dispatch).acknowledgeSettled(key.first, result.input.dispatchSequence)
         }
         if (archiveFacts != null) {
-            archiveFacts.settlement(checkNotNull(settlementFact))
+            archiveFacts.settlement(checkNotNull(settlementFact), atLogPosition, listOfNotNull(releaseTransaction))
             archiveFacts.appliedResult(result)
-            releaseTransaction?.let { archiveFacts.ledger(atLogPosition, listOf(it)) }
         }
         return appliedFundsResult
     }

@@ -19,13 +19,36 @@ internal class PostgresFundsLedgerIngestionStore(
     private val fundsLineage = query.namespace.fundsLineage
     private val namespace = mapOf("namespace" to query.namespaceKey)
 
-    override fun readPosition(): LedgerIngestionPosition? =
+    override fun readPosition(): LedgerIngestionPosition? = readPosition(allowUnseeded = false)
+
+    override fun readCutoverPosition(): LedgerIngestionPosition? = readPosition(allowUnseeded = true)
+
+    private fun readPosition(allowUnseeded: Boolean): LedgerIngestionPosition? =
         withLockedTransaction {
             val ledgerThrough = feed.ledgerThrough()
-            val position = readPositionForLedger(ledgerThrough)
+            val position = readPositionForLedger(ledgerThrough, allowUnseeded)
             feed.verifyLedgerPrefix(ledgerThrough)
             position
         }
+
+    override fun handoff(
+        position: LedgerIngestionPosition,
+        prefixDigest: String,
+    ): LedgerIngestionPosition {
+        requireSource(position.source)
+        require(position.ledgerThrough > 0 && position.nextOffset > 0)
+        return checkNotNull(
+            withLockedTransaction {
+                if (feed.kafkaOwnsLedger()) throw LedgerIngestionPositionChangedException()
+                val head = feed.readLedgerHead()
+                check(head.sequence == position.ledgerThrough) { "대조 중 PostgreSQL 원장 순번이 변경됐다" }
+                feed.verifyLedgerDigestThrough(head.sequence, prefixDigest)
+                // 재개 위치 행이 커밋되면 같은 잠금을 쓰는 Archive의 원장 쓰기가 중단된다.
+                writePosition(position)
+                position
+            },
+        )
+    }
 
     override fun append(
         expected: LedgerIngestionPosition?,
@@ -33,7 +56,7 @@ internal class PostgresFundsLedgerIngestionStore(
         offset: Long,
         batch: FundsLedgerBatch,
     ): LedgerIngestionPosition {
-        require(source.clusterId.isNotBlank() && source.topic.isNotBlank() && source.topicId.isNotBlank() && source.partition >= 0)
+        requireSource(source)
         require(offset in 0L until Long.MAX_VALUE) { "Kafka 오프셋의 다음 위치를 표현할 수 없다: $offset" }
         val batches = listOf(batch)
         feed.validateLedgerPageContents(batches)
@@ -55,7 +78,14 @@ internal class PostgresFundsLedgerIngestionStore(
         )
     }
 
-    private fun readPositionForLedger(ledgerThrough: Long): LedgerIngestionPosition? {
+    private fun requireSource(source: LedgerIngestionSource) {
+        require(source.clusterId.isNotBlank() && source.topic.isNotBlank() && source.topicId.isNotBlank() && source.partition >= 0)
+    }
+
+    private fun readPositionForLedger(
+        ledgerThrough: Long,
+        allowUnseeded: Boolean = false,
+    ): LedgerIngestionPosition? {
         val stored =
             jdbc
                 .query(
@@ -83,7 +113,7 @@ internal class PostgresFundsLedgerIngestionStore(
                     )
                 }.singleOrNull()
         if (stored == null) {
-            check(ledgerThrough == 0L) { "원장에 $ledgerThrough 순번까지 있지만 저장된 Kafka 재개 위치가 없다" }
+            check(allowUnseeded || ledgerThrough == 0L) { "원장에 $ledgerThrough 순번까지 있지만 저장된 Kafka 재개 위치가 없다" }
             return null
         }
         check(stored.ledgerThrough == ledgerThrough) {
