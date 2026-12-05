@@ -5,12 +5,16 @@ import com.exchange.core.api.trading.application.OrderQueryOrderState
 import com.exchange.core.api.trading.application.OrderQueryRecord
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
+import com.exchange.core.api.trading.application.port.MAX_SETTLEMENT_PAGE_ENTRIES
+import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_BYTES
+import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
 import com.exchange.core.api.trading.application.port.OrderQueryOriginsPendingException
 import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
+import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -192,6 +196,13 @@ class PostgresOrderQueryFeedStore(
     override fun applyAdmission(
         fact: FundsOrderDispatch,
         canonicalPayload: ByteArray,
+    ): Long = guarded { query.withTransaction { writeAdmission(fact, canonicalPayload) } }
+
+    override fun applyAdmissionPage(facts: List<Pair<FundsOrderDispatch, ByteArray>>) = applySourcePage(facts, ::writeAdmission)
+
+    private fun writeAdmission(
+        fact: FundsOrderDispatch,
+        canonicalPayload: ByteArray,
     ): Long =
         applySource(
             kind = "ADMISSION",
@@ -207,6 +218,13 @@ class PostgresOrderQueryFeedStore(
         }
 
     override fun applyMatching(
+        fact: MatchingResultEnvelope,
+        canonicalPayload: ByteArray,
+    ): Long = guarded { query.withTransaction { writeMatching(fact, canonicalPayload) } }
+
+    override fun applyMatchingPage(facts: List<Pair<MatchingResultEnvelope, ByteArray>>) = applySourcePage(facts, ::writeMatching)
+
+    private fun writeMatching(
         fact: MatchingResultEnvelope,
         canonicalPayload: ByteArray,
     ): Long =
@@ -247,102 +265,166 @@ class PostgresOrderQueryFeedStore(
         guarded {
             query.withTransaction {
                 val current = lockedProgress()
-                require(current.lifecycle != OrderQueryLifecycle.BLOCKED)
-                val market = watermark.stream.marketId.value
-                require(
-                    watermark.stream == streams[market] && watermark.context == contexts[market],
-                ) { "financial source identity changed" }
+                val market = financialMarket(current, watermark)
                 require(watermark.through >= 0)
-                if (watermark.through <= current.financialThrough.getValue(market)) return@withTransaction current.appliedRevision
                 val applied = current.financialThrough.getValue(market)
+                if (watermark.through <= applied) return@withTransaction current.appliedRevision
                 val matching = current.matchingThrough.getValue(market)
                 // 이미 수집한 미정산 결과는 하나씩 갱신해 단일 결과의 maker/taker 상한을 지킨다.
                 val through = if (applied < matching) minOf(watermark.through, Math.addExact(applied, 1)) else watermark.through
-                val records =
-                    query.recordsAwaitingFinancial(market, through).map { record ->
-                        require(record.resultStream == watermark.stream)
-                        record.copy(financialThrough = through)
-                    }
-                val revision = query.applyNextFeedBatch(current.admissionThrough, records)
-                jdbc.update(
-                    "update order_query.feed_stream set financial_through = :through where namespace = :namespace and market_id = :market",
-                    parameters + mapOf("market" to market, "through" to through),
-                )
-                revision
+                storeFinancial(current.admissionThrough, market, watermark.stream, through)
             }
         }
 
-    override fun applySettlement(fact: SettlementFact): Long =
-        guarded {
+    override fun applyFinancialPage(
+        firstSequence: Long,
+        watermark: MatchingFundsSettledAck,
+    ): Long {
+        val last = watermark.through
+        require(firstSequence > 0 && last >= firstSequence && last - firstSequence < MAX_SETTLEMENT_PAGE_ENTRIES)
+        return guarded {
             query.withTransaction {
                 val current = lockedProgress()
-                val market = fact.stream.marketId.value
-                require(settlementEnabled && current.lifecycle != OrderQueryLifecycle.BLOCKED)
-                require(fact.stream == streams[market]) { "settlement source identity changed" }
-                val context = contexts.getValue(market)
-                val previous = current.settlementThrough.getValue(market)
-                val sequence = fact.resultSequence
-                val resultParameters = parameters + mapOf("market" to market, "resultSequence" to sequence)
-                val duplicate = sequence <= previous
-                if (duplicate) {
-                    val storedCount =
-                        jdbc.queryForObject(
-                            """
-                            select count(*) from order_query.settlement_transaction
-                            where namespace = :namespace and market_id = :market and result_sequence = :resultSequence
-                            """.trimIndent(),
-                            resultParameters,
-                            Long::class.java,
-                        )
-                    if (storedCount != fact.fills.size.toLong()) {
-                        throw OrderQueryWriteConflictException("settlement result $market/$sequence has different fills")
-                    }
-                } else {
-                    require(sequence == Math.addExact(previous, 1)) { "settlement source prefix has a gap" }
+                val market = financialMarket(current, watermark)
+                require(settlementEnabled)
+                val applied = current.financialThrough.getValue(market)
+                if (applied >= last) return@withTransaction current.appliedRevision
+                if (applied < firstSequence - 1 ||
+                    current.matchingThrough.getValue(market) < last || current.settlementThrough.getValue(market) < last
+                ) {
+                    // 저장 위치가 뒤로 이동한 경우 다음 수집 반복에서 재조회하고 재생한다.
+                    throw OrderQueryUnavailableException("금융 완료 페이지의 매칭과 정산 저장 위치가 부족합니다")
                 }
 
-                val settlements =
-                    fact.fills.map { fill ->
-                        val trade = fill.trade
-                        val transaction = fill.transaction
-                        val settlementId = TradingIdentifiers.settlement(fact.stream.fundsLineage, context.ordinal, trade.engineSequence)
-                        require(transaction.ledgerTransactionId == settlementId) { "settlement identity differs from the source" }
-                        require(transaction.occurredAt.nano % 1_000 == 0) { "settlement timestamp exceeds PostgreSQL precision" }
-                        val header =
-                            resultParameters +
-                                mapOf(
-                                    "settlementId" to settlementId,
-                                    "sourceEventId" to transaction.sourceEventId,
-                                    "engineSequence" to trade.engineSequence,
-                                    "makerOrderId" to trade.makerOrderId.value,
-                                    "takerOrderId" to trade.takerOrderId.value,
-                                    "makerUserId" to trade.makerUserId.value,
-                                    "takerUserId" to trade.takerUserId.value,
-                                    "takerSide" to trade.side.name,
-                                    "baseAssetId" to context.market.baseAssetId.value,
-                                    "quoteAssetId" to context.market.quoteAssetId.value,
-                                    "price" to trade.price.value,
-                                    "quantity" to trade.quantity.value,
-                                    "makerFee" to fill.makerFee.value,
-                                    "takerFee" to fill.takerFee.value,
-                                    "occurredAt" to OffsetDateTime.ofInstant(transaction.occurredAt, ZoneOffset.UTC),
-                                )
-                        SettlementWrite(header, transaction.postings)
+                var revision = current.appliedRevision
+                for (through in applied + 1..last) {
+                    revision = storeFinancial(current.admissionThrough, market, watermark.stream, through)
+                }
+                revision
+            }
+        }
+    }
+
+    private fun financialMarket(
+        current: OrderQueryFeedProgress,
+        watermark: MatchingFundsSettledAck,
+    ): String {
+        require(current.lifecycle != OrderQueryLifecycle.BLOCKED)
+        val market = watermark.stream.marketId.value
+        require(watermark.stream == streams[market] && watermark.context == contexts[market]) { "financial source identity changed" }
+        return market
+    }
+
+    private fun storeFinancial(
+        admissionThrough: Long,
+        market: String,
+        stream: MatchingResultStream,
+        through: Long,
+    ): Long {
+        val records =
+            query.recordsAwaitingFinancial(market, through).map { record ->
+                require(record.resultStream == stream)
+                record.copy(financialThrough = through)
+            }
+        val revision = query.applyNextFeedBatch(admissionThrough, records)
+        jdbc.update(
+            "update order_query.feed_stream set financial_through = :through where namespace = :namespace and market_id = :market",
+            parameters + mapOf("market" to market, "through" to through),
+        )
+        return revision
+    }
+
+    override fun applySettlement(fact: SettlementFact): Long = applySettlementPage(listOf(fact))
+
+    override fun applySettlementPage(facts: List<SettlementFact>): Long {
+        require(facts.size in 1..MAX_SETTLEMENT_PAGE_ENTRIES)
+        require(facts.sumOf { it.canonicalBytes } <= SettlementFact.MAX_CANONICAL_BYTES)
+        val stream = facts.first().stream
+        val market = stream.marketId.value
+        return guarded {
+            query.withTransaction {
+                val current = lockedProgress()
+                require(settlementEnabled && current.lifecycle != OrderQueryLifecycle.BLOCKED)
+                require(stream == streams[market]) { "settlement source identity changed" }
+                val context = contexts.getValue(market)
+                val storedThrough = current.settlementThrough.getValue(market)
+                var writtenThrough = storedThrough
+                var previousSequence: Long? = null
+                val newSettlements = ArrayList<SettlementWrite>()
+                for (fact in facts) {
+                    val sequence = fact.resultSequence
+                    require(fact.stream == stream) { "settlement page contains different sources" }
+                    previousSequence?.let { require(sequence == Math.addExact(it, 1)) { "settlement page has a gap" } }
+                    previousSequence = sequence
+
+                    val resultParameters = parameters + mapOf("market" to market, "resultSequence" to sequence)
+                    val settlements = settlementWrites(fact, context, resultParameters)
+                    if (sequence <= storedThrough) {
+                        val storedCount =
+                            jdbc.queryForObject(
+                                """
+                                select count(*) from order_query.settlement_transaction
+                                where namespace = :namespace and market_id = :market and result_sequence = :resultSequence
+                                """.trimIndent(),
+                                resultParameters,
+                                Long::class.java,
+                            )
+                        if (storedCount != settlements.size.toLong()) {
+                            throw OrderQueryWriteConflictException("settlement result $market/$sequence has different fills")
+                        }
+                        for ((header, postings) in settlements) requireStoredSettlement(header, postings)
+                    } else {
+                        require(sequence == Math.addExact(writtenThrough, 1)) { "settlement source prefix has a gap" }
+                        newSettlements.addAll(settlements)
+                        writtenThrough = sequence
                     }
-                if (duplicate) {
-                    for ((header, postings) in settlements) requireStoredSettlement(header, postings)
-                } else {
-                    insertSettlements(settlements)
+                }
+                if (writtenThrough > storedThrough) {
+                    insertSettlements(newSettlements)
                     jdbc.update(
                         """
-                        update order_query.feed_stream set settlement_through = :resultSequence
+                        update order_query.feed_stream set settlement_through = :through
                         where namespace = :namespace and market_id = :market
                         """.trimIndent(),
-                        resultParameters,
+                        parameters + mapOf("market" to market, "through" to writtenThrough),
                     )
                 }
-                sequence
+                facts.last().resultSequence
             }
+        }
+    }
+
+    private fun settlementWrites(
+        fact: SettlementFact,
+        context: TradingMarketContext,
+        resultParameters: Map<String, Any>,
+    ): List<SettlementWrite> =
+        fact.fills.map { fill ->
+            val trade = fill.trade
+            val transaction = fill.transaction
+            val settlementId = TradingIdentifiers.settlement(fact.stream.fundsLineage, context.ordinal, trade.engineSequence)
+            require(transaction.ledgerTransactionId == settlementId) { "settlement identity differs from the source" }
+            require(transaction.occurredAt.nano % 1_000 == 0) { "settlement timestamp exceeds PostgreSQL precision" }
+            val header =
+                resultParameters +
+                    mapOf(
+                        "settlementId" to settlementId,
+                        "sourceEventId" to transaction.sourceEventId,
+                        "engineSequence" to trade.engineSequence,
+                        "makerOrderId" to trade.makerOrderId.value,
+                        "takerOrderId" to trade.takerOrderId.value,
+                        "makerUserId" to trade.makerUserId.value,
+                        "takerUserId" to trade.takerUserId.value,
+                        "takerSide" to trade.side.name,
+                        "baseAssetId" to context.market.baseAssetId.value,
+                        "quoteAssetId" to context.market.quoteAssetId.value,
+                        "price" to trade.price.value,
+                        "quantity" to trade.quantity.value,
+                        "makerFee" to fill.makerFee.value,
+                        "takerFee" to fill.takerFee.value,
+                        "occurredAt" to OffsetDateTime.ofInstant(transaction.occurredAt, ZoneOffset.UTC),
+                    )
+            SettlementWrite(header, transaction.postings)
         }
 
     override fun ledgerThrough(): Long =
@@ -764,6 +846,19 @@ class PostgresOrderQueryFeedStore(
         }
     }
 
+    private fun <T> applySourcePage(
+        facts: List<Pair<T, ByteArray>>,
+        write: (T, ByteArray) -> Long,
+    ) {
+        require(facts.size in 1..MAX_SOURCE_PAGE_ENTRIES)
+        require(facts.sumOf { it.second.size.toLong() } <= MAX_SOURCE_PAGE_BYTES)
+        guarded {
+            query.withTransaction {
+                for ((fact, payload) in facts) write(fact, payload)
+            }
+        }
+    }
+
     private fun applySource(
         kind: String,
         key: String,
@@ -774,52 +869,48 @@ class PostgresOrderQueryFeedStore(
     ): Long {
         require(payload.isNotEmpty())
         val retainedPayload = payload.copyOf()
-        return guarded {
-            query.withTransaction {
-                val current = lockedProgress()
-                val sourceParameters =
-                    parameters + mapOf("kind" to kind, "key" to key, "sequence" to sequence, "payload" to retainedPayload)
-                val duplicate =
-                    jdbc
-                        .query(
-                            """
-                            select first_revision, canonical_payload = :payload as same_payload from order_query.source_receipt
-                            where namespace = :namespace and source_kind = :kind and source_key = :key and source_sequence = :sequence
-                            """.trimIndent(),
-                            sourceParameters,
-                        ) { rows, _ -> rows.getLong("first_revision") to rows.getBoolean("same_payload") }
-                        .singleOrNull()
-                if (duplicate != null) {
-                    val (firstRevision, samePayload) = duplicate
-                    require(samePayload) { "source receipt has different canonical content" }
-                    require(firstRevision in 1..current.appliedRevision)
-                    return@withTransaction firstRevision
-                }
-                require(current.lifecycle != OrderQueryLifecycle.BLOCKED)
-                val revision = apply(current)
-                val classification = if (projected) "PROJECTED" else "UNSUPPORTED_QUERY_MARKET"
-                jdbc.update(
+        val current = lockedProgress()
+        val sourceParameters =
+            parameters + mapOf("kind" to kind, "key" to key, "sequence" to sequence, "payload" to retainedPayload)
+        val duplicate =
+            jdbc
+                .query(
                     """
-                    insert into order_query.source_receipt
-                        (namespace, source_kind, source_key, source_sequence, canonical_payload, classification, first_revision)
-                    values (:namespace, :kind, :key, :sequence, :payload, :classification, :revision)
+                    select first_revision, canonical_payload = :payload as same_payload from order_query.source_receipt
+                    where namespace = :namespace and source_kind = :kind and source_key = :key and source_sequence = :sequence
                     """.trimIndent(),
-                    sourceParameters + mapOf("classification" to classification, "revision" to revision),
-                )
-                if (kind == "ADMISSION") {
-                    jdbc.update(
-                        "update order_query.feed_consumer set admission_through = :sequence where namespace = :namespace",
-                        sourceParameters,
-                    )
-                } else {
-                    jdbc.update(
-                        "update order_query.feed_stream set matching_through = :sequence where namespace = :namespace and market_id = :key",
-                        sourceParameters,
-                    )
-                }
-                revision
-            }
+                    sourceParameters,
+                ) { rows, _ -> rows.getLong("first_revision") to rows.getBoolean("same_payload") }
+                .singleOrNull()
+        if (duplicate != null) {
+            val (firstRevision, samePayload) = duplicate
+            require(samePayload) { "source receipt has different canonical content" }
+            require(firstRevision in 1..current.appliedRevision)
+            return firstRevision
         }
+        require(current.lifecycle != OrderQueryLifecycle.BLOCKED)
+        val revision = apply(current)
+        val classification = if (projected) "PROJECTED" else "UNSUPPORTED_QUERY_MARKET"
+        jdbc.update(
+            """
+            insert into order_query.source_receipt
+                (namespace, source_kind, source_key, source_sequence, canonical_payload, classification, first_revision)
+            values (:namespace, :kind, :key, :sequence, :payload, :classification, :revision)
+            """.trimIndent(),
+            sourceParameters + mapOf("classification" to classification, "revision" to revision),
+        )
+        if (kind == "ADMISSION") {
+            jdbc.update(
+                "update order_query.feed_consumer set admission_through = :sequence where namespace = :namespace",
+                sourceParameters,
+            )
+        } else {
+            jdbc.update(
+                "update order_query.feed_stream set matching_through = :sequence where namespace = :namespace and market_id = :key",
+                sourceParameters,
+            )
+        }
+        return revision
     }
 
     private fun requireOrigin(origin: FundsOrderDispatch) {

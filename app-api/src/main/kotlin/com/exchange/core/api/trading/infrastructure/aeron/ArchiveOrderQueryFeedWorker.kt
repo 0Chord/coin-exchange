@@ -7,6 +7,9 @@ import com.exchange.core.api.trading.application.OrderQueryLifecycle
 import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
+import com.exchange.core.api.trading.application.port.MAX_SETTLEMENT_PAGE_ENTRIES
+import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_BYTES
+import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
@@ -29,6 +32,7 @@ import com.exchange.core.trading.FundsLedgerRecovery
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingFundsSettledAck
 import com.exchange.core.trading.MatchingResultEnvelope
+import com.exchange.core.trading.SettlementFact
 import com.exchange.core.trading.TradingMarketContext
 import com.exchange.core.trading.TradingServiceRole
 import org.slf4j.LoggerFactory
@@ -258,10 +262,15 @@ internal class ArchiveOrderQueryFeedWorker(
         }
         while (admissions.isNotEmpty()) {
             checkRunning()
-            val fact = admissions.first()
-            store.applyAdmission(fact, codec.admissionBytes(0, fact))
-            saved = saved.copy(admissions = maxOf(saved.admissions, fact.admissionSequence))
-            admissions.removeFirst()
+            val page = sourcePage(admissions, encode = { codec.admissionBytes(0, it) })
+            if (page.size == 1) {
+                val (fact, payload) = page.single()
+                store.applyAdmission(fact, payload)
+            } else {
+                store.applyAdmissionPage(page)
+            }
+            saved = saved.copy(admissions = maxOf(saved.admissions, page.last().first.admissionSequence))
+            repeat(page.size) { admissions.removeFirst() }
         }
         while (ledger.isNotEmpty()) {
             checkRunning()
@@ -294,33 +303,70 @@ internal class ArchiveOrderQueryFeedWorker(
                 }
         }
         while (matches.isNotEmpty()) {
-            val fact = matches.first()
-            val missingAdmission =
-                fact.input.admissionSequence > saved.admissions ||
-                    fact.effects.any { it.origin.admissionSequence > saved.admissions }
-            if (missingAdmission) break
             checkRunning()
-            store.applyMatching(fact, codec.resultBytes(0, fact))
-            saved = saved.copy(matches = maxOf(saved.matches, fact.resultSequence))
-            matches.removeFirst()
+            val page =
+                sourcePage(matches, encode = { codec.resultBytes(0, it) }) { fact ->
+                    fact.input.admissionSequence <= saved.admissions &&
+                        fact.effects.all { it.origin.admissionSequence <= saved.admissions }
+                }
+            if (page.isEmpty()) break
+            if (page.size == 1) {
+                val (fact, payload) = page.single()
+                store.applyMatching(fact, payload)
+            } else {
+                store.applyMatchingPage(page)
+            }
+            saved = saved.copy(matches = maxOf(saved.matches, page.last().first.resultSequence))
+            repeat(page.size) { matches.removeFirst() }
         }
 
         val confirmedLedgerThrough = ledger.firstOrNull()?.sequence?.minus(1) ?: ledgerThrough
         while (settlements.isNotEmpty()) {
-            val pending = settlements.first()
-            val fact = pending.fact
-            val through = fact.resultSequence
-            if (through > saved.matches || pending.ledgerThrough > confirmedLedgerThrough) break
+            val page = ArrayList<SettlementFact>(MAX_SETTLEMENT_PAGE_ENTRIES)
+            var remainingBytes = SettlementFact.MAX_CANONICAL_BYTES
+            for (pending in settlements) {
+                val fact = pending.fact
+                if (fact.resultSequence > saved.matches || pending.ledgerThrough > confirmedLedgerThrough ||
+                    page.size == MAX_SETTLEMENT_PAGE_ENTRIES || fact.canonicalBytes > remainingBytes
+                ) {
+                    break
+                }
+                page.add(fact)
+                remainingBytes -= fact.canonicalBytes
+            }
+            if (page.isEmpty()) break
+
             checkRunning()
-            check(store.applySettlement(fact) == through)
-            saved = saved.copy(settlements = maxOf(saved.settlements, through))
-            // 분개가 커밋된 뒤에만 주문에 금융 완료를 표시한다. 재시도에서는 이미 쓴 원문을 대조한다.
+            val last = page.last().resultSequence
+            val stored = if (page.size == 1) store.applySettlement(page.first()) else store.applySettlementPage(page)
+            check(stored == last)
+            saved = saved.copy(settlements = maxOf(saved.settlements, stored))
+
+            // 원장과 정산 분개가 커밋된 뒤 금융 완료를 반영한다.
             checkRunning()
-            store.applyFinancial(MatchingFundsSettledAck(stream, through, context))
-            saved = saved.copy(financial = maxOf(saved.financial, through))
-            settlements.removeFirst()
+            val watermark = MatchingFundsSettledAck(stream, last, context)
+            if (page.size == 1) store.applyFinancial(watermark) else store.applyFinancialPage(page.first().resultSequence, watermark)
+            saved = saved.copy(financial = maxOf(saved.financial, last))
+            repeat(page.size) { settlements.removeFirst() }
         }
         return previousFunds != fundsRead.position || previousMatching != matchingRead.position
+    }
+
+    private fun <T> sourcePage(
+        facts: ArrayDeque<T>,
+        encode: (T) -> ByteArray,
+        canApply: (T) -> Boolean = { true },
+    ): List<Pair<T, ByteArray>> {
+        val page = ArrayList<Pair<T, ByteArray>>(MAX_SOURCE_PAGE_ENTRIES)
+        var remainingBytes = MAX_SOURCE_PAGE_BYTES
+        for (fact in facts) {
+            if (page.size == MAX_SOURCE_PAGE_ENTRIES || !canApply(fact)) break
+            val payload = encode(fact)
+            if (page.isNotEmpty() && payload.size > remainingBytes) break
+            page.add(fact to payload)
+            remainingBytes -= payload.size
+        }
+        return page
     }
 
     private fun read(
