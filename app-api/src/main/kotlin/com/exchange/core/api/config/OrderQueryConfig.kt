@@ -14,6 +14,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryStore
 import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.aeron.AeronSplitArchiveSource
 import com.exchange.core.api.trading.infrastructure.aeron.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.ArchiveReplayReuseMetrics
 import com.exchange.core.api.trading.infrastructure.aeron.OrderQueryFeedWorker
 import com.exchange.core.api.trading.infrastructure.aeron.PublicOrderBookWorker
 import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveMember
@@ -227,13 +228,15 @@ internal data class OrderQueryArchiveNodes(
     val funds: List<SplitTradingNodeSettings>,
     val matching: List<SplitTradingNodeSettings>,
 ) {
-    fun openFundsSource(): AeronSplitArchiveSource = archiveSource(funds)
+    fun openFundsSource(replayReuse: ArchiveReplayReuseMetrics? = null): AeronSplitArchiveSource =
+        archiveSource(funds, replayReuse = replayReuse)
 
     fun openMatchingSource(protectedThrough: (() -> Long?)? = null): AeronSplitArchiveSource = archiveSource(matching, protectedThrough)
 
     private fun archiveSource(
         nodes: List<SplitTradingNodeSettings>,
         protectedThrough: (() -> Long?)? = null,
+        replayReuse: ArchiveReplayReuseMetrics? = null,
     ): AeronSplitArchiveSource {
         val first = nodes.first()
         require(nodes.all { it.clusterId == first.clusterId && it.transport.members == first.transport.members })
@@ -249,6 +252,7 @@ internal data class OrderQueryArchiveNodes(
             first.clusterId,
             first.configuration.resultTopologySha256,
             protectedThrough = protectedThrough,
+            replayReuse = replayReuse,
         )
     }
 }

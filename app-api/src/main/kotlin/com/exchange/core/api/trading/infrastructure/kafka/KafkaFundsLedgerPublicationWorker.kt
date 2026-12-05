@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.kafka
 
 import com.exchange.core.api.trading.infrastructure.aeron.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.PreencodedArchiveLedger
 import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveSource
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingConfiguration
 import com.exchange.core.trading.FundsLedgerBatch
@@ -20,6 +21,7 @@ import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
 import org.slf4j.LoggerFactory
 import java.time.Duration
+import java.util.concurrent.Executors
 
 internal fun interface KafkaLedgerProducerFactory {
     fun open(
@@ -38,6 +40,8 @@ internal object KafkaLedgerPublicationProducerFactory : KafkaLedgerProducerFacto
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG to bootstrapServers,
                 ProducerConfig.TRANSACTIONAL_ID_CONFIG to transactionalId,
                 ProducerConfig.ACKS_CONFIG to "all",
+                ProducerConfig.BATCH_SIZE_CONFIG to 128 * 1024,
+                ProducerConfig.COMPRESSION_TYPE_CONFIG to "lz4",
                 // 원장이 허용하는 분개 묶음과 Kafka 키·레코드 헤더가 한 요청에 들어가야 한다.
                 ProducerConfig.MAX_REQUEST_SIZE_CONFIG to (FundsLedgerBatch.MAX_CANONICAL_BYTES + 64 * 1024).toInt(),
                 ProducerConfig.MAX_BLOCK_MS_CONFIG to 5_000,
@@ -58,10 +62,26 @@ internal class KafkaFundsLedgerPublicationWorker(
     private val openSource: () -> SplitArchiveSource,
     private val newTopics: Boolean = false,
     private val producerFactory: KafkaLedgerProducerFactory = KafkaLedgerPublicationProducerFactory,
+    private val frameEncoder: KafkaLedgerFrameEncoder? = null,
+    ownershipNamespace: String? = null,
+    private val ledgerOnlyReplay: Boolean = true,
+    private val maxTransactionSequences: Int = ArchiveFundsLedgerPublication.DEFAULT_TRANSACTION_SEQUENCES,
+    private val openPreencoded: (() -> PreencodedArchiveLedger?)? = null,
+    private val preencodedRecord: KafkaPreencodedLedgerRecord? = null,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val positionPartition = TopicPartition(positionTopic, 0)
     private val sourceKey = "${configuration.fundsLineage.high}:${configuration.fundsLineage.low}"
+    private val ownershipKey = if (ownershipNamespace == null) sourceKey else "$ownershipNamespace-$sourceKey"
+
+    init {
+        require(ownershipNamespace == null || (newTopics && ownershipNamespace.isNotBlank()))
+        require(frameEncoder == null || ownershipNamespace != null)
+        require((openPreencoded == null) == (preencodedRecord == null))
+        require(openPreencoded == null || (ownershipNamespace != null && frameEncoder != null && ledgerOnlyReplay))
+        require(maxTransactionSequences == ArchiveFundsLedgerPublication.DEFAULT_TRANSACTION_SEQUENCES || ownershipNamespace != null)
+    }
+
     private val thread = Thread(::run, "kafka-funds-ledger").apply { isDaemon = true }
 
     @Volatile
@@ -142,7 +162,7 @@ internal class KafkaFundsLedgerPublicationWorker(
         checkOwnership()
         openSource().use { source ->
             consumer(ownerGroup = false).use { reader ->
-                val producer = producerFactory.open(bootstrapServers, "funds-ledger-$sourceKey")
+                val producer = producerFactory.open(bootstrapServers, "funds-ledger-$ownershipKey")
                 try {
                     val publisher =
                         KafkaFundsLedgerPublisher(
@@ -154,12 +174,42 @@ internal class KafkaFundsLedgerPublicationWorker(
                             readEndOffsets = { partitions -> group.endOffsets(partitions, METADATA_TIMEOUT) },
                             newTopics = newTopics,
                             checkOwnership = checkOwnership,
+                            frameEncoder = frameEncoder,
+                            preencodedRecord = preencodedRecord,
                         )
-                    val publication = ArchiveFundsLedgerPublication(source, configuration, publisher) { checkOwnership() }
-                    val saved = publication.start()
-                    logger.info("Kafka 원장 발행을 시작합니다. 출처={}, 확정 위치={}", sourceKey, saved)
-                    while (!closed) {
-                        if (!publication.publishNext()) group.poll(GROUP_POLL)
+                    // 다음 Archive 범위 하나만 먼저 읽는다. Kafka 그룹 확인과 커밋은 기존 스레드가 맡는다.
+                    val prefetch = Executors.newSingleThreadExecutor { action -> Thread(action, "kafka-ledger-archive") }
+                    var cache: PreencodedArchiveLedger? = null
+                    try {
+                        cache = openPreencoded?.invoke()
+                        val publication =
+                            ArchiveFundsLedgerPublication(
+                                source,
+                                configuration,
+                                publisher,
+                                prefetchExecutor = prefetch,
+                                ledgerOnlyReplay = ledgerOnlyReplay,
+                                maxTransactionSequences = maxTransactionSequences,
+                                preencoded = cache,
+                                publishPreencoded =
+                                    cache?.let { active ->
+                                        { frames -> publisher.publishPreencoded(frames, active::checkUsable) }
+                                    },
+                            ) {
+                                checkOwnership()
+                            }
+                        val saved = publication.start()
+                        logger.info("Kafka 원장 발행을 시작합니다. 출처={}, 확정 위치={}", sourceKey, saved)
+                        while (!closed) {
+                            if (!publication.publishNext()) group.poll(GROUP_POLL)
+                        }
+                    } finally {
+                        try {
+                            prefetch.shutdownNow()
+                            prefetch.close()
+                        } finally {
+                            cache?.close()
+                        }
                     }
                 } finally {
                     // 미확정 트랜잭션은 같은 ID의 다음 담당자가 initTransactions에서 정리한다.
@@ -179,7 +229,7 @@ internal class KafkaFundsLedgerPublicationWorker(
                 ConsumerConfig.ISOLATION_LEVEL_CONFIG to if (ownerGroup) "read_uncommitted" else "read_committed",
             )
         if (ownerGroup) {
-            settings[ConsumerConfig.GROUP_ID_CONFIG] = "funds-ledger-owner-$sourceKey"
+            settings[ConsumerConfig.GROUP_ID_CONFIG] = "funds-ledger-owner-$ownershipKey"
             settings[ConsumerConfig.GROUP_PROTOCOL_CONFIG] = "classic"
             settings[ConsumerConfig.PARTITION_ASSIGNMENT_STRATEGY_CONFIG] = CooperativeStickyAssignor::class.java.name
             settings[ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG] = 10_000

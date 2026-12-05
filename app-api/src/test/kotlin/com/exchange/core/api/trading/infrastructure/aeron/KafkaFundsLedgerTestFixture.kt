@@ -5,6 +5,7 @@ import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceComm
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublisher
+import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerFrameEncoder
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -215,9 +216,10 @@ internal object KafkaFundsLedgerTestFixture {
         source: SplitArchiveSource = archive(settings),
         positionTopic: String = POSITION_TOPIC,
         newTopics: Boolean = false,
+        ledgerOnlyReplay: Boolean = false,
     ): ArchiveFundsLedgerPublication {
         val publisher = kafkaPublisher(settings.configuration.fundsLineage, brokers, producer, positionTopic, newTopics)
-        return ArchiveFundsLedgerPublication(source, settings.configuration, publisher)
+        return ArchiveFundsLedgerPublication(source, settings.configuration, publisher, ledgerOnlyReplay = ledgerOnlyReplay)
     }
 
     fun kafkaPublisher(
@@ -226,32 +228,37 @@ internal object KafkaFundsLedgerTestFixture {
         producer: Producer<String, ByteArray>,
         positionTopic: String = POSITION_TOPIC,
         newTopics: Boolean = false,
+        ledgerTopic: String = LEDGER_TOPIC,
+        frameEncoder: KafkaLedgerFrameEncoder? = null,
     ): KafkaFundsLedgerPublisher =
         KafkaFundsLedgerPublisher(
             sourceLineage = sourceLineage,
             producer = producer,
             positionReader = consumer(brokers, "read_committed"),
             readEndOffsets = { partitions -> consumer(brokers, "read_uncommitted").use { it.endOffsets(partitions, timeout) } },
-            ledgerTopic = LEDGER_TOPIC,
+            ledgerTopic = ledgerTopic,
             positionTopic = positionTopic,
             newTopics = newTopics,
+            frameEncoder = frameEncoder,
         )
 
     fun createTopics(
         brokers: String,
         replicas: Short = 1,
         minInSyncReplicas: Int = 1,
+        ledgerTopic: String = LEDGER_TOPIC,
+        positionTopic: String = POSITION_TOPIC,
     ) {
         val topicDefinitions =
             listOf(
-                NewTopic(LEDGER_TOPIC, 1, replicas).configs(
+                NewTopic(ledgerTopic, 1, replicas).configs(
                     mapOf(
                         TopicConfig.CLEANUP_POLICY_CONFIG to TopicConfig.CLEANUP_POLICY_DELETE,
                         TopicConfig.MAX_MESSAGE_BYTES_CONFIG to (3 * 1024 * 1024).toString(),
                         TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG to minInSyncReplicas.toString(),
                     ),
                 ),
-                NewTopic(POSITION_TOPIC, 1, replicas).configs(
+                NewTopic(positionTopic, 1, replicas).configs(
                     mapOf(
                         TopicConfig.CLEANUP_POLICY_CONFIG to TopicConfig.CLEANUP_POLICY_COMPACT,
                         TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG to minInSyncReplicas.toString(),

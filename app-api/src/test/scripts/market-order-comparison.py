@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Fixed-count and sustained local direct-Aeron 3+3 comparisons."""
 import argparse
+from collections import Counter
 import hashlib
 import json
+import math
 import os
 import shutil
 from pathlib import Path
@@ -11,10 +13,130 @@ import time
 import uuid
 
 MAIN = 'com.exchange.core.api.trading.infrastructure.aeron.MarketOrderComparisonToolKt'
+KAFKA_MAIN = 'com.exchange.core.api.trading.infrastructure.aeron.KafkaLedgerBenchmarkMainKt'
 SERVICES = [f'{role}{i}' for role in ('funds', 'matching') for i in range(3)]
 MARKET_KINDS = ('MARKET_BUY', 'MARKET_SELL')
 LIMIT_IOC_KINDS = ('LIMIT_IOC_BUY', 'LIMIT_IOC_SELL')
 LIMIT_FOK_KINDS = ('LIMIT_FOK_BUY', 'LIMIT_FOK_SELL', 'LIMIT_FOK_BUY_INSUFFICIENT')
+
+def kafka_services(leader, leader_inspect, image, cpu_set, grouped_ledger_values=False, ledger_only_replay=False):
+    node_env = dict(item.split('=', 1) for item in leader_inspect['Config']['Env'])
+    mounts = [mount for mount in leader_inspect['Mounts'] if mount['Destination'] in ('/records', '/control')]
+    assert len(mounts) == 2, mounts
+    publisher_mounts = []
+    for mount in mounts:
+        source = mount['Source'] if mount['Type'] == 'bind' else leader + '-records'
+        publisher_mounts.append({'type': mount['Type'], 'source': source, 'target': mount['Destination']})
+    return {
+        'kafka': {'image': 'apache/kafka:4.2.0', 'hostname': 'kafka', 'mem_limit': '1536m',
+                  'networks': ['delivery'], **({'cpuset': cpu_set} if cpu_set else {}),
+                  'volumes': [{'type': 'volume', 'source': 'kafka-records', 'target': '/var/lib/kafka/data'}],
+                  'environment': {
+                      'KAFKA_NODE_ID': '1', 'KAFKA_PROCESS_ROLES': 'broker,controller',
+                      'KAFKA_LISTENERS': 'PLAINTEXT://:9092,CONTROLLER://:9093',
+                      'KAFKA_ADVERTISED_LISTENERS': 'PLAINTEXT://kafka:9092',
+                      'KAFKA_CONTROLLER_LISTENER_NAMES': 'CONTROLLER',
+                      'KAFKA_LISTENER_SECURITY_PROTOCOL_MAP': 'PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT',
+                      'KAFKA_INTER_BROKER_LISTENER_NAME': 'PLAINTEXT',
+                      'KAFKA_CONTROLLER_QUORUM_VOTERS': '1@kafka:9093',
+                      'KAFKA_LOG_DIRS': '/var/lib/kafka/data', 'KAFKA_LOG_RETENTION_MS': '-1',
+                      'KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR': '1',
+                      'KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR': '1',
+                      'KAFKA_TRANSACTION_STATE_LOG_MIN_ISR': '1',
+                      'KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS': '0',
+                      'KAFKA_HEAP_OPTS': '-Xms256m -Xmx512m',
+                  }},
+        'publisher': {'image': image, 'hostname': 'publisher', 'command': [KAFKA_MAIN], 'mem_limit': '768m',
+                      'ipc': 'service:' + leader, 'networks': ['delivery'], 'volumes': publisher_mounts,
+                      **({'cpuset': cpu_set} if cpu_set else {}),
+                      'environment': {**node_env, 'KAFKA_BENCH_BOOTSTRAP_SERVERS': 'kafka:9092',
+                                      'KAFKA_BENCH_FUNDS_MEMBER': leader[-1],
+                                      'KAFKA_BENCH_GROUPED_LEDGER_VALUES': str(grouped_ledger_values).lower(),
+                                      'KAFKA_BENCH_LEDGER_ONLY_REPLAY': str(ledger_only_replay).lower(),
+                                      'JAVA_TOOL_OPTIONS': '-Xms128m -Xmx512m -XX:+UseG1GC -XX:ActiveProcessorCount=2'}},
+    }
+
+def kafka_measurement(control, result):
+    path = control / 'kafka-samples.jsonl'
+    samples = []
+    for line in path.read_text().splitlines(keepends=True):
+        if line.endswith('\n'):
+            samples.append(json.loads(line))
+    assert samples, path
+    assert all(old['epochMillis'] <= new['epochMillis'] and old['committedThrough'] <= new['committedThrough']
+               for old, new in zip(samples, samples[1:])), samples[-2:]
+    warmup, phase = result['phases']
+    start = phase['startEpochMillis']
+    end = start + phase['durationSeconds'] * 1000
+    broker_snapshots = all('snapshotRequestedEpochMillis' in s for s in samples)
+
+    def committed_at(epoch_millis):
+        before = [s['committedThrough'] for s in samples if s['epochMillis'] <= epoch_millis]
+        after = [s['committedThrough'] for s in samples
+                 if s.get('snapshotRequestedEpochMillis', s['epochMillis']) >= epoch_millis]
+        return (before[-1] if before else 0, after[0] if after else None)
+
+    def percentile(field, quantile):
+        counts = Counter()
+        for before, after in zip(samples, samples[1:]):
+            if (start <= before.get('latencySampledEpochMillis', before['epochMillis'])
+                    and after.get('latencySampledEpochMillis', after['epochMillis']) <= end):
+                counts.update({int(bucket): count for bucket, count in after.get(field, {}).items()})
+        rank = math.ceil(sum(counts.values()) * quantile)
+        cumulative = 0
+        for bucket, count in sorted(counts.items()):
+            cumulative += count
+            if cumulative >= rank:
+                return bucket / 1000
+        return None
+
+    def rate(previous, following, seconds):
+        before_start, after_start = previous
+        before_end, after_end = following
+        return {'sampledSequencesPerSecond': (before_end - before_start) / seconds,
+                'lowerSequencesPerSecond': max(0, before_end - after_start) / seconds
+                if broker_snapshots and after_start is not None else None,
+                'upperSequencesPerSecond': (after_end - before_start) / seconds
+                if broker_snapshots and after_end is not None else None}
+
+    # The GTC workload makes one opening per account, one maker reservation and two sequences per taker fill.
+    initial_sequences = len(result['acceptedByUser']) + 2
+    issued = warmup['finalSettled']
+    observed = initial_sequences + 2 * issued
+    minute_start = start
+    minutes = []
+    for minute in phase['minutes']:
+        minute_end = minute_start + minute['seconds'] * 1000
+        cursor = committed_at(minute_end)
+        issued += minute['issued']
+        observed += minute['accepted'] + minute['settled']
+        upper_issued_through = initial_sequences + 2 * issued
+        minutes.append({'minute': minute['minute'], 'engineObservedThrough': observed,
+                        'committedThroughSampledBefore': cursor[0], 'committedThroughSampledAfter': cursor[1],
+                        'unpublishedObservedEstimate': max(0, observed - cursor[0]),
+                        'unpublishedLowerBound': max(0, observed - cursor[1])
+                        if broker_snapshots and cursor[1] is not None else None,
+                        'unpublishedUpperBound': max(0, upper_issued_through - cursor[0]) if broker_snapshots else None,
+                        **rate(committed_at(minute_start), cursor, minute['seconds'])})
+        minute_start = minute_end
+    last_sample = samples[-1]
+    return {'minutes': minutes, 'brokerVisibilitySnapshots': broker_snapshots,
+            **rate(committed_at(start), committed_at(end), phase['durationSeconds']),
+            'transactionP95Ms': percentile('transactionLatencyMicros', .95),
+            'transactionP99Ms': percentile('transactionLatencyMicros', .99),
+            'commitP95Ms': percentile('commitLatencyMicros', .95),
+            'commitP99Ms': percentile('commitLatencyMicros', .99),
+            'ownershipP95Ms': percentile('ownershipLatencyMicros', .95),
+            'ownershipP99Ms': percentile('ownershipLatencyMicros', .99),
+            'enqueueP95Ms': percentile('enqueueLatencyMicros', .95),
+            'enqueueP99Ms': percentile('enqueueLatencyMicros', .99),
+            'flushAckP95Ms': percentile('flushAckLatencyMicros', .95),
+            'flushAckP99Ms': percentile('flushAckLatencyMicros', .99),
+            'producerAcknowledgedKafkaRecords': last_sample.get('producerAcknowledgedKafkaRecords'),
+            'producerAcknowledgedGroupedRecords': last_sample.get('producerAcknowledgedGroupedRecords'),
+            'committedThroughLastSample': last_sample['committedThrough'],
+            'ledgerPayloadBytes': last_sample.get('ledgerPayloadBytes'),
+            'archiveMetrics': last_sample.get('archiveMetrics')}
 
 def main():
     p = argparse.ArgumentParser()
@@ -29,6 +151,8 @@ def main():
     p.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[4])
     p.add_argument('--expected-funds-leader', type=int, default=1)
     p.add_argument('--expected-matching-leader', type=int, default=2)
+    p.add_argument('--accept-elected-leaders', action='store_true',
+                   help='require one stable leader per role without requiring specific member IDs')
     p.add_argument('--settlement-probe', action='store_true')
     p.add_argument('--admission-batch', action='store_true')
     p.add_argument('--batch-admission-replies', action='store_true')
@@ -39,10 +163,21 @@ def main():
     p.add_argument('--pending-response-headroom', type=int, choices=[0, 128], default=0,
                    help='additional timed producer credits; funds pending limit stays 1024')
     p.add_argument('--historical-jvm-gc', action='store_true')
+    p.add_argument('--engine-g1-threads', type=int, nargs=2, metavar=('PARALLEL', 'CONCURRENT'),
+                   help='override the historical GC thread counts on the six engine JVMs')
     p.add_argument('--funds-heap-mib', type=int, choices=[256, 384], default=256)
     p.add_argument('--result-compression', action='store_true')
     p.add_argument('--compact-results', action='store_true')
+    p.add_argument('--admission-wire-metrics', action='store_true',
+                   help='measure successfully offered admission frames and payload bytes by width')
+    p.add_argument('--compact-gtc-admission-64-capability', action='store_true',
+                   help='configure the compatible admission protocol without selecting a client send width')
+    p.add_argument('--compact-gtc-admission-64', action='store_true',
+                   help='offer already-ready batches of 64 identical GTC intents in one fragment')
+    p.add_argument('--compact-gtc-result-32', action='store_true',
+                   help='encode existing 32-entry GTC settlement frames in the compact format')
     p.add_argument('--compact-market-batches', action='store_true')
+    p.add_argument('--compact-limit-dispatch', action='store_true')
     p.add_argument('--dispatch-compression', action='store_true')
     p.add_argument('--direct-result-reads', action='store_true')
     p.add_argument('--result-read-entries', type=int, default=8)
@@ -56,12 +191,29 @@ def main():
     p.add_argument('--records-storage', choices=['volume','bind'], default='volume')
     p.add_argument('--shm-mib', type=int, choices=[256, 512, 640], default=512)
     p.add_argument('--phase-timeout', type=int, default=120)
+    p.add_argument('--kafka-publication', action='store_true', help='also publish committed GTC funds ledger to a disposable Kafka broker')
+    p.add_argument('--kafka-cpu-set', help='VM CPUs for the Kafka broker and publisher')
+    p.add_argument('--kafka-grouped-ledger-values', action='store_true',
+                   help='pack one Archive frame into a Kafka record on disposable benchmark topics')
+    p.add_argument('--kafka-ledger-only-replay', action='store_true',
+                   help='replay only ledger facts in the disposable Kafka publisher')
+    p.add_argument('--kafka-drain-timeout', type=int, default=600, help='seconds to await final Kafka read_committed audit')
     a = p.parse_args()
     timed = a.duration_seconds is not None
     if a.warmup_orders <= 0 or not 1 <= a.phase_timeout <= 120:
         p.error('warmup orders must be positive and phase timeout must be 1–120s')
     if timed and not 1 <= a.duration_seconds <= 3600:
         p.error('duration must be 1–3600s')
+    if a.kafka_publication and (not timed or a.kind != 'GTC'):
+        p.error('Kafka publication comparison requires timed GTC workload')
+    if a.kafka_grouped_ledger_values and not a.kafka_publication:
+        p.error('grouped ledger values require --kafka-publication')
+    if a.kafka_ledger_only_replay and not a.kafka_publication:
+        p.error('ledger-only replay requires --kafka-publication')
+    if a.kafka_cpu_set and not a.kafka_publication:
+        p.error('Kafka CPU placement requires --kafka-publication')
+    if not 1 <= a.kafka_drain_timeout <= 3600:
+        p.error('Kafka drain timeout must be 1–3600s')
     if not timed:
         a.measure_orders = 10000 if a.measure_orders is None else a.measure_orders
         if a.measure_orders <= 0:
@@ -81,6 +233,12 @@ def main():
         p.error('pending response headroom requires timed measurement')
     if a.settlement_probe and a.compact_results:
         p.error('the settlement probe supports standard result frames; omit --compact-results')
+    if a.compact_gtc_admission_64 and not a.compact_gtc_admission_64_capability:
+        p.error('64-row sender requires the compatible cluster protocol')
+    if a.compact_gtc_admission_64 and (a.kind not in ('GTC', 'GTC_SELL') or not a.admission_settlement_progress):
+        p.error('64-row GTC admission requires GTC with batched settlement progress replies')
+    if a.compact_gtc_result_32 and not a.compact_results:
+        p.error('compact 32-entry GTC results require --compact-results')
     if a.compact_market_batches and not a.compact_results:
         p.error('compact market results require --compact-results')
     if a.kind in MARKET_KINDS and a.admission_batch and not a.compact_market_batches:
@@ -98,6 +256,8 @@ def main():
         p.error('order read entries must be 1–256')
     if a.node_cpus < 0 or a.client_cpus <= 0:
         p.error('node CPU quota must be nonnegative, client quota must be positive')
+    if a.engine_g1_threads and (not a.historical_jvm_gc or min(a.engine_g1_threads) < 1):
+        p.error('positive engine G1 thread counts require --historical-jvm-gc')
     if a.expected_funds_leader not in range(3) or a.expected_matching_leader not in range(3):
         p.error('expected leader member IDs must be 0, 1 or 2')
     root = a.root.resolve()
@@ -116,13 +276,17 @@ def main():
         if a.historical_jvm_gc or heap_mib != 256:
             options = f'-Xms64m -Xmx{heap_mib}m'
             if a.historical_jvm_gc:
-                options += ' -XX:+UseG1GC -XX:ActiveProcessorCount=8 -XX:ParallelGCThreads=8 -XX:ConcGCThreads=2'
+                parallel, concurrent = a.engine_g1_threads if service in SERVICES and a.engine_g1_threads else (8, 2)
+                options += (f' -XX:+UseG1GC -XX:ActiveProcessorCount=8'
+                            f' -XX:ParallelGCThreads={parallel} -XX:ConcGCThreads={concurrent}')
             jvm_environment[service] = {'JAVA_TOOL_OPTIONS': options}
     override = out / 'override.json'
-    override.write_text(json.dumps({'services': {
+    override_settings = {'services': {
         s: {'command': [MAIN, 'node'],
             'cpus': a.client_cpus if s == 'client' else a.node_cpus,
             'shm_size': str(a.shm_mib) + 'm',
+            **({'ipc': 'shareable'} if s == f'funds{a.expected_funds_leader}' or
+               (a.accept_elected_leaders and s.startswith('funds')) else {}),
             **({'cpuset': a.cpu_set} if a.cpu_set else {}),
             **({'volumes': [{'type': 'bind', 'source': str(out / 'records' / s), 'target': '/records'}]}
                if a.records_storage == 'bind' and s != 'client' else {}),
@@ -140,7 +304,13 @@ def main():
             'COMPARISON_PRODUCER_IDLE_BACKOFF': str(a.producer_idle_backoff).lower(),
             'SPLIT_RESULT_BATCH_COMPRESSION': str(a.result_compression).lower(),
             'SPLIT_COMPACT_RESULT_BATCH': str(a.compact_results).lower(),
+            'SPLIT_COMPACT_GTC_RESULT_32': str(a.compact_gtc_result_32).lower(),
+            'SPLIT_COMPACT_GTC_ADMISSION_64': str(a.compact_gtc_admission_64_capability).lower(),
+            **({'COMPARISON_COMPACT_GTC_ADMISSION_64': str(a.compact_gtc_admission_64).lower()}
+               if s == 'client' else {}),
+            'COMPARISON_ADMISSION_WIRE_METRICS': str(a.admission_wire_metrics).lower(),
             'SPLIT_COMPACT_MARKET_BATCHES': str(a.compact_market_batches).lower(),
+            'SPLIT_COMPACT_LIMIT_DISPATCH': str(a.compact_limit_dispatch).lower(),
             'SPLIT_DISPATCH_BATCH_COMPRESSION': str(a.dispatch_compression).lower(),
             'SPLIT_DIRECT_RESULT_READS': str(a.direct_result_reads).lower(),
             'SPLIT_RESULT_MAX_READ_ENTRIES': str(a.result_read_entries),
@@ -150,7 +320,8 @@ def main():
             'SPLIT_FUNDS_FRAGMENT_LIMIT': str(a.funds_fragment_limit),
             **jvm_environment.get(s, {}),
         }} for s in SERVICES + ['client']
-    }}))
+    }}
+    override.write_text(json.dumps(override_settings))
     compose = ['docker', 'compose', '-p', project, '-f', str(root / 'app-api/src/test/docker/aeron-order-delivery/compose.yml'), '-f', str(override)]
     command_count = 0
     def run(cmd, timeout=120, must=True):
@@ -170,6 +341,21 @@ def main():
         return result
     def tool(*args, timeout=120):
         return run(compose + ['run', '--rm', '-T', '--no-deps', 'client', MAIN] + list(args), timeout)
+    def wait_kafka_file(name, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            file = control / name
+            if file.is_file():
+                return file
+            status = run(compose + ['ps', '-a', '--format', 'json', 'kafka', 'publisher'], must=False)
+            if file.is_file():
+                return file
+            if status.returncode == 0:
+                states = [json.loads(line) for line in status.stdout.splitlines() if line.strip()]
+                if any(state.get('State') in ('exited', 'dead') for state in states):
+                    raise RuntimeError('Kafka comparison service exited: ' + status.stdout)
+            time.sleep(1)
+        raise RuntimeError(f'{name} did not arrive within {timeout}s')
     def wait_ready(expected_leaders):
         deadline = time.monotonic() + 100
         ready_since = None
@@ -187,10 +373,15 @@ def main():
                 runtimes = {s: json.loads((control / f'runtime-{s}.json').read_text()) for s in SERVICES}
                 observed_roles = {s: runtime['clusterRole'] for s, runtime in runtimes.items()}
                 storage_ready = all(r['storageLevels'] == [2, 2, 2] for r in runtimes.values())
-                roles_ready = all(role == ('LEADER' if service in expected_leaders else 'FOLLOWER')
-                                  for service, role in observed_roles.items())
+                if a.accept_elected_leaders:
+                    roles_ready = all(role in ('LEADER', 'FOLLOWER') for role in observed_roles.values()) and all(
+                        sum(observed_roles[s] == 'LEADER' for s in SERVICES if s.startswith(role)) == 1
+                        for role in ('funds', 'matching'))
+                else:
+                    roles_ready = all(role == ('LEADER' if service in expected_leaders else 'FOLLOWER')
+                                      for service, role in observed_roles.items())
                 if storage_ready and roles_ready:
-                    boots = tuple(runtimes[s]['bootId'] for s in SERVICES)
+                    boots = tuple((runtimes[s]['bootId'], observed_roles[s]) for s in SERVICES)
                     if ready_since is None or boots != ready_boots:
                         ready_since = time.monotonic()
                         ready_boots = boots
@@ -218,11 +409,23 @@ def main():
         run(compose + ['up', '-d', '--no-deps'] + [s for s in SERVICES if s not in first + second])
         runtime = wait_ready(first)
         leaders = {role: [s for s in SERVICES if s.startswith(role) and runtime[s]['clusterRole'] == 'LEADER'] for role in ('funds', 'matching')}
-        assert leaders == {'funds': [first[0]], 'matching': [first[1]]}, leaders
+        if not a.accept_elected_leaders:
+            assert leaders == {'funds': [first[0]], 'matching': [first[1]]}, leaders
         evidence['leadersBefore'] = leaders
         evidence['runtimeBefore'] = runtime
         ids = [run(compose + ['ps', '-q', s]).stdout.strip() for s in SERVICES]
         evidence['containersBefore'] = json.loads(run(['docker', 'inspect'] + ids).stdout)
+        if a.kafka_publication:
+            leader = leaders['funds'][0]
+            leader_inspect = evidence['containersBefore'][SERVICES.index(leader)]
+            kafka_cpu_set = a.kafka_cpu_set or a.cpu_set
+            override_settings['services'].update(
+                kafka_services(leader, leader_inspect, a.image, kafka_cpu_set,
+                               a.kafka_grouped_ledger_values, a.kafka_ledger_only_replay))
+            override_settings['volumes'] = {'kafka-records': {}}
+            override.write_text(json.dumps(override_settings))
+            run(compose + ['up', '-d', '--no-deps', 'kafka', 'publisher'])
+            wait_kafka_file('kafka-ready', 90)
         if timed:
             tool('timed-load', a.kind, str(a.warmup_orders), str(a.duration_seconds), str(a.target_rate),
                  str(a.pending_response_headroom),
@@ -230,8 +433,11 @@ def main():
         else:
             tool('load', a.kind, str(a.warmup_orders), str(a.measure_orders), timeout=300)
         result = json.loads((control / 'result.json').read_text())
+        evidence['result'] = result
         assert [phase['phase'] for phase in result['phases']] == ['warmup', 'measurement'], result
         assert result.get('progressOnlyWhenPending', False) == a.progress_only_when_pending, result
+        if timed and a.compact_gtc_admission_64 and not a.target_rate:
+            assert result['phases'][1]['compactGtcAdmissionBatches'] > 0, result
         if a.admission_settlement_progress:
             assert result['admissionSettlementProgress'], result
             assert all(phase['pushedProgressReplies'] > 0 for phase in result['phases'] if phase['admissionBatches'] > 0), result
@@ -328,7 +534,39 @@ def main():
         evidence['cpuCountersAfter'] = {s: run(['docker', 'exec', container, 'cat', '/sys/fs/cgroup/cpu.stat']).stdout for s, container in zip(SERVICES, ids)}
         after = {s: json.loads((control / f'runtime-{s}.json').read_text()) for s in SERVICES}
         assert all(after[s]['bootId'] == runtime[s]['bootId'] and after[s]['clusterRole'] == runtime[s]['clusterRole'] for s in SERVICES)
-        evidence.update(result=result, states=states, runtimeAfter=after, financialInvariantPassed=True, success=True)
+        evidence.update(states=states, runtimeAfter=after, financialInvariantPassed=True)
+        if a.kafka_publication:
+            # Give the publisher an exact terminal target only after the engine checks pass.
+            expected_through = len(result['acceptedByUser']) + 2 + 2 * fills
+            started_waiting = time.monotonic()
+            try:
+                target = control / 'kafka-done.tmp'
+                target.write_text(str(expected_through))
+                target.replace(control / 'kafka-done')
+                report = json.loads(wait_kafka_file('kafka-report.json', a.kafka_drain_timeout).read_text())
+                evidence['kafkaAudit'] = report
+                assert report['verifiedThrough'] == report['committedThrough'] == report['positionThrough'] == expected_through, report
+                assert report['ledgerRecords'] == expected_through, report
+                assert report['transactionTypes'] == {'OPENING': len(result['acceptedByUser']) + 1,
+                                                      'RESERVE': orders + 1, 'SETTLEMENT': fills}, report
+                postings = {account: amount for account, amount in report['accountPostings'].items()
+                            if amount and (account.startswith('USER:') or account.endswith(':FEE_REVENUE'))}
+                expected_postings = {f'USER:{user}:{asset}:{bucket}': amount
+                                     for (user, asset), balance in expected.items()
+                                     for bucket, amount in zip(('AVAILABLE', 'HOLD'), balance) if amount}
+                expected_postings['SYSTEM:USDT:FEE_REVENUE'] = 2 * fills
+                assert postings == expected_postings, (postings, expected_postings)
+                evidence['kafkaAuditPassed'] = True
+                if 'caughtUpEpochMillis' in report:
+                    measurement = result['phases'][1]
+                    window_end = measurement['startEpochMillis'] + measurement['durationSeconds'] * 1000
+                    evidence['kafkaDrainAfterWindowSeconds'] = max(0, report['caughtUpEpochMillis'] - window_end) / 1000
+            finally:
+                evidence['kafkaAuditWaitSeconds'] = time.monotonic() - started_waiting
+                evidence['kafkaExpectedThrough'] = expected_through
+                if (control / 'kafka-samples.jsonl').exists():
+                    evidence['kafkaMeasurement'] = kafka_measurement(control, result)
+        evidence['success'] = True
     except BaseException as e:
         evidence.update(success=False, error=repr(e))
         try:
@@ -401,6 +639,8 @@ def main():
     if not evidence.get('success') or not evidence.get('cleanupVerified'):
         raise RuntimeError('comparison or resource cleanup failed; see ' + str(out / 'evidence.json'))
     print(json.dumps({'report': str(out), 'kind': a.kind, 'measurement': result['phases'][1],
+                      **({'kafka': evidence['kafkaMeasurement'], 'kafkaAudit': evidence['kafkaAudit']}
+                         if a.kafka_publication else {}),
                       'financialInvariantPassed': True, 'cleanupVerified': True}, indent=2), flush=True)
 
 if __name__ == '__main__':

@@ -34,6 +34,7 @@ import com.exchange.core.trading.CancelIntent
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.RequestToken
+import io.aeron.archive.client.AeronArchive
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext
 import java.net.http.HttpClient
 import java.nio.ByteBuffer
@@ -66,6 +68,41 @@ import kotlin.test.assertTrue
 
 class KafkaFundsLedgerPublicationTest {
     @TempDir lateinit var directory: Path
+
+    @Test
+    fun `Archive 응답 채널이 끊겨도 같은 Kafka 발행기가 다음 분개만 커밋한다`() {
+        kafkaContainer().use { kafka ->
+            kafka.start()
+            val brokers = kafka.bootstrapServers
+            createTopics(brokers)
+            withTradingNodes(directory) { (fundsSettings, funds) ->
+                prepareBalances(funds)
+                val buyOrder = admit(funds, buyer, Side.BUY, quantity = 3, requestSequence = 1)
+                admit(funds, seller, Side.SELL, quantity = 1, requestSequence = 1)
+                val settlementPosition = awaitLedgerPosition(fundsSettings, 5)
+                val source = archive(fundsSettings)
+                publisher(fundsSettings, brokers, producer(brokers), source, newTopics = true).use { publisher ->
+                    assertNull(publisher.start())
+                    assertEquals(LedgerPublicationPosition(settlementPosition, 5), publisher.publishThrough(settlementPosition))
+                    val archiveField = AeronSplitArchiveSource::class.java.getDeclaredField("archive").apply { isAccessible = true }
+                    val disconnected = archiveField.get(source) as AeronArchive
+                    val oldReader = disconnected.context().aeron()
+                    disconnected.controlResponsePoller().subscription().close()
+
+                    val cancel = CancelIntent(market, buyOrder, 1)
+                    val cancelCommand = SplitOrderDeliveryCommand.Cancel(RequestToken(buyer, 0, 1, 2), cancel)
+                    assertEquals("ACCEPTED", funds.request(cancelCommand).code)
+                    val releasePosition = awaitLedgerPosition(fundsSettings, 6)
+                    assertEquals(LedgerPublicationPosition(releasePosition, 6), publisher.publishThrough(releasePosition))
+                    val replacement = archiveField.get(source) as AeronArchive
+                    assertTrue(replacement !== disconnected)
+                    assertTrue(replacement.context().aeron() !== oldReader)
+                    assertTrue(oldReader.isClosed)
+                    assertPublished(brokers, ledgerThrough = 6, logPosition = releasePosition)
+                }
+            }
+        }
+    }
 
     @Test
     fun `1 MiB를 넘는 유효한 정산 분개 묶음을 Kafka에 커밋하고 같은 바이트로 읽는다`() {
@@ -92,8 +129,8 @@ class KafkaFundsLedgerPublicationTest {
             kafkaPublisher(lineage, brokers, producer, newTopics = true).use { publisher ->
                 assertNull(publisher.resumePosition())
                 val otherSource = FundsLedgerBatch(ClusterLineage(43, 44), batch.sequence, batch.logPosition, transactions)
-                assertFailsWith<IllegalArgumentException> { publisher.publish(LedgerPublicationFrame(listOf(otherSource))) }
-                publisher.publish(LedgerPublicationFrame(listOf(batch)))
+                assertFailsWith<IllegalArgumentException> { publisher.publish(listOf(LedgerPublicationFrame(listOf(otherSource)))) }
+                publisher.publish(listOf(LedgerPublicationFrame(listOf(batch))))
             }
             val position = readCommitted(brokers, POSITION_TOPIC) { true }.single()
             assertEquals(LedgerPublicationPosition(64, 1), decodePosition(position))
@@ -102,8 +139,9 @@ class KafkaFundsLedgerPublicationTest {
         }
     }
 
-    @Test
-    fun `Kafka에 확정된 반환 분개는 재시작 뒤 한 번만 남고 다음 예약을 발행한다`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `Kafka에 확정된 반환 분개는 재생 방식이 바뀌어도 한 번만 남고 다음 예약을 발행한다`(ledgerOnlyReplay: Boolean) {
         kafkaContainer().use { kafka ->
             kafka.start()
             val brokers = kafka.bootstrapServers
@@ -140,7 +178,13 @@ class KafkaFundsLedgerPublicationTest {
                     }
 
                 val releasePosition =
-                    publisher(fundsSettings, brokers, interruptedProducer, newTopics = true).use { publisher ->
+                    publisher(
+                        fundsSettings,
+                        brokers,
+                        interruptedProducer,
+                        newTopics = true,
+                        ledgerOnlyReplay = ledgerOnlyReplay,
+                    ).use { publisher ->
                         assertNull(publisher.start())
                         val settled = LedgerPublicationPosition(settlementPosition, 5)
                         assertEquals(settled, publisher.publishThrough(settlementPosition))
@@ -156,7 +200,13 @@ class KafkaFundsLedgerPublicationTest {
 
                 assertPublished(brokers, ledgerThrough = 6, logPosition = releasePosition)
                 val restartArchive = archiveInTwoParts(fundsSettings, settlementPosition)
-                publisher(fundsSettings, brokers, producer(brokers), source = restartArchive).use { restarted ->
+                publisher(
+                    fundsSettings,
+                    brokers,
+                    producer(brokers),
+                    source = restartArchive,
+                    ledgerOnlyReplay = !ledgerOnlyReplay,
+                ).use { restarted ->
                     assertEquals(LedgerPublicationPosition(releasePosition, 6), restarted.start())
 
                     admit(funds, buyer, Side.BUY, quantity = 1, requestSequence = 3)
@@ -168,8 +218,9 @@ class KafkaFundsLedgerPublicationTest {
         }
     }
 
-    @Test
-    fun `첫 발행이 커밋 전에 중단되면 새 발행자가 빈 이력의 첫 분개부터 이어 간다`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `두 분개를 묶어 발행하다 커밋 전후에 중단돼도 분개와 위치는 한 번만 남는다`(committedBeforeInterruption: Boolean) {
         kafkaContainer().use { kafka ->
             kafka.start()
             val brokers = kafka.bootstrapServers
@@ -181,7 +232,7 @@ class KafkaFundsLedgerPublicationTest {
                 val interrupted =
                     object : Producer<String, ByteArray> by producer {
                         override fun commitTransaction() {
-                            // 분개와 위치 전송 성공 뒤 커밋 요청을 보내기 전에 첫 발행자가 멈춘다.
+                            if (committedBeforeInterruption) producer.commitTransaction()
                             throw PublicationInterrupted()
                         }
                     }
@@ -190,12 +241,96 @@ class KafkaFundsLedgerPublicationTest {
                     assertFailsWith<PublicationInterrupted> { first.publishThrough(opening) }
                 }
 
+                val openingCheckpoint = LedgerPublicationPosition(opening, 2)
                 publisher(settings, brokers, producer(brokers), newTopics = true).use { restarted ->
-                    assertNull(restarted.start())
-                    assertEquals(LedgerPublicationPosition(opening, 2), restarted.publishThrough(opening))
+                    val resumePosition = if (committedBeforeInterruption) openingCheckpoint else null
+                    assertEquals(resumePosition, restarted.start())
+                    assertEquals(openingCheckpoint, restarted.publishThrough(opening))
                 }
                 assertPublished(brokers, ledgerThrough = 2, logPosition = opening)
+                val committed =
+                    readCommittedRecords(brokers, LEDGER_TOPIC) { value -> FundsLedgerBatchCodec.decode(value).sequence == 2L }
+                assertEquals(committed.first().offset() + 1L, committed.last().offset(), "두 분개 사이에 Kafka 트랜잭션 종료 기록이 없어야 한다")
+                val checkpoints = readCommitted(brokers, POSITION_TOPIC) { value -> decodePosition(value).ledgerSequence == 2L }
+                assertEquals(listOf(openingCheckpoint), checkpoints.map(::decodePosition))
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `Kafka 한 레코드에 묶인 원장은 커밋 응답이 끊겨도 체크포인트부터 중복 없이 이어진다`(committedBeforeInterruption: Boolean) {
+        val ledgerTopic = BenchmarkLedgerFrameCodec.LEDGER_TOPIC
+        val positionTopic = BenchmarkLedgerFrameCodec.POSITION_TOPIC
+        val transactionalId = "grouped-frame-recovery-$sourceKey"
+        val expected = expectedTransactions()
+
+        fun batch(sequence: Long, position: Long, transactionIndex: Int): FundsLedgerBatch {
+            val (type, postings) = expected[transactionIndex]
+            val transaction = LedgerTransaction("ledger-$sequence", "source-$sequence", type, Instant.EPOCH, postings)
+            return FundsLedgerBatch(lineage, sequence, position, listOf(transaction))
+        }
+
+        val opening = LedgerPublicationFrame(listOf(batch(1, 64, 0)))
+        val grouped = LedgerPublicationFrame(listOf(batch(2, 128, 2), batch(3, 128, 2)))
+        val release = LedgerPublicationFrame(listOf(batch(4, 192, 5)))
+
+        kafkaContainer().use { kafka ->
+            kafka.start()
+            val brokers = kafka.bootstrapServers
+            createTopics(brokers, ledgerTopic = ledgerTopic, positionTopic = positionTopic)
+
+            fun publisher(producer: Producer<String, ByteArray>) =
+                kafkaPublisher(
+                    lineage,
+                    brokers,
+                    producer,
+                    positionTopic = positionTopic,
+                    newTopics = true,
+                    ledgerTopic = ledgerTopic,
+                    frameEncoder = BenchmarkLedgerFrameCodec,
+                )
+
+            var interruptCommit = false
+            val original = producer(brokers, transactionalId)
+            val interrupted =
+                object : Producer<String, ByteArray> by original {
+                    override fun commitTransaction() {
+                        if (!interruptCommit) {
+                            original.commitTransaction()
+                            return
+                        }
+                        if (committedBeforeInterruption) original.commitTransaction()
+                        throw PublicationInterrupted()
+                    }
+                }
+            publisher(interrupted).use { first ->
+                assertNull(first.resumePosition())
+                first.publish(listOf(opening))
+                interruptCommit = true
+                assertFailsWith<PublicationInterrupted> { first.publish(listOf(grouped)) }
+                assertFailsWith<IllegalStateException> { first.publish(listOf(grouped)) }
+            }
+
+            publisher(producer(brokers, transactionalId)).use { restarted ->
+                val saved = restarted.resumePosition()
+                val expectedPosition = if (committedBeforeInterruption) grouped.position else opening.position
+                assertEquals(expectedPosition, saved)
+                if (saved == opening.position) restarted.publish(listOf(grouped))
+                restarted.publish(listOf(release))
+            }
+
+            val lastValue = FundsLedgerBatchCodec.encode(release.batches.single())
+            val records = readCommittedRecords(brokers, ledgerTopic) { value -> value.contentEquals(lastValue) }
+            val decoded = records.map { BenchmarkLedgerFrameCodec.decode(it.headers(), it.value(), allowFrames = true) }
+            assertEquals(listOf(1, 2, 1), decoded.map { it.size })
+            assertEquals(listOf(1L, 2L, 3L, 4L), decoded.flatten().map { it.sequence })
+            val originalBatches = listOf(opening, grouped, release).flatMap { it.batches }
+            for ((source, committed) in originalBatches.zip(decoded.flatten())) {
+                assertContentEquals(FundsLedgerBatchCodec.encode(source), FundsLedgerBatchCodec.encode(committed))
+            }
+            val checkpoints = readCommitted(brokers, positionTopic) { decodePosition(it) == release.position }
+            assertEquals(listOf(opening.position, grouped.position, release.position), checkpoints.map(::decodePosition))
         }
     }
 
