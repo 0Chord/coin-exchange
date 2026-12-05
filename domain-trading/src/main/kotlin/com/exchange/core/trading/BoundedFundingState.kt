@@ -32,7 +32,10 @@ interface FundsArchiveFacts {
 
     val reusesSettlementPostings: Boolean get() = false
 
-    fun singleFillLedger(position: Long, fill: ProvedSingleFillLedger) {
+    fun singleFillLedger(
+        position: Long,
+        fill: ProvedSingleFillLedger,
+    ) {
         error("deferred ledger requires an explicit receiver")
     }
 
@@ -771,12 +774,13 @@ class BoundedFundingState(
                 val termination = lastEvent as? MarketOrderTerminated
                 val limitTermination = lastEvent as? LimitOrderTerminated
                 val canUseSingleFillFeeProof = configuration.inputContractVersion == 2 && ledger == null && querySettlements == null
-                val deferSingleFill = canUseSingleFillFeeProof &&
-                    archiveFacts?.let { it.defersSingleFillLedger && !it.capturesOrderQueryFacts } == true &&
-                    directSingleFill && result.events.size == 1 && lastEvent is TradeExecuted &&
-                    taker.order.orderType == OrderType.LIMIT && taker.order.timeInForce == TimeInForce.GTC &&
-                    participants[1].order.orderType == OrderType.LIMIT && participants[1].order.timeInForce == TimeInForce.GTC &&
-                    SettlementFact.canProveSingleFillWithoutMaterializing(result, lastEvent, context.market)
+                val deferSingleFill =
+                    canUseSingleFillFeeProof &&
+                        archiveFacts?.let { it.defersSingleFillLedger && !it.capturesOrderQueryFacts } == true &&
+                        directSingleFill && result.events.size == 1 && lastEvent is TradeExecuted &&
+                        taker.order.orderType == OrderType.LIMIT && taker.order.timeInForce == TimeInForce.GTC &&
+                        participants[1].order.orderType == OrderType.LIMIT && participants[1].order.timeInForce == TimeInForce.GTC &&
+                        SettlementFact.canProveSingleFillWithoutMaterializing(result, lastEvent, context.market)
                 var releaseTransaction: LedgerTransaction? = null
                 var singleFillFee: Long? = null
                 var provedLedger: ProvedSingleFillLedger? = null

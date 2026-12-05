@@ -32,7 +32,10 @@ internal class ComparisonFollowerLedgerRing(
         val queue: AppliedFollowerLedgerQueue,
     )
 
-    internal data class Sample(val wallStart: Long, val cpuStart: Long)
+    internal data class Sample(
+        val wallStart: Long,
+        val cpuStart: Long,
+    )
 
     private data class ServiceCounts(
         val samples: Long = 0L,
@@ -53,15 +56,25 @@ internal class ComparisonFollowerLedgerRing(
     private val threadClock = ManagementFactory.getThreadMXBean()
     private val failed = AtomicReference<String?>()
     private val worker = Thread(::run, "funds2-ledger-ring-writer").apply { isDaemon = true }
+
     @Volatile private var generation: Generation? = null
+
     @Volatile private var closing = false
+
     @Volatile private var offeredFrames = 0L
+
     @Volatile private var writtenFrames = 0L
+
     @Volatile private var serviceCounts = ServiceCounts()
+
     @Volatile private var finalWriterCpuNanos: Long? = null
+
     @Volatile private var writerProgress: WriterProgress? = null
+
     @Volatile private var firstQueueOverflow: Map<String, Any?>? = null
+
     @Volatile private var maxSampledAppliedQueueDepth = 0
+
     @Volatile private var writerFinalizedMonotonicNs: Long? = null
 
     val invalidated: String? get() = failed.get() ?: generation?.queue?.invalidated
@@ -135,7 +148,11 @@ internal class ComparisonFollowerLedgerRing(
         )
     }
 
-    private fun recordQueueOverflow(ordinal: Long, capacity: Int, remainingDepth: Int) {
+    private fun recordQueueOverflow(
+        ordinal: Long,
+        capacity: Int,
+        remainingDepth: Int,
+    ) {
         val failedAt = System.nanoTime()
         val progress = writerProgress
         firstQueueOverflow =
@@ -155,7 +172,10 @@ internal class ComparisonFollowerLedgerRing(
             )
     }
 
-    private fun recordWriterProgress(now: Long, emptyPoll: Boolean) {
+    private fun recordWriterProgress(
+        now: Long,
+        emptyPoll: Boolean,
+    ) {
         val previous = writerProgress
         writerProgress =
             WriterProgress(

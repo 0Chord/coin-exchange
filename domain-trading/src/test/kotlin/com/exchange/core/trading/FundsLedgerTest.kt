@@ -42,17 +42,19 @@ class FundsLedgerTest {
             )
         val stream = MatchingResultStream(ClusterLineage(3, 4), funds, market, 1, 1)
 
-        fun transaction(id: String, debitAccount: String) =
-            LedgerTransaction(
-                id,
-                "MATCHING:${market.value}:1",
-                LedgerTransactionType.SETTLEMENT,
-                Instant.EPOCH,
-                listOf(
-                    LedgerPosting(debitAccount, asset, LedgerPostingSide.DEBIT, Amount(100)),
-                    LedgerPosting("판매자:📗:받음", asset, LedgerPostingSide.CREDIT, Amount(100)),
-                ),
-            )
+        fun transaction(
+            id: String,
+            debitAccount: String,
+        ) = LedgerTransaction(
+            id,
+            "MATCHING:${market.value}:1",
+            LedgerTransactionType.SETTLEMENT,
+            Instant.EPOCH,
+            listOf(
+                LedgerPosting(debitAccount, asset, LedgerPostingSide.DEBIT, Amount(100)),
+                LedgerPosting("판매자:📗:받음", asset, LedgerPostingSide.CREDIT, Amount(100)),
+            ),
+        )
 
         fun sizeOf(vararg values: String): Long = values.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() }
 

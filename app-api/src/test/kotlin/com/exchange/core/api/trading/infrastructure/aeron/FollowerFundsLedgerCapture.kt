@@ -32,7 +32,10 @@ internal class FollowerFundsLedgerCapture(
     private val deferSingleFill: Boolean = false,
     private val reuseSettlementPostings: Boolean = false,
 ) {
-    private data class Leader(val memberId: Int, val term: Long)
+    private data class Leader(
+        val memberId: Int,
+        val term: Long,
+    )
 
     private data class Capture(
         val frame: RecordedApplicationFrame,
@@ -41,6 +44,7 @@ internal class FollowerFundsLedgerCapture(
 
     private val captured = ConcurrentLinkedQueue<Capture>()
     private val pending = ArrayList<FollowerLedgerBatchDraft>()
+
     @Volatile var deferredSingleFills: Long = 0
         private set
     private var capturedFrames = 0
@@ -61,6 +65,7 @@ internal class FollowerFundsLedgerCapture(
     private var sampledServiceWallNanos = 0L
 
     @Volatile private var factsTerm: Long? = null
+
     @Volatile private var expectedLeader: Leader? = null
 
     private val liveBound: Boolean get() = liveRing?.bound ?: (readyFactsTerm() != null)
@@ -75,7 +80,10 @@ internal class FollowerFundsLedgerCapture(
     fun readyFactsTerm(): Long? = if (invalidated == null) factsTerm else null
 
     // Read only from the owning service's terminal checkpoint callback.
-    fun factsOnlyCheckpoint(bootId: String, captureToken: String): Map<String, Any?> =
+    fun factsOnlyCheckpoint(
+        bootId: String,
+        captureToken: String,
+    ): Map<String, Any?> =
         mapOf(
             "memberId" to 2,
             "leaderId" to expectedLeader?.memberId,
@@ -106,7 +114,10 @@ internal class FollowerFundsLedgerCapture(
             override val reusesSettlementPostings = reuseSettlementPostings
             override val defersSingleFillLedger: Boolean get() = deferSingleFill && invalidated == null
 
-            override fun singleFillLedger(position: Long, fill: ProvedSingleFillLedger) {
+            override fun singleFillLedger(
+                position: Long,
+                fill: ProvedSingleFillLedger,
+            ) {
                 if (invalidated != null) return
                 if (!withinFrame(position, 1)) return
                 pending.add(FollowerLedgerBatchDraft(fill))
@@ -137,24 +148,36 @@ internal class FollowerFundsLedgerCapture(
             }
         }
 
-    private fun withinFrame(position: Long, transactionCount: Int): Boolean {
+    private fun withinFrame(
+        position: Long,
+        transactionCount: Int,
+    ): Boolean {
         val transactionLimit = if (liveCapture) MAX_LIVE_TRANSACTIONS else MAX_TRANSACTIONS - capturedTransactions
         if (framePosition == position && transactionCount <= transactionLimit - frameTransactions) return true
         invalidate("follower transaction exceeded its frame or capture bound")
         return false
     }
 
-    fun arm(leaderMemberId: Int, term: Long) {
+    fun arm(
+        leaderMemberId: Int,
+        term: Long,
+    ) {
         require(leaderMemberId in 0..1 && term >= 0L)
         check(expectedLeader == null)
         expectedLeader = Leader(leaderMemberId, term)
     }
 
-    fun decorate(service: ClusteredService, adapter: SplitTradingClusterAdapter): ClusteredService =
+    fun decorate(
+        service: ClusteredService,
+        adapter: SplitTradingClusterAdapter,
+    ): ClusteredService =
         object : ClusteredService by service {
             private lateinit var cluster: Cluster
 
-            override fun onStart(cluster: Cluster, snapshotImage: Image?) {
+            override fun onStart(
+                cluster: Cluster,
+                snapshotImage: Image?,
+            ) {
                 this.cluster = cluster
                 if ((expectedLeader == null && !liveCapture) || snapshotImage != null || cluster.logPosition() > 0L) {
                     invalidate("capture must start on fresh funds2")
@@ -316,11 +339,15 @@ internal class FollowerFundsLedgerCapture(
         if (start < 0 || offset > buffer.capacity() - length) return false
         val header = checkNotNull(factsHeader).wrap(buffer, start)
         if (header.schemaId() != MessageHeaderDecoder.SCHEMA_ID || header.version() != MessageHeaderDecoder.SCHEMA_VERSION ||
-            header.templateId() != SessionMessageHeaderDecoder.TEMPLATE_ID || header.blockLength() != SessionMessageHeaderDecoder.BLOCK_LENGTH
+            header.templateId() != SessionMessageHeaderDecoder.TEMPLATE_ID ||
+            header.blockLength() != SessionMessageHeaderDecoder.BLOCK_LENGTH
         ) {
             return false
         }
-        val input = checkNotNull(factsSession).wrap(buffer, start + MessageHeaderDecoder.ENCODED_LENGTH, header.blockLength(), header.version())
+        val input =
+            checkNotNull(
+                factsSession,
+            ).wrap(buffer, start + MessageHeaderDecoder.ENCODED_LENGTH, header.blockLength(), header.version())
         return input.leadershipTermId() == factsTerm && input.timestamp() == timestamp &&
             (session == null || input.clusterSessionId() == session.id())
     }
@@ -344,26 +371,28 @@ internal class FollowerFundsLedgerCapture(
         val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
         while (position < cut) {
             check(invalidated == null) { "follower capture invalidated: $invalidated" }
-            val page = source.readThrough(position, cut) { frame ->
-                assertTrue(expected.hasNext(), "follower omitted Archive frame ${frame.position}")
-                val entry = expected.next()
-                assertEquals(frame.position, entry.frame.position)
-                assertEquals(frame.leadershipTermId, entry.frame.leadershipTermId)
-                assertEquals(frame.clusterSessionId, entry.frame.clusterSessionId)
-                assertEquals(frame.timestamp, entry.frame.timestamp)
-                assertContentEquals(frame.bytes, entry.frame.bytes, "input bytes at ${frame.position}")
-                val batches = projector.applyLedger(frame)
-                assertEquals(batches.size, entry.batches.size, "logical batches at ${frame.position}")
-                for ((index, batch) in batches.withIndex()) {
-                    val observed = FundsLedgerBatch(configuration.fundsLineage, ++sequence, frame.position, entry.batches[index].materialize())
-                    assertContentEquals(
-                        FundsLedgerBatchCodec.encode(batch),
-                        FundsLedgerBatchCodec.encode(observed),
-                        "canonical ledger at ${frame.position}/$sequence",
-                    )
-                    transactions.addAll(observed.transactions)
+            val page =
+                source.readThrough(position, cut) { frame ->
+                    assertTrue(expected.hasNext(), "follower omitted Archive frame ${frame.position}")
+                    val entry = expected.next()
+                    assertEquals(frame.position, entry.frame.position)
+                    assertEquals(frame.leadershipTermId, entry.frame.leadershipTermId)
+                    assertEquals(frame.clusterSessionId, entry.frame.clusterSessionId)
+                    assertEquals(frame.timestamp, entry.frame.timestamp)
+                    assertContentEquals(frame.bytes, entry.frame.bytes, "input bytes at ${frame.position}")
+                    val batches = projector.applyLedger(frame)
+                    assertEquals(batches.size, entry.batches.size, "logical batches at ${frame.position}")
+                    for ((index, batch) in batches.withIndex()) {
+                        val observed =
+                            FundsLedgerBatch(configuration.fundsLineage, ++sequence, frame.position, entry.batches[index].materialize())
+                        assertContentEquals(
+                            FundsLedgerBatchCodec.encode(batch),
+                            FundsLedgerBatchCodec.encode(observed),
+                            "canonical ledger at ${frame.position}/$sequence",
+                        )
+                        transactions.addAll(observed.transactions)
+                    }
                 }
-            }
             assertEquals(term, page.leadershipTermId, "leader changed during parity comparison")
             if (page.position == position) {
                 check(System.nanoTime() < deadline) { "leader Archive did not reach $cut" }

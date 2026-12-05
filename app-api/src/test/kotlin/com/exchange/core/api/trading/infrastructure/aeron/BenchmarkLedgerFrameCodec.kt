@@ -83,7 +83,11 @@ internal object BenchmarkLedgerFrameCodec : KafkaLedgerFrameEncoder {
         }
     }
 
-    fun entryCount(headers: Headers, payload: ByteArray, allowFrames: Boolean): Int {
+    fun entryCount(
+        headers: Headers,
+        payload: ByteArray,
+        allowFrames: Boolean,
+    ): Int {
         val markers = headers.headers(FORMAT_HEADER).iterator()
         if (!markers.hasNext()) return 1
         require(allowFrames && markers.next().value().contentEquals(format) && !markers.hasNext())
@@ -93,7 +97,11 @@ internal object BenchmarkLedgerFrameCodec : KafkaLedgerFrameEncoder {
         return count
     }
 
-    fun decode(headers: Headers, payload: ByteArray, allowFrames: Boolean): List<FundsLedgerBatch> {
+    fun decode(
+        headers: Headers,
+        payload: ByteArray,
+        allowFrames: Boolean,
+    ): List<FundsLedgerBatch> {
         val count = entryCount(headers, payload, allowFrames)
         if (count == 1) return listOf(FundsLedgerBatchCodec.decode(payload))
         return try {

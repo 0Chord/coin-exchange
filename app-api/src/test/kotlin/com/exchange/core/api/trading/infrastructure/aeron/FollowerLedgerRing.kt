@@ -44,7 +44,8 @@ internal data class FollowerRingIdentity(
     }
 
     internal fun encoded(): ByteArray =
-        ByteBuffer.allocate(5 * Long.SIZE_BYTES + 2 * Int.SIZE_BYTES + SHA_BYTES)
+        ByteBuffer
+            .allocate(5 * Long.SIZE_BYTES + 2 * Int.SIZE_BYTES + SHA_BYTES)
             .putLong(nonce.mostSignificantBits)
             .putLong(nonce.leastSignificantBits)
             .putLong(lineageHigh)
@@ -96,11 +97,16 @@ internal class AppliedFollowerLedgerQueue(
     // Only sample from the producer: its tail cannot change while the writer advances the head.
     fun depthOnProducer(): Int = (queue.addedCount() - queue.removedCount()).toInt()
 
-    fun offer(frame: RecordedApplicationFrame, batches: List<List<LedgerTransaction>>): Boolean =
-        offerDrafts(frame, batches.map(::FollowerLedgerBatchDraft))
+    fun offer(
+        frame: RecordedApplicationFrame,
+        batches: List<List<LedgerTransaction>>,
+    ): Boolean = offerDrafts(frame, batches.map(::FollowerLedgerBatchDraft))
 
     /** Fact batches and the frame payload must stay immutable after a successful offer. */
-    fun offerDrafts(frame: RecordedApplicationFrame, batches: List<FollowerLedgerBatchDraft>): Boolean {
+    fun offerDrafts(
+        frame: RecordedApplicationFrame,
+        batches: List<FollowerLedgerBatchDraft>,
+    ): Boolean {
         if (invalidated != null) return false
         if (sealed || frame.position <= lastPosition || !alignedPosition(frame.position) ||
             frame.leadershipTermId != term || frame.clusterSessionId < 0 || frame.timestamp < 0 ||
@@ -134,6 +140,7 @@ internal class AppliedFollowerLedgerQueue(
     }
 
     internal fun poll(): FollowerLedgerDraft? = queue.poll()
+
     internal fun requireTerm(expected: Long) = require(term == expected)
 }
 
@@ -153,7 +160,10 @@ internal data class FollowerLedgerRecord(
     val grouped: Boolean,
     val encodedValue: ByteArray?,
 ) {
-    fun matchesArchiveFrame(frame: RecordedApplicationFrame, digest: MessageDigest): Boolean =
+    fun matchesArchiveFrame(
+        frame: RecordedApplicationFrame,
+        digest: MessageDigest,
+    ): Boolean =
         position == frame.position && term == frame.leadershipTermId &&
             sessionId == frame.clusterSessionId && timestamp == frame.timestamp &&
             payloadLength == frame.bytes.size && payloadSha256.contentEquals(digest.digest(frame.bytes))
@@ -167,11 +177,12 @@ internal object FollowerLedgerRing {
         frameEncoder: KafkaLedgerFrameEncoder = BenchmarkLedgerFrameCodec,
     ): Writer {
         queue.requireTerm(identity.term)
-        val memory = FileChannel.open(path, READ, WRITE, CREATE_NEW, NOFOLLOW_LINKS).use { channel ->
-            channel.position(FILE_BYTES.toLong() - 1)
-            check(channel.write(ByteBuffer.wrap(byteArrayOf(0))) == 1)
-            channel.map(FileChannel.MapMode.READ_WRITE, 0L, FILE_BYTES.toLong())
-        }
+        val memory =
+            FileChannel.open(path, READ, WRITE, CREATE_NEW, NOFOLLOW_LINKS).use { channel ->
+                channel.position(FILE_BYTES.toLong() - 1)
+                check(channel.write(ByteBuffer.wrap(byteArrayOf(0))) == 1)
+                channel.map(FileChannel.MapMode.READ_WRITE, 0L, FILE_BYTES.toLong())
+            }
         val header = UnsafeBuffer(memory)
         val ring = OneToOneRingBuffer(UnsafeBuffer(memory, RING_OFFSET, RING_BYTES))
         writeIdentity(header, identity)
@@ -179,11 +190,15 @@ internal object FollowerLedgerRing {
         return Writer(header, ring, queue, ClusterLineage(identity.lineageHigh, identity.lineageLow), frameEncoder)
     }
 
-    fun open(path: Path, expected: FollowerRingIdentity): Reader {
-        val memory = FileChannel.open(path, READ, WRITE, NOFOLLOW_LINKS).use { channel ->
-            check(channel.size() == FILE_BYTES.toLong()) { "wrong probe file size" }
-            channel.map(FileChannel.MapMode.READ_WRITE, 0L, FILE_BYTES.toLong())
-        }
+    fun open(
+        path: Path,
+        expected: FollowerRingIdentity,
+    ): Reader {
+        val memory =
+            FileChannel.open(path, READ, WRITE, NOFOLLOW_LINKS).use { channel ->
+                check(channel.size() == FILE_BYTES.toLong()) { "wrong probe file size" }
+                channel.map(FileChannel.MapMode.READ_WRITE, 0L, FILE_BYTES.toLong())
+            }
         val header = UnsafeBuffer(memory)
         requireUsable(header)
         verifyIdentity(header, expected)
@@ -192,18 +207,25 @@ internal object FollowerLedgerRing {
         return Reader(header, OneToOneRingBuffer(UnsafeBuffer(memory, RING_OFFSET, RING_BYTES)), expected.term)
     }
 
-    private fun writeIdentity(header: UnsafeBuffer, identity: FollowerRingIdentity) {
+    private fun writeIdentity(
+        header: UnsafeBuffer,
+        identity: FollowerRingIdentity,
+    ) {
         header.putInt(MAGIC_OFFSET, MAGIC)
         header.putInt(VERSION_OFFSET, VERSION)
         header.putBytes(IDENTITY_OFFSET, identity.encoded())
     }
 
-    private fun verifyIdentity(header: UnsafeBuffer, expected: FollowerRingIdentity) {
+    private fun verifyIdentity(
+        header: UnsafeBuffer,
+        expected: FollowerRingIdentity,
+    ) {
         val identity = expected.encoded()
         val actual = ByteArray(identity.size)
         header.getBytes(IDENTITY_OFFSET, actual)
-        check(header.getInt(MAGIC_OFFSET) == MAGIC && header.getInt(VERSION_OFFSET) == VERSION &&
-            actual.contentEquals(identity)
+        check(
+            header.getInt(MAGIC_OFFSET) == MAGIC && header.getInt(VERSION_OFFSET) == VERSION &&
+                actual.contentEquals(identity),
         ) { "probe generation or source namespace differs" }
     }
 
@@ -251,9 +273,10 @@ internal object FollowerLedgerRing {
             try {
                 val lastSequence = Math.addExact(sequence, draft.batches.size.toLong())
                 val firstSequence = if (draft.batches.isEmpty()) sequence else sequence + 1
-                val batches = draft.batches.mapIndexed { index, batch ->
-                    FundsLedgerBatch(lineage, firstSequence + index, draft.frame.position, batch.materialize())
-                }
+                val batches =
+                    draft.batches.mapIndexed { index, batch ->
+                        FundsLedgerBatch(lineage, firstSequence + index, draft.frame.position, batch.materialize())
+                    }
                 val canonicalBytes = batches.sumOf { it.canonicalBytes }
                 val format =
                     when (batches.size) {
@@ -263,11 +286,12 @@ internal object FollowerLedgerRing {
                     }
                 val maxEncodedBytes = if (format == GROUPED) canonicalBytes + Int.SIZE_BYTES else canonicalBytes
                 check(maxEncodedBytes <= MAX_VALUE_BYTES) { "canonical frame exceeds the transport record bound" }
-                val value = when (format) {
-                    EMPTY -> null
-                    SINGLE -> FundsLedgerBatchCodec.encode(batches.single())
-                    else -> encodeGrouped(batches)
-                }
+                val value =
+                    when (format) {
+                        EMPTY -> null
+                        SINGLE -> FundsLedgerBatchCodec.encode(batches.single())
+                        else -> encodeGrouped(batches)
+                    }
                 check(value == null || value.size.toLong() in 1..maxEncodedBytes)
 
                 bytes.clear()
@@ -304,9 +328,10 @@ internal object FollowerLedgerRing {
 
         private fun encodeGrouped(batches: List<FundsLedgerBatch>): ByteArray {
             val topic = BenchmarkLedgerFrameCodec.LEDGER_TOPIC
-            val grouped = checkNotNull(frameEncoder.encode(LedgerPublicationFrame(batches), topic, sourceKey)) {
-                "grouped format would require multiple Kafka records"
-            }
+            val grouped =
+                checkNotNull(frameEncoder.encode(LedgerPublicationFrame(batches), topic, sourceKey)) {
+                    "grouped format would require multiple Kafka records"
+                }
             check(grouped.topic() == topic && grouped.partition() == 0 && grouped.key() == sourceKey)
             val header = grouped.headers().toArray().single()
             check(header.key() == BenchmarkLedgerFrameCodec.FORMAT_HEADER && header.value().contentEquals(byteArrayOf(1)))
@@ -358,8 +383,9 @@ internal object FollowerLedgerRing {
                 }, 1)
                 requireUsable(header)
                 decoded?.also {
-                    check(ordinal < Long.MAX_VALUE && it.ordinal == ordinal + 1 && it.previousPosition == lastPosition &&
-                        it.position > lastPosition && alignedPosition(it.position) && it.term == term
+                    check(
+                        ordinal < Long.MAX_VALUE && it.ordinal == ordinal + 1 && it.previousPosition == lastPosition &&
+                            it.position > lastPosition && alignedPosition(it.position) && it.term == term,
                     ) { "probe frame sequence, position or term changed" }
                     if (it.encodedValue == null) {
                         check(it.firstSequence == lastSequence && it.lastSequence == lastSequence)
@@ -384,7 +410,11 @@ internal object FollowerLedgerRing {
             return drained
         }
 
-        private fun decode(buffer: DirectBuffer, index: Int, length: Int): FollowerLedgerRecord {
+        private fun decode(
+            buffer: DirectBuffer,
+            index: Int,
+            length: Int,
+        ): FollowerLedgerRecord {
             val offset = buffer.wrapAdjustment() + index
             val mapped = checkNotNull(buffer.byteBuffer()).duplicate()
             mapped.position(offset)
@@ -412,8 +442,14 @@ internal object FollowerLedgerRing {
             check(valueBytes >= 0 && valueBytes == input.remaining())
             check(canonicalBytes in 0..MAX_VALUE_BYTES.toLong())
             when (format) {
-                EMPTY -> check(valueBytes == 0 && canonicalBytes == 0L && firstSequence == lastSequence)
-                SINGLE -> check(firstSequence > 0 && firstSequence == lastSequence && valueBytes.toLong() in 1..canonicalBytes)
+                EMPTY -> {
+                    check(valueBytes == 0 && canonicalBytes == 0L && firstSequence == lastSequence)
+                }
+
+                SINGLE -> {
+                    check(firstSequence > 0 && firstSequence == lastSequence && valueBytes.toLong() in 1..canonicalBytes)
+                }
+
                 GROUPED -> {
                     check(firstSequence > 0 && lastSequence > firstSequence)
                     val encodedBound = canonicalBytes + Int.SIZE_BYTES
@@ -421,12 +457,26 @@ internal object FollowerLedgerRing {
                     val count = input.getInt(input.position())
                     check(count in 2..MAX_BATCHES && lastSequence - firstSequence + 1 == count.toLong())
                 }
-                else -> error("unknown probe packet format")
+
+                else -> {
+                    error("unknown probe packet format")
+                }
             }
             val value = if (format == EMPTY) null else ByteArray(valueBytes).also { input.get(it) }
             return FollowerLedgerRecord(
-                ordinal, previous, position, term, sessionId, timestamp, payloadLength, digest,
-                firstSequence, lastSequence, canonicalBytes, format == GROUPED, value,
+                ordinal,
+                previous,
+                position,
+                term,
+                sessionId,
+                timestamp,
+                payloadLength,
+                digest,
+                firstSequence,
+                lastSequence,
+                canonicalBytes,
+                format == GROUPED,
+                value,
             )
         }
     }
@@ -452,6 +502,7 @@ internal object FollowerLedgerRing {
 }
 
 private fun alignedPosition(position: Long): Boolean = position % FrameDescriptor.FRAME_ALIGNMENT == 0L
+
 private const val SHA_BYTES = 32
 private const val MAX_INPUT_BYTES = 16_384
 private const val MAX_BATCHES = 128

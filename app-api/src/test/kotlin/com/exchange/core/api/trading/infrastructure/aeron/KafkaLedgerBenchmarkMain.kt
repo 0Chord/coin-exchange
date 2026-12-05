@@ -46,7 +46,9 @@ private const val BENCHMARK_LEDGER_TOPIC = "benchmark-funds-ledger"
 private const val BENCHMARK_POSITION_TOPIC = "benchmark-funds-position"
 private val benchmarkKafkaJson = jacksonObjectMapper()
 
-private class LedgerBenchmarkTopics(val grouped: Boolean) {
+private class LedgerBenchmarkTopics(
+    val grouped: Boolean,
+) {
     val ledger = if (grouped) BenchmarkLedgerFrameCodec.LEDGER_TOPIC else BENCHMARK_LEDGER_TOPIC
     val position = if (grouped) BenchmarkLedgerFrameCodec.POSITION_TOPIC else BENCHMARK_POSITION_TOPIC
 }
@@ -131,7 +133,9 @@ fun main() {
     require(!reuseArchiveReplay || (topics.grouped && ledgerOnlyReplay))
     require(!replayLookahead || (reuseArchiveReplay && prefetchAtFiniteHead))
     writeBoundedHttpArtifact(
-        control.resolve("kafka-replay-lookahead"), replayLookahead.toString().toByteArray(), replaceExisting = false,
+        control.resolve("kafka-replay-lookahead"),
+        replayLookahead.toString().toByteArray(),
+        replaceExisting = false,
     )
     writeBoundedHttpArtifact(
         control.resolve("kafka-prefetch-at-finite-head"),
@@ -329,28 +333,29 @@ private class BenchmarkFollowerLedgerRing(
         private var pendingBytes = 0
         private var stalledSince = 0L
 
-        override fun availableThrough(afterPosition: Long): Long = validate {
-            check(pending.firstOrNull()?.position?.let { it > afterPosition } != false) {
-                "Archive passed an unmatched follower packet"
-            }
-            var last = collectAvailable(afterPosition)
-            if (last == afterPosition) {
-                waiting.increment()
-            } else if (coalesceArchive && last - afterPosition < MIN_COALESCED_ARCHIVE_BYTES) {
-                // Limit the idle wait so low-volume and final packets still reach Kafka.
-                val started = System.nanoTime()
-                coalescedReads.increment()
-                while (last - afterPosition < MIN_COALESCED_ARCHIVE_BYTES &&
-                    System.nanoTime() - started < MAX_COALESCE_NANOS &&
-                    !Thread.currentThread().isInterrupted
-                ) {
-                    LockSupport.parkNanos(COALESCE_POLL_NANOS)
-                    last = collectAvailable(afterPosition)
+        override fun availableThrough(afterPosition: Long): Long =
+            validate {
+                check(pending.firstOrNull()?.position?.let { it > afterPosition } != false) {
+                    "Archive passed an unmatched follower packet"
                 }
-                coalescingWaitNanos.add(System.nanoTime() - started)
+                var last = collectAvailable(afterPosition)
+                if (last == afterPosition) {
+                    waiting.increment()
+                } else if (coalesceArchive && last - afterPosition < MIN_COALESCED_ARCHIVE_BYTES) {
+                    // Limit the idle wait so low-volume and final packets still reach Kafka.
+                    val started = System.nanoTime()
+                    coalescedReads.increment()
+                    while (last - afterPosition < MIN_COALESCED_ARCHIVE_BYTES &&
+                        System.nanoTime() - started < MAX_COALESCE_NANOS &&
+                        !Thread.currentThread().isInterrupted
+                    ) {
+                        LockSupport.parkNanos(COALESCE_POLL_NANOS)
+                        last = collectAvailable(afterPosition)
+                    }
+                    coalescingWaitNanos.add(System.nanoTime() - started)
+                }
+                last
             }
-            last
-        }
 
         private fun collectAvailable(afterPosition: Long): Long {
             var last = pending.lastOrNull()?.position ?: afterPosition
@@ -366,32 +371,36 @@ private class BenchmarkFollowerLedgerRing(
             return last
         }
 
-        override fun frame(input: RecordedApplicationFrame): PreencodedLedgerPublicationFrame? = validate {
-            val packet = checkNotNull(pending.removeFirstOrNull()) { "follower omitted an Archive frame" }
-            check(packet.matchesArchiveFrame(input, digest)) { "follower frame differs at Archive position ${input.position}" }
-            matched.increment()
-            val value = packet.encodedValue
-            if (value == null) {
-                empty.increment()
-                null
-            } else {
-                pendingBytes -= value.size
-                val frame =
-                    PreencodedLedgerPublicationFrame(
-                        lineage,
-                        LedgerPublicationPosition(input.position, packet.lastSequence),
-                        packet.firstSequence,
-                        packet.canonicalBytes,
-                        packet.grouped,
-                        value,
-                    )
-                sequences.add(frame.batchCount.toLong())
-                payloadBytes.add(value.size.toLong())
-                frame
+        override fun frame(input: RecordedApplicationFrame): PreencodedLedgerPublicationFrame? =
+            validate {
+                val packet = checkNotNull(pending.removeFirstOrNull()) { "follower omitted an Archive frame" }
+                check(packet.matchesArchiveFrame(input, digest)) { "follower frame differs at Archive position ${input.position}" }
+                matched.increment()
+                val value = packet.encodedValue
+                if (value == null) {
+                    empty.increment()
+                    null
+                } else {
+                    pendingBytes -= value.size
+                    val frame =
+                        PreencodedLedgerPublicationFrame(
+                            lineage,
+                            LedgerPublicationPosition(input.position, packet.lastSequence),
+                            packet.firstSequence,
+                            packet.canonicalBytes,
+                            packet.grouped,
+                            value,
+                        )
+                    sequences.add(frame.batchCount.toLong())
+                    payloadBytes.add(value.size.toLong())
+                    frame
+                }
             }
-        }
 
-        override fun archiveRead(afterPosition: Long, read: SplitArchiveRead) = validate {
+        override fun archiveRead(
+            afterPosition: Long,
+            read: SplitArchiveRead,
+        ) = validate {
             if (read.caughtUp && read.position > afterPosition && read.position < read.livePosition) {
                 finiteHeadBehindLeaderReads.increment()
             }
@@ -513,8 +522,10 @@ private class BenchmarkLedgerProducer(
             sequence = ByteBuffer.wrap(record.value()).getLong(Long.SIZE_BYTES)
             val checkpoint = delegate.send(record)
             return object : Future<RecordMetadata> by checkpoint {
-                override fun get(timeout: Long, unit: TimeUnit): RecordMetadata =
-                    checkpoint.get(timeout, unit).also { flushAckNanos = System.nanoTime() - flushStartedAt }
+                override fun get(
+                    timeout: Long,
+                    unit: TimeUnit,
+                ): RecordMetadata = checkpoint.get(timeout, unit).also { flushAckNanos = System.nanoTime() - flushStartedAt }
             }
         }
         check(record.topic() == topics.ledger)
@@ -567,7 +578,10 @@ private class ArchiveReplayStageMetrics {
     private val calls = Array(ArchiveReplayStage.entries.size) { LongAdder() }
     private val elapsedNanos = Array(ArchiveReplayStage.entries.size) { LongAdder() }
 
-    fun record(stage: ArchiveReplayStage, nanos: Long) {
+    fun record(
+        stage: ArchiveReplayStage,
+        nanos: Long,
+    ) {
         elapsedNanos[stage.ordinal].add(nanos)
         calls[stage.ordinal].increment()
     }
@@ -596,19 +610,20 @@ private class LedgerReplayMetrics(
 
     fun snapshot(): Map<String, Any> {
         val read = lastRead
-        val totals = mapOf(
-            "reads" to reads.sum(),
-            "totalReadNanos" to totalReadNanos.sum(),
-            "beforeFirstFrameNanos" to beforeFirstFrameNanos.sum(),
-            "projectionWindowNanos" to projectionWindowNanos.sum(),
-            "emptyReadNanos" to emptyReadNanos.sum(),
-            "readsWithApplicationFrames" to readsWithApplicationFrames.sum(),
-            "applicationFrames" to applicationFrames.sum(),
-            "sampledProjectionFrames" to sampledProjectionFrames.sum(),
-            "sampledProjectionNanos" to sampledProjectionNanos.sum(),
-            "readLogPosition" to read.position,
-            "leaderLogPosition" to read.livePosition,
-        )
+        val totals =
+            mapOf(
+                "reads" to reads.sum(),
+                "totalReadNanos" to totalReadNanos.sum(),
+                "beforeFirstFrameNanos" to beforeFirstFrameNanos.sum(),
+                "projectionWindowNanos" to projectionWindowNanos.sum(),
+                "emptyReadNanos" to emptyReadNanos.sum(),
+                "readsWithApplicationFrames" to readsWithApplicationFrames.sum(),
+                "applicationFrames" to applicationFrames.sum(),
+                "sampledProjectionFrames" to sampledProjectionFrames.sum(),
+                "sampledProjectionNanos" to sampledProjectionNanos.sum(),
+                "readLogPosition" to read.position,
+                "leaderLogPosition" to read.livePosition,
+            )
         return stageTiming?.let { totals + ("stageTiming" to it.snapshot()) } ?: totals
     }
 }
@@ -629,13 +644,14 @@ private class BenchmarkLedgerArchive(
         afterPosition: Long,
         throughPosition: Long,
         consume: (RecordedApplicationFrame) -> Unit,
-    ): SplitArchiveRead = measure(consume) {
-        if (useLookahead?.invoke() == true) {
-            delegate.readThroughWithLookahead(afterPosition, throughPosition, it)
-        } else {
-            delegate.readThrough(afterPosition, throughPosition, it)
+    ): SplitArchiveRead =
+        measure(consume) {
+            if (useLookahead?.invoke() == true) {
+                delegate.readThroughWithLookahead(afterPosition, throughPosition, it)
+            } else {
+                delegate.readThrough(afterPosition, throughPosition, it)
+            }
         }
-    }
 
     private fun measure(
         consume: (RecordedApplicationFrame) -> Unit,
@@ -867,7 +883,9 @@ private fun verifyCommittedBenchmarkLedger(
                 val batches = BenchmarkLedgerFrameCodec.decode(record.headers(), record.value(), topics.grouped)
                 if (batches.size > 1) groupedLedgerRecords++
                 for (batch in batches) {
-                    check(batch.lineage == lineage && batch.sequence == verifiedThrough + 1 && batch.followsLogPosition(verifiedLogPosition)) {
+                    check(
+                        batch.lineage == lineage && batch.sequence == verifiedThrough + 1 && batch.followsLogPosition(verifiedLogPosition),
+                    ) {
                         "Invalid Kafka ledger after sequence $verifiedThrough at offset ${record.offset()}"
                     }
                     if (checkedCheckpoint.sequence == verifiedThrough) {
@@ -877,7 +895,9 @@ private fun verifyCommittedBenchmarkLedger(
                     }
                     val checkpoint = nextCheckpoint
                     if (checkpoint != null && checkpoint.sequence == batch.sequence) {
-                        check(checkpoint.logPosition == batch.logPosition) { "Kafka checkpoint points outside its ledger frame: $checkpoint" }
+                        check(
+                            checkpoint.logPosition == batch.logPosition,
+                        ) { "Kafka checkpoint points outside its ledger frame: $checkpoint" }
                         checkedCheckpoint = checkpoint
                         verifiedCheckpoints++
                         nextCheckpoint = if (checkpoints.hasNext()) checkpoints.next() else null

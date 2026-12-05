@@ -233,7 +233,14 @@ class OrderSettlementCalculator(
         val takerUnrelatedHold = unrelatedHoldAt(takerHold, taker.remainingAmount.value)
 
         return calculateSingleCandidate(
-            order, market, trade, maker, taker, recordFeeProof, expectedTakerFee, recordProvedLedger,
+            order,
+            market,
+            trade,
+            maker,
+            taker,
+            recordFeeProof,
+            expectedTakerFee,
+            recordProvedLedger,
         ) { makerPlan, takerPlan ->
             val changes = ArrayList<OrderSettlementCandidate.BalanceChange>(4)
             appendSingleBalanceChanges(market, maker, makerPlan, makerHold, makerCredit, makerUnrelatedHold, changes)

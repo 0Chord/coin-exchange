@@ -292,8 +292,18 @@ class SplitResultDeliveryCodecTest {
         val wireStream = body.readByteArray()
         val streamStart = headerBytes + body.totalBytesRead - wireStream.size
         val parsed = SplitResultStream.parseFrom(wireStream)
-        val differentMarket = parsed.toBuilder().setMarketId("Y-Q").build().toByteArray()
-        val differentEpoch = parsed.toBuilder().setOwnershipEpoch(parsed.ownershipEpoch + 1).build().toByteArray()
+        val differentMarket =
+            parsed
+                .toBuilder()
+                .setMarketId("Y-Q")
+                .build()
+                .toByteArray()
+        val differentEpoch =
+            parsed
+                .toBuilder()
+                .setOwnershipEpoch(parsed.ownershipEpoch + 1)
+                .build()
+                .toByteArray()
         assertEquals(wireStream.size, differentMarket.size)
         assertEquals(wireStream.size, differentEpoch.size)
         val wrongMarket = plain.copyOf().also { differentMarket.copyInto(it, streamStart) }

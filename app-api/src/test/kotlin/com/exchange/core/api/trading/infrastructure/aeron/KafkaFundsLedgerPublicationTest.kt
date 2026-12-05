@@ -265,7 +265,11 @@ class KafkaFundsLedgerPublicationTest {
         val transactionalId = "grouped-frame-recovery-$sourceKey"
         val expected = expectedTransactions()
 
-        fun batch(sequence: Long, position: Long, transactionIndex: Int): FundsLedgerBatch {
+        fun batch(
+            sequence: Long,
+            position: Long,
+            transactionIndex: Int,
+        ): FundsLedgerBatch {
             val (type, postings) = expected[transactionIndex]
             val transaction = LedgerTransaction("ledger-$sequence", "source-$sequence", type, Instant.EPOCH, postings)
             return FundsLedgerBatch(lineage, sequence, position, listOf(transaction))

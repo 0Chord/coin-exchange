@@ -298,15 +298,19 @@ class FollowerLedgerRingTest {
         for (other in altered) assertFalse(observed.matchesArchiveFrame(other, digest))
     }
 
-    private fun flipLastMatchingByte(path: Path, value: ByteArray) {
+    private fun flipLastMatchingByte(
+        path: Path,
+        value: ByteArray,
+    ) {
         // The packet is the only data written in this fixture. Locate its exact encoded payload without ring offsets.
         val prefix = ByteArray(value.size + 4_096)
         FileChannel.open(path, READ, WRITE).use { channel ->
             val buffer = ByteBuffer.wrap(prefix)
             while (buffer.hasRemaining()) check(channel.read(buffer) > 0)
-            val start = (0..prefix.size - value.size).single { offset ->
-                value.indices.all { index -> prefix[offset + index] == value[index] }
-            }
+            val start =
+                (0..prefix.size - value.size).single { offset ->
+                    value.indices.all { index -> prefix[offset + index] == value[index] }
+                }
             val last = start + value.lastIndex
             val replacement = byteArrayOf((prefix[last].toInt() xor 1).toByte())
             assertEquals(1, channel.write(ByteBuffer.wrap(replacement), last.toLong()))

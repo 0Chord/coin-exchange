@@ -26,7 +26,9 @@ class ProvedSingleFillLedger internal constructor(
 }
 
 /** 한 체결의 양쪽 정산 계획을 원장으로 바꾼다. 저장이나 잔고 변경은 하지 않는다. */
-class SettlementLedgerTransactions(reusePostingLists: Boolean = false) {
+class SettlementLedgerTransactions(
+    reusePostingLists: Boolean = false,
+) {
     private val repeatedPostings = if (reusePostingLists) arrayOfNulls<PostingEntry>(128) else null
 
     /**
@@ -62,13 +64,14 @@ class SettlementLedgerTransactions(reusePostingLists: Boolean = false) {
                 appendPostings(this, takerReservation, takerPlan)
             }
 
-        val transaction = LedgerTransaction(
-            ledgerTransactionId = ledgerTransactionId,
-            sourceEventId = "MATCHING:${market.marketId.value}:$engineSequence",
-            transactionType = LedgerTransactionType.SETTLEMENT,
-            occurredAt = occurredAt,
-            postings = postings,
-        )
+        val transaction =
+            LedgerTransaction(
+                ledgerTransactionId = ledgerTransactionId,
+                sourceEventId = "MATCHING:${market.marketId.value}:$engineSequence",
+                transactionType = LedgerTransactionType.SETTLEMENT,
+                occurredAt = occurredAt,
+                postings = postings,
+            )
         if (cache != null && repeated == null) {
             val maker = PostingInputs(makerReservation, makerPlan)
             val taker = PostingInputs(takerReservation, takerPlan)
@@ -86,7 +89,10 @@ class SettlementLedgerTransactions(reusePostingLists: Boolean = false) {
     )
 
     // These are all inputs of appendPostings, after both settlement plans have already been calculated.
-    private class PostingInputs(reservation: OrderReservation, plan: OrderFillSettlementPlan) {
+    private class PostingInputs(
+        reservation: OrderReservation,
+        plan: OrderFillSettlementPlan,
+    ) {
         private val userId = reservation.userId
         private val holdAsset = reservation.assetId
         private val creditAsset = plan.creditAssetId
@@ -96,7 +102,10 @@ class SettlementLedgerTransactions(reusePostingLists: Boolean = false) {
         private val credit = plan.creditAmount
         private val fee = plan.actualFeeAmount
 
-        fun matches(reservation: OrderReservation, plan: OrderFillSettlementPlan): Boolean =
+        fun matches(
+            reservation: OrderReservation,
+            plan: OrderFillSettlementPlan,
+        ): Boolean =
             userId == reservation.userId && holdAsset == reservation.assetId &&
                 creditAsset == plan.creditAssetId && feeAsset == plan.feeAssetId &&
                 consumed == plan.holdAmountToConsume && released == plan.holdAmountToRelease &&

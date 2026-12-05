@@ -691,23 +691,34 @@ class SplitFundsTradingHttpTest {
                                 }
                                 val bid = OrderIntent(market, 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(3))
                                 val ask = OrderIntent(market, 1, Side.SELL, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1))
-                                val buy = SplitOrderDeliveryCommand.Control(
-                                    BoundedTradingCommand.Admit(RequestToken(buyer, 0, 1, 1), bid),
-                                )
-                                val sell = SplitOrderDeliveryCommand.Control(
-                                    BoundedTradingCommand.Admit(RequestToken(seller, 0, 1, 1), ask),
-                                )
+                                val buy =
+                                    SplitOrderDeliveryCommand.Control(
+                                        BoundedTradingCommand.Admit(RequestToken(buyer, 0, 1, 1), bid),
+                                    )
+                                val sell =
+                                    SplitOrderDeliveryCommand.Control(
+                                        BoundedTradingCommand.Admit(RequestToken(seller, 0, 1, 1), ask),
+                                    )
                                 val accepted = client.request(buy)
                                 assertEquals("ACCEPTED", accepted.code)
                                 awaitArchiveSettlement(endpoint, 1)
                                 assertEquals("ACCEPTED", client.request(sell).code)
                                 awaitArchiveSettlement(endpoint, 2)
                                 val orderId = checkNotNull(accepted.control?.admission?.orderId)
-                                val cancel = SplitOrderDeliveryCommand.Cancel(RequestToken(buyer, 0, 1, 2), CancelIntent(market, orderId, 1))
+                                val cancel =
+                                    SplitOrderDeliveryCommand.Cancel(
+                                        RequestToken(buyer, 0, 1, 2),
+                                        CancelIntent(market, orderId, 1),
+                                    )
                                 val cancelled = client.request(cancel)
                                 assertEquals("ACCEPTED", cancelled.code)
                                 await("cancel settles through result 3") {
-                                    client.request(progress).control?.markets?.single()?.settledResultThrough == 3L
+                                    client
+                                        .request(progress)
+                                        .control
+                                        ?.markets
+                                        ?.single()
+                                        ?.settledResultThrough == 3L
                                 }
                                 assertEquals("ACCEPTED", client.request(cancel).code)
                                 checkNotNull(client.request(progress).control).appliedLogPosition
@@ -717,9 +728,10 @@ class SplitFundsTradingHttpTest {
                         }
                         assertNull(capture.invalidated)
                         assertEquals(if (deferred) 1L else 0L, capture.deferredSingleFills)
-                        val members = funds.memberSettings.map {
-                            SplitArchiveMember(it.transport.memberId, it.transport.driverDirectory, it.transport.clusterDirectory)
-                        }
+                        val members =
+                            funds.memberSettings.map {
+                                SplitArchiveMember(it.transport.memberId, it.transport.driverDirectory, it.transport.clusterDirectory)
+                            }
                         val configuration = funds.settings.configuration
                         AeronSplitArchiveSource(members, funds.settings.clusterId, configuration.resultTopologySha256).use { source ->
                             val transactions = capture.verifyThrough(source, configuration, cut, leader.term)
@@ -734,15 +746,17 @@ class SplitFundsTradingHttpTest {
                                 ),
                                 transactions.map { it.transactionType },
                             )
-                            val buyerCredit = transactions.last().postings.single {
-                                it.accountId == "USER:buyer:USDT:AVAILABLE" && it.side == LedgerPostingSide.CREDIT
-                            }
+                            val buyerCredit =
+                                transactions.last().postings.single {
+                                    it.accountId == "USER:buyer:USDT:AVAILABLE" && it.side == LedgerPostingSide.CREDIT
+                                }
                             assertEquals(expectedRefund, buyerCredit.amount.value)
-                            val chargedFees = transactions
-                                .single { it.transactionType == LedgerTransactionType.SETTLEMENT }
-                                .postings
-                                .filter { it.accountId == "SYSTEM:USDT:FEE_REVENUE" }
-                                .sumOf { it.amount.value }
+                            val chargedFees =
+                                transactions
+                                    .single { it.transactionType == LedgerTransactionType.SETTLEMENT }
+                                    .postings
+                                    .filter { it.accountId == "SYSTEM:USDT:FEE_REVENUE" }
+                                    .sumOf { it.amount.value }
                             assertEquals(2 * 100 * feePpm / FeeRate.DENOMINATOR, chargedFees)
                         }
                         funds.stopLeader(leader)
@@ -901,7 +915,10 @@ class SplitFundsTradingHttpTest {
 
                                 val idle =
                                     if (reuseRecordingLog) {
-                                        following.readThroughWithLookahead(first, first) { error("idle replay emitted an application frame") }
+                                        following.readThroughWithLookahead(
+                                            first,
+                                            first,
+                                        ) { error("idle replay emitted an application frame") }
                                     } else {
                                         following.readThrough(first, first) { error("idle replay emitted an application frame") }
                                     }

@@ -236,20 +236,24 @@ class ArchiveFundsLedgerPublicationTest {
             }
         val projection = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureOrderQueryFacts = false)
         val packed =
-            frames.mapNotNull { input ->
-                val batches = projection.applyLedger(input)
-                if (batches.isEmpty()) return@mapNotNull null
-                val frame = LedgerPublicationFrame(batches)
-                val grouped = batches.size > 1
-                val payload =
-                    if (grouped) {
-                        val record = checkNotNull(BenchmarkLedgerFrameCodec.encode(frame, BenchmarkLedgerFrameCodec.LEDGER_TOPIC, "41:42"))
-                        record.value()
-                    } else {
-                        FundsLedgerBatchCodec.encode(batches.single())
-                    }
-                PreencodedLedgerPublicationFrame(lineage, frame.position, frame.firstSequence, frame.canonicalBytes, grouped, payload)
-            }.associateBy { it.position.logPosition }
+            frames
+                .mapNotNull { input ->
+                    val batches = projection.applyLedger(input)
+                    if (batches.isEmpty()) return@mapNotNull null
+                    val frame = LedgerPublicationFrame(batches)
+                    val grouped = batches.size > 1
+                    val payload =
+                        if (grouped) {
+                            val record =
+                                checkNotNull(
+                                    BenchmarkLedgerFrameCodec.encode(frame, BenchmarkLedgerFrameCodec.LEDGER_TOPIC, "41:42"),
+                                )
+                            record.value()
+                        } else {
+                            FundsLedgerBatchCodec.encode(batches.single())
+                        }
+                    PreencodedLedgerPublicationFrame(lineage, frame.position, frame.firstSequence, frame.canonicalBytes, grouped, payload)
+                }.associateBy { it.position.logPosition }
         val cache =
             object : PreencodedArchiveLedger {
                 override val prefetchAtFiniteHead = true
@@ -259,7 +263,10 @@ class ArchiveFundsLedgerPublicationTest {
 
                 override fun frame(input: RecordedApplicationFrame): PreencodedLedgerPublicationFrame? = packed[input.position]
 
-                override fun archiveRead(afterPosition: Long, read: SplitArchiveRead) = Unit
+                override fun archiveRead(
+                    afterPosition: Long,
+                    read: SplitArchiveRead,
+                ) = Unit
 
                 override fun checkUsable() = Unit
 

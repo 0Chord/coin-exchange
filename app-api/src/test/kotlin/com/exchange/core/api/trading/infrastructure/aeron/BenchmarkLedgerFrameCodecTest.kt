@@ -47,7 +47,13 @@ class BenchmarkLedgerFrameCodecTest {
         val genesis = FundsLedgerBatch.GENESIS_DIGEST
         val digest = batches.fold(genesis) { prefix, entry -> entry.digestAfter(prefix) }
         assertEquals(digest, actual.fold(genesis) { prefix, entry -> entry.digestAfter(prefix) })
-        assertFailsWith<IllegalArgumentException> { BenchmarkLedgerFrameCodec.decode(record.headers(), record.value(), allowFrames = false) }
+        assertFailsWith<IllegalArgumentException> {
+            BenchmarkLedgerFrameCodec.decode(
+                record.headers(),
+                record.value(),
+                allowFrames = false,
+            )
+        }
         assertFailsWith<IllegalArgumentException> { BenchmarkLedgerFrameCodec.encode(frame, "production-ledger", "1:2") }
     }
 
