@@ -192,6 +192,16 @@ internal class SplitOrderDeliveryClient(
         command: SplitOrderDeliveryCommand,
     ): Long = connection.offer(codec.encode(correlationId, command))
 
+    internal fun offerMeasured(
+        correlationId: Long,
+        command: SplitOrderDeliveryCommand,
+        countAcceptedBytes: ((Int) -> Unit)?,
+    ): Long {
+        if (countAcceptedBytes == null) return offer(correlationId, command)
+        val bytes = codec.encode(correlationId, command)
+        return connection.offer(bytes).also { if (it > 0) countAcceptedBytes(bytes.size) }
+    }
+
     /** 명시한 공통 접수만 한 단편에 넣는다. null은 기존 단건 전송으로 돌아가라는 뜻이다. */
     fun offerSharedAdmissionBatch(
         firstCorrelation: Long,
@@ -199,6 +209,8 @@ internal class SplitOrderDeliveryClient(
         batchAcceptedReplies: Boolean = false,
         includeSettlementProgress: Boolean = false,
         allowLimitIocBatch: Boolean = false,
+        allowCompactGtc64: Boolean = false,
+        countAcceptedBytes: ((Int) -> Unit)? = null,
     ): Long? {
         val batchingCodec = sharedAdmissionCodec ?: return null
         val first = commands.firstOrNull() as? SplitOrderDeliveryCommand.Control
@@ -218,8 +230,9 @@ internal class SplitOrderDeliveryClient(
                 maximumPayload,
                 batchAcceptedReplies,
                 includeSettlementProgress,
+                allowCompactGtc64,
             ) ?: return null
-        return connection.offer(bytes)
+        return connection.offer(bytes).also { if (it > 0) countAcceptedBytes?.invoke(bytes.size) }
     }
 
     fun poll(): Int {

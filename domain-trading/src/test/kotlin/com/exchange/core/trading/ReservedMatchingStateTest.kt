@@ -1,6 +1,7 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.Amount
+import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
@@ -473,6 +474,63 @@ class ReservedMatchingStateTest {
                 .single { it.stream.marketId == f.a.marketId }
                 .fundsSettledThrough,
         )
+    }
+
+    @Test
+    fun `결과 ID의 문자열 크기와 계산 크기는 부호와 UTF8 경계에서도 같다`() {
+        val input = f.input(1)
+        val versionOne = assertNotNull(f.owner().apply(input).result)
+        val resultStreams = listOf(
+            versionOne.stream,
+            versionOne.stream.copy(
+                matchingLineage = ClusterLineage(Long.MIN_VALUE, 0),
+                fundsLineage = ClusterLineage(Long.MAX_VALUE, -10),
+                marketId = MarketId("가č😀-USDT"),
+                ownershipEpoch = 10L,
+                configurationVersion = Long.MAX_VALUE,
+            ),
+            versionOne.stream.copy(
+                matchingLineage = ClusterLineage(99, Long.MIN_VALUE),
+                fundsLineage = ClusterLineage(-1, Long.MAX_VALUE),
+                marketId = MarketId("한".repeat(84) + "😀"),
+            ),
+        )
+        val sequences = listOf<Long>(Long.MIN_VALUE, -100, -10, -1, 0, 9, 10, 99, 100, Long.MAX_VALUE)
+        for (stream in resultStreams) {
+            for (format in listOf(1, 2)) {
+                for (sequence in sequences) {
+                    val original = input.copy(inputContractVersion = format)
+                    val result = MatchingResultEnvelope(
+                        stream,
+                        sequence,
+                        original,
+                        versionOne.outcome,
+                        versionOne.reason,
+                        versionOne.engineSequenceBefore,
+                        versionOne.engineSequenceAfter,
+                        versionOne.events,
+                        versionOne.effects.map { it.copy(origin = original) },
+                    )
+                    val originalBytes = MatchingResultCharge.result(result, sizeResultIdWithoutString = false)
+                    assertEquals(originalBytes, MatchingResultCharge.result(result, sizeResultIdWithoutString = true), result.resultId)
+                }
+            }
+        }
+        for (invalid in listOf("B\uD800", "B\uDC00", "B\u0000")) {
+            val result = MatchingResultEnvelope(
+                versionOne.stream.copy(marketId = MarketId(invalid)),
+                versionOne.resultSequence,
+                input,
+                versionOne.outcome,
+                versionOne.reason,
+                versionOne.engineSequenceBefore,
+                versionOne.engineSequenceAfter,
+                versionOne.events,
+                versionOne.effects,
+            )
+            assertFailsWith<IllegalArgumentException> { MatchingResultCharge.result(result, sizeResultIdWithoutString = false) }
+            assertFailsWith<IllegalArgumentException> { MatchingResultCharge.result(result, sizeResultIdWithoutString = true) }
+        }
     }
 
     @Test

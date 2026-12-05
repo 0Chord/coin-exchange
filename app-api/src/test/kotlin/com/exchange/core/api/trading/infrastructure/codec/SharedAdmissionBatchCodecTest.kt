@@ -54,6 +54,74 @@ class SharedAdmissionBatchCodecTest {
     }
 
     @Test
+    fun `지정가 64건은 한 단편에서 기존 32건 두 묶음과 동일한 입력을 재생한다`() {
+        val commands = admissions(count = 64)
+        val first = 50_000L
+        val replay = SplitOrderDeliveryCodec(2)
+        val compact = assertNotNull(codec.encodeSharedAdmissionBatch(first, commands, 1_344, true, true, allowCompactGtc64 = true))
+        val legacy =
+            listOf(
+                assertNotNull(codec.encodeSharedAdmissionBatch(first, commands.take(32), 1_344, true, true)),
+                assertNotNull(codec.encodeSharedAdmissionBatch(first + 32, commands.drop(32), 1_344, true, true)),
+            )
+        assertEquals(0x5402, buffer(compact).getShort(6).toInt() and 65_535)
+        assertTrue(compact.size <= 1_344 && compact.size < legacy.sumOf { it.size })
+        val padded = byteArrayOf(1, 2) + compact + byteArrayOf(3)
+        val decoded = assertIs<SplitOrderDeliveryCommand.ControlBatch>(replay.decode(padded, 2, compact.size).command)
+        val separate = legacy.flatMap { assertIs<SplitOrderDeliveryCommand.ControlBatch>(replay.decode(it).command).commands }
+        assertEquals(separate, decoded.commands)
+        assertTrue(decoded.batchAcceptedReplies && decoded.includeSettlementProgress)
+        assertContentEquals(compact, codec.encode(first, decoded))
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decode(compact) }
+        assertFailsWith<IllegalArgumentException> { replay.encode(first, decoded) }
+    }
+
+    @Test
+    fun `64건은 GTC 옵션과 전송 한도가 맞을 때만 사용하고 기존 32건은 그대로 보낸다`() {
+        val commands = admissions(count = 64)
+        val bytes = assertNotNull(codec.encodeSharedAdmissionBatch(100, commands, 1_344, true, true, allowCompactGtc64 = true))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands, 1_344, true, true))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands, bytes.size - 1, true, true, allowCompactGtc64 = true))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands.dropLast(1), 1_344, true, true, allowCompactGtc64 = true))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands, 1_344, true, false, allowCompactGtc64 = true))
+        val changedPrice = withIntent(commands.last(), intent.copy(price = Price(101)))
+        assertNull(codec.encodeSharedAdmissionBatch(100, commands.dropLast(1) + changedPrice, 1_344, true, true, allowCompactGtc64 = true))
+        val market = admissions(marketBuyIntent(), count = 64)
+        assertNull(codec.encodeSharedAdmissionBatch(100, market, 1_344, true, true, allowCompactGtc64 = true))
+        val firstHalf = commands.take(32)
+        assertContentEquals(
+            codec.encodeSharedAdmissionBatch(100, firstHalf, 1_344, true, true),
+            codec.encodeSharedAdmissionBatch(100, firstHalf, 1_344, true, true, allowCompactGtc64 = true),
+        )
+    }
+
+    @Test
+    fun `64건 접수의 비정규 정수와 마지막 행 손상은 전체 프레임을 거절한다`() {
+        val commands = admissions(count = 64)
+        val bytes =
+            assertNotNull(codec.encodeSharedAdmissionBatch(Long.MAX_VALUE - 63, commands, 1_344, true, true, allowCompactGtc64 = true))
+        val firstRow = 11 + (buffer(bytes).getShort(9).toInt() and 65_535)
+        assertEquals(1, bytes[firstRow].toInt())
+        val expandedDelta = bytes.copyOfRange(0, firstRow) + byteArrayOf(0x81.toByte(), 0) + bytes.copyOfRange(firstRow + 1, bytes.size)
+        val malformed =
+            listOf(
+                expandedDelta,
+                bytes.copyOf().also { it[firstRow] = 0 },
+                bytes.copyOf().also { it[firstRow] = 2 },
+                bytes.copyOf().also { it[8] = 63 },
+                bytes.copyOf().also { it[it.lastIndex] = 0 },
+                bytes.copyOf(bytes.size - 1),
+                bytes.copyOf(bytes.size + 1),
+            )
+        for (frame in malformed) {
+            buffer(frame).putShort(0, (frame.size - 8).toShort())
+            assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(2).decode(frame) }
+        }
+        val marketSeed = codec.encode(Long.MAX_VALUE - 63, admissions(marketBuyIntent()).first())
+        assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(2).decode(replaceSeed(bytes, marketSeed)) }
+    }
+
+    @Test
     fun `명시한 correlation의 증가 간격은 유지하고 중복 역순과 overflow는 거절한다`() {
         val commands = admissions().mapIndexed { index, command -> BoundedCommandEnvelope(100L + index * 2, command.command) }
         val batch = SplitOrderDeliveryCommand.ControlBatch(commands)
@@ -360,8 +428,9 @@ class SharedAdmissionBatchCodecTest {
     private fun admissions(
         orderIntent: OrderIntent = intent,
         allowLimitFok: Boolean = false,
+        count: Int = 32,
     ): List<SplitOrderDeliveryCommand.Control> =
-        List(32) { index ->
+        List(count) { index ->
             val token = RequestToken(UserId("u${index.toString().padStart(2, '0')}"), index, 1, index + 1L)
             SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(token, orderIntent, allowLimitFok = allowLimitFok))
         }

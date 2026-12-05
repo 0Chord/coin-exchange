@@ -214,6 +214,7 @@ class OrderSettlementCalculator(
         recordFeeProof: ((Long) -> Unit)?,
         expectedTakerFee: Amount? = null,
         allowedImmediateLimit: TimeInForce? = null,
+        recordProvedLedger: ((ProvedSingleFillLedger) -> Unit)? = null,
         balanceFor: (UserId, AssetId) -> Balance,
     ): OrderSettlementCandidate {
         validateOrder(order, market, allowedImmediateLimit)
@@ -231,7 +232,9 @@ class OrderSettlementCalculator(
         val makerUnrelatedHold = unrelatedHoldAt(makerHold, maker.remainingAmount.value)
         val takerUnrelatedHold = unrelatedHoldAt(takerHold, taker.remainingAmount.value)
 
-        return calculateSingleCandidate(order, market, trade, maker, taker, recordFeeProof, expectedTakerFee) { makerPlan, takerPlan ->
+        return calculateSingleCandidate(
+            order, market, trade, maker, taker, recordFeeProof, expectedTakerFee, recordProvedLedger,
+        ) { makerPlan, takerPlan ->
             val changes = ArrayList<OrderSettlementCandidate.BalanceChange>(4)
             appendSingleBalanceChanges(market, maker, makerPlan, makerHold, makerCredit, makerUnrelatedHold, changes)
             appendSingleBalanceChanges(market, taker, takerPlan, takerHold, takerCredit, takerUnrelatedHold, changes)
@@ -286,6 +289,7 @@ class OrderSettlementCalculator(
         taker: OrderReservation,
         noinline recordFeeProof: ((Long) -> Unit)? = null,
         expectedTakerFee: Amount? = null,
+        noinline recordProvedLedger: ((ProvedSingleFillLedger) -> Unit)? = null,
         balanceChanges: (OrderFillSettlementPlan, OrderFillSettlementPlan) -> List<OrderSettlementCandidate.BalanceChange>,
     ): OrderSettlementCandidate {
         validateTrade(trade, maker, taker)
@@ -323,6 +327,9 @@ class OrderSettlementCalculator(
                 listOf(OrderSettlementCandidate.Settlement(trade, makerPlan, takerPlan, transaction))
             } else {
                 checkNotNull(recordFeeProof)(feeProof)
+                if (recordProvedLedger != null) {
+                    recordProvedLedger(ProvedSingleFillLedger(ledgerTransactions, market, trade, maker, makerPlan, taker, takerPlan))
+                }
                 emptyList()
             }
         return OrderSettlementCandidate(

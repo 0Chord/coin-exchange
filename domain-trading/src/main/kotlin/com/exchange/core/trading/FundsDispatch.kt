@@ -9,6 +9,7 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 /** 자금 역할에서만 적용하는 전달 및 정산 전 원본의 독립 보존 예산이다. */
 data class MarketFundsDispatchLimits(
@@ -260,6 +261,27 @@ data class FundsOrderDispatch(
     val cancel: FundsCancelDispatch? = null,
     val inputContractVersion: Int = 1,
 ) {
+    internal constructor(
+        stream: FundsDispatchStream,
+        dispatchSequence: Long,
+        admissionSequence: Long,
+        marketAdmissionSequence: Long,
+        admission: FundsDispatchData.Admission,
+        reservation: OrderReservation,
+        inputContractVersion: Int,
+    ) : this(
+        stream,
+        dispatchSequence,
+        admissionSequence,
+        marketAdmissionSequence,
+        admission.order,
+        reservation,
+        admission.context,
+        inputContractVersion = inputContractVersion,
+    ) {
+        cachedDispatchCanonicalBytes = admission.dispatchBytes
+    }
+
     val formatVersion: Int get() = inputContractVersion
     val isCancellation: Boolean get() = cancel != null
     val reservationId: String get() = TradingIdentifiers.reserve(stream.fundsLineage, admissionSequence)
@@ -292,6 +314,8 @@ data class FundsOrderDispatch(
  * 실제 wire/JVM 객체 크기가 아니며, 공유하는 원본/정책도 각 예산에서 보수적으로 센다.
  */
 object FundsDispatchCharge {
+    internal const val MIN_DISPATCH_BYTES = 28L + 81L + 56L + 80L
+
     fun active(
         order: OrderAdmissionInput,
         context: TradingMarketContext,
@@ -396,9 +420,10 @@ class FundsDispatchSnapshot(
     override fun hashCode(): Int = listOf(streams, dispatchEntries, dispatchBytes, activeOrders, activeBytes).hashCode()
 }
 
-/** 상위 금융 소유자의 단일 서비스 스레드와 mutation 경계 안에서만 쓴다. */
+/** 자금 소유자만 전달 상태를 쓰고, 직접 조회는 소유자가 공개한 순번 범위만 읽는다. */
 internal class FundsDispatchData(
     private val configuration: FundsDispatchConfiguration,
+    private val directDispatchReads: Boolean = false,
 ) {
     /** 활성 바이트와 전송 바이트는 이 주문 원본과 마켓에만 적용된다. */
     class Admission(
@@ -409,19 +434,91 @@ internal class FundsDispatchData(
         val dispatchBytes = FundsDispatchCharge.dispatchFromActive(order, activeBytes)
     }
 
-    private class Progress {
+    private class Progress(
+        ringCapacity: Int,
+    ) {
         var issued = 0L
         var matchingAppliedThrough = 0L
         var dispatchBytes = 0L
         var activeOrders = 0
         var activeBytes = 0L
-        val outstanding = linkedMapOf<Long, FundsOrderDispatch>()
+        private val ring = if (ringCapacity > 0) AtomicReferenceArray<FundsOrderDispatch>(ringCapacity) else null
+        private val outstanding = if (ring == null) linkedMapOf<Long, FundsOrderDispatch>() else null
+        val outstandingCount: Long get() = issued - matchingAppliedThrough
+
+        fun entryAt(sequence: Long): FundsOrderDispatch? {
+            val slots = ring ?: return checkNotNull(outstanding)[sequence]
+            val entry = slots.get(slot(sequence, slots.length()))
+            return entry?.takeIf { it.dispatchSequence == sequence }
+        }
+
+        fun retain(entry: FundsOrderDispatch) {
+            val slots = ring
+            if (slots == null) {
+                check(checkNotNull(outstanding).put(entry.dispatchSequence, entry) == null)
+            } else {
+                val index = slot(entry.dispatchSequence, slots.length())
+                check(slots.get(index) == null)
+                slots.lazySet(index, entry)
+            }
+        }
+
+        fun retire(sequence: Long) {
+            val slots = ring
+            if (slots == null) {
+                check(checkNotNull(outstanding).remove(sequence) != null)
+            } else {
+                val index = slot(sequence, slots.length())
+                check(slots.get(index)?.dispatchSequence == sequence)
+                slots.lazySet(index, null)
+            }
+        }
+
+        fun outstandingEntries(): List<FundsOrderDispatch> {
+            outstanding?.let { return it.values.toList() }
+            return List(Math.toIntExact(outstandingCount)) { offset ->
+                checkNotNull(entryAt(matchingAppliedThrough + offset + 1))
+            }
+        }
+
+        private fun slot(
+            sequence: Long,
+            capacity: Int,
+        ): Int = ((sequence - 1) % capacity).toInt()
     }
 
+    private data class PublishedDispatch(
+        val progress: Progress,
+        val matchingAppliedThrough: Long,
+        val issued: Long,
+    )
+
+    private val directStream =
+        if (directDispatchReads) {
+            val market = configuration.manifest.markets.singleOrNull()
+            market?.let { configuration.stream(it.market.marketId) }
+        } else {
+            null
+        }
+    private val ringCapacity =
+        directStream?.let {
+            val limits = configuration.limits
+            val local = limits.marketLimits.getValue(it.marketId)
+            minOf(
+                limits.maxDispatchEntries.toLong(),
+                local.maxDispatchEntries.toLong(),
+                limits.maxDispatchBytes / FundsDispatchCharge.MIN_DISPATCH_BYTES,
+                local.maxDispatchBytes / FundsDispatchCharge.MIN_DISPATCH_BYTES,
+            ).toInt()
+        } ?: 0
     private val markets =
         configuration.manifest.markets
-            .associate { it.market.marketId to Progress() }
+            .associate { it.market.marketId to Progress(ringCapacity) }
             .toMutableMap()
+
+    @Volatile
+    private var publishedDispatch: PublishedDispatch? = null
+
     private var dispatchEntries = 0
     private var dispatchBytes = 0L
     private var activeOrders = 0
@@ -443,7 +540,7 @@ internal class FundsDispatchData(
     ): Boolean {
         val limits = configuration.limits
         val local = limits.marketLimits.getValue(marketId)
-        return dispatchEntries < limits.maxDispatchEntries && progress.outstanding.size < local.maxDispatchEntries &&
+        return dispatchEntries < limits.maxDispatchEntries && progress.outstandingCount < local.maxDispatchEntries &&
             activeOrders < limits.maxActiveOrders && progress.activeOrders < local.maxActiveOrders &&
             dispatchCharge <= limits.maxDispatchBytes - dispatchBytes &&
             dispatchCharge <= local.maxDispatchBytes - progress.dispatchBytes &&
@@ -473,10 +570,9 @@ internal class FundsDispatchData(
             next,
             live.admissionSequence,
             live.marketAdmissionSequence,
-            live.order,
+            checked,
             live.reservation,
-            context,
-            inputContractVersion = configuration.inputContractVersion,
+            configuration.inputContractVersion,
         )
     }
 
@@ -497,7 +593,7 @@ internal class FundsDispatchData(
             "prepared dispatch capacity changed"
         }
 
-        check(progress.outstanding.put(prepared.dispatchSequence, prepared) == null)
+        progress.retain(prepared)
         progress.issued = prepared.dispatchSequence
         progress.dispatchBytes = Math.addExact(progress.dispatchBytes, dispatchCharge)
         progress.activeBytes = Math.addExact(progress.activeBytes, activeCharge)
@@ -516,7 +612,7 @@ internal class FundsDispatchData(
         require(configuration.inputContractVersion == 2 && input.isCancellation && input.formatVersion == 2)
         val progress = markets.getValue(input.stream.marketId)
         val local = configuration.limits.marketLimits.getValue(input.stream.marketId)
-        return dispatchEntries < configuration.limits.maxDispatchEntries && progress.outstanding.size < local.maxDispatchEntries &&
+        return dispatchEntries < configuration.limits.maxDispatchEntries && progress.outstandingCount < local.maxDispatchEntries &&
             input.dispatchCanonicalBytes <= configuration.limits.maxDispatchBytes - dispatchBytes &&
             input.dispatchCanonicalBytes <= local.maxDispatchBytes - progress.dispatchBytes
     }
@@ -526,7 +622,7 @@ internal class FundsDispatchData(
         check(configuration.inputContractVersion == 2 && input.isCancellation && input.formatVersion == 2)
         check(configuration.matches(input.stream) && input.context == configuration.context(input.stream.marketId))
         check(input.dispatchSequence == nextSequence(input.stream.marketId) && canCancel(input))
-        check(progress.outstanding.put(input.dispatchSequence, input) == null)
+        progress.retain(input)
         progress.issued = input.dispatchSequence
         progress.dispatchBytes = Math.addExact(progress.dispatchBytes, input.dispatchCanonicalBytes)
         dispatchEntries = Math.addExact(dispatchEntries, 1)
@@ -550,7 +646,62 @@ internal class FundsDispatchData(
         if (fromSequence <= 0 || maxEntries <= 0 || maxBytes <= 0) return FundsDispatchRead(FundsDispatchReadStatus.INVALID_QUERY)
         if (!configuration.matches(stream)) return FundsDispatchRead(FundsDispatchReadStatus.INVALID_STREAM)
         val progress = markets.getValue(stream.marketId)
+        return checkNotNull(
+            readPage(progress, fromSequence, maxEntries, maxBytes, wholePageEntries, progress.matchingAppliedThrough, progress.issued),
+        ) { "dispatch prefix contains a hole" }
+    }
 
+    fun publishCommitted() {
+        if (ringCapacity == 0) return
+        val progress = markets.getValue(checkNotNull(directStream).marketId)
+        val previous = publishedDispatch
+        if (previous != null && previous.progress === progress && previous.matchingAppliedThrough == progress.matchingAppliedThrough &&
+            previous.issued == progress.issued
+        ) {
+            return
+        }
+        publishedDispatch = PublishedDispatch(progress, progress.matchingAppliedThrough, progress.issued)
+    }
+
+    fun invalidateCommitted() {
+        publishedDispatch = null
+    }
+
+    fun readCommitted(
+        stream: FundsDispatchStream,
+        fromSequence: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+    ): FundsDispatchRead? {
+        if (stream != directStream || fromSequence <= 0 || maxEntries <= 0 || maxBytes <= 0) return null
+        repeat(2) {
+            val published = publishedDispatch ?: return null
+            // 바로 다음 순번은 빈 페이지로 응답할 수 있다. 건너뛴 순번은 자금 스레드에서 현재 진행 상태를 확인한다.
+            if (fromSequence - 1 > published.issued) return null
+            val page =
+                readPage(
+                    published.progress,
+                    fromSequence,
+                    maxEntries,
+                    maxBytes,
+                    0,
+                    published.matchingAppliedThrough,
+                    published.issued,
+                )
+            if (page != null && publishedDispatch === published) return page
+        }
+        return null
+    }
+
+    private fun readPage(
+        progress: Progress,
+        fromSequence: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+        wholePageEntries: Int,
+        matchingAppliedThrough: Long,
+        issued: Long,
+    ): FundsDispatchRead? {
         fun reply(
             status: FundsDispatchReadStatus,
             entries: List<FundsOrderDispatch> = emptyList(),
@@ -567,7 +718,7 @@ internal class FundsDispatchData(
                     }
 
                     status == FundsDispatchReadStatus.PRUNED -> {
-                        progress.matchingAppliedThrough.takeUnless { it == Long.MAX_VALUE }?.plus(1)
+                        matchingAppliedThrough.takeUnless { it == Long.MAX_VALUE }?.plus(1)
                     }
 
                     status == FundsDispatchReadStatus.BATCH || status == FundsDispatchReadStatus.BATCH_TOO_SMALL -> {
@@ -578,11 +729,11 @@ internal class FundsDispatchData(
                         null
                     }
                 }
-            return FundsDispatchRead(status, entries, progress.matchingAppliedThrough, progress.issued, requiredBytes, next)
+            return FundsDispatchRead(status, entries, matchingAppliedThrough, issued, requiredBytes, next)
         }
-        if (fromSequence <= progress.matchingAppliedThrough) return reply(FundsDispatchReadStatus.PRUNED)
-        if (fromSequence > progress.issued) {
-            return if (progress.issued < Long.MAX_VALUE && fromSequence == progress.issued + 1) {
+        if (fromSequence <= matchingAppliedThrough) return reply(FundsDispatchReadStatus.PRUNED)
+        if (fromSequence > issued) {
+            return if (issued < Long.MAX_VALUE && fromSequence == issued + 1) {
                 reply(FundsDispatchReadStatus.BATCH)
             } else {
                 reply(FundsDispatchReadStatus.INVALID_QUERY)
@@ -592,14 +743,14 @@ internal class FundsDispatchData(
             if (wholePageEntries == 0) {
                 maxEntries
             } else {
-                val available = minOf(maxEntries.toLong(), progress.issued - fromSequence + 1).toInt()
+                val available = minOf(maxEntries.toLong(), issued - fromSequence + 1).toInt()
                 (available / wholePageEntries * wholePageEntries).coerceAtLeast(wholePageEntries)
             }
         val result = ArrayList<FundsOrderDispatch>()
         var bytes = 0L
         var sequence = fromSequence
-        while (sequence <= progress.issued && result.size < entryLimit) {
-            val entry = checkNotNull(progress.outstanding[sequence]) { "dispatch prefix contains a hole" }
+        while (sequence <= issued && result.size < entryLimit) {
+            val entry = progress.entryAt(sequence) ?: return null
             val charge = entry.dispatchCanonicalBytes
             if (charge > maxBytes - bytes) {
                 if (result.isEmpty()) return reply(FundsDispatchReadStatus.BATCH_TOO_SMALL, requiredBytes = charge)
@@ -648,7 +799,7 @@ internal class FundsDispatchData(
         var removedEntries = 0
         var sequence = progress.matchingAppliedThrough + 1
         while (sequence <= through) {
-            val entry = checkNotNull(progress.outstanding[sequence]) { "acknowledgement crossed a dispatch hole" }
+            val entry = checkNotNull(progress.entryAt(sequence)) { "acknowledgement crossed a dispatch hole" }
             removedBytes = Math.addExact(removedBytes, entry.dispatchCanonicalBytes)
             removedEntries = Math.addExact(removedEntries, 1)
             if (sequence == Long.MAX_VALUE) break
@@ -656,7 +807,7 @@ internal class FundsDispatchData(
         }
         sequence = progress.matchingAppliedThrough + 1
         while (sequence <= through) {
-            progress.outstanding.remove(sequence)
+            progress.retire(sequence)
             if (sequence == Long.MAX_VALUE) break
             sequence++
         }
@@ -689,7 +840,7 @@ internal class FundsDispatchData(
                     configuration.stream(context.market.marketId),
                     progress.issued,
                     progress.matchingAppliedThrough,
-                    progress.outstanding.values.toList(),
+                    progress.outstandingEntries(),
                     progress.dispatchBytes,
                     progress.activeOrders,
                     progress.activeBytes,
@@ -709,7 +860,7 @@ internal class FundsDispatchData(
         cancellations: List<FundsCancellationSnapshot> = emptyList(),
     ) {
         check(dispatchEntries == 0 && activeOrders == 0 && markets.values.all { it.issued == 0L })
-        val candidate = FundsDispatchData(configuration)
+        val candidate = FundsDispatchData(configuration, directDispatchReads)
         val liveByAdmission = liveOrders.associateBy { it.admissionSequence }
         val originals = approvalInputs.associateBy { it.admissionSequence }
         val cancelBySequence = cancellations.associateBy { it.input.stream.marketId to it.input.dispatchSequence }
@@ -749,6 +900,9 @@ internal class FundsDispatchData(
             )
             val progress = candidate.markets.getValue(stream.stream.marketId)
             require(stream.outstanding.size.toLong() == stream.issued - stream.matchingAppliedThrough)
+            val local = configuration.limits.marketLimits.getValue(stream.stream.marketId)
+            require(stream.outstanding.size <= local.maxDispatchEntries)
+            require(ringCapacity == 0 || stream.outstanding.size <= ringCapacity)
             var previous = stream.matchingAppliedThrough
             for (entry in stream.outstanding) {
                 require(previous < Long.MAX_VALUE && entry.dispatchSequence == previous + 1)
@@ -770,7 +924,7 @@ internal class FundsDispatchData(
                     ) { "dispatch differs from initial financial order" }
                     originals[entry.admissionSequence]?.let { require(it == entry) { "dispatch approval differs" } }
                 }
-                progress.outstanding[entry.dispatchSequence] = entry
+                progress.retain(entry)
                 progress.dispatchBytes = Math.addExact(progress.dispatchBytes, entry.dispatchCanonicalBytes)
                 candidate.dispatchEntries = Math.addExact(candidate.dispatchEntries, 1)
                 candidate.dispatchBytes = Math.addExact(candidate.dispatchBytes, entry.dispatchCanonicalBytes)
@@ -782,8 +936,7 @@ internal class FundsDispatchData(
                 progress.dispatchBytes == stream.dispatchBytes && progress.activeOrders == stream.activeOrders &&
                     progress.activeBytes == stream.activeBytes,
             ) { "stream retention counters differ" }
-            val local = configuration.limits.marketLimits.getValue(stream.stream.marketId)
-            require(progress.outstanding.size <= local.maxDispatchEntries && progress.dispatchBytes <= local.maxDispatchBytes)
+            require(progress.dispatchBytes <= local.maxDispatchBytes)
             require(progress.activeOrders <= local.maxActiveOrders && progress.activeBytes <= local.maxActiveBytes)
         }
         require(

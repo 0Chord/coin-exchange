@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.FundsArchiveFacts
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Aeron
 import io.aeron.Counter
@@ -292,6 +293,11 @@ internal class DevelopmentSplitTradingNode private constructor(
     private val resultDeliveryFactory: ((SplitTradingClusterAdapter) -> MatchingResultDeliveryAgent)?,
     private val orderConnectionFactory: SplitOrderDeliveryConnectionFactory,
     private val resultConnectionFactory: SplitResultDeliveryConnectionFactory,
+    private val fundsSharedNetworkDriver: Boolean,
+    fundsArchiveFacts: FundsArchiveFacts?,
+    fixtureKeepDirectFundsDispatch: Boolean,
+    private val fixtureStartupCanvassTimeoutNs: Long?,
+    fixtureCompactGtcResultProof: Boolean,
 ) : AutoCloseable {
     private val stopped = AtomicBoolean()
     private val failure = AtomicReference<Throwable?>()
@@ -312,8 +318,12 @@ internal class DevelopmentSplitTradingNode private constructor(
             ::fail,
             settings.resultDeliveryEnabled,
             onArchiveApplied = if (settings.configuration.archiveQueryEnabled) ::publishArchiveApplied else null,
+            fundsArchiveFacts = fundsArchiveFacts,
             onDeliveryGeneration = { tasks?.wake() },
+            fixtureKeepDirectFundsDispatch = fixtureKeepDirectFundsDispatch,
+            fixtureCompactGtcResultProof = fixtureCompactGtcResultProof,
         )
+    val fixtureCompactGtcResultProofEnabled: Boolean get() = service.fixtureCompactGtcResultProofEnabled
     val error: Throwable? get() = failure.get() ?: tasks?.failure
     val isClosed: Boolean get() = stopped.get()
     val role: Cluster.Role get() = Cluster.Role.get(checkNotNull(consensus).context().clusterNodeRoleCounter().get())
@@ -328,6 +338,7 @@ internal class DevelopmentSplitTradingNode private constructor(
 
     internal val consensusContext: ConsensusModule.Context get() = checkNotNull(consensus).context()
     internal val archiveId: Long get() = checkNotNull(archive).context().archiveId()
+    internal val driverThreadingMode: ThreadingMode get() = checkNotNull(driver).context().threadingMode()
 
     fun requestSnapshot(): Boolean {
         check(service.tradingReady) { "초기화되지 않은 역할의 snapshot은 요청하지 않습니다" }
@@ -346,6 +357,7 @@ internal class DevelopmentSplitTradingNode private constructor(
     }
 
     private fun launch() {
+        require(!fundsSharedNetworkDriver || settings.role == TradingServiceRole.FUNDS)
         val config = settings.transport
         run = SplitTradingRun.open(settings)
         val ports = mutableListOf<DatagramSocket>()
@@ -372,9 +384,16 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .socketRcvbufLength(TradingAeronRuntime.SOCKET_BUFFER_BYTES)
                     .socketSndbufLength(TradingAeronRuntime.SOCKET_BUFFER_BYTES)
                     .initialWindowLength(TradingAeronRuntime.RECEIVER_WINDOW_BYTES)
-                    .threadingMode(ThreadingMode.SHARED)
-                    .sharedIdleStrategy(TradingAeronRuntime.idleStrategy())
-                    .errorHandler(errors),
+                    .apply {
+                        if (fundsSharedNetworkDriver) {
+                            threadingMode(ThreadingMode.SHARED_NETWORK)
+                            sharedNetworkIdleStrategy(TradingAeronRuntime.idleStrategy())
+                            conductorIdleStrategy(TradingAeronRuntime.idleStrategy())
+                        } else {
+                            threadingMode(ThreadingMode.SHARED)
+                            sharedIdleStrategy(TradingAeronRuntime.idleStrategy())
+                        }
+                    }.errorHandler(errors),
             )
         if (settings.configuration.archiveQueryEnabled) {
             // 서비스가 직접 구동하는 client에서 동기 counter 등록을 기다리지 않는다.
@@ -386,6 +405,13 @@ internal class DevelopmentSplitTradingNode private constructor(
                     splitArchiveAppliedLabel(settings.clusterId, config.memberId, settings.configuration.resultTopologySha256),
                 )
         }
+        // 원장 재생이 새 복제 로그의 기록과 같은 스레드를 점유하지 않도록 한다.
+        val archiveThreadingMode =
+            if (settings.role == TradingServiceRole.FUNDS && settings.configuration.archiveQueryEnabled) {
+                ArchiveThreadingMode.DEDICATED
+            } else {
+                ArchiveThreadingMode.SHARED
+            }
         archive =
             Archive.launch(
                 Archive
@@ -401,13 +427,16 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .segmentFileLength(TradingAeronRuntime.TERM_LENGTH_BYTES)
                     .fileSyncLevel(2)
                     .catalogFileSyncLevel(2)
-                    .threadingMode(ArchiveThreadingMode.SHARED)
+                    .threadingMode(archiveThreadingMode)
                     .idleStrategySupplier(TradingAeronRuntime::idleStrategy)
                     .errorHandler(errors),
             )
         // 같은 로그를 재생하는 노드가 FOK 접수 묶음과 결과 형식을 동일하게 해석해야 한다.
         val tradingAppVersion =
             when {
+                settings.configuration.compactGtcAdmission64Enabled -> SemanticVersion.compose(10, 0, 0)
+                settings.configuration.compactGtcResult32Enabled -> SemanticVersion.compose(9, 0, 0)
+                settings.configuration.compactLimitDispatchEnabled -> SemanticVersion.compose(7, 0, 0)
                 settings.configuration.compactResultBatchEnabled -> SemanticVersion.compose(6, 0, 0)
                 settings.configuration.inputContractVersion == 2 -> SemanticVersion.compose(5, 0, 0)
                 else -> null
@@ -442,6 +471,7 @@ internal class DevelopmentSplitTradingNode private constructor(
                     .fileSyncLevel(2)
                     .apply {
                         if (tradingAppVersion != null) appVersion(tradingAppVersion)
+                        fixtureStartupCanvassTimeoutNs?.let { startupCanvassTimeoutNs(it) }
                         if (settings.role == TradingServiceRole.FUNDS && settings.fundsFragmentLimit == 24 &&
                             System.getProperty(ClusteredServiceContainer.Configuration.LOG_FRAGMENT_LIMIT_PROP_NAME) == null
                         ) {
@@ -510,6 +540,10 @@ internal class DevelopmentSplitTradingNode private constructor(
             settings: SplitTradingNodeSettings,
             serviceDecorator: (SplitTradingClusterAdapter) -> ClusteredService = { it },
             resultDeliveryFactory: ((SplitTradingClusterAdapter) -> MatchingResultDeliveryAgent)? = null,
+            fundsSharedNetworkDriver: Boolean = false,
+            fundsArchiveFacts: FundsArchiveFacts? = null,
+            fixtureKeepDirectFundsDispatch: Boolean = false,
+            fixtureCompactGtcResultProof: Boolean = false,
             deliveryFactory: ((SplitTradingClusterAdapter) -> FundsOrderDeliveryAgent)? = null,
         ): DevelopmentSplitTradingNode =
             start(
@@ -518,7 +552,11 @@ internal class DevelopmentSplitTradingNode private constructor(
                 AeronSplitResultDeliveryConnectionFactory,
                 serviceDecorator,
                 resultDeliveryFactory,
-                deliveryFactory,
+                fundsSharedNetworkDriver = fundsSharedNetworkDriver,
+                fundsArchiveFacts = fundsArchiveFacts,
+                fixtureKeepDirectFundsDispatch = fixtureKeepDirectFundsDispatch,
+                fixtureCompactGtcResultProof = fixtureCompactGtcResultProof,
+                deliveryFactory = deliveryFactory,
             )
 
         fun start(
@@ -527,6 +565,11 @@ internal class DevelopmentSplitTradingNode private constructor(
             resultConnectionFactory: SplitResultDeliveryConnectionFactory,
             serviceDecorator: (SplitTradingClusterAdapter) -> ClusteredService = { it },
             resultDeliveryFactory: ((SplitTradingClusterAdapter) -> MatchingResultDeliveryAgent)? = null,
+            fundsSharedNetworkDriver: Boolean = false,
+            fundsArchiveFacts: FundsArchiveFacts? = null,
+            fixtureKeepDirectFundsDispatch: Boolean = false,
+            fixtureStartupCanvassTimeoutNs: Long? = null,
+            fixtureCompactGtcResultProof: Boolean = false,
             deliveryFactory: ((SplitTradingClusterAdapter) -> FundsOrderDeliveryAgent)? = null,
         ): DevelopmentSplitTradingNode =
             DevelopmentSplitTradingNode(
@@ -536,6 +579,11 @@ internal class DevelopmentSplitTradingNode private constructor(
                 resultDeliveryFactory,
                 orderConnectionFactory,
                 resultConnectionFactory,
+                fundsSharedNetworkDriver = fundsSharedNetworkDriver,
+                fundsArchiveFacts = fundsArchiveFacts,
+                fixtureKeepDirectFundsDispatch = fixtureKeepDirectFundsDispatch,
+                fixtureStartupCanvassTimeoutNs = fixtureStartupCanvassTimeoutNs,
+                fixtureCompactGtcResultProof = fixtureCompactGtcResultProof,
             ).also { node ->
                 try {
                     node.launch()

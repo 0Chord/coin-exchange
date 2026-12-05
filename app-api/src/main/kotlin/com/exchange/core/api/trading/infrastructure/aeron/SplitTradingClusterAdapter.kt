@@ -70,18 +70,26 @@ internal class SplitTradingClusterAdapter(
     private val fundsArchiveFacts: FundsArchiveFacts? = null,
     private val onMatchingArchiveResult: ((MatchingResultEnvelope) -> Unit)? = null,
     private val onDeliveryGeneration: (() -> Unit)? = null,
+    private val fixtureKeepDirectFundsDispatch: Boolean = false,
+    fixtureCompactGtcResultProof: Boolean = false,
 ) : ClusteredService,
     FundsDispatchSource,
     MatchingResultSource {
     private val recoveryLedgerEnabled = resultDeliveryEnabled && configuration.recoveryLedgerConfigured
+    private val directDispatchReads =
+        role == TradingServiceRole.FUNDS && resultDeliveryEnabled && configuration.directResultReads &&
+            (fundsArchiveFacts == null || fixtureKeepDirectFundsDispatch)
     private val funds: BoundedFundingState? =
-        if (role == TradingServiceRole.FUNDS) configuration.funds(recoveryLedgerEnabled, fundsArchiveFacts) else null
+        if (role == TradingServiceRole.FUNDS) configuration.funds(recoveryLedgerEnabled, fundsArchiveFacts, directDispatchReads) else null
     private val directResultReads =
         role == TradingServiceRole.MATCHING && resultDeliveryEnabled && configuration.directResultReads && onMatchingArchiveResult == null
     private val matching: ReservedMatchingState? =
         if (role == TradingServiceRole.MATCHING) ReservedMatchingState(configuration.matchingConfiguration, directResultReads) else null
     private val codec = SplitOrderDeliveryCodec(configuration.inputContractVersion)
-    private val resultCodec = SplitResultDeliveryCodec(configuration.inputContractVersion)
+    private val resultCodec =
+        SplitResultDeliveryCodec(configuration.inputContractVersion, fixtureCompactGtcResultProof = fixtureCompactGtcResultProof)
+    val fixtureCompactGtcResultProofEnabled: Boolean get() = resultCodec.fixtureCompactGtcResultProof
+    val fixtureCompactGtcProofRows: Long get() = resultCodec.fixtureCompactGtcProofRows
     private val queryCodec = OrderQuerySourceCodec(configuration.inputContractVersion)
     private val queryContexts =
         (
@@ -104,7 +112,8 @@ internal class SplitTradingClusterAdapter(
                 source.configurationVersion,
             )
         }
-    private val settlementCalculator = configuration.settlementCalculator()
+    private val settlementCalculator =
+        configuration.settlementCalculator(reuseSettlementPostings = fundsArchiveFacts?.reusesSettlementPostings == true)
     private lateinit var cluster: Cluster
     private lateinit var serviceThread: Thread
     private var liveLeader = false
@@ -146,6 +155,7 @@ internal class SplitTradingClusterAdapter(
     init {
         require(role == TradingServiceRole.FUNDS || role == TradingServiceRole.MATCHING) { "split service requires a split role" }
         require(fundsArchiveFacts == null || (role == TradingServiceRole.FUNDS && configuration.archiveQueryEnabled))
+        require(!fixtureKeepDirectFundsDispatch || (fundsArchiveFacts != null && directDispatchReads))
         require(onMatchingArchiveResult == null || (role == TradingServiceRole.MATCHING && configuration.archiveQueryEnabled))
     }
 
@@ -207,11 +217,15 @@ internal class SplitTradingClusterAdapter(
     ) {
         applyMessage(session, timestamp, buffer, offset, length)
         onArchiveApplied?.invoke(appliedLogPosition)
+        if (directDispatchReads && generation != null) {
+            val owner = checkNotNull(funds)
+            if (tradingReady) owner.publishCommittedDispatch() else owner.invalidateCommittedDispatch()
+        }
     }
 
     fun startArchiveReplay() {
         check(fundsArchiveFacts != null || onMatchingArchiveResult != null)
-        check(!started && failure == null && !this::cluster.isInitialized)
+        check(!fixtureKeepDirectFundsDispatch && !started && failure == null && !this::cluster.isInitialized)
         serviceThread = Thread.currentThread()
         started = true
         refreshReadiness()
@@ -348,13 +362,16 @@ internal class SplitTradingClusterAdapter(
                                 }
                             }
                         if (batchRefusal != null) {
-                            for (entry in command.commands) {
-                                send(session, response(entry.correlationId, batchRefusal))
+                            if (session != null && liveLeader) {
+                                for (entry in command.commands) {
+                                    send(session, response(entry.correlationId, batchRefusal))
+                                }
                             }
                             return
                         }
+                        val canReply = session != null && liveLeader
                         val batched =
-                            if (command.batchAcceptedReplies && session != null && liveLeader &&
+                            if (command.batchAcceptedReplies && canReply &&
                                 cluster.role() == Cluster.Role.LEADER && role == TradingServiceRole.FUNDS
                             ) {
                                 ArrayList<SplitOrderDeliveryReply>(command.commands.size)
@@ -363,15 +380,31 @@ internal class SplitTradingClusterAdapter(
                             }
                         val admittedAt = Instant.ofEpochMilli(timestamp)
                         for (entry in command.commands) {
-                            val entryReply =
-                                if (role != TradingServiceRole.FUNDS) {
-                                    response(entry.correlationId, "WRONG_ROLE")
+                            val result =
+                                if (role == TradingServiceRole.FUNDS) {
+                                    admitOrder(entry.command as BoundedTradingCommand.Admit, admittedAt)
                                 } else {
-                                    val admitted = control(entry.correlationId, entry.command, timestamp, admittedAt)
-                                    response(entry.correlationId, admitted.code).copy(control = admitted)
+                                    null
+                                }
+                            val entryReply =
+                                when {
+                                    !canReply -> {
+                                        null
+                                    }
+
+                                    result == null -> {
+                                        response(entry.correlationId, "WRONG_ROLE")
+                                    }
+
+                                    else -> {
+                                        val admitted = admissionReply(entry.correlationId, result)
+                                        response(entry.correlationId, admitted.code).copy(control = admitted)
+                                    }
                                 }
                             refreshReadiness()
-                            if (batched == null) send(session, entryReply) else batched.add(entryReply)
+                            if (entryReply != null) {
+                                if (batched == null) send(session, entryReply) else batched.add(entryReply)
+                            }
                         }
                         if (batched != null) {
                             val recipient = checkNotNull(session)
@@ -384,8 +417,14 @@ internal class SplitTradingClusterAdapter(
                                 } else {
                                     null
                                 }
-                            val bytes = codec.encodeAcceptedReplies(batched, settlementProgress)
-                            if (bytes == null || !offerReply(recipient, bytes)) batched.forEach { send(recipient, it) }
+                            var start = 0
+                            while (start < batched.size) {
+                                val end = minOf(start + SplitOrderDeliveryCodec.MAX_SHARED_ADMISSION_ENTRIES, batched.size)
+                                val replies = batched.subList(start, end)
+                                val bytes = codec.encodeAcceptedReplies(replies, settlementProgress)
+                                if (bytes == null || !offerReply(recipient, bytes)) replies.forEach { send(recipient, it) }
+                                start = end
+                            }
                         }
                         return
                     }
@@ -525,7 +564,11 @@ internal class SplitTradingClusterAdapter(
     ) {
         val envelope =
             try {
-                resultCodec.decode(bytes, allowImmediateLimitCompact = configuration.compactResultBatchEnabled)
+                resultCodec.decode(
+                    bytes,
+                    allowImmediateLimitCompact = configuration.compactResultBatchEnabled,
+                    allowCompactGtc32 = configuration.compactGtcResult32Enabled,
+                )
             } catch (_: IllegalArgumentException) {
                 malformedMessages++
                 return
@@ -951,7 +994,6 @@ internal class SplitTradingClusterAdapter(
         correlationId: Long,
         command: BoundedTradingCommand,
         timestamp: Long,
-        admittedAt: Instant? = null,
     ): BoundedTradingReply {
         val owner = checkNotNull(funds)
 
@@ -996,20 +1038,7 @@ internal class SplitTradingClusterAdapter(
             }
 
             is BoundedTradingCommand.Admit -> {
-                if (command.intent.timeInForce == TimeInForce.GTD && !resultDeliveryEnabled) return reply("UNSUPPORTED_COMMAND")
-                val result =
-                    owner.admit(
-                        command.token,
-                        command.intent,
-                        admittedAt ?: Instant.ofEpochMilli(timestamp),
-                        atLogPosition = appliedLogPosition,
-                        allowLimitIoc = command.allowLimitIoc,
-                        allowLimitFok = command.allowLimitFok,
-                    )
-                when (result) {
-                    is AdmissionReply.Refused -> reply(result.reason)
-                    is AdmissionReply.Recorded -> reply(result.receipt.code.name).copy(admission = result.receipt)
-                }
+                admissionReply(correlationId, admitOrder(command, Instant.ofEpochMilli(timestamp)))
             }
 
             BoundedTradingCommand.Progress -> {
@@ -1038,6 +1067,42 @@ internal class SplitTradingClusterAdapter(
             }
         }
     }
+
+    private fun admitOrder(
+        command: BoundedTradingCommand.Admit,
+        admittedAt: Instant,
+    ): AdmissionReply {
+        if (!tradingReady) return AdmissionReply.Refused("NOT_READY")
+        if (command.intent.timeInForce == TimeInForce.GTD && !resultDeliveryEnabled) return AdmissionReply.Refused("UNSUPPORTED_COMMAND")
+        return checkNotNull(funds).admit(
+            command.token,
+            command.intent,
+            admittedAt,
+            atLogPosition = appliedLogPosition,
+            allowLimitIoc = command.allowLimitIoc,
+            allowLimitFok = command.allowLimitFok,
+        )
+    }
+
+    private fun admissionReply(
+        correlationId: Long,
+        result: AdmissionReply,
+    ): BoundedTradingReply =
+        when (result) {
+            is AdmissionReply.Refused -> {
+                BoundedTradingReply(correlationId, result.reason, appliedLogPosition, lineage = configuration.fundsLineage)
+            }
+
+            is AdmissionReply.Recorded -> {
+                BoundedTradingReply(
+                    correlationId,
+                    result.receipt.code.name,
+                    appliedLogPosition,
+                    lineage = configuration.fundsLineage,
+                    admission = result.receipt,
+                )
+            }
+        }
 
     private fun response(
         correlationId: Long,
@@ -1109,6 +1174,12 @@ internal class SplitTradingClusterAdapter(
         maxEntries: Int,
         maxBytes: Long,
     ): CompletableFuture<FundsDispatchRead> {
+        if (directDispatchReads && tradingReady && activeGeneration() == generation &&
+            maxEntries <= configuration.deliveryLimits.maxReadEntries && maxBytes <= configuration.deliveryLimits.maxReadBytes
+        ) {
+            val page = checkNotNull(funds).readCommittedDispatch(stream, fromSequence, maxEntries, maxBytes)
+            if (page != null && tradingReady && activeGeneration() == generation) return CompletableFuture.completedFuture(page)
+        }
         val result = CompletableFuture<FundsDispatchRead>()
         synchronized(reads) {
             when {
@@ -1269,6 +1340,7 @@ internal class SplitTradingClusterAdapter(
         ) {
             synchronized(reads) {
                 generationCounter = Math.addExact(generationCounter, 1L)
+                if (directDispatchReads) checkNotNull(funds).publishCommittedDispatch()
                 if (directResultReads) checkNotNull(matching).publishCommittedResults()
                 expirationDeadline = matching?.nextExpirationEpochMillis()
                 generation = generationCounter
@@ -1282,6 +1354,7 @@ internal class SplitTradingClusterAdapter(
             synchronized(reads) {
                 generation = null
                 expirationDeadline = null
+                if (directDispatchReads) checkNotNull(funds).invalidateCommittedDispatch()
                 if (directResultReads) checkNotNull(matching).invalidateCommittedResults()
                 (reads.map { it.result } + resultReads.map { it.result }).also {
                     reads.clear()

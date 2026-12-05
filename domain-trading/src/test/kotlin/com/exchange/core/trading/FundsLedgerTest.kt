@@ -2,12 +2,18 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
+import com.exchange.core.common.OrderId
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.order.Side
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,6 +23,67 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FundsLedgerTest {
+    @Test
+    fun `같은 분개 항목을 다시 써도 원장과 정산 크기는 정확한 UTF-8 값이다`() {
+        val funds = ClusterLineage(1, 2)
+        val market = MarketId("원화-BTC")
+        val asset = AssetId("원화")
+        val trade =
+            TradeExecuted(
+                market,
+                1,
+                OrderId("매도"),
+                OrderId("매수"),
+                UserId("판매자"),
+                UserId("구매자"),
+                Side.BUY,
+                Price(100),
+                Quantity(1),
+            )
+        val stream = MatchingResultStream(ClusterLineage(3, 4), funds, market, 1, 1)
+
+        fun transaction(id: String, debitAccount: String) =
+            LedgerTransaction(
+                id,
+                "MATCHING:${market.value}:1",
+                LedgerTransactionType.SETTLEMENT,
+                Instant.EPOCH,
+                listOf(
+                    LedgerPosting(debitAccount, asset, LedgerPostingSide.DEBIT, Amount(100)),
+                    LedgerPosting("판매자:📗:받음", asset, LedgerPostingSide.CREDIT, Amount(100)),
+                ),
+            )
+
+        fun sizeOf(vararg values: String): Long = values.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() }
+
+        for (debit in listOf("구매자:🧾:지급", "길".repeat(400), "구매자:🧾:지급")) {
+            val entry = transaction("체결", debit)
+            val transactionBytes =
+                sizeOf(entry.ledgerTransactionId, entry.sourceEventId) +
+                    entry.postings.sumOf { 32L + sizeOf(it.accountId, it.assetId.value) }
+            val tradeBytes =
+                sizeOf(
+                    market.value,
+                    trade.makerOrderId.value,
+                    trade.takerOrderId.value,
+                    trade.makerUserId.value,
+                    trade.takerUserId.value,
+                )
+            val settled = SettledTrade(trade, entry, Amount(1), Amount(2))
+
+            assertEquals(128L + transactionBytes, FundsLedgerBatch(funds, 1, 64, listOf(entry)).canonicalBytes)
+            val settlement = SettlementFact(stream, 1, listOf(settled))
+            assertEquals(224L + sizeOf(market.value) + tradeBytes + transactionBytes, settlement.canonicalBytes)
+        }
+
+        for (invalid in listOf("구매자\u0000", "구매자\uD800")) {
+            val entry = transaction("체결", invalid)
+            val settled = SettledTrade(trade, entry, Amount(1), Amount(2))
+            assertFailsWith<IllegalArgumentException> { FundsLedgerBatch(funds, 1, 64, listOf(entry)) }
+            assertFailsWith<IllegalArgumentException> { SettlementFact(stream, 1, listOf(settled)) }
+        }
+    }
+
     @Test
     fun `시장가 정산 뒤 최종 반환 한 건만 같은 원장 묶음에 보존한다`() {
         val lineage = ClusterLineage(1, 2)

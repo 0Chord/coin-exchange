@@ -226,6 +226,118 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
+    fun `32건 GTC 압축은 허용한 경우에만 송신하며 두 순번 형식을 그대로 복원한다`() {
+        for (offset in listOf(0L, 1L)) {
+            val results = compactResults(32, resultSequenceOffset = offset)
+            val command = SplitResultDeliveryCommand.ApplyBatch(results)
+            val expected = SplitResultDeliveryEnvelope(91, command)
+            assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+            val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700, allowCompactGtc32 = true))
+            val sequenceFlag = if (offset == 0L) 0 else 0x20
+            assertEquals(21 or sequenceFlag, flags(encoded))
+            val plain = uncompressedCompactFrame(encoded)
+            assertEquals(20 or sequenceFlag, flags(plain))
+            assertEquals(expected, cancellationCodec.decode(encoded))
+            assertEquals(expected, cancellationCodec.decode(plain))
+            assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(encoded, allowCompactGtc32 = false) }
+            assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, encoded.size - 1, allowCompactGtc32 = true))
+
+            val oldFlag = plain.copyOf()
+            ByteBuffer.wrap(oldFlag).order(ByteOrder.LITTLE_ENDIAN).putShort(6, (10 or sequenceFlag).toShort())
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(oldFlag) }
+            plain[SplitResultDeliveryCodec.HEADER_BYTES + 1] = 64 // The correlation ID and this count each use one byte.
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(plain) }
+        }
+    }
+
+    @Test
+    fun `GTC 압축의 공통 원본 검증을 한 번 해도 모든 크기와 순번을 복원한다`() {
+        val candidate = SplitResultDeliveryCodec(inputContractVersion = 2, fixtureCompactGtcResultProof = true)
+        var proved = 0L
+        for (count in listOf(32, 64, 96)) {
+            for (side in Side.entries) {
+                for (offset in listOf(0L, 1L)) {
+                    val results = compactResults(count, side = side, resultSequenceOffset = offset)
+                    val encoded =
+                        assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 8_192, allowCompactGtc32 = true))
+                    val ordinary = SplitResultDeliveryCommand.ApplyBatch(results)
+                    for (frame in listOf(encoded, uncompressedCompactFrame(encoded))) {
+                        val decoded = candidate.decode(frame)
+                        assertEquals(SplitResultDeliveryEnvelope(91, ordinary), decoded)
+                        assertEquals(cancellationCodec.decode(frame), decoded)
+                        if (count <= SplitResultDeliveryCodec.MAX_BATCH_ENTRIES) {
+                            assertContentEquals(cancellationCodec.encode(91, ordinary), candidate.encode(91, decoded.command))
+                        }
+                        proved += count
+                    }
+                }
+            }
+        }
+        val ioc = compactResults(64, limitIoc = { it == 63 })
+        val mixedFrame = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, ioc, 8_192))
+        assertEquals(cancellationCodec.decode(mixedFrame), candidate.decode(mixedFrame))
+        assertEquals(proved, candidate.fixtureCompactGtcProofRows)
+        assertEquals(0L, cancellationCodec.fixtureCompactGtcProofRows)
+    }
+
+    @Test
+    fun `GTC 압축 원본 검사 재사용 중 잘못된 스트림과 마지막 행을 거절한다`() {
+        val results = compactResults(32)
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 8_192, allowCompactGtc32 = true))
+        val plain = uncompressedCompactFrame(encoded)
+        val headerBytes = SplitResultDeliveryCodec.HEADER_BYTES
+        val body = CodedInputStream.newInstance(plain, headerBytes, plain.size - headerBytes)
+        repeat(4) { body.readUInt64() } // Correlation, count, first result sequence, and first engine sequence.
+        val wireStream = body.readByteArray()
+        val streamStart = headerBytes + body.totalBytesRead - wireStream.size
+        val parsed = SplitResultStream.parseFrom(wireStream)
+        val differentMarket = parsed.toBuilder().setMarketId("Y-Q").build().toByteArray()
+        val differentEpoch = parsed.toBuilder().setOwnershipEpoch(parsed.ownershipEpoch + 1).build().toByteArray()
+        assertEquals(wireStream.size, differentMarket.size)
+        assertEquals(wireStream.size, differentEpoch.size)
+        val wrongMarket = plain.copyOf().also { differentMarket.copyInto(it, streamStart) }
+        val wrongEpoch = plain.copyOf().also { differentEpoch.copyInto(it, streamStart) }
+
+        body.readUInt64() // Origin count.
+        body.readByteArray() // Anchor dispatch.
+        val firstDelta = headerBytes + body.totalBytesRead
+        body.readSInt64()
+        val afterFirstDelta = headerBytes + body.totalBytesRead
+        val duplicateOrigin = plain.copyOfRange(0, firstDelta) + byteArrayOf(0) + plain.copyOfRange(afterFirstDelta, plain.size)
+        val truncatedLastRow = plain.copyOf(plain.size - 1)
+        val trailingBytes = plain + byteArrayOf(0)
+        val candidate = SplitResultDeliveryCodec(inputContractVersion = 2, fixtureCompactGtcResultProof = true)
+        for (invalid in listOf(wrongMarket, wrongEpoch, duplicateOrigin, truncatedLastRow, trailingBytes)) {
+            ByteBuffer.wrap(invalid).order(ByteOrder.LITTLE_ENDIAN).putInt(8, invalid.size - headerBytes)
+            assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(invalid) }
+            assertFailsWith<AdmissionMessageException> { candidate.decode(invalid) }
+        }
+        assertEquals(0L, candidate.fixtureCompactGtcProofRows)
+        assertEquals(cancellationCodec.decode(plain), candidate.decode(plain))
+        assertEquals(32L, candidate.fixtureCompactGtcProofRows)
+    }
+
+    @Test
+    fun `32건 GTC 압축을 켜도 다른 주문과 기존 묶음의 형식은 유지한다`() {
+        val legacy = compactResults(64)
+        val encodedLegacy = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, legacy, 2_700))
+        assertContentEquals(encodedLegacy, cancellationCodec.tryEncodeCompactBatch(91, legacy, 2_700, allowCompactGtc32 = true))
+        assertEquals(
+            SplitResultDeliveryEnvelope(91, SplitResultDeliveryCommand.ApplyBatch(legacy)),
+            cancellationCodec.decode(encodedLegacy),
+        )
+
+        val ioc = compactResults(32, limitIoc = { it == 31 })
+        val fok = ioc.dropLast(1) + fokResult(ioc.last(), filled = true)
+        for (results in listOf(ioc, fok, compactMarketResults(32, Side.BUY))) {
+            assertNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700, allowMarket = true, allowCompactGtc32 = true))
+            val command = SplitResultDeliveryCommand.ApplyBatch(results)
+            assertEquals(SplitResultDeliveryEnvelope(91, command), cancellationCodec.decode(cancellationCodec.encode(91, command)))
+        }
+    }
+
+    @Test
     fun `지정가 IOC와 혼합 묶음의 주문 조건 전체 체결 및 순번을 복원한다`() {
         val patterns = listOf<(Int) -> Boolean>({ true }, { it % 2 == 0 }, { it % 2 != 0 })
         for (side in Side.entries) {
@@ -1558,6 +1670,7 @@ class SplitResultDeliveryCodecTest {
         side: Side = Side.BUY,
         limitIoc: (Int) -> Boolean = { false },
         partialLast: Boolean = false,
+        resultSequenceOffset: Long = 0,
     ): List<MatchingResultEnvelope> {
         val filled = Quantity(2)
         val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
@@ -1602,7 +1715,7 @@ class SplitResultDeliveryCodecTest {
             val result =
                 MatchingResultEnvelope(
                     stream = stream,
-                    resultSequence = sequence,
+                    resultSequence = sequence + resultSequenceOffset,
                     input = taker,
                     outcome = MatchingOutcome.MATCHED,
                     reason = null,

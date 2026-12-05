@@ -95,7 +95,9 @@ class FundsDispatchDataTest {
         assertFailsWith<IllegalStateException> { data.record(data.prepare(original), foreign) }
         assertEquals(before, data.snapshot())
 
-        data.record(data.prepare(original, admission), admission)
+        val prepared = data.prepare(original, admission)
+        assertEquals(prepared.copy().dispatchCanonicalBytes, prepared.dispatchCanonicalBytes)
+        data.record(prepared, admission)
         val recorded = data.snapshot()
         assertEquals(FundsDispatchCharge.active(original.order, a), recorded.activeBytes)
         assertEquals(FundsDispatchCharge.dispatch(original.order, a), recorded.dispatchBytes)
