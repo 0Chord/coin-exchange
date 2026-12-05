@@ -21,8 +21,20 @@ internal interface FundsLedgerIngestionStore {
         source: LedgerIngestionSource,
         offset: Long,
         batch: FundsLedgerBatch,
+    ): LedgerIngestionPosition = appendPage(expected, source, listOf(LedgerIngestionRecord(offset, batch)))
+
+    /** 연속된 분개와 페이지 마지막 오프셋의 다음 위치를 함께 커밋한다. */
+    fun appendPage(
+        expected: LedgerIngestionPosition?,
+        source: LedgerIngestionSource,
+        records: List<LedgerIngestionRecord>,
     ): LedgerIngestionPosition
 }
+
+internal data class LedgerIngestionRecord(
+    val offset: Long,
+    val batch: FundsLedgerBatch,
+)
 
 internal data class LedgerIngestionSource(
     val clusterId: String,

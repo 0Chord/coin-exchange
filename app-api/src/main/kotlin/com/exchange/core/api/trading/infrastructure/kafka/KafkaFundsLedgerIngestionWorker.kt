@@ -3,11 +3,14 @@ package com.exchange.core.api.trading.infrastructure.kafka
 import com.exchange.core.api.trading.application.port.FundsLedgerIngestionStore
 import com.exchange.core.api.trading.application.port.LedgerIngestionPosition
 import com.exchange.core.api.trading.application.port.LedgerIngestionPositionChangedException
+import com.exchange.core.api.trading.application.port.LedgerIngestionRecord
 import com.exchange.core.api.trading.application.port.LedgerIngestionSource
 import com.exchange.core.api.trading.application.port.LedgerIngestionStoreUnavailableException
+import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.FundsLedgerRecovery
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.ListOffsetsOptions
@@ -79,16 +82,38 @@ internal class KafkaFundsLedgerIngestionWorker(
                     offset = nextOffset
                     logger.info("Kafka 원장 저장을 시작합니다. 출처={}, 다음 오프셋={}", sourceKey, nextOffset)
 
+                    val page = ArrayList<LedgerIngestionRecord>(MAX_LEDGER_PAGE_ENTRIES)
+                    var pageBytes = 0L
+
+                    fun savePage() {
+                        if (page.isEmpty()) return
+                        offset = page.first().offset
+                        val committed = store.appendPage(position, start.source, page)
+                        position = committed
+                        offset = committed.nextOffset
+                        page.clear()
+                        pageBytes = 0L
+                    }
+
                     while (!closed) {
                         val records = consumer.poll(POLL_TIMEOUT)
                         for (record in records) {
                             if (closed) return
-                            val recordOffset = record.offset()
-                            offset = recordOffset
+                            offset = record.offset()
                             val batch = decodeRecord(record)
-                            position = store.append(expected = position, source = start.source, offset = recordOffset, batch = batch)
-                            offset = position.nextOffset
+                            val previous = page.lastOrNull()?.batch
+                            // 재전달 순번에서 페이지를 끊고, 기존 분개와 대조하는 규칙을 유지한다.
+                            val consecutive = previous == null || batch.sequence - 1L == previous.sequence
+                            if (
+                                !consecutive || page.size == MAX_LEDGER_PAGE_ENTRIES ||
+                                pageBytes + batch.canonicalBytes > FundsLedgerRecovery.MAX_RETAINED_BYTES
+                            ) {
+                                savePage()
+                            }
+                            page.add(LedgerIngestionRecord(record.offset(), batch))
+                            pageBytes += batch.canonicalBytes
                         }
+                        if (!closed) savePage()
                     }
                 } finally {
                     activeConsumer = null

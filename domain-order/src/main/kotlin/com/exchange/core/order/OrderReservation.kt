@@ -501,9 +501,29 @@ data class OrderReservation(
  *
  * @property buyOrderFundingQuoteCalculator BUY 거래 대금과 최대 수수료 예약액을 계산하는 객체
  */
-class OrderReservationCalculator(
+class OrderReservationCalculator internal constructor(
     private val buyOrderFundingQuoteCalculator: BuyOrderFundingQuoteCalculator,
+    fixtureReuseLimitRequirements: Boolean,
 ) {
+    constructor(buyOrderFundingQuoteCalculator: BuyOrderFundingQuoteCalculator) :
+        this(buyOrderFundingQuoteCalculator, java.lang.Boolean.getBoolean("exchange.benchmark.reuse-limit-reservation-requirements"))
+
+    private val recentRequirements =
+        if (fixtureReuseLimitRequirements) ThreadLocal.withInitial(::RecentLimitRequirements) else null
+
+    private class RecentLimitRequirements {
+        var buy: CachedLimitRequirement? = null
+        var sell: CachedLimitRequirement? = null
+    }
+
+    private class CachedLimitRequirement(
+        val market: MarketDefinition,
+        val feePolicySnapshot: TradingFeePolicySnapshot,
+        val price: Price,
+        val quantity: Quantity,
+        val requirement: ReservationRequirement,
+    )
+
     /**
      * 주문 방향에 맞는 자산 예약 요구사항을 계산한다.
      *
@@ -529,6 +549,30 @@ class OrderReservationCalculator(
         require(quoteBudget == null) { "LIMIT orders cannot carry a quote budget" }
         val limitPrice = requireNotNull(price) { "LIMIT price is required" }
         val requestedQuantity = requireNotNull(quantity) { "LIMIT quantity is required" }
+        val recent = recentRequirements?.get()
+        if (recent == null) return calculateLimit(market, side, limitPrice, requestedQuantity, feePolicySnapshot)
+
+        // Thread-local, one successful immutable calculation per side. The order and its reservation are still validated by the caller.
+        val cached = if (side == Side.BUY) recent.buy else recent.sell
+        if (cached != null && cached.price == limitPrice && cached.quantity == requestedQuantity &&
+            cached.market == market && cached.feePolicySnapshot == feePolicySnapshot
+        ) {
+            return cached.requirement
+        }
+
+        val requirement = calculateLimit(market, side, limitPrice, requestedQuantity, feePolicySnapshot)
+        val entry = CachedLimitRequirement(market, feePolicySnapshot, limitPrice, requestedQuantity, requirement)
+        if (side == Side.BUY) recent.buy = entry else recent.sell = entry
+        return requirement
+    }
+
+    private fun calculateLimit(
+        market: MarketDefinition,
+        side: Side,
+        limitPrice: Price,
+        requestedQuantity: Quantity,
+        feePolicySnapshot: TradingFeePolicySnapshot,
+    ): ReservationRequirement {
         require(requestedQuantity.value > 0) {
             "reservation quantity must be positive"
         }

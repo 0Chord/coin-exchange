@@ -26,6 +26,19 @@ private val appliedFundsResult = FundsResultReply(FundsResultStatus.APPLIED)
 
 /** Archive 재생에서만 새로 적용된 금융 효과를 전달한다. */
 interface FundsArchiveFacts {
+    val capturesOrderQueryFacts: Boolean get() = true
+
+    val defersSingleFillLedger: Boolean get() = false
+
+    val reusesSettlementPostings: Boolean get() = false
+
+    fun singleFillLedger(
+        position: Long,
+        fill: ProvedSingleFillLedger,
+    ) {
+        error("deferred ledger requires an explicit receiver")
+    }
+
     fun admission(fact: FundsOrderDispatch)
 
     fun settlement(
@@ -52,9 +65,10 @@ class BoundedFundingState(
     private val resultLimits: FundsResultLimits = FundsResultLimits(),
     private val persistRecoveryLedger: Boolean = false,
     private val archiveFacts: FundsArchiveFacts? = null,
+    private val directDispatchReads: Boolean = false,
 ) {
     private var bounded: BoundedTradingData? = null
-    private var dispatch: FundsDispatchData? = dispatchConfiguration?.let(::FundsDispatchData)
+    private var dispatch: FundsDispatchData? = dispatchConfiguration?.let { FundsDispatchData(it, directDispatchReads) }
     private var results: FundsResultData? = dispatchConfiguration?.let { FundsResultData(it, resultLimits) }
     private var queryAdmissions: QueryFactRetention<FundsOrderDispatch>? = newQueryAdmissions()
     private var querySettlements: QueryFactRetention<SettlementFact>? = newQuerySettlements()
@@ -568,6 +582,23 @@ class BoundedFundingState(
             .read(stream, fromSequence, maxEntries, maxBytes)
     }
 
+    /** 자금 소유자가 현재 로그 명령의 적용을 마친 다음 호출한다. */
+    fun publishCommittedDispatch() {
+        runningBounded()
+        checkNotNull(dispatch).publishCommitted()
+    }
+
+    fun invalidateCommittedDispatch() {
+        dispatch?.invalidateCommitted()
+    }
+
+    fun readCommittedDispatch(
+        stream: FundsDispatchStream,
+        fromSequence: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+    ): FundsDispatchRead? = dispatch?.readCommitted(stream, fromSequence, maxEntries, maxBytes)
+
     /** 서비스 소유자가 같은 바이트 한도에서 연속한 전체 페이지를 한 번에 읽는다. */
     fun pendingDispatchPages(
         stream: FundsDispatchStream,
@@ -742,8 +773,17 @@ class BoundedFundingState(
                 val lastEvent = result.events.lastOrNull()
                 val termination = lastEvent as? MarketOrderTerminated
                 val limitTermination = lastEvent as? LimitOrderTerminated
+                val canUseSingleFillFeeProof = configuration.inputContractVersion == 2 && ledger == null && querySettlements == null
+                val deferSingleFill =
+                    canUseSingleFillFeeProof &&
+                        archiveFacts?.let { it.defersSingleFillLedger && !it.capturesOrderQueryFacts } == true &&
+                        directSingleFill && result.events.size == 1 && lastEvent is TradeExecuted &&
+                        taker.order.orderType == OrderType.LIMIT && taker.order.timeInForce == TimeInForce.GTC &&
+                        participants[1].order.orderType == OrderType.LIMIT && participants[1].order.timeInForce == TimeInForce.GTC &&
+                        SettlementFact.canProveSingleFillWithoutMaterializing(result, lastEvent, context.market)
                 var releaseTransaction: LedgerTransaction? = null
                 var singleFillFee: Long? = null
+                var provedLedger: ProvedSingleFillLedger? = null
                 var settlement =
                     if (result.outcome == MatchingOutcome.NOT_EXECUTED) {
                         val previous = taker.reservation
@@ -796,16 +836,14 @@ class BoundedFundingState(
                                     participants[1].reservation,
                                     taker.reservation,
                                     recordFeeProof =
-                                        if (configuration.inputContractVersion == 2 && ledger == null && querySettlements == null &&
-                                            archiveFacts == null
-                                        ) {
-                                            // 원장 또는 조회에 결과를 공급하는 경우에는 기존 분개를 사용한다.
+                                        if (canUseSingleFillFeeProof && (archiveFacts == null || deferSingleFill)) {
                                             { amount -> singleFillFee = amount }
                                         } else {
                                             null
                                         },
                                     expectedTakerFee = termination?.actualFee,
                                     allowedImmediateLimit = limitTermination?.timeInForce,
+                                    recordProvedLedger = if (deferSingleFill) ({ provedLedger = it }) else null,
                                 ) { user, asset ->
                                     checkNotNull(current.balances[TradingBalanceKey(user, asset)]) {
                                         "participant balance capacity was not reserved"
@@ -922,7 +960,15 @@ class BoundedFundingState(
                     }
                 validateResultConservation(settlement, feeAsset, fee, provedFee)
                 val settlementFact =
-                    if (querySettlements != null || archiveFacts != null) {
+                    if (provedLedger != null) {
+                        check(releaseTransaction == null && ledger == null && querySettlements == null)
+                        null
+                    } else if (querySettlements == null && archiveFacts?.capturesOrderQueryFacts == false &&
+                        settlement.settlements.size == 1 && result.events.size == 1
+                    ) {
+                        SettlementFact.validateSingleFill(result, result.events[0] as TradeExecuted, settlement.settlements[0].transaction)
+                        null
+                    } else if (querySettlements != null || archiveFacts != null) {
                         val fact = settlementFact(result, settlement)
                         if (querySettlements?.canRecord(result.stream.marketId, fact.canonicalBytes) == false) {
                             return FundsResultReply(FundsResultStatus.RETRYABLE_CAPACITY)
@@ -956,6 +1002,7 @@ class BoundedFundingState(
                     settlementFact,
                     ledgerBatch,
                     ledgerTransactions,
+                    provedLedger,
                 )
             } catch (_: IllegalArgumentException) {
                 return FundsResultReply(FundsResultStatus.INVALID_RESULT)
@@ -1006,7 +1053,16 @@ class BoundedFundingState(
             checkNotNull(dispatch).acknowledgeSettled(result.stream.marketId, result.input.dispatchSequence)
         }
         if (archiveFacts != null) {
-            archiveFacts.settlement(checkNotNull(candidate.settlementFact), atLogPosition, candidate.ledgerTransactions)
+            val fact = candidate.settlementFact
+            val provedLedger = candidate.provedLedger
+            if (provedLedger != null) {
+                archiveFacts.singleFillLedger(atLogPosition, provedLedger)
+            } else if (fact != null) {
+                archiveFacts.settlement(fact, atLogPosition, candidate.ledgerTransactions)
+            } else {
+                check(!archiveFacts.capturesOrderQueryFacts)
+                archiveFacts.ledger(atLogPosition, candidate.ledgerTransactions)
+            }
             archiveFacts.appliedResult(result)
         }
         return appliedFundsResult
@@ -1150,6 +1206,7 @@ class BoundedFundingState(
         val settlementFact: SettlementFact?,
         val ledgerBatch: FundsLedgerBatch?,
         val ledgerTransactions: List<LedgerTransaction>,
+        val provedLedger: ProvedSingleFillLedger?,
     )
 
     private fun settlementFact(
@@ -1289,7 +1346,7 @@ class BoundedFundingState(
                 if (financial.preparations.any { it.opening.assetId == asset }) reconstructed[asset] = total.longValueExact()
             }
             require(saved.assetTotals == reconstructed) { "funds asset total counters differ" }
-            val restoredDispatch = FundsDispatchData(configuration)
+            val restoredDispatch = FundsDispatchData(configuration, directDispatchReads)
             restoredDispatch.restore(saved.dispatch, financial.liveOrders, financial.markets, saved.approvalInputs, saved.cancellations)
             val restoredResults = FundsResultData(configuration, resultLimits)
             saved.results?.let { restoredResults.restore(it, financial, saved.dispatch) }

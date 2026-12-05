@@ -3,9 +3,11 @@ package com.exchange.core.api.trading.infrastructure.persistence
 import com.exchange.core.api.trading.application.port.FundsLedgerIngestionStore
 import com.exchange.core.api.trading.application.port.LedgerIngestionPosition
 import com.exchange.core.api.trading.application.port.LedgerIngestionPositionChangedException
+import com.exchange.core.api.trading.application.port.LedgerIngestionRecord
 import com.exchange.core.api.trading.application.port.LedgerIngestionSource
 import com.exchange.core.api.trading.application.port.LedgerIngestionStoreUnavailableException
-import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
+import com.exchange.core.trading.FundsLedgerRecovery
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.TransactionException
@@ -50,15 +52,20 @@ internal class PostgresFundsLedgerIngestionStore(
         )
     }
 
-    override fun append(
+    override fun appendPage(
         expected: LedgerIngestionPosition?,
         source: LedgerIngestionSource,
-        offset: Long,
-        batch: FundsLedgerBatch,
+        records: List<LedgerIngestionRecord>,
     ): LedgerIngestionPosition {
         requireSource(source)
-        require(offset in 0L until Long.MAX_VALUE) { "Kafka 오프셋의 다음 위치를 표현할 수 없다: $offset" }
-        val batches = listOf(batch)
+        require(records.size in 1..MAX_LEDGER_PAGE_ENTRIES)
+        var nextOffset = 0L
+        for (record in records) {
+            require(record.offset in nextOffset until Long.MAX_VALUE) { "Kafka 원장 오프셋이 증가해야 한다: ${record.offset}" }
+            nextOffset = record.offset + 1L
+        }
+        val batches = records.map(LedgerIngestionRecord::batch)
+        require(batches.sumOf { it.canonicalBytes } <= FundsLedgerRecovery.MAX_RETAINED_BYTES)
         feed.validateLedgerPageContents(batches)
 
         return checkNotNull(
@@ -67,11 +74,12 @@ internal class PostgresFundsLedgerIngestionStore(
                 val current = readPositionForLedger(ledgerHead.sequence)
                 if (current != expected) throw LedgerIngestionPositionChangedException()
                 require(current == null || current.source == source) { "저장된 Kafka 원장 출처와 일치하지 않는다" }
-                val nextOffset = current?.nextOffset ?: 0L
-                require(offset >= nextOffset) { "Kafka 오프셋 $offset 이 저장된 다음 위치 $nextOffset 보다 앞선다" }
+                val firstOffset = records.first().offset
+                val savedOffset = current?.nextOffset ?: 0L
+                require(firstOffset >= savedOffset) { "Kafka 오프셋 $firstOffset 이 저장된 다음 위치 $savedOffset 보다 앞선다" }
 
                 val ledgerThrough = feed.writeLedgerPageWithLock(batches, ledgerHead)
-                val advanced = LedgerIngestionPosition(source, nextOffset = offset + 1, ledgerThrough = ledgerThrough)
+                val advanced = LedgerIngestionPosition(source, nextOffset, ledgerThrough)
                 writePosition(advanced)
                 advanced
             },

@@ -30,6 +30,7 @@ internal class SplitArchiveProjection(
     role: TradingServiceRole,
     configuration: SplitTradingConfiguration,
     captureRecoveryFacts: Boolean = false,
+    private val captureOrderQueryFacts: Boolean = true,
 ) {
     private val admissions = ArrayList<FundsOrderDispatch>()
     private val matching = ArrayList<MatchingResultEnvelope>()
@@ -45,11 +46,14 @@ internal class SplitArchiveProjection(
 
     init {
         require(configuration.archiveQueryEnabled && configuration.queryRetention == null)
+        require(captureOrderQueryFacts || (role == TradingServiceRole.FUNDS && !captureRecoveryFacts))
         val fundsFacts =
             if (role == TradingServiceRole.FUNDS) {
                 object : FundsArchiveFacts {
+                    override val capturesOrderQueryFacts = captureOrderQueryFacts
+
                     override fun admission(fact: FundsOrderDispatch) {
-                        admissions.add(fact)
+                        if (captureOrderQueryFacts) admissions.add(fact)
                     }
 
                     override fun settlement(
@@ -58,7 +62,7 @@ internal class SplitArchiveProjection(
                         transactions: List<LedgerTransaction>,
                     ) {
                         if (transactions.isNotEmpty()) ledger(position, transactions)
-                        settlements.add(ArchiveSettlement(fact, ledgerThrough = ledgerSequence))
+                        if (captureOrderQueryFacts) settlements.add(ArchiveSettlement(fact, ledgerThrough = ledgerSequence))
                     }
 
                     override fun cancellation(input: FundsOrderDispatch) {
@@ -99,9 +103,15 @@ internal class SplitArchiveProjection(
 
     fun retiredThrough(marketId: MarketId): Long = service.archiveRetiredThrough(marketId)
 
+    fun applyLedger(frame: RecordedApplicationFrame): List<FundsLedgerBatch> {
+        check(!captureOrderQueryFacts)
+        replay(frame)
+        return ledger.toList().also { ledger.clear() }
+    }
+
     fun apply(frame: RecordedApplicationFrame): ArchiveProjectionFacts {
-        if (!service.started) service.startArchiveReplay()
-        service.replayArchiveInput(frame)
+        check(captureOrderQueryFacts)
+        replay(frame)
         val facts =
             ArchiveProjectionFacts(
                 admissions = admissions.toList(),
@@ -118,5 +128,10 @@ internal class SplitArchiveProjection(
         cancellations.clear()
         appliedResults.clear()
         return facts
+    }
+
+    private fun replay(frame: RecordedApplicationFrame) {
+        if (!service.started) service.startArchiveReplay()
+        service.replayArchiveInput(frame)
     }
 }

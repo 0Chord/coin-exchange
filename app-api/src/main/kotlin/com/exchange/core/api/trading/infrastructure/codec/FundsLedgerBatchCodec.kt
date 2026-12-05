@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
@@ -12,7 +13,8 @@ import java.io.IOException
 /** 확정 분개를 같은 형식으로 스냅샷, 조회 전송, PostgreSQL에서 읽는다. */
 internal object FundsLedgerBatchCodec {
     fun encode(batch: FundsLedgerBatch): ByteArray {
-        val bytes = ByteArrayOutputStream()
+        val initialCapacity = minOf(batch.canonicalBytes, 1_024).toInt()
+        val bytes = ByteArrayOutputStream(initialCapacity)
         DataOutputStream(bytes).use { write(it, batch) }
         val payload = bytes.toByteArray()
         require(payload.size.toLong() <= batch.canonicalBytes)
@@ -35,6 +37,7 @@ internal object FundsLedgerBatchCodec {
     fun write(
         output: DataOutputStream,
         batch: FundsLedgerBatch,
+        cachedPostings: ((DataOutputStream, List<LedgerPosting>) -> Unit)? = null,
     ) {
         output.writeLong(batch.lineage.high)
         output.writeLong(batch.lineage.low)
@@ -51,7 +54,7 @@ internal object FundsLedgerBatchCodec {
                     LedgerTransactionType.REVERSAL -> error("지원하지 않는 자금 원장 거래")
                 }
             output.writeByte(code)
-            SettlementFactCodec.writeTransaction(output, transaction)
+            SettlementFactCodec.writeTransaction(output, transaction, cachedPostings)
         }
     }
 

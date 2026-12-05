@@ -146,7 +146,7 @@ object TradingIdentifiers {
     ): OrderId = OrderId(id("O2", lineage, sequence))
 
     /** 검증할 때는 주문 ID 문자열을 다시 만들지 않고 기존 형식과 바이트 단위로 대조한다. */
-    internal fun matchesOrder(
+    fun matchesOrder(
         orderId: OrderId,
         lineage: ClusterLineage,
         sequence: Long,
@@ -237,37 +237,32 @@ internal const val MAX_TRADING_TEXT_BYTES = 256
 /** UTF-8 크기를 임시 바이트 배열 없이 구하며 잘못된 서로게이트/공백 식별자는 거절한다. */
 internal fun tradingTextBytes(text: String): Int {
     require(text.isNotBlank() && '\u0000' !in text) { "invalid trading text" }
-    var bytes = 0
+    var bytes = text.length
     var index = 0
     while (index < text.length) {
         val character = text[index++]
-        bytes =
-            Math.addExact(
-                bytes,
-                when {
-                    character.code < 0x80 -> {
-                        1
-                    }
+        if (character.code < 0x80) continue
+        val extraBytes =
+            when {
+                character.code < 0x800 -> {
+                    1
+                }
 
-                    character.code < 0x800 -> {
-                        2
-                    }
+                Character.isHighSurrogate(character) -> {
+                    require(index < text.length && Character.isLowSurrogate(text[index])) { "invalid trading text surrogate" }
+                    index++
+                    2
+                }
 
-                    Character.isHighSurrogate(character) -> {
-                        require(index < text.length && Character.isLowSurrogate(text[index])) { "invalid trading text surrogate" }
-                        index++
-                        4
-                    }
+                Character.isLowSurrogate(character) -> {
+                    throw IllegalArgumentException("invalid trading text surrogate")
+                }
 
-                    Character.isLowSurrogate(character) -> {
-                        throw IllegalArgumentException("invalid trading text surrogate")
-                    }
-
-                    else -> {
-                        3
-                    }
-                },
-            )
+                else -> {
+                    2
+                }
+            }
+        bytes = Math.addExact(bytes, extraBytes)
     }
     return bytes
 }

@@ -17,9 +17,7 @@ data class SettledTrade(
     val takerFee: Amount,
 ) {
     init {
-        require(transaction.transactionType == LedgerTransactionType.SETTLEMENT)
-        require(transaction.sourceEventId == "MATCHING:${trade.marketId.value}:${trade.engineSequence}")
-        require(transaction.postings.size <= 10)
+        validateSettlementTransaction(trade, transaction)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -40,6 +38,15 @@ data class SettledTrade(
         ).hashCode()
 }
 
+private fun validateSettlementTransaction(
+    trade: TradeExecuted,
+    transaction: LedgerTransaction,
+) {
+    require(transaction.transactionType == LedgerTransactionType.SETTLEMENT)
+    require(transaction.sourceEventId == "MATCHING:${trade.marketId.value}:${trade.engineSequence}")
+    require(transaction.postings.size <= 10)
+}
+
 /** 순번은 매칭 결과 단위다. 체결 없는 결과도 저장 위치가 이어지도록 빈 목록을 남긴다. */
 class SettlementFact(
     val stream: MatchingResultStream,
@@ -57,14 +64,9 @@ class SettlementFact(
             val trade = fill.trade
             require(trade.marketId == stream.marketId && trade.engineSequence > previous)
             previous = trade.engineSequence
-            val transaction = fill.transaction
-            bytes += tradeBytes(trade) + tradingTextBytes(transaction.ledgerTransactionId) + tradingTextBytes(transaction.sourceEventId)
-            for (posting in transaction.postings) {
-                bytes += POSTING_HEADER_BYTES + tradingTextBytes(posting.accountId) + tradingTextBytes(posting.assetId.value)
-            }
+            bytes += tradeBytes(trade) + transactionBytes(fill.transaction)
         }
-        require(bytes <= MAX_CANONICAL_BYTES) { "settlement result exceeds the transfer limit" }
-        canonicalBytes = bytes
+        canonicalBytes = checkedBytes(bytes)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -86,6 +88,43 @@ class SettlementFact(
             128L + tradingTextBytes(trade.marketId.value) + tradingTextBytes(trade.makerOrderId.value) +
                 tradingTextBytes(trade.takerOrderId.value) + tradingTextBytes(trade.makerUserId.value) +
                 tradingTextBytes(trade.takerUserId.value)
+
+        /** 원장만 재생하는 단일 체결에도 조회 사실을 만들 때와 같은 검사를 적용한다. */
+        internal fun validateSingleFill(
+            result: MatchingResultEnvelope,
+            trade: TradeExecuted,
+            transaction: LedgerTransaction,
+        ) {
+            validateSettlementTransaction(trade, transaction)
+            require(result.resultSequence > 0 && trade.marketId == result.stream.marketId && trade.engineSequence > 0)
+            checkedBytes(headerBytes(result.stream) + tradeBytes(trade) + transactionBytes(transaction))
+        }
+
+        // creditBytes bounds the same generated S2 ID, matching event ID and up to ten posting accounts.
+        // Invalid text or a conservative overestimate uses the existing eager path.
+        internal fun canProveSingleFillWithoutMaterializing(
+            result: MatchingResultEnvelope,
+            trade: TradeExecuted,
+            market: MarketDefinition,
+        ): Boolean {
+            if (result.resultSequence <= 0 || trade.marketId != result.stream.marketId || trade.engineSequence <= 0) return false
+            return try {
+                creditBytes(result, market) <= MAX_CANONICAL_BYTES
+            } catch (_: IllegalArgumentException) {
+                false
+            } catch (_: ArithmeticException) {
+                false
+            }
+        }
+
+        private fun transactionBytes(transaction: LedgerTransaction): Long =
+            tradingTextBytes(transaction.ledgerTransactionId).toLong() + tradingTextBytes(transaction.sourceEventId) +
+                POSTING_HEADER_BYTES * transaction.postings.size + transaction.postingTextBytes()
+
+        private fun checkedBytes(bytes: Long): Long {
+            require(bytes <= MAX_CANONICAL_BYTES) { "settlement result exceeds the transfer limit" }
+            return bytes
+        }
 
         /** 매칭 시점에는 아직 분개가 없어 가능한 원장 항목과 문자열의 최대 크기를 확보한다. */
         internal fun creditBytes(

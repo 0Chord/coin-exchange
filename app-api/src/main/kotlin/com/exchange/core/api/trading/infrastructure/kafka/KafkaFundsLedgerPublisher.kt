@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.infrastructure.kafka
 import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
 import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
+import com.exchange.core.api.trading.application.port.PreencodedLedgerPublicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.trading.ClusterLineage
 import org.apache.kafka.clients.consumer.CloseOptions
@@ -11,10 +12,28 @@ import org.apache.kafka.clients.consumer.ConsumerGroupMetadata
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.clients.producer.RecordMetadata
 import org.apache.kafka.common.TopicPartition
 import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+
+internal fun interface KafkaLedgerFrameEncoder {
+    fun encode(
+        frame: LedgerPublicationFrame,
+        topic: String,
+        sourceKey: String,
+    ): ProducerRecord<String, ByteArray>?
+}
+
+internal fun interface KafkaPreencodedLedgerRecord {
+    fun record(
+        frame: PreencodedLedgerPublicationFrame,
+        topic: String,
+        sourceKey: String,
+    ): ProducerRecord<String, ByteArray>
+}
 
 /** 한 자금 출처의 원장과 발행 위치를 같은 Kafka 트랜잭션에서 확정한다. */
 internal class KafkaFundsLedgerPublisher(
@@ -26,6 +45,8 @@ internal class KafkaFundsLedgerPublisher(
     private val readEndOffsets: (List<TopicPartition>) -> Map<TopicPartition, Long>,
     private val newTopics: Boolean = false,
     private val checkOwnership: (() -> ConsumerGroupMetadata)? = null,
+    private val frameEncoder: KafkaLedgerFrameEncoder? = null,
+    private val preencodedRecord: KafkaPreencodedLedgerRecord? = null,
 ) : FundsLedgerPublisher {
     private val sourceKey = "${sourceLineage.high}:${sourceLineage.low}"
     private val ledgerPartition = TopicPartition(ledgerTopic, 0)
@@ -34,6 +55,8 @@ internal class KafkaFundsLedgerPublisher(
 
     init {
         require(ledgerTopic.isNotBlank() && positionTopic.isNotBlank() && ledgerTopic != positionTopic)
+        require(frameEncoder == null || newTopics) { "실험용 프레임 코덱은 별도로 생성한 토픽에서만 사용합니다" }
+        require(preencodedRecord == null || (newTopics && frameEncoder != null))
     }
 
     override fun resumePosition(): LedgerPublicationPosition? {
@@ -63,21 +86,60 @@ internal class KafkaFundsLedgerPublisher(
         return saved
     }
 
-    override fun publish(frame: LedgerPublicationFrame) {
+    override fun publish(frames: List<LedgerPublicationFrame>) {
         check(state == State.READY) { "Kafka 원장 발행 작업을 먼저 시작해야 합니다. 실패한 작업은 재사용할 수 없습니다" }
-        require(frame.batches.first().lineage == sourceLineage) { "발행할 분개의 자금 출처가 다릅니다" }
+        require(frames.isNotEmpty() && frames.all { it.batches.first().lineage == sourceLineage }) {
+            "발행할 분개가 없거나 자금 출처가 다릅니다"
+        }
+        publishTransaction(frames.last().position) { sent ->
+            for (frame in frames) {
+                val packed = frameEncoder?.encode(frame, ledgerTopic, sourceKey)
+                if (packed == null) {
+                    for (batch in frame.batches) {
+                        sent.add(producer.send(ProducerRecord(ledgerTopic, 0, sourceKey, FundsLedgerBatchCodec.encode(batch))))
+                    }
+                } else {
+                    check(packed.topic() == ledgerTopic && packed.partition() == 0 && packed.key() == sourceKey)
+                    sent.add(producer.send(packed))
+                }
+            }
+        }
+    }
+
+    fun publishPreencoded(
+        frames: List<PreencodedLedgerPublicationFrame>,
+        checkCache: () -> Unit,
+    ) {
+        check(state == State.READY)
+        val encoder = checkNotNull(preencodedRecord)
+        require(frames.isNotEmpty() && frames.all { it.lineage == sourceLineage })
+        publishTransaction(frames.last().position, checkCache) { sent ->
+            for (frame in frames) {
+                val record = encoder.record(frame, ledgerTopic, sourceKey)
+                check(record.topic() == ledgerTopic && record.partition() == 0 && record.key() == sourceKey)
+                sent.add(producer.send(record))
+            }
+        }
+    }
+
+    private inline fun publishTransaction(
+        position: LedgerPublicationPosition,
+        checkCache: () -> Unit = {},
+        send: (MutableList<Future<RecordMetadata>>) -> Unit,
+    ) {
         // 커밋 결과가 불확실하면 다음 담당자가 같은 트랜잭션 ID로 초기화한 뒤 확정 위치를 다시 읽는다.
         state = State.UNUSABLE
         checkOwnership?.invoke()
+        checkCache()
         producer.beginTransaction()
-        val sent =
-            frame.batches.map { batch ->
-                producer.send(ProducerRecord(ledgerTopic, 0, sourceKey, FundsLedgerBatchCodec.encode(batch)))
-            }
+        val sent = ArrayList<Future<RecordMetadata>>()
+        send(sent)
         val positionBytes = ByteBuffer.allocate(2 * Long.SIZE_BYTES)
-        positionBytes.putLong(frame.position.logPosition)
-        positionBytes.putLong(frame.position.ledgerSequence)
+        positionBytes.putLong(position.logPosition)
+        positionBytes.putLong(position.ledgerSequence)
         val checkpoint = producer.send(ProducerRecord(positionPartition.topic(), 0, sourceKey, positionBytes.array()))
+        // 위치 토픽에는 한 건만 보내므로 기본 linger까지 기다리지 않고 이 묶음을 전송한다.
+        producer.flush()
         for (result in sent) result.get(POSITION_READ_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
         val checkpointOffset = checkpoint.get(POSITION_READ_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).offset()
         val member = checkOwnership?.invoke()
@@ -85,6 +147,7 @@ internal class KafkaFundsLedgerPublisher(
             // 그룹 세대를 같은 트랜잭션에서 검증한다. Archive 복구 기준은 여전히 위치 레코드다.
             producer.sendOffsetsToTransaction(mapOf(positionPartition to OffsetAndMetadata(checkpointOffset + 1)), member)
         }
+        checkCache()
         producer.commitTransaction()
         state = State.READY
     }

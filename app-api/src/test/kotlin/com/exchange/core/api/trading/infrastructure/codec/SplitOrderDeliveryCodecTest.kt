@@ -93,6 +93,102 @@ class SplitOrderDeliveryCodecTest {
     }
 
     @Test
+    fun `공통 가격과 수량의 지정가 64건은 한 단편에 들어가고 원본 그대로 복원된다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        for (side in Side.entries) {
+            val inputs = compactLimitInputs(side)
+            val command = SplitOrderDeliveryCommand.ApplyBatch(inputs)
+            val ordinary = wireV2.encode(91, command)
+            val (encoded, count) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, inputs.size, 1_344, compactLimitBatch = true))
+            assertEquals(64, count)
+            assertTrue(encoded.size < ordinary.size)
+            assertEquals(
+                0x4202,
+                ByteBuffer
+                    .wrap(encoded)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .getShort(6)
+                    .toInt(),
+            )
+            val padded = byteArrayOf(1, 2) + encoded + byteArrayOf(3)
+            assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(padded, 2, encoded.size))
+            assertFailsWith<AdmissionMessageException> { codec.decode(encoded) }
+            val (uncompressed, _) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, inputs.size, ordinary.size, compactMarketBatch = true))
+            assertContentEquals(ordinary, uncompressed)
+
+            val (prefix, _) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, 8, 1_344, compactLimitBatch = true))
+            val (fitted, selected) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, inputs.size, prefix.size, compactLimitBatch = true))
+            assertEquals(8, selected)
+            assertContentEquals(prefix, fitted)
+        }
+    }
+
+    @Test
+    fun `다른 지정가 조건과 취소 원본은 일반 전달 형식에 남긴다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val inputs = compactLimitInputs(Side.BUY).take(8)
+        val last = inputs.last()
+        val changedPrice = Price(102)
+        val otherPrice =
+            last.copy(
+                order = last.order.copy(price = changedPrice),
+                reservation =
+                    OrderReservation.create(
+                        last.order.marketId,
+                        last.order.orderId,
+                        last.order.userId,
+                        last.order.side,
+                        changedPrice,
+                        last.order.quantity,
+                        calculator.calculate(context.market, last.order.side, changedPrice, last.order.quantity, policy),
+                        policy,
+                    ),
+            )
+        val immediate = last.copy(order = last.order.copy(timeInForce = TimeInForce.IOC))
+        val cancel = cancellation(inputs[inputs.lastIndex - 1])
+        for (tail in listOf(otherPrice, immediate, cancel)) {
+            val mixed = inputs.dropLast(1) + tail
+            val command = SplitOrderDeliveryCommand.ApplyBatch(mixed)
+            val ordinary = wireV2.encode(91, command)
+            val (encoded, count) =
+                assertNotNull(wireV2.encodeApplyPrefix(91, mixed, 0, mixed.size, ordinary.size, compactLimitBatch = true))
+            assertEquals(8, count)
+            assertContentEquals(ordinary, encoded)
+            assertEquals(SplitOrderDeliveryEnvelope(91, command), wireV2.decode(encoded))
+        }
+    }
+
+    @Test
+    fun `입력 계약 2는 두 지정가 형식을 읽고 잘못된 순번과 잘린 행을 거절한다`() {
+        val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
+        val inputs = compactLimitInputs(Side.BUY).take(8)
+        val command = SplitOrderDeliveryCommand.ApplyBatch(inputs)
+        val (frame, _) = assertNotNull(wireV2.encodeApplyPrefix(91, inputs, 0, inputs.size, 1_344, compactLimitBatch = true))
+        val expected = SplitOrderDeliveryEnvelope(91, command)
+        assertEquals(expected, wireV2.decode(wireV2.encode(91, command)))
+        assertEquals(expected, wireV2.decode(frame))
+
+        fun header(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val rowsStart = 11 + (header(frame).getShort(9).toInt() and 65_535)
+        val invalid =
+            listOf(
+                frame.copyOf().also { it[8] = 7 },
+                frame.copyOf().also { header(it).putShort(11 + 6, 0x4202) },
+                frame.copyOf().also { it[rowsStart] = 0 },
+                frame.copyOf(frame.size - 1),
+                frame.copyOf(frame.size + 1),
+            )
+        for (bytes in invalid) {
+            header(bytes).putShort(0, (bytes.size - 8).toShort())
+            assertFailsWith<AdmissionMessageException> { wireV2.decode(bytes) }
+        }
+    }
+
+    @Test
     fun `시장가 전달 묶음은 서로 다른 승인 순번 사용자와 예산 또는 수량을 그대로 복원한다`() {
         val wireV2 = SplitOrderDeliveryCodec(inputContractVersion = 2)
         for (side in Side.entries) {
@@ -1244,6 +1340,22 @@ class SplitOrderDeliveryCodecTest {
 
     private fun reply(code: String): SplitOrderDeliveryReply =
         SplitOrderDeliveryReply(91, code, TradingServiceRole.MATCHING, matching, topology, 8192, lifecycle = TradingLifecycle.RUNNING.name)
+
+    private fun compactLimitInputs(side: Side): List<FundsOrderDispatch> {
+        val anchor = dispatch(side).copy(inputContractVersion = 2)
+        return List(64) { index ->
+            val admissionSequence = 15_000_000L + index * 2
+            val user = if (index == 5) UserId("매매회원") else UserId("member$index")
+            val id = TradingIdentifiers.order(source, admissionSequence)
+            anchor.copy(
+                dispatchSequence = 14_000_000L + index,
+                admissionSequence = admissionSequence,
+                marketAdmissionSequence = 12_000_000L + index,
+                order = anchor.order.copy(orderId = id, userId = user),
+                reservation = anchor.reservation.copy(orderId = id, userId = user),
+            )
+        }
+    }
 
     private fun compactMarketInputs(side: Side): List<FundsOrderDispatch> {
         val anchor = marketDispatch(2, side, 1_000)

@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
@@ -81,7 +82,9 @@ private class ComparisonService(
     private val delegate: SplitTradingClusterAdapter,
     private val settings: SplitTradingNodeSettings,
     private val settlementProbe: ComparisonSettlementProbe? = null,
-) : ClusteredService by delegate {
+    private val callbacks: ClusteredService = delegate,
+    private val writeFactsOnlyCheckpoint: ((String) -> Unit)? = null,
+) : ClusteredService by callbacks {
     private lateinit var cluster: Cluster
     private var checkpoint: String? = null
     private var diagnosticCheckpoint: String? = null
@@ -92,7 +95,29 @@ private class ComparisonService(
         snapshotImage: Image?,
     ) {
         this.cluster = cluster
-        delegate.onStart(cluster, snapshotImage)
+        callbacks.onStart(cluster, snapshotImage)
+    }
+
+    override fun onNewLeadershipTermEvent(
+        leadershipTermId: Long,
+        logPosition: Long,
+        timestamp: Long,
+        termBaseLogPosition: Long,
+        leaderMemberId: Int,
+        logSessionId: Int,
+        timeUnit: TimeUnit,
+        appVersion: Int,
+    ) {
+        callbacks.onNewLeadershipTermEvent(
+            leadershipTermId,
+            logPosition,
+            timestamp,
+            termBaseLogPosition,
+            leaderMemberId,
+            logSessionId,
+            timeUnit,
+            appVersion,
+        )
     }
 
     override fun onSessionMessage(
@@ -103,7 +128,7 @@ private class ComparisonService(
         length: Int,
         header: Header,
     ) {
-        delegate.onSessionMessage(session, timestamp, buffer, offset, length, header)
+        callbacks.onSessionMessage(session, timestamp, buffer, offset, length, header)
         if (settings.role == TradingServiceRole.FUNDS && settings.configuration.compactResultBatchEnabled && length >= 12 &&
             buffer.getShort(offset, ByteOrder.LITTLE_ENDIAN).toInt() == 89 &&
             buffer.getShort(offset + 4, ByteOrder.LITTLE_ENDIAN).toInt() == 1
@@ -120,7 +145,7 @@ private class ComparisonService(
     }
 
     override fun doBackgroundWork(nowNs: Long): Int {
-        val work = delegate.doBackgroundWork(nowNs)
+        val work = callbacks.doBackgroundWork(nowNs)
         val requested = comparisonDiagnosticCapture
         if (requested != null && requested != diagnosticCheckpoint && delegate.lifecycle == TradingLifecycle.RUNNING) {
             diagnosticCheckpoint = requested
@@ -169,6 +194,7 @@ private class ComparisonService(
             common["activeOrders"] = saved.dispatch.activeOrders
             common["settledThrough"] = checkNotNull(saved.results).streams.single().resultThrough
             common["compactFokResultBatches"] = compactFokResultBatches
+            common["compactGtcProofRows"] = delegate.fixtureCompactGtcProofRows
         } else {
             val saved = (field.get(delegate) as ReservedMatchingState).recoveryState()
             common["orders"] =
@@ -183,6 +209,7 @@ private class ComparisonService(
             common["resultEntries"] = saved.resultEntries
         }
         if (settlementProbe != null) common["settlementProbe"] = settlementProbe.snapshot()
+        if (!diagnostic) writeFactsOnlyCheckpoint?.invoke(token)
         val prefix = if (diagnostic) "diagnostic-" else ""
         comparisonWrite("${prefix}checkpoint-${settings.role.name.lowercase()}${settings.transport.memberId}.json", common)
     }
@@ -194,46 +221,172 @@ private fun comparisonNode() {
     val probe = if (System.getenv("SETTLEMENT_PROBE") == "true") ComparisonSettlementProbe() else null
     val resultFactory: ((SplitTradingClusterAdapter) -> MatchingResultDeliveryAgent)? =
         if (probe == null) null else { source -> probe.agent(settings, source) }
-    DevelopmentSplitTradingNode.start(settings, { ComparisonService(it, settings, probe) }, resultFactory).use { node ->
-        Runtime.getRuntime().addShutdownHook(Thread(node::close))
-        var captureToken: String? = null
-        var role: Cluster.Role? = null
-        while (!node.isClosed && node.error == null) {
-            val captureFile = comparisonControl.resolve("capture-request")
-            if (Files.exists(captureFile)) {
-                val value = Files.readString(captureFile)
-                if (value != captureToken) {
-                    captureToken = value
-                    comparisonCapture = value
-                }
-            }
-            val diagnosticFile = comparisonControl.resolve("diagnostic-capture-request")
-            if (Files.exists(diagnosticFile)) comparisonDiagnosticCapture = Files.readString(diagnosticFile)
-            if (role != node.role ||
-                !Files.exists(comparisonControl.resolve("runtime-${settings.role.name.lowercase()}${settings.transport.memberId}.json"))
-            ) {
-                role = node.role
-                comparisonWrite(
-                    "runtime-${settings.role.name.lowercase()}${settings.transport.memberId}.json",
-                    mapOf(
-                        "memberId" to settings.transport.memberId,
-                        "role" to settings.role,
-                        "clusterRole" to role,
-                        "bootId" to boot,
-                        "pid" to ProcessHandle.current().pid(),
-                        "storageLevels" to node.storageLevels,
-                        "jdk" to System.getProperty("java.version"),
-                        "members" to settings.transport.members,
-                        "artifactSha256" to BoundedExecutionIdentity.artifactSha256,
-                        "schemaSha256" to BoundedExecutionIdentity.schemaSha256,
-                        "topologySha256" to settings.configuration.resultTopologySha256,
-                    ),
-                )
-            }
-            Thread.sleep(25)
-        }
-        node.error?.let { throw IllegalStateException("comparison node failed", it) }
+    val fundsSharedNetworkDriver = System.getenv("COMPARISON_FUNDS_SHARED_NETWORK_DRIVER")?.toBooleanStrict() ?: false
+    val compactGtcResultProof = System.getenv("COMPARISON_COMPACT_GTC_RESULT_PROOF")?.toBooleanStrict() ?: false
+    require(!compactGtcResultProof || (settings.role == TradingServiceRole.FUNDS && settings.configuration.compactResultBatchEnabled))
+    val liveRing = comparisonFollowerRing(settings, boot)
+    val factsOnly = System.getenv("COMPARISON_FUNDS_LEDGER_FACTS_ONLY")?.toBooleanStrict() ?: false
+    if (factsOnly) {
+        require(liveRing == null && settings.role == TradingServiceRole.FUNDS && settings.transport.memberId == 2)
+        require(settings.resultDeliveryEnabled && settings.configuration.archiveQueryEnabled && settings.configuration.directResultReads)
     }
+    val deferSingleFill = System.getenv("COMPARISON_FUNDS_DEFER_SINGLE_FILL")?.toBooleanStrict() ?: false
+    require(!deferSingleFill || liveRing != null)
+    val reuseSettlementPostings = System.getenv("COMPARISON_FUNDS_REUSE_SETTLEMENT_POSTINGS")?.toBooleanStrict() ?: false
+    require(!reuseSettlementPostings || (liveRing != null && !deferSingleFill))
+    val capture =
+        if (factsOnly) {
+            FollowerFundsLedgerCapture(factsOnly = true)
+        } else {
+            liveRing?.let {
+                FollowerFundsLedgerCapture(it, deferSingleFill = deferSingleFill, reuseSettlementPostings = reuseSettlementPostings)
+            }
+        }
+    val node =
+        DevelopmentSplitTradingNode.start(
+            settings,
+            serviceDecorator = { adapter ->
+                if (factsOnly) {
+                    val observation = checkNotNull(capture)
+                    ComparisonService(adapter, settings, probe, callbacks = observation.decorate(adapter, adapter)) { token ->
+                        comparisonWrite("follower-ledger-facts-only.json", observation.factsOnlyCheckpoint(boot, token))
+                    }
+                } else {
+                    val writeDeferred =
+                        if (deferSingleFill) {
+                            { token: String ->
+                                val observation = checkNotNull(capture)
+                                comparisonWrite(
+                                    "follower-ledger-deferred.json",
+                                    mapOf(
+                                        "captureToken" to token,
+                                        "bootId" to boot,
+                                        "deferredSingleFills" to observation.deferredSingleFills,
+                                        "invalidated" to observation.invalidated,
+                                    ),
+                                )
+                            }
+                        } else {
+                            null
+                        }
+                    val service = ComparisonService(adapter, settings, probe, writeFactsOnlyCheckpoint = writeDeferred)
+                    capture?.decorate(service, adapter) ?: service
+                }
+            },
+            resultDeliveryFactory = resultFactory,
+            fundsSharedNetworkDriver = fundsSharedNetworkDriver,
+            fundsArchiveFacts = capture?.facts,
+            fixtureKeepDirectFundsDispatch = capture != null,
+            fixtureCompactGtcResultProof = compactGtcResultProof,
+        )
+    liveRing?.start()
+    liveRing.use {
+        node.use {
+            Runtime.getRuntime().addShutdownHook(Thread(node::close))
+            var captureToken: String? = null
+            var role: Cluster.Role? = null
+            var factsReady = !factsOnly
+            while (!node.isClosed && node.error == null) {
+                if (!factsReady && node.role == Cluster.Role.FOLLOWER) {
+                    val observation = checkNotNull(capture)
+                    check(observation.invalidated == null) { "funds2 facts capture was invalidated: ${observation.invalidated}" }
+                    observation.readyFactsTerm()?.let { term ->
+                        comparisonWrite(
+                            "follower-ledger-facts-ready.json",
+                            mapOf("memberId" to 2, "leaderId" to 1, "term" to term, "bootId" to boot),
+                        )
+                        factsReady = true
+                    }
+                }
+                val captureFile = comparisonControl.resolve("capture-request")
+                if (Files.exists(captureFile)) {
+                    val value = Files.readString(captureFile)
+                    if (value != captureToken) {
+                        captureToken = value
+                        comparisonCapture = value
+                        liveRing?.let { comparisonWrite("follower-ledger-ring-producer.json", it.snapshot()) }
+                    }
+                }
+                val diagnosticFile = comparisonControl.resolve("diagnostic-capture-request")
+                if (Files.exists(diagnosticFile)) comparisonDiagnosticCapture = Files.readString(diagnosticFile)
+                if (role != node.role ||
+                    !Files.exists(comparisonControl.resolve("runtime-${settings.role.name.lowercase()}${settings.transport.memberId}.json"))
+                ) {
+                    role = node.role
+                    comparisonWrite(
+                        "runtime-${settings.role.name.lowercase()}${settings.transport.memberId}.json",
+                        mapOf(
+                            "memberId" to settings.transport.memberId,
+                            "role" to settings.role,
+                            "clusterRole" to role,
+                            "bootId" to boot,
+                            "pid" to ProcessHandle.current().pid(),
+                            "storageLevels" to node.storageLevels,
+                            "driverThreadingMode" to node.driverThreadingMode.name,
+                            "compactGtcResultProof" to node.fixtureCompactGtcResultProofEnabled,
+                            "reuseSettlementPostings" to (capture?.facts?.reusesSettlementPostings == true),
+                            "resultIdSizeWithoutString" to java.lang.Boolean.getBoolean("exchange.benchmark.result-id-size-without-string"),
+                            "reuseLimitReservationRequirements" to
+                                java.lang.Boolean.getBoolean("exchange.benchmark.reuse-limit-reservation-requirements"),
+                            "jdk" to System.getProperty("java.version"),
+                            "members" to settings.transport.members,
+                            "artifactSha256" to BoundedExecutionIdentity.artifactSha256,
+                            "schemaSha256" to BoundedExecutionIdentity.schemaSha256,
+                            "topologySha256" to settings.configuration.resultTopologySha256,
+                        ),
+                    )
+                }
+                Thread.sleep(25)
+            }
+            node.error?.let { throw IllegalStateException("comparison node failed", it) }
+        }
+    }
+}
+
+private fun comparisonFollowerRing(
+    settings: SplitTradingNodeSettings,
+    boot: String,
+): ComparisonFollowerLedgerRing? {
+    val enabled = System.getenv("COMPARISON_FUNDS_LEDGER_RING")?.toBooleanStrict() ?: false
+    val nonce = System.getenv("COMPARISON_FUNDS_LEDGER_RING_NONCE")
+    val recordQueueBursts = System.getenv("COMPARISON_FUNDS_LEDGER_RING_BURST_DIAGNOSTICS")?.toBooleanStrict() ?: false
+    val queueCapacity = System.getenv("COMPARISON_FUNDS_LEDGER_APPLIED_QUEUE_CAPACITY")
+    if (!enabled) {
+        require(nonce == null && !recordQueueBursts && queueCapacity == null) { "follower-ring settings require an explicit opt-in" }
+        return null
+    }
+    require(settings.role == TradingServiceRole.FUNDS && settings.transport.memberId == 2)
+    require(settings.resultDeliveryEnabled && settings.configuration.archiveQueryEnabled && settings.configuration.directResultReads)
+    val runNonce = UUID.fromString(requireNotNull(nonce))
+    require(runNonce.toString() == nonce) { "expected a canonical follower-ring nonce" }
+    return ComparisonFollowerLedgerRing(
+        settings.configuration,
+        comparisonControl,
+        runNonce,
+        boot,
+        recordQueueBursts,
+        appliedQueueCapacity = queueCapacity?.toInt() ?: 256,
+        writeMarker = ::comparisonWrite,
+    )
+}
+
+private fun requireFollowerRingClaim(
+    nonce: String,
+    configuration: SplitTradingConfiguration,
+) {
+    require(UUID.fromString(nonce).toString() == nonce)
+    val ready = comparisonJson.readTree(Files.readAllBytes(comparisonControl.resolve("follower-ledger-ring-ready.json")))
+    val claim = comparisonJson.readTree(Files.readAllBytes(comparisonControl.resolve("follower-ledger-ring-claimed.json")))
+    val runtime = comparisonJson.readTree(Files.readAllBytes(comparisonControl.resolve("runtime-funds2.json")))
+    check(!Files.exists(comparisonControl.resolve("follower-ledger-ring-failed.json")))
+    check(
+        ready.required("scopeSha256").asText() == followerLedgerRingScope(configuration) &&
+            ready.required("leaderId").intValue() == 1 && ready.required("memberId").intValue() == 2 &&
+            ready.required("term").longValue() >= 0L && ready.required("nonce").asText() == nonce &&
+            ready.required("bindingName").asText() == "follower-ledger-ready-ring.bin" &&
+            runtime.required("clusterRole").asText() == "FOLLOWER" && ready.required("bootId") == runtime.required("bootId") &&
+            listOf("nonce", "term", "memberId", "leaderId", "bootId").all { ready.required(it) == claim.required(it) },
+    ) { "follower ledger ring was not claimed for the current comparison boot" }
 }
 
 private fun comparisonSetup() {
@@ -350,6 +503,12 @@ private fun comparisonLoad(
     require(!includeSettlementProgress || batchAdmissionReplies)
     val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(comparisonControl.resolve("manifest.bin")))
     val configuration = splitTradingConfiguration(manifest, env)
+    env["COMPARISON_EXPECT_FUNDS_LEDGER_RING_NONCE"]?.let { requireFollowerRingClaim(it, configuration) }
+    val compactGtcAdmission64 = env["COMPARISON_COMPACT_GTC_ADMISSION_64"] == "true"
+    require(!compactGtcAdmission64 || configuration.compactGtcAdmission64Enabled)
+    val measureAdmissionWire = env["COMPARISON_ADMISSION_WIRE_METRICS"] == "true"
+    require(!compactGtcAdmission64 || (kind in setOf("GTC", "GTC_SELL") && includeSettlementProgress))
+    val admissionBatchWidth = if (compactGtcAdmission64) SplitOrderDeliveryCodec.COMPACT_GTC_ADMISSION_ENTRIES else 32
     val market = kind == "MARKET_BUY" || kind == "MARKET_SELL"
     val marketAdmissionBatch = market && admissionBatchEnabled
     require(!marketAdmissionBatch || configuration.compactMarketBatchesEnabled)
@@ -360,11 +519,13 @@ private fun comparisonLoad(
     val takerQuantity = if (insufficient) 3L else 1L
     val users = (0 until TAKER_COUNT).map { UserId("taker$it") }
     val maker = UserId("maker")
+    val clientDriverRoot = Path.of(env["COMPARISON_CLIENT_DRIVER_ROOT"] ?: "/dev/shm")
+    val clientHost = env["COMPARISON_CLIENT_HOST"] ?: "client"
     MediaDriver
         .launch(
             MediaDriver
                 .Context()
-                .aeronDirectoryName("/dev/shm/comparison-client-${UUID.randomUUID()}")
+                .aeronDirectoryName(clientDriverRoot.resolve("comparison-client-${UUID.randomUUID()}").toString())
                 .dirDeleteOnStart(false)
                 .dirDeleteOnShutdown(true)
                 .threadingMode(ThreadingMode.SHARED),
@@ -373,7 +534,7 @@ private fun comparisonLoad(
                 SplitOrderDeliveryEndpoint(
                     driver.aeronDirectoryName(),
                     requireNotNull(env[if (matching) "SPLIT_MATCHING_INGRESS" else "SPLIT_FUNDS_INGRESS"]),
-                    "client:0",
+                    "$clientHost:0",
                     if (matching) SplitTradingNodeSettings.MATCHING_CLUSTER_ID else SplitTradingNodeSettings.FUNDS_CLUSTER_ID,
                     2,
                 )
@@ -506,6 +667,14 @@ private fun comparisonLoad(
                 var settlements = 0L
                 var transportBackpressure = 0L
                 var admissionBatches = 0L
+                var compactGtcAdmissionBatches = 0L
+                var singleAdmissionFrames = 0L
+                var singleAdmissionBytes = 0L
+                var sharedAdmissionBytes = 0L
+                var compactAdmissionBytes = 0L
+                val countSingleBytes: ((Int) -> Unit)? = if (measureAdmissionWire) ({ singleAdmissionBytes += it }) else null
+                val countSharedBytes: ((Int) -> Unit)? = if (measureAdmissionWire) ({ sharedAdmissionBytes += it }) else null
+                val countCompactBytes: ((Int) -> Unit)? = if (measureAdmissionWire) ({ compactAdmissionBytes += it }) else null
                 var createdOrders = 0L
                 var issuedOrders = 0L
                 var discardedAtStop = 0
@@ -522,6 +691,7 @@ private fun comparisonLoad(
                 var admissionBacklogAtStop = 0
                 var settlementBacklogAtStop = 0
                 var start = 0L
+                var startEpochMillis = 0L
                 var end = Long.MAX_VALUE
                 var drainDeadline = Long.MAX_VALUE
                 var stopped = false
@@ -626,7 +796,7 @@ private fun comparisonLoad(
                         }
                     })
                 client.use {
-                    if (marketAdmissionBatch) {
+                    if (marketAdmissionBatch || compactGtcAdmission64) {
                         val peer = client.request(SplitOrderDeliveryCommand.DescribePeer)
                         check(peer.code == "DESCRIBED" && peer.role == TradingServiceRole.FUNDS)
                         check(peer.lineage == configuration.fundsLineage && peer.topologySha256 == configuration.topologySha256)
@@ -637,6 +807,7 @@ private fun comparisonLoad(
                             .totalCpuDuration()
                             .orElse(null)
                             ?.toNanos()
+                    startEpochMillis = System.currentTimeMillis()
                     start = System.nanoTime()
                     lastProgress = start - progressTimeoutNs
                     if (timed) end = start + TimeUnit.SECONDS.toNanos(seconds.toLong())
@@ -754,7 +925,12 @@ private fun comparisonLoad(
                                 val fresh = minOf(availableFresh, (producerLimit - used).toLong()).toInt()
                                 val available = retries.size + fresh
                                 if (available == 0) break
-                                val count = if (admissionBatchEnabled && issued == 0 && available >= 32) 32 else 1
+                                val count =
+                                    if (admissionBatchEnabled && issued == 0 && available >= 32) {
+                                        if (available >= admissionBatchWidth) admissionBatchWidth else 32
+                                    } else {
+                                        1
+                                    }
                                 val attempts = ArrayList<Pair<Long, ComparisonAttempt>>(count)
                                 val commands = ArrayList<SplitOrderDeliveryCommand>(count)
                                 repeat(count) {
@@ -773,45 +949,60 @@ private fun comparisonLoad(
                                 unoffered = attempts
                                 unofferedCommands = commands
                                 unofferedIndex = 0
-                                sharedPrepared = count == 32
+                                sharedPrepared = count > 1
                             }
                             val offerAt = if (timed) System.nanoTime() else 0L
                             if (timed && !stopped && offerAt >= end) break
                             if (sharedPrepared) {
-                                val offered =
+                                fun offerShared(count: Int): Long? =
                                     client.offerSharedAdmissionBatch(
                                         unoffered.first().first,
-                                        unofferedCommands,
+                                        unofferedCommands.subList(0, count),
                                         batchAdmissionReplies,
                                         includeSettlementProgress,
                                         allowLimitIocBatch = configuration.compactResultBatchEnabled,
+                                        allowCompactGtc64 = compactGtcAdmission64,
+                                        countAcceptedBytes =
+                                            if (count == SplitOrderDeliveryCodec.COMPACT_GTC_ADMISSION_ENTRIES) {
+                                                countCompactBytes
+                                            } else {
+                                                countSharedBytes
+                                            },
                                     )
+                                var count = unoffered.size
+                                var offered = offerShared(count)
+                                if (offered == null && count > 32) {
+                                    count = 32
+                                    offered = offerShared(count)
+                                }
                                 if (offered != null) {
                                     if (offered <= 0) {
                                         transportBackpressure++
                                         break
                                     }
-                                    for ((id, attempt) in unoffered) {
+                                    for (index in 0 until count) {
+                                        val (id, attempt) = unoffered[index]
                                         published(attempt, offerAt)
                                         pending[id] = attempt
                                     }
-                                    issued += unoffered.size
+                                    issued += count
                                     admissionBatches++
-                                    unoffered = emptyList()
-                                    unofferedCommands = emptyList()
-                                    unofferedIndex = 0
-                                    sharedPrepared = false
+                                    if (count == SplitOrderDeliveryCodec.COMPACT_GTC_ADMISSION_ENTRIES) compactGtcAdmissionBatches++
+                                    unoffered = unoffered.subList(count, unoffered.size)
+                                    unofferedCommands = unofferedCommands.subList(count, unofferedCommands.size)
+                                    sharedPrepared = unoffered.isNotEmpty()
                                     continue
                                 }
                                 sharedPrepared = false
                             }
                             val (id, attempt) = unoffered[unofferedIndex]
-                            if (client.offer(id, unofferedCommands[unofferedIndex]) <= 0) {
+                            if (client.offerMeasured(id, unofferedCommands[unofferedIndex], countSingleBytes) <= 0) {
                                 transportBackpressure++
                                 break
                             }
                             published(attempt, offerAt)
                             pending[id] = attempt
+                            singleAdmissionFrames++
                             issued++
                             unofferedIndex++
                             if (unofferedIndex == unoffered.size) {
@@ -864,6 +1055,7 @@ private fun comparisonLoad(
                         "admissionBatchEnabled" to admissionBatchEnabled,
                         "batchAdmissionReplies" to batchAdmissionReplies,
                         "admissionBatches" to admissionBatches,
+                        "compactGtcAdmissionBatches" to compactGtcAdmissionBatches,
                         "codes" to codes,
                         "admissionLatency" to admissionLatency.result(),
                         "settlementLatency" to settlementLatency.result(),
@@ -873,9 +1065,25 @@ private fun comparisonLoad(
                         "drainMs" to (System.nanoTime() - end) / 1_000_000.0,
                         "settledFrontier" to frontier,
                     )
+                if (measureAdmissionWire) {
+                    val sharedFrames = admissionBatches - compactGtcAdmissionBatches
+                    check(singleAdmissionFrames + 32 * sharedFrames + 64 * compactGtcAdmissionBatches == codes.values.sum())
+                    result["admissionWire"] =
+                        mapOf(
+                            "singleFrames" to singleAdmissionFrames,
+                            "shared32Frames" to sharedFrames,
+                            "compact64Frames" to compactGtcAdmissionBatches,
+                            "singleBytes" to singleAdmissionBytes,
+                            "shared32Bytes" to sharedAdmissionBytes,
+                            "compact64Bytes" to compactAdmissionBytes,
+                            "retryableCapacityReplies" to (codes["RETRYABLE_CAPACITY"] ?: 0),
+                            "transportBackpressure" to transportBackpressure,
+                        )
+                }
                 clientCpuNs?.let { result["clientProcessCpuSeconds"] = it / 1_000_000_000.0 }
                 if (timed) {
                     result["durationSeconds"] = seconds
+                    result["startEpochMillis"] = startEpochMillis
                     result["targetRate"] = targetRate
                     result["pendingResponseHeadroom"] = headroom
                     result["producerOutstandingLimit"] = producerLimit
