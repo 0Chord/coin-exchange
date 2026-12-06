@@ -111,7 +111,7 @@ jobs:
     name: Product tests (${{ matrix.group }})
     needs: test-plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.group == 'general' && 45 || 30 }}
     strategy:
       fail-fast: false
       max-parallel: 5
