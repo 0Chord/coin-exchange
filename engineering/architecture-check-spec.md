@@ -280,7 +280,7 @@ ARCH-01/02/03/04/06/08의 의존·호출 검사 입력은 그대로 유지한다
 | 계산·결정 | 이름이 `Calculator`/`Resolver`로 끝남 | 비어 있지 않은 앞 이름. 클래스 또는 일반 인터페이스 허용, enum·어노테이션 선언 거절 | domain-fee · `fee`, domain-order · `order` |
 | 저장 포트 | 인터페이스 선언이고 이름이 `Store`로 끝남 | 어노테이션이 아닌 일반 인터페이스와 `…Store` 이름 | domain-order · `order`, domain-ledger · `ledger`, app-api · `api/matching/application/port` |
 | 저장 구현 | 비인터페이스의 `Store` 접미사 또는 실제 내부 Store 포트 구현 관계 | 실제 포트 구현과 `Postgres…Store`/`Jpa…Store` 이름. enum·어노테이션 선언 거절 | 아래 Store 영역 매핑 적용 |
-| 발행 포트·구현 | `Publisher` 접미사 또는 실제 내부 Publisher 포트 구현 관계 | 포트는 일반 인터페이스와 `…Publisher` 이름. 구현은 실제 포트 구현과 `Persistent…Publisher`/`NoOp…Publisher` 이름 | 포트: matching application/port. Persistent: matching persistence. NoOp: matching publish. 모두 app-api |
+| 발행 포트·구현 | `Publisher` 접미사 또는 실제 내부 Publisher 포트 구현 관계 | 포트는 일반 인터페이스와 `…Publisher` 이름. 구현은 해당 영역의 포트를 구현 | matching 발행 포트의 `Persistent…Publisher`는 matching persistence, `NoOp…Publisher`는 matching publish에 둔다. trading 발행 포트의 `Kafka…Publisher`는 trading kafka에 둔다. 포트는 각 영역의 application/port에 둔다 |
 | Spring Data 저장 인터페이스 | `Repository` 접미사 또는 실제 Spring Data Repository 상속 | 일반 인터페이스, `…Repository` 이름, 실제 Repository 상속 모두 필요 | app-api · `api/matching/infrastructure/persistence` |
 | 조립 설정 | `Config` 접미사 또는 표준 Configuration 어노테이션 | `…Config` 이름과 Configuration 모두 필요 | app-api · `api/config` |
 | 시작점 | 표준 SpringBootApplication 어노테이션 | `…Application` 이름 | app-api · 앱 루트 |
@@ -413,7 +413,7 @@ flowchart TD
 | 같은 Store 영역의 포트 둘을 구현 / order·ledger 포트를 함께 구현 | 정상 / 영역 충돌 위반. 역할 분류 순서가 아니라 매핑한 영역으로 판단 |
 | 같은 Store 영역을 main·extra 루트의 서로 다른 ID로 허용 | 정상. 각 파일의 루트 검사는 수행하고 영역은 모듈·package로 통합 |
 | 읽을 수 있지만 허용 package 밖에 있는 Store 포트와 그 구현 | 포트 위치·구현 매핑 위반. 자료 누락인 준비 오류로 오인하지 않음 |
-| Publisher 포트와 Persistent/NoOp 구현 / 이름 또는 위치 하나를 어긴 구현 | 정상 / 해당 이름·위치 위반. 접미사·실제 구현 관계 양쪽의 선택 경로를 검증 |
+| Publisher 포트와 Persistent/NoOp/Kafka 구현 / 이름·포트 영역·구현 위치를 어긴 구현 | 정상 / 해당 이름·영역·위치 위반. 접미사·실제 구현 관계 양쪽의 선택 경로를 검증 |
 | Repository 상속·이름·위치를 모두 지킨 인터페이스 / 조건 하나씩 제거 | 정상 / 해당 이름·선언·위치 위반. 상속만 있는 잘못된 이름도 발견 |
 | 정상 Config / Config 이름만 있는 클래스 / Configuration을 붙인 잘못된 이름 | 정상 / 어노테이션 위반 / 이름 위반. 선택 단서 양쪽 검증 |
 | 앱 루트의 정상 SpringBootApplication | 시작점 정상, Configuration의 표준 의미만으로 Config 규칙에 선택되지 않음 |
@@ -588,11 +588,15 @@ flowchart TD
 | app-api · matching-ports | `A/matching/application/port` | Store 인터페이스, Publisher 인터페이스 |
 | app-api · matching-persistence | `A/matching/infrastructure/persistence` | matching 저장 구현, Spring Data Repository, 영속 데이터·Entity·enum, Persistent Publisher 구현, 변환 함수 운반 타입 |
 | app-api · matching-publish | `A/matching/infrastructure/publish` | NoOp Publisher 구현 |
+| app-api · trading-ports | `A/trading/application/port` | 주문 조회 저장 계약, 원장 발행 계약과 DTO |
+| app-api · trading-kafka | `A/trading/infrastructure/kafka` | Kafka 원장 발행 구현, 소유권과 확정 위치 관리 |
 | domain-common · domain-common | `D/common` | 일반 코어·데이터·함수 운반 타입 |
 | domain-fee · domain-fee | `D/fee` | 일반 코어·데이터·함수 운반 타입, Calculator·Resolver |
 | domain-order · domain-order | `D/order` | 일반 코어·데이터·함수 운반 타입, Calculator·Resolver·Store 인터페이스 |
 | domain-ledger · domain-ledger | `D/ledger` | 일반 코어·데이터·함수 운반 타입, Store 인터페이스 |
 | domain-matching · domain-matching | `D/matching` | 일반 코어·데이터·함수 운반 타입. 엔진·주문장·실행기 포함 |
+
+운영 코드에서 `org.apache.kafka` 타입은 trading-kafka에서만 사용할 수 있다. 다른 영역에서 이 어댑터의 타입을 직접 참조할 수 있는 곳은 설정 조립을 맡는 config뿐이다.
 
 새 폴더와 하위 경로는 자동 허용하지 않는다. Java main 루트는 기존처럼 비어 있을 때만 비활성으로 취급한다. 실제 Java·생성 소스를 추가할 때는 정확한 루트·폴더와 필요한 생산 작업을 정책에 추가한다.
 
@@ -613,8 +617,8 @@ flowchart TD
 | 인터페이스이며 이름이 `…Store` | Spring Data 상속 신호가 함께 있으면 Store와 Repository 충돌 | domain-order, domain-ledger 또는 matching-ports |
 | 비인터페이스가 `…Store` 이름을 쓰거나, 내부 Store 포트를 구현 | 구현 포트가 확인돼야 함. `Postgres` 또는 `Jpa` + 비어 있지 않은 대상 + `Store` | 포트 소속 영역의 persistence 위치 |
 | Spring Data `org.springframework.data.repository.Repository` 상속 계층이거나 `…Repository` 이름 | 인터페이스이며 실제 Spring Data 상속이어야 함. 이름은 `…Repository` | matching-persistence |
-| 인터페이스이며 이름이 `…Publisher` | 발행 포트 형태 | matching-ports |
-| 비인터페이스가 `…Publisher` 이름을 쓰거나 내부 Publisher 포트를 구현 | 포트 구현 확인. `Persistent…Publisher` / `NoOp…Publisher` 형식 구분 | 각각 matching-persistence / matching-publish |
+| 인터페이스이며 이름이 `…Publisher` | 발행 포트 형태 | matching-ports 또는 trading-ports |
+| 비인터페이스가 `…Publisher` 이름을 쓰거나 내부 Publisher 포트를 구현 | matching 포트의 `Persistent…Publisher`와 `NoOp…Publisher`, trading 포트의 `Kafka…Publisher` 확인 | 각각 matching-persistence, matching-publish, trading-kafka |
 | `@Controller`·`@RestController` 또는 `…Controller` 이름 | 컨트롤러 어노테이션과 `…Controller` 이름 모두 필요 | order-http |
 | `@Configuration` 또는 `…Config` 이름 | Configuration과 `…Config` 이름 모두 필요. Boot 시작점은 아래 별도 분류 | config |
 | `@SpringBootApplication` | 비어 있지 않은 이름 + `Application`. Boot의 Configuration 메타 어노테이션은 중복 역할로 세지 않음 | bootstrap |
@@ -694,7 +698,7 @@ flowchart TD
 | AUTO-12 저장 반례 | FakeBalanceStore: BalanceStore / PostgresBalanceStore가 포트 구현 안 함 / ledger 구현을 order 위치에 둠 | name / roleShape / package 위반 |
 | AUTO-13 포트 복수·누락 | 같은 영역의 두 Store 구현 / order·ledger 두 영역 Store 구현 / 필요한 상위 정의 읽기 실패 | 한 역할로 통과 / roleConflict / 준비 오류 |
 | AUTO-14 Repository | JpaRepository 상속 FooRepository / 동일 상속 FooStore / 상속 없는 FooRepository | 통과 / Store·Repository 역할 충돌 / roleShape 위반 |
-| AUTO-15 Publisher | 포트를 구현한 Persistent…Publisher와 NoOp…Publisher, 둘의 위치 교환 | 각각 지정 분류 위치면 통과, 위치 교환은 위반. 새 접두사 자동 허용 안 함 |
+| AUTO-15 Publisher | 포트를 구현한 Persistent…Publisher, NoOp…Publisher, Kafka…Publisher의 이름·위치·포트 영역 | 지정된 포트 영역과 구현 위치가 모두 맞으면 통과. 새 접두사 자동 허용 안 함 |
 | AUTO-16 시작점·오류·Entity | Boot 시작점, Advice 처리기, ErrorResponse, JPA Entity | 공통 구조·이름 규칙으로 통과. 특정 클래스 FQN 등록 없이 처리 |
 | AUTO-17 생성 타입 | companion·익명·lambda, 정상 JvmName facade, 다중 파일 facade/parts | 실제 관계 확인 시 자동 처리. 소유·part 누락은 준비 오류 |
 | AUTO-18 이름 위장 | ForgedKt·Forged$Helper 일반 클래스가 app-api에 있음 | metadata 근거 없으면 생성 타입으로 제외하지 않고 미분류 |

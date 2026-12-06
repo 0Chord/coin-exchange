@@ -182,7 +182,17 @@ internal fun splitTradingConfiguration(
         directResultReads = environment["SPLIT_DIRECT_RESULT_READS"]?.toBooleanStrict() ?: false,
         dispatchBatchCompressionEnabled = environment["SPLIT_DISPATCH_BATCH_COMPRESSION"]?.toBooleanStrict() ?: false,
         compactMarketBatchesEnabled = environment["SPLIT_COMPACT_MARKET_BATCHES"]?.toBooleanStrict() ?: false,
+        compactLimitDispatchEnabled = environment["SPLIT_COMPACT_LIMIT_DISPATCH"]?.toBooleanStrict() ?: false,
+        compactGtcResult32Enabled = environment["SPLIT_COMPACT_GTC_RESULT_32"]?.toBooleanStrict() ?: false,
+        compactGtcAdmission64Enabled = environment["SPLIT_COMPACT_GTC_ADMISSION_64"]?.toBooleanStrict() ?: false,
     )
+}
+
+internal fun readSplitTradingConfiguration(environment: Map<String, String>): SplitTradingConfiguration {
+    val manifestPath = Path.of(requireNotNull(environment["SPLIT_MANIFEST"]) { "SPLIT_MANIFEST 설정이 필요합니다" })
+    require(manifestPath.isAbsolute && Files.size(manifestPath) in 1..BoundedTradingStateCodec.MAX_MANIFEST_BYTES)
+    val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(manifestPath))
+    return splitTradingConfiguration(manifest, environment)
 }
 
 internal fun splitTradingSettings(environment: Map<String, String> = System.getenv()): SplitTradingNodeSettings {
@@ -191,10 +201,8 @@ internal fun splitTradingSettings(environment: Map<String, String> = System.gete
     fun required(name: String) = requireNotNull(environment[name]) { "$name 설정이 필요합니다" }
     val role = TradingServiceRole.parse(required("SPLIT_ROLE"))
     require(role == TradingServiceRole.FUNDS || role == TradingServiceRole.MATCHING)
-    val manifestPath = Path.of(required("SPLIT_MANIFEST"))
-    require(manifestPath.isAbsolute && Files.size(manifestPath) in 1..BoundedTradingStateCodec.MAX_MANIFEST_BYTES)
-    val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(manifestPath))
-    val configuration = splitTradingConfiguration(manifest, environment)
+    val configuration = readSplitTradingConfiguration(environment)
+    val manifest = configuration.topology.fundsManifest
     val matchingTargets = splitMatchingOwners(manifest, environment).mapNotNull { it.target }
     val transport =
         DevelopmentFundingSettings(

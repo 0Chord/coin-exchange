@@ -36,6 +36,8 @@ object ProductionScope {
                     "com.exchange.core.api.matching.application.port.MatchingEventPublisher",
                     "com.exchange.core.api.market.application.port.MarketConfigurationStore",
                     "com.exchange.core.api.trading.application.port.OrderQueryStore",
+                    "com.exchange.core.api.trading.application.port.FundsLedgerIngestionStore",
+                    "com.exchange.core.api.trading.application.port.FundsLedgerPublisher",
                 ),
             executors =
                 setOf(

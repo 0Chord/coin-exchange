@@ -235,6 +235,9 @@ tasks.named<Test>("test") {
         failOnNoDiscoveredTests.set(true)
         filter.isFailOnNoMatchingTests = true
     }
+    if (ciTestGroup == "general") {
+        testLogging.events("started", "passed", "failed", "skipped")
+    }
 }
 
 tasks.withType<Test> {

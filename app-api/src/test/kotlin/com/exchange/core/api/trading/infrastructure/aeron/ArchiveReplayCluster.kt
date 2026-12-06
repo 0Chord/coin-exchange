@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
+import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Publication
 import io.aeron.cluster.ElectionState
 import io.aeron.cluster.service.ClientSession
@@ -94,6 +95,8 @@ internal class ArchiveReplayCluster private constructor(
     }
 
     companion object {
+        private const val PARITY_QUORUM_STARTUP_TIMEOUT_MS = 45_000L
+        private val parityQuorumCanvassTimeoutNs = TimeUnit.SECONDS.toNanos(20)
         private val replicaPortOffsets = listOf(48, 64, 80, 96)
         val additionalPortOffsets: List<Int> = replicaPortOffsets.flatMap { it..it + 8 }
 
@@ -101,13 +104,25 @@ internal class ArchiveReplayCluster private constructor(
             funds: SplitTradingNodeSettings,
             matching: SplitTradingNodeSettings,
             fundsConnectionFactory: SplitOrderDeliveryConnectionFactory = AeronSplitOrderDeliveryConnectionFactory,
+            replicateMatching: Boolean = true,
+            fundsFollowerLedgerCapture: FollowerFundsLedgerCapture? = null,
         ): Pair<ArchiveReplayCluster, ArchiveReplayCluster> {
             val base = funds.transport.basePort
             val fundsPorts = listOf(base, base + replicaPortOffsets[0], base + replicaPortOffsets[1])
-            val matchingPorts = listOf(matching.transport.basePort, base + replicaPortOffsets[2], base + replicaPortOffsets[3])
+            val matchingPorts =
+                if (replicateMatching) {
+                    listOf(matching.transport.basePort, base + replicaPortOffsets[2], base + replicaPortOffsets[3])
+                } else {
+                    listOf(matching.transport.basePort)
+                }
             val fundsIngress = ingress(funds, fundsPorts)
             val matchingIngress = ingress(matching, matchingPorts)
-            val fundsCluster = launch(members(funds, fundsPorts, fundsIngress, matchingIngress), fundsConnectionFactory)
+            val fundsCluster =
+                launch(
+                    members(funds, fundsPorts, fundsIngress, matchingIngress),
+                    fundsConnectionFactory,
+                    fundsFollowerLedgerCapture,
+                )
             try {
                 return fundsCluster to launch(members(matching, matchingPorts, fundsIngress, matchingIngress))
             } catch (error: Throwable) {
@@ -152,26 +167,52 @@ internal class ArchiveReplayCluster private constructor(
         private fun launch(
             settings: List<SplitTradingNodeSettings>,
             orderConnectionFactory: SplitOrderDeliveryConnectionFactory = AeronSplitOrderDeliveryConnectionFactory,
+            fundsFollowerLedgerCapture: FollowerFundsLedgerCapture? = null,
         ): ArchiveReplayCluster {
             val applied = settings.map { AtomicLong() }
             val started = Collections.synchronizedList(mutableListOf<DevelopmentSplitTradingNode>())
             try {
-                // 각 멤버의 기동은 선거 완료를 기다리므로 과반을 동시에 시작한다.
+                // Each member waits for election completion, so the initial quorum starts concurrently.
                 val tasks =
                     settings.mapIndexed { memberId, member ->
                         Callable {
+                            val capture = if (memberId == 2) fundsFollowerLedgerCapture else null
+                            val parityQuorumMember = fundsFollowerLedgerCapture != null && memberId in 0..1
+                            val launchSettings =
+                                if (parityQuorumMember) {
+                                    member.copy(transport = member.transport.copy(startupTimeoutMs = PARITY_QUORUM_STARTUP_TIMEOUT_MS))
+                                } else {
+                                    member
+                                }
                             DevelopmentSplitTradingNode
                                 .start(
-                                    member,
+                                    launchSettings,
                                     orderConnectionFactory,
                                     AeronSplitResultDeliveryConnectionFactory,
-                                    serviceDecorator = { observe(it, applied[memberId]) },
+                                    serviceDecorator = { service ->
+                                        val observed = observe(service, applied[memberId])
+                                        capture?.decorate(observed, service) ?: observed
+                                    },
+                                    fundsArchiveFacts = capture?.facts,
+                                    fixtureStartupCanvassTimeoutNs = parityQuorumCanvassTimeoutNs.takeIf { parityQuorumMember },
                                 ).also(started::add)
                         }
                     }
                 val nodes =
                     Executors.newFixedThreadPool(settings.size).use { executor ->
-                        executor.invokeAll(tasks).map { it.get() }
+                        if (fundsFollowerLedgerCapture == null) {
+                            executor.invokeAll(tasks).map { it.get() }
+                        } else {
+                            require(settings.size == 3 && settings.all { it.role == TradingServiceRole.FUNDS })
+                            val quorum = executor.invokeAll(tasks.take(2)).map { it.get() }
+                            quorum.forEach { node ->
+                                assertEquals(parityQuorumCanvassTimeoutNs, node.consensusContext.startupCanvassTimeoutNs())
+                                assertEquals(PARITY_QUORUM_STARTUP_TIMEOUT_MS, node.settings.transport.startupTimeoutMs)
+                            }
+                            val leader = ArchiveReplayCluster(quorum, applied).awaitLeader()
+                            fundsFollowerLedgerCapture.arm(leader.memberId, leader.term)
+                            quorum + tasks[2].call()
+                        }
                     }
                 nodes.forEach { assertEquals(listOf(2, 2, 2), it.storageLevels) }
                 return ArchiveReplayCluster(nodes, applied)

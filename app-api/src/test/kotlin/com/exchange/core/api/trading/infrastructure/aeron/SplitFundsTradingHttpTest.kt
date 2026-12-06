@@ -4,12 +4,16 @@ import com.exchange.core.ExchangeCoreApplication
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
+import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
+import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
+import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
 import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecovery
 import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecoveryOrder
 import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCodec
@@ -69,11 +73,13 @@ import io.aeron.ChannelUri
 import io.aeron.Image
 import io.aeron.Publication
 import io.aeron.cluster.ClusterControl
+import io.aeron.cluster.RecordingLog
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.Cluster
 import io.aeron.cluster.service.ClusteredService
 import io.aeron.driver.MediaDriver
 import io.aeron.driver.ThreadingMode
+import io.aeron.logbuffer.FrameDescriptor
 import io.aeron.logbuffer.Header
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.UnsafeBuffer
@@ -81,6 +87,9 @@ import org.aopalliance.intercept.MethodInterceptor
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.aop.framework.Advised
 import org.springframework.beans.factory.BeanCreationException
 import org.springframework.beans.factory.config.BeanPostProcessor
@@ -102,6 +111,7 @@ import java.net.http.HttpResponse
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -114,6 +124,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.function.Supplier
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -633,6 +644,379 @@ class SplitFundsTradingHttpTest {
                             matchingCluster.assertHealthy()
                             fundsCluster.assertHealthy()
                         }
+                    }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("false, false, 0, 200", "true, false, 0, 200", "true, false, 10000, 202", "false, true, 10000, 202")
+    fun `funds2 follower ledger bytes match elected funds Archive through partial fill and cancel`(
+        deferred: Boolean,
+        reuseSettlementPostings: Boolean,
+        feePpm: Long,
+        expectedRefund: Long,
+    ) {
+        val basePort = testSettings.availablePorts(ArchiveReplayCluster.additionalPortOffsets)
+        val fees = MakerTakerFeeRates(makerFeeRate = FeeRate(feePpm), takerFeeRate = FeeRate(feePpm))
+        val manifest = directory.resolve("follower-ledger-parity.bin")
+        Files.write(manifest, BoundedTradingStateCodec().encodeManifest(testSettings.manifest(fees, 8)))
+        val fundsSettings = settings(manifest, TradingServiceRole.FUNDS, basePort, archiveQuery = true)
+        val matchingSettings = settings(manifest, TradingServiceRole.MATCHING, basePort, archiveQuery = true)
+        val capture = FollowerFundsLedgerCapture(deferSingleFill = deferred, reuseSettlementPostings = reuseSettlementPostings)
+        val (funds, matching) =
+            ArchiveReplayCluster.startBoth(fundsSettings, matchingSettings, fundsFollowerLedgerCapture = capture)
+        funds.use {
+            matching.use {
+                val leader = funds.awaitLeader()
+                assertTrue(leader.memberId in 0..1)
+                MediaDriver
+                    .launch(
+                        MediaDriver
+                            .Context()
+                            .aeronDirectoryName(directory.resolve("follower-ledger-client").toString())
+                            .dirDeleteOnShutdown(true)
+                            .threadingMode(ThreadingMode.SHARED),
+                    ).use { driver ->
+                        val endpoint = prepareArchiveTrading(driver, funds, matching, tradeCount = 5)
+                        val market = MarketId("BTC-USDT")
+                        val buyer = UserId("buyer")
+                        val seller = UserId("seller")
+                        val progress = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Progress)
+                        val cut =
+                            SplitOrderDeliveryClient(endpoint, 10_000).use { client ->
+                                for (user in listOf(buyer, seller)) {
+                                    val rotate = BoundedTradingCommand.Rotate(user, 0, 0)
+                                    assertEquals("ISSUED", client.request(SplitOrderDeliveryCommand.Control(rotate)).code)
+                                }
+                                val bid = OrderIntent(market, 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(3))
+                                val ask = OrderIntent(market, 1, Side.SELL, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1))
+                                val buy =
+                                    SplitOrderDeliveryCommand.Control(
+                                        BoundedTradingCommand.Admit(RequestToken(buyer, 0, 1, 1), bid),
+                                    )
+                                val sell =
+                                    SplitOrderDeliveryCommand.Control(
+                                        BoundedTradingCommand.Admit(RequestToken(seller, 0, 1, 1), ask),
+                                    )
+                                val accepted = client.request(buy)
+                                assertEquals("ACCEPTED", accepted.code)
+                                awaitArchiveSettlement(endpoint, 1)
+                                assertEquals("ACCEPTED", client.request(sell).code)
+                                awaitArchiveSettlement(endpoint, 2)
+                                val orderId = checkNotNull(accepted.control?.admission?.orderId)
+                                val cancel =
+                                    SplitOrderDeliveryCommand.Cancel(
+                                        RequestToken(buyer, 0, 1, 2),
+                                        CancelIntent(market, orderId, 1),
+                                    )
+                                val cancelled = client.request(cancel)
+                                assertEquals("ACCEPTED", cancelled.code)
+                                await("cancel settles through result 3") {
+                                    client
+                                        .request(progress)
+                                        .control
+                                        ?.markets
+                                        ?.single()
+                                        ?.settledResultThrough == 3L
+                                }
+                                assertEquals("ACCEPTED", client.request(cancel).code)
+                                checkNotNull(client.request(progress).control).appliedLogPosition
+                            }
+                        await("funds2 applied parity cut", { capture.invalidated ?: "captured through ${capture.through}" }) {
+                            capture.invalidated != null || capture.through >= cut
+                        }
+                        assertNull(capture.invalidated)
+                        assertEquals(if (deferred) 1L else 0L, capture.deferredSingleFills)
+                        val members =
+                            funds.memberSettings.map {
+                                SplitArchiveMember(it.transport.memberId, it.transport.driverDirectory, it.transport.clusterDirectory)
+                            }
+                        val configuration = funds.settings.configuration
+                        AeronSplitArchiveSource(members, funds.settings.clusterId, configuration.resultTopologySha256).use { source ->
+                            val transactions = capture.verifyThrough(source, configuration, cut, leader.term)
+                            assertEquals(
+                                listOf(
+                                    LedgerTransactionType.OPENING,
+                                    LedgerTransactionType.OPENING,
+                                    LedgerTransactionType.RESERVE,
+                                    LedgerTransactionType.RESERVE,
+                                    LedgerTransactionType.SETTLEMENT,
+                                    LedgerTransactionType.RELEASE,
+                                ),
+                                transactions.map { it.transactionType },
+                            )
+                            val buyerCredit =
+                                transactions.last().postings.single {
+                                    it.accountId == "USER:buyer:USDT:AVAILABLE" && it.side == LedgerPostingSide.CREDIT
+                                }
+                            assertEquals(expectedRefund, buyerCredit.amount.value)
+                            val chargedFees =
+                                transactions
+                                    .single { it.transactionType == LedgerTransactionType.SETTLEMENT }
+                                    .postings
+                                    .filter { it.accountId == "SYSTEM:USDT:FEE_REVENUE" }
+                                    .sumOf { it.amount.value }
+                            assertEquals(2 * 100 * feePpm / FeeRate.DENOMINATOR, chargedFees)
+                        }
+                        funds.stopLeader(leader)
+                        funds.awaitLeader(after = leader)
+                        SplitOrderDeliveryClient(endpoint, 10_000).use { client ->
+                            assertEquals("PROGRESS", client.request(progress).code)
+                        }
+                        await("old fixture capture invalidates on election") { capture.invalidated != null }
+                        AeronSplitArchiveSource(members, funds.settings.clusterId, configuration.resultTopologySha256).use { source ->
+                            assertFailsWith<IllegalStateException> {
+                                capture.verifyThrough(source, configuration, cut, leader.term)
+                            }
+                        }
+                        funds.assertHealthy()
+                        matching.assertHealthy()
+                    }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `one bounded Archive replay follows a growing cut and renews after leader replacement`(reuseRecordingLog: Boolean) {
+        val basePort = testSettings.availablePorts(ArchiveReplayCluster.additionalPortOffsets)
+        val fees = MakerTakerFeeRates(makerFeeRate = FeeRate.ZERO, takerFeeRate = FeeRate.ZERO)
+        val manifest = directory.resolve("archive-follow-replay.bin")
+        Files.write(manifest, BoundedTradingStateCodec().encodeManifest(testSettings.manifest(fees, 8)))
+        val fundsSettings = settings(manifest, TradingServiceRole.FUNDS, basePort, archiveQuery = true)
+        val matchingSettings = settings(manifest, TradingServiceRole.MATCHING, basePort, archiveQuery = true)
+        val (funds, matching) = ArchiveReplayCluster.startBoth(fundsSettings, matchingSettings, replicateMatching = false)
+
+        funds.use {
+            matching.use {
+                MediaDriver
+                    .launch(
+                        MediaDriver
+                            .Context()
+                            .aeronDirectoryName(directory.resolve("archive-follow-replay-client").toString())
+                            .dirDeleteOnShutdown(true)
+                            .threadingMode(ThreadingMode.SHARED),
+                    ).use { driver ->
+                        val endpoint = prepareArchiveTrading(driver, funds, matching, tradeCount = 5)
+                        val configuration = funds.settings.configuration
+                        val members =
+                            funds.memberSettings.map {
+                                SplitArchiveMember(it.transport.memberId, it.transport.driverDirectory, it.transport.clusterDirectory)
+                            }
+                        val clusterId = funds.settings.clusterId
+                        val metrics = ArchiveReplayReuseMetrics(reuseRecordingLog)
+                        val followingMembers =
+                            if (reuseRecordingLog) {
+                                members.map { member ->
+                                    val mirror = Files.createDirectory(directory.resolve("archive-follow-recording-${member.memberId}"))
+                                    member.copy(clusterDirectory = mirror)
+                                }
+                            } else {
+                                members
+                            }
+
+                        fun refreshFollowingRecordingLog(memberId: Int) {
+                            val fileName = RecordingLog.RECORDING_LOG_FILE_NAME
+                            val source = members.single { it.memberId == memberId }.clusterDirectory.resolve(fileName)
+                            val mirror = followingMembers.single { it.memberId == memberId }.clusterDirectory
+                            val replacement = Files.copy(source, mirror.resolve("replacement.log"))
+                            Files.move(replacement, mirror.resolve(fileName), REPLACE_EXISTING)
+                        }
+
+                        fun openSource(reuse: ArchiveReplayReuseMetrics? = null) =
+                            AeronSplitArchiveSource(
+                                if (reuse == null) members else followingMembers,
+                                clusterId,
+                                configuration.resultTopologySha256,
+                                replayReuse = reuse,
+                            )
+
+                        fun preparedPosition(user: String): Long =
+                            SplitOrderDeliveryClient(endpoint, 10_000).use { client ->
+                                val opening = OpeningBalance(user, UserId(user), AssetId("USDT"), Amount(100))
+                                val payload = DevelopmentBalanceCommandPayload(opening, user, Instant.EPOCH)
+                                val reply = client.request(SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Funding(payload)))
+                                assertEquals("PREPARED", reply.code)
+                                reply.appliedLogPosition
+                            }
+
+                        fun confirmRecorded(position: Long) {
+                            openSource().use { proof ->
+                                await("lookahead source reached $position") { proof.readThrough(0, position) {}.position == position }
+                            }
+                        }
+
+                        openSource(metrics).use { following ->
+                            openSource().use { finite ->
+                                val followedProjection =
+                                    SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureOrderQueryFacts = false)
+                                val finiteProjection =
+                                    SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureOrderQueryFacts = false)
+
+                                fun comparePage(
+                                    from: Long,
+                                    to: Long,
+                                    term: Long,
+                                ): List<FundsLedgerBatch> {
+                                    val current = funds.awaitLeader()
+                                    assertEquals(term, current.term)
+                                    assertTrue(current.committed >= to && current.applied >= to)
+
+                                    val actual = ArrayList<RecordedApplicationFrame>()
+                                    val expected = ArrayList<RecordedApplicationFrame>()
+                                    val followedRead =
+                                        if (reuseRecordingLog) {
+                                            following.readThroughWithLookahead(from, to) { actual.add(it) }
+                                        } else {
+                                            following.readThrough(from, to) { actual.add(it) }
+                                        }
+                                    val finiteRead = finite.readThrough(from, to) { expected.add(it) }
+                                    for (read in listOf(followedRead, finiteRead)) {
+                                        assertEquals(to, read.position)
+                                        assertEquals(term, read.leadershipTermId)
+                                        assertTrue(read.caughtUp && read.livePosition >= to)
+                                    }
+                                    assertEquals(to, actual.last().position)
+                                    assertEquals(term, actual.last().leadershipTermId)
+                                    assertEquals(expected.size, actual.size)
+                                    for ((stockFrame, followedFrame) in expected.zip(actual)) {
+                                        assertEquals(stockFrame.position, followedFrame.position)
+                                        assertEquals(stockFrame.leadershipTermId, followedFrame.leadershipTermId)
+                                        assertEquals(stockFrame.clusterSessionId, followedFrame.clusterSessionId)
+                                        assertEquals(stockFrame.timestamp, followedFrame.timestamp)
+                                        assertContentEquals(stockFrame.bytes, followedFrame.bytes)
+                                    }
+                                    val expectedBatches = expected.flatMap(finiteProjection::applyLedger)
+                                    val actualBatches = actual.flatMap(followedProjection::applyLedger)
+                                    assertEquals(expectedBatches.size, actualBatches.size)
+                                    for ((stockBatch, followedBatch) in expectedBatches.zip(actualBatches)) {
+                                        assertContentEquals(
+                                            FundsLedgerBatchCodec.encode(stockBatch),
+                                            FundsLedgerBatchCodec.encode(followedBatch),
+                                        )
+                                    }
+                                    return actualBatches
+                                }
+
+                                val leader = funds.awaitLeader()
+                                if (reuseRecordingLog) refreshFollowingRecordingLog(leader.memberId)
+                                val first = preparedPosition("archive-follow-first")
+                                val bufferedSecond =
+                                    if (reuseRecordingLog) {
+                                        preparedPosition("archive-follow-second").also(::confirmRecorded)
+                                    } else {
+                                        null
+                                    }
+                                assertEquals(listOf(1L, 2L, 3L), comparePage(0, first, leader.term).map { it.sequence })
+                                assertEquals(if (reuseRecordingLog) 1L else 0L, metrics.lookaheadOfferedPages.sum())
+                                assertEquals(1L, metrics.replayStarts.sum())
+                                assertEquals(0L, metrics.reusedPages.sum())
+
+                                val idle =
+                                    if (reuseRecordingLog) {
+                                        following.readThroughWithLookahead(
+                                            first,
+                                            first,
+                                        ) { error("idle replay emitted an application frame") }
+                                    } else {
+                                        following.readThrough(first, first) { error("idle replay emitted an application frame") }
+                                    }
+                                assertEquals(first, idle.position)
+                                assertTrue(idle.caughtUp)
+                                assertEquals(1L, metrics.replayStarts.sum())
+                                assertEquals(0L, metrics.reusedPages.sum())
+
+                                val second = bufferedSecond ?: preparedPosition("archive-follow-second")
+                                assertTrue(first < second && second < TradingAeronRuntime.TERM_LENGTH_BYTES)
+                                val beforeReplacement =
+                                    LedgerPublicationPosition(second, comparePage(first, second, leader.term).single().sequence)
+                                assertEquals(4L, beforeReplacement.ledgerSequence)
+                                assertEquals(1L, metrics.replayStarts.sum())
+                                assertEquals(1L, metrics.reusedPages.sum())
+                                assertEquals(0L, metrics.boundaryReopens.sum())
+                                assertEquals(if (reuseRecordingLog) 1L else 0L, metrics.recordingLogHandleReusedPages.sum())
+                                if (bufferedSecond != null) {
+                                    assertTrue(metrics.previouslyOfferedBytesConsumed.sum() >= second - first)
+                                    val cutInsideFrame = second - FrameDescriptor.FRAME_ALIGNMENT
+                                    assertTrue(cutInsideFrame > first)
+                                    openSource(ArchiveReplayReuseMetrics()).use { partial ->
+                                        assertEquals(first, partial.readThroughWithLookahead(0, first) {}.position)
+                                        val leaked = ArrayList<RecordedApplicationFrame>()
+                                        val read =
+                                            runCatching { partial.readThroughWithLookahead(first, cutInsideFrame) { leaked.add(it) } }
+                                        assertTrue(leaked.isEmpty(), "incomplete cut emitted a frame: $leaked")
+                                        read.getOrNull()?.let { assertTrue(it.position in first..cutInsideFrame) }
+                                    }
+                                }
+
+                                val saved =
+                                    if (reuseRecordingLog) {
+                                        refreshFollowingRecordingLog(leader.memberId)
+                                        val afterReplacement = preparedPosition("archive-follow-replaced-recording-log")
+                                        // Leave a complete old-term frame inside the accepted raw window before electing another leader.
+                                        preparedPosition("archive-follow-buffered-before-election").also(::confirmRecorded)
+                                        val batch = comparePage(second, afterReplacement, leader.term).single()
+                                        assertEquals(5L, batch.sequence)
+                                        assertEquals(1L, metrics.recordingLogOverlapChecks.sum())
+                                        assertEquals(2L, metrics.replayStarts.sum())
+                                        LedgerPublicationPosition(afterReplacement, batch.sequence)
+                                    } else {
+                                        beforeReplacement
+                                    }
+
+                                val oldLeader = funds.awaitLeader()
+                                funds.stopLeader(oldLeader)
+                                val successor = funds.awaitLeader(after = oldLeader)
+                                if (reuseRecordingLog) refreshFollowingRecordingLog(successor.memberId)
+                                val third = preparedPosition("archive-follow-third")
+                                val afterRollover = comparePage(saved.logPosition, third, successor.term)
+                                val expectedSequences =
+                                    if (reuseRecordingLog) {
+                                        listOf(saved.ledgerSequence + 1, saved.ledgerSequence + 2)
+                                    } else {
+                                        listOf(saved.ledgerSequence + 1)
+                                    }
+                                assertEquals(expectedSequences, afterRollover.map { it.sequence })
+                                assertEquals(if (reuseRecordingLog) 3L else 2L, metrics.replayStarts.sum())
+                                assertEquals(if (reuseRecordingLog) 4L else 3L, metrics.verifiedPages.sum())
+                                assertEquals(0L, metrics.recordingLogFreshFallbacks.sum())
+                                assertEquals(if (reuseRecordingLog) 1L else 0L, metrics.recordingLogHandleReusedPages.sum())
+                                assertNull(metrics.fallbackReason)
+
+                                val sent = ArrayList<LedgerPublicationFrame>()
+                                val checkpoint =
+                                    object : FundsLedgerPublisher {
+                                        override fun resumePosition(): LedgerPublicationPosition = saved
+
+                                        override fun publish(frames: List<LedgerPublicationFrame>) {
+                                            sent.addAll(frames)
+                                        }
+
+                                        override fun close() = Unit
+                                    }
+                                ArchiveFundsLedgerPublication(
+                                    openSource(),
+                                    configuration,
+                                    checkpoint,
+                                    ledgerOnlyReplay = true,
+                                ).use { publication ->
+                                    assertEquals(saved, publication.start())
+                                    assertTrue(sent.isEmpty())
+                                    assertEquals(
+                                        LedgerPublicationPosition(third, afterRollover.last().sequence),
+                                        publication.publishThrough(third),
+                                    )
+                                }
+                                val restartedBatches = sent.flatMap { it.batches }
+                                assertEquals(afterRollover.size, restartedBatches.size)
+                                for ((expected, actual) in afterRollover.zip(restartedBatches)) {
+                                    assertContentEquals(FundsLedgerBatchCodec.encode(expected), FundsLedgerBatchCodec.encode(actual))
+                                }
+                            }
+                        }
+                        funds.assertHealthy()
+                        matching.assertHealthy()
                     }
             }
         }
@@ -2422,6 +2806,9 @@ class SplitFundsTradingHttpTest {
             queryWas(harness, decorate = { store ->
                 actualStore.set(store)
                 object : OrderQueryFeedStore by store {
+                    // 이 시험은 한 정산 결과의 커밋 전후를 직접 관측한다.
+                    override fun applySettlementPage(facts: List<SettlementFact>): Long = facts.map(::applySettlement).last()
+
                     override fun applySettlement(fact: SettlementFact): Long {
                         val through = store.applySettlement(fact)
                         if (fact.fills.isNotEmpty() && committedFact.compareAndSet(null, fact)) {
@@ -2695,6 +3082,9 @@ class SplitFundsTradingHttpTest {
             val followUpCommit = CallbackGate()
             queryWas(harness, decorate = { store ->
                 object : OrderQueryFeedStore by store {
+                    // 이 시험은 한 정산 결과의 커밋 전후를 직접 관측한다.
+                    override fun applySettlementPage(facts: List<SettlementFact>): Long = facts.map(::applySettlement).last()
+
                     override fun applySettlement(fact: SettlementFact): Long {
                         // 매칭 및 자금 반영 뒤, 실제 PostgreSQL 트랜잭션 시작 전에 정산 저장만 기다린다.
                         when (fact.resultSequence) {

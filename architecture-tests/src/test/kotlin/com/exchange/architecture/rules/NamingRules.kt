@@ -447,7 +447,15 @@ object NamingRules {
             .should(
                 condition("Publisher 포트 이름·위치를 지킨다") { t ->
                     name(t, input, "publisher-port", "Publisher") + shape(t, input, "publisher-port", !t.isAnnotation, "일반 인터페이스") +
-                        position(t, input, "publisher-port", listOf(area(policy, "matching-ports")))
+                        position(
+                            t,
+                            input,
+                            "publisher-port",
+                            policy.naming.publisherTargets.values
+                                .map { it.port }
+                                .distinct()
+                                .map { area(policy, it) },
+                        )
                 },
             ).allowEmptyShould(true)
 
@@ -458,30 +466,30 @@ object NamingRules {
         classes()
             .that(publisherImplementationTargets(input))
             .should(
-                condition("실제 Publisher 구현과 저장·미저장 위치를 지킨다") { t ->
-                    val prefix =
-                        policy.naming.publisherTargets.keys
-                            .singleOrNull(t.simpleName::startsWith)
-                    name(t, input, "publisher-implementation", "Publisher", setOf("Persistent", "NoOp")) +
-                        shape(
-                            t,
-                            input,
-                            "publisher-implementation",
-                            actualPorts(t, input, "Publisher").isNotEmpty() && !t.isEnum && !t.isAnnotation,
-                            "내부 Publisher 포트 구현",
-                        ) +
-                        if (prefix ==
-                            null
-                        ) {
-                            emptyList()
-                        } else {
-                            position(
+                condition("Publisher 구현이 담당 포트와 해당 구현 위치를 지킨다") { t ->
+                    val targets = policy.naming.publisherTargets
+                    val location = targets.entries.singleOrNull { t.simpleName.startsWith(it.key) }?.value
+                    val ports = actualPorts(t, input, "Publisher")
+                    val failures =
+                        name(t, input, "publisher-implementation", "Publisher", targets.keys) +
+                            shape(
                                 t,
                                 input,
                                 "publisher-implementation",
-                                listOf(area(policy, policy.naming.publisherTargets.getValue(prefix))),
+                                ports.isNotEmpty() && !t.isEnum && !t.isAnnotation,
+                                "내부 Publisher 포트 구현",
                             )
+                    if (location == null) return@condition failures
+                    val expected = area(policy, location.port)
+                    val wrongPorts =
+                        ports.filter {
+                            input.modules.getValue(it.name) != expected.module ||
+                                it.packageName != expected.packageName
                         }
+                    failures +
+                        wrongPorts.map {
+                            violation(t, input, "publisher-implementation", "publisherArea", it.name, expected.packageName)
+                        } + position(t, input, "publisher-implementation", listOf(area(policy, location.implementation)))
                 },
             ).allowEmptyShould(true)
 

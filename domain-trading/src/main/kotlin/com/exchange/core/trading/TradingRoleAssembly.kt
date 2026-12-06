@@ -105,6 +105,7 @@ object TradingRoleAssembly {
         queryRetention: QueryRetentionConfiguration? = null,
         persistRecoveryLedger: Boolean = false,
         archiveFacts: FundsArchiveFacts? = null,
+        directDispatchReads: Boolean = false,
     ): BoundedFundingState {
         topology.validate(declaration, TradingServiceRole.FUNDS)
         return BoundedFundingState(
@@ -114,6 +115,7 @@ object TradingRoleAssembly {
             resultLimits = resultLimits,
             persistRecoveryLedger = persistRecoveryLedger,
             archiveFacts = archiveFacts,
+            directDispatchReads = directDispatchReads,
         )
     }
 

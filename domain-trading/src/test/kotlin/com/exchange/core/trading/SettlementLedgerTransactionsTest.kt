@@ -142,6 +142,48 @@ class SettlementLedgerTransactionsTest {
         }
     }
 
+    @Test
+    fun `reused postings match fresh plans and each transaction keeps its own identity`() {
+        val cached = SettlementLedgerTransactions(reusePostingLists = true)
+        val policy = policy(makerRate = 10_000, takerRate = 20_000)
+        val seller = reservation("seller", "sell", Side.SELL, price = 90, policy = policy)
+        val buyer = reservation("buyer", "buy", Side.BUY, price = 100, feeReserve = 4, policy = policy)
+        val settled =
+            listOf(90L, 100L).associateWith { price ->
+                calculator.calculate(market, seller, Price(price), Quantity(2), LiquidityRole.MAKER) to
+                    calculator.calculate(market, buyer, Price(price), Quantity(2), LiquidityRole.TAKER)
+            }
+        for ((index, price) in listOf(100L, 100L, 90L, 90L, 100L).withIndex()) {
+            val (makerPlan, takerPlan) = settled.getValue(price)
+            val sequence = index.toLong() + 1L
+            val id = "settlement-$sequence"
+            val occurredAt = time.plusSeconds(sequence)
+            val expected = transactions.create(market, sequence, seller, makerPlan, buyer, takerPlan, id, occurredAt)
+            val observed = cached.create(market, sequence, seller, makerPlan, buyer, takerPlan, id, occurredAt)
+            assertEquals(expected.postings, observed.postings)
+            assertEquals(expected.transactionType, observed.transactionType)
+            assertEquals(id, observed.ledgerTransactionId)
+            assertEquals("MATCHING:BTC-USDT:$sequence", observed.sourceEventId)
+            assertEquals(occurredAt, observed.occurredAt)
+        }
+        val (makerPlan, takerPlan) = settled.getValue(100L)
+        assertFailsWith<IllegalArgumentException> {
+            cached.create(
+                market,
+                6,
+                seller,
+                makerPlan.copy(creditAmount = Amount(1)),
+                buyer,
+                takerPlan,
+                "unbalanced",
+                time,
+            )
+        }
+        val expected = transactions.create(market, 7, seller, makerPlan, buyer, takerPlan, "after-failure", time)
+        val afterFailure = cached.create(market, 7, seller, makerPlan, buyer, takerPlan, "after-failure", time)
+        assertEquals(expected.postings, afterFailure.postings)
+    }
+
     private fun reservation(
         userId: String,
         orderId: String,

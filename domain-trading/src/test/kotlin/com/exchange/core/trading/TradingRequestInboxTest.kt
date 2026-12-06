@@ -20,6 +20,16 @@ class TradingRequestInboxTest {
     private val limits = TradingResourceLimits(requestWindow = 4, maxInboxEntries = 4)
 
     @Test
+    fun `식별자의 UTF-8 크기를 그대로 계산하고 빈 문자열과 잘못된 유니코드를 거절한다`() {
+        for (value in listOf("user-1", " 한글🚀", "é", "\u0001x")) {
+            assertEquals(value.encodeToByteArray().size, tradingTextBytes(value))
+        }
+        for (value in listOf("", " \t\u00a0", "user\u0000", "\uD800", "\uDC00", "\uD800x")) {
+            assertFailsWith<IllegalArgumentException> { tradingTextBytes(value) }
+        }
+    }
+
+    @Test
     fun `시장가 예산 원본의 기록과 ACK는 같은 보관 크기를 사용한다`() {
         val budgetIntent = OrderIntent(MarketId("BTC-USDT"), 7, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(300))
         val bytes = TradingRequestInbox.canonicalEntryBytes(user, budgetIntent)

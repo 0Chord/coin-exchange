@@ -114,17 +114,18 @@ internal data class SplitResultDeliveryReply(
 /** 결과는 schema89의 독립 프레임 하나로 보내며 ID·원본·정책을 외부 설정에서 보충하지 않는다. */
 internal class SplitResultDeliveryCodec(
     private val inputContractVersion: Int = 1,
+    private val batchCompressionEnabled: Boolean = false,
+    val fixtureCompactGtcResultProof: Boolean = false,
 ) {
     private val fields = SplitOrderDeliveryCodec(inputContractVersion)
-    private var batchCompressionEnabled = false
 
-    constructor(inputContractVersion: Int, batchCompressionEnabled: Boolean) : this(inputContractVersion) {
-        require(!batchCompressionEnabled || inputContractVersion == 2) { "result batch compression requires input contract 2" }
-        this.batchCompressionEnabled = batchCompressionEnabled
-    }
+    var fixtureCompactGtcProofRows: Long = 0
+        private set
 
     init {
         require(inputContractVersion in 1..2) { "unsupported result input contract" }
+        require(!batchCompressionEnabled || inputContractVersion == 2) { "result batch compression requires input contract 2" }
+        require(!fixtureCompactGtcResultProof || inputContractVersion == 2) { "compact GTC result proof requires input contract 2" }
     }
 
     fun encode(
@@ -178,6 +179,7 @@ internal class SplitResultDeliveryCodec(
         offset: Int = 0,
         length: Int = bytes.size - offset,
         allowImmediateLimitCompact: Boolean = true,
+        allowCompactGtc32: Boolean = true,
     ): SplitResultDeliveryEnvelope =
         AdmissionMessageFormat.readValues {
             val flags = frameFlags(bytes, offset, length, COMMAND_KIND)
@@ -190,6 +192,9 @@ internal class SplitResultDeliveryCodec(
                 require(
                     allowImmediateLimitCompact || !compactFormat.hasImmediateLimitOrders,
                 ) { "immediate limit compact batch is disabled" }
+                require(allowCompactGtc32 || compactFormat != CompactFormat.LIMIT_GTC_32) {
+                    "32-entry GTC compact batch is disabled"
+                }
                 if (compactFlags == compactFormat.plainFlag) {
                     return@readValues readCompactBatch(bytes, bodyOffset, bodyLength, compactFormat, independentSequences)
                 }
@@ -252,12 +257,14 @@ internal class SplitResultDeliveryCodec(
         results: List<MatchingResultEnvelope>,
         maxFrameBytes: Int,
         allowMarket: Boolean = false,
+        allowCompactGtc32: Boolean = false,
     ): ByteArray? {
         require(correlationId >= 0 && maxFrameBytes in HEADER_BYTES + 1..MAX_MESSAGE_BYTES)
-        if (inputContractVersion != 2 || !compactCount(results.size)) return null
+        val compactGtc32 = allowCompactGtc32 && results.size == COMPACT_GTC_32_ENTRIES
+        if (inputContractVersion != 2 || !(compactGtc32 || compactCount(results.size))) return null
         val first = results.first()
         val market = first.input.order.orderType == OrderType.MARKET
-        if (market && !allowMarket) return null
+        if (market && (!allowMarket || compactGtc32)) return null
         val firstSequence = first.resultSequence
         val firstDispatch = first.input.dispatchSequence
         val firstEngine = first.engineSequenceBefore
@@ -272,11 +279,20 @@ internal class SplitResultDeliveryCodec(
         val anchor = first.input
         val origins = ArrayList<FundsOrderDispatch>(results.size + 1)
         val originIndices = HashMap<Long, Int>(results.size * 2)
+        val allowImmediateLimitOrders = !market && !compactGtc32
 
         fun reference(origin: FundsOrderDispatch): Int {
             val known = originIndices[origin.dispatchSequence]
             if (known != null) return if (origins[known - 1] == origin) known else 0
-            if (!isSparseOrigin(anchor, origin, allowMarket = market, allowLimitIoc = !market, allowLimitFok = !market)) return 0
+            val sparse =
+                isSparseOrigin(
+                    anchor,
+                    origin,
+                    allowMarket = market,
+                    allowLimitIoc = allowImmediateLimitOrders,
+                    allowLimitFok = allowImmediateLimitOrders,
+                )
+            if (!sparse) return 0
             origins.add(origin)
             originIndices[origin.dispatchSequence] = origins.size
             return origins.size
@@ -293,7 +309,7 @@ internal class SplitResultDeliveryCodec(
         var containsLimitFok = false
         for ((index, result) in results.withIndex()) {
             val timeInForce = result.input.order.timeInForce
-            if (timeInForce == TimeInForce.GTD) return null
+            if (timeInForce == TimeInForce.GTD || (compactGtc32 && timeInForce != TimeInForce.GTC)) return null
             val eventCount = if (market || timeInForce != TimeInForce.GTC) 2 else 1
             if (result.stream != first.stream || result.resultSequence != firstSequence + index ||
                 result.input.dispatchSequence != firstDispatch + index || result.engineSequenceBefore != expectedEngine ||
@@ -359,6 +375,7 @@ internal class SplitResultDeliveryCodec(
         previousMakerQuantity.fill(0)
         val compactFormat =
             when {
+                compactGtc32 -> CompactFormat.LIMIT_GTC_32
                 market -> CompactFormat.MARKET
                 containsLimitFok -> CompactFormat.LIMIT_WITH_FOK
                 containsLimitIoc -> CompactFormat.LIMIT_WITH_IOC
@@ -463,7 +480,11 @@ internal class SplitResultDeliveryCodec(
 
         val correlationId = readCompactUnsigned(input)
         val wireCount = readCompactUnsigned(input)
-        require(wireCount <= MAX_COMPACT_BATCH_ENTRIES && compactCount(wireCount.toInt()))
+        if (format == CompactFormat.LIMIT_GTC_32) {
+            require(wireCount == COMPACT_GTC_32_ENTRIES.toLong())
+        } else {
+            require(wireCount <= MAX_COMPACT_BATCH_ENTRIES && compactCount(wireCount.toInt()))
+        }
         val count = wireCount.toInt()
         val firstSequence = readCompactUnsigned(input)
         val firstEngine = readCompactUnsigned(input)
@@ -482,6 +503,13 @@ internal class SplitResultDeliveryCodec(
             firstDispatch in 1..firstSequence && anchor.order.orderType == takerType &&
                 isSparseOrigin(anchor, anchor, allowMarket = market, allowLimitIoc = allowLimitIoc, allowLimitFok = allowLimitFok),
         )
+
+        val proveGtcRows =
+            fixtureCompactGtcResultProof && (format == CompactFormat.LIMIT_GTC || format == CompactFormat.LIMIT_GTC_32)
+        if (proveGtcRows) {
+            requireContext(stream, anchor.context)
+            require(anchor.stream == dispatchStream(stream)) { "result original stream or context differs" }
+        }
 
         val origins = ArrayList<FundsOrderDispatch>(originCount)
         val originSequences = HashSet<Long>(originCount)
@@ -655,7 +683,10 @@ internal class SplitResultDeliveryCodec(
                     events = events,
                     effects = effects,
                 )
-            requireResult(result)
+            // GTC rows share the checked anchor's stream and context. Sparse origins derive the
+            // order and reservation identity from each distinct sequence. The row checks above fix
+            // the two effects and the one trade, including their quantities and engine order.
+            if (!proveGtcRows) requireResult(result)
             expandedBytes += maximumResultFrameBytes(result.canonicalBytes, eventCount, inputContractVersion)
             require(expandedBytes <= MAX_MESSAGE_BYTES) { "expanded settlement batch exceeds frame limit" }
             results.add(result)
@@ -664,6 +695,7 @@ internal class SplitResultDeliveryCodec(
         require(format != CompactFormat.LIMIT_WITH_IOC || containsLimitIoc) { "limit IOC result batch has no IOC" }
         require(!allowLimitFok || containsLimitFok) { "limit FOK result batch has no FOK" }
         require(nextOrigin == originCount + 1 && input.isAtEnd) { "unused compact result origin or trailing data" }
+        if (proveGtcRows) fixtureCompactGtcProofRows += count
         return SplitResultDeliveryEnvelope(correlationId, SplitResultDeliveryCommand.ApplyBatch(results))
     }
 
@@ -1416,14 +1448,7 @@ internal class SplitResultDeliveryCodec(
         require(value.eventCount <= MAX_RESULT_EVENTS && value.effects.size <= MAX_RESULT_EVENTS + 1)
         require(value.engineSequenceBefore >= 0 && value.engineSequenceAfter >= value.engineSequenceBefore)
         requireContext(value.stream, value.input.context)
-        val dispatchStream =
-            FundsDispatchStream(
-                value.stream.fundsLineage,
-                value.stream.matchingLineage,
-                value.stream.marketId,
-                value.stream.ownershipEpoch,
-                value.stream.configurationVersion,
-            )
+        val dispatchStream = dispatchStream(value.stream)
 
         fun original(input: FundsOrderDispatch) {
             require(input.inputContractVersion == inputContractVersion)
@@ -1591,6 +1616,15 @@ internal class SplitResultDeliveryCodec(
         }
     }
 
+    private fun dispatchStream(stream: MatchingResultStream): FundsDispatchStream =
+        FundsDispatchStream(
+            stream.fundsLineage,
+            stream.matchingLineage,
+            stream.marketId,
+            stream.ownershipEpoch,
+            stream.configurationVersion,
+        )
+
     private fun requireContext(
         stream: MatchingResultStream,
         context: TradingMarketContext,
@@ -1619,6 +1653,7 @@ internal class SplitResultDeliveryCodec(
         MARKET(12, 13),
         LIMIT_WITH_IOC(14, 15),
         LIMIT_WITH_FOK(16, 17),
+        LIMIT_GTC_32(20, 21),
         ;
 
         val hasImmediateLimitOrders: Boolean get() = this == LIMIT_WITH_IOC || this == LIMIT_WITH_FOK
@@ -1630,6 +1665,7 @@ internal class SplitResultDeliveryCodec(
                     12, 13 -> MARKET
                     14, 15 -> LIMIT_WITH_IOC
                     16, 17 -> LIMIT_WITH_FOK
+                    20, 21 -> LIMIT_GTC_32
                     else -> null
                 }
         }
@@ -1850,6 +1886,7 @@ internal class SplitResultDeliveryCodec(
         const val MAX_BODY_BYTES = MAX_MESSAGE_BYTES - HEADER_BYTES
         const val MAX_BATCH_ENTRIES = 64
         const val MAX_COMPACT_BATCH_ENTRIES = 96
+        const val COMPACT_GTC_32_ENTRIES = 32
         const val MAX_RESULT_EVENTS = 16_384
         private const val SCHEMA = 89
         private const val COMMAND_KIND = 1

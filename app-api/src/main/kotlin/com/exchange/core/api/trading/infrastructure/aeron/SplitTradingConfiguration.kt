@@ -67,6 +67,9 @@ internal class SplitTradingConfiguration(
     val directResultReads: Boolean = false,
     val dispatchBatchCompressionEnabled: Boolean = false,
     val compactMarketBatchesEnabled: Boolean = false,
+    val compactLimitDispatchEnabled: Boolean = false,
+    val compactGtcResult32Enabled: Boolean = false,
+    val compactGtcAdmission64Enabled: Boolean = false,
 ) {
     val matchingDeclarations: List<TradingRoleDeclaration> =
         Collections.unmodifiableList(matchingDeclarations.sortedWith(compareBy({ it.lineage.high }, { it.lineage.low })))
@@ -111,6 +114,9 @@ internal class SplitTradingConfiguration(
             directResultReads,
             dispatchBatchCompressionEnabled,
             compactMarketBatchesEnabled,
+            compactLimitDispatchEnabled,
+            compactGtcResult32Enabled,
+            compactGtcAdmission64Enabled,
         )
     }
 
@@ -152,7 +158,10 @@ internal class SplitTradingConfiguration(
         require(!resultBatchCompressionEnabled || inputContractVersion == 2) { "결과 배치 압축은 입력 계약 2가 필요합니다" }
         require(!dispatchBatchCompressionEnabled || transferBatchEnabled) { "주문 배치 압축은 전송 배치가 필요합니다" }
         require(!compactResultBatchEnabled || transferBatchEnabled) { "압축 정산 형식은 전송 배치가 필요합니다" }
+        require(!compactGtcAdmission64Enabled || inputContractVersion == 2) { "64건 GTC 접수에는 입력 계약 2가 필요합니다" }
+        require(!compactGtcResult32Enabled || compactResultBatchEnabled) { "32건 GTC 묶음에는 압축 정산 설정이 필요합니다" }
         require(!compactMarketBatchesEnabled || compactResultBatchEnabled) { "시장가 묶음 전송에는 압축 정산 설정이 필요합니다" }
+        require(!compactLimitDispatchEnabled || transferBatchEnabled) { "지정가 묶음 형식은 전송 배치가 필요합니다" }
         require(compactResultBatchEnabled || resultDeliveryLimits.maxReadEntries <= SplitResultDeliveryCodec.MAX_BATCH_ENTRIES) {
             "64건을 넘는 결과 조회는 압축 정산 형식이 필요합니다"
         }
@@ -197,6 +206,7 @@ internal class SplitTradingConfiguration(
     fun funds(
         persistRecoveryLedger: Boolean = false,
         archiveFacts: FundsArchiveFacts? = null,
+        directDispatchReads: Boolean = false,
     ): BoundedFundingState =
         TradingRoleAssembly.funds(
             topology,
@@ -208,6 +218,7 @@ internal class SplitTradingConfiguration(
             queryRetention,
             persistRecoveryLedger = persistRecoveryLedger,
             archiveFacts = archiveFacts,
+            directDispatchReads = directDispatchReads,
         )
 
     fun matching(): ReservedMatchingState =
@@ -220,13 +231,13 @@ internal class SplitTradingConfiguration(
             archiveQueryEnabled,
         )
 
-    fun settlementCalculator(): OrderSettlementCalculator {
+    fun settlementCalculator(reuseSettlementPostings: Boolean = false): OrderSettlementCalculator {
         val fees = TradingFeeReserveCalculator()
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
             reservations(),
             fees,
-            SettlementLedgerTransactions(),
+            SettlementLedgerTransactions(reusePostingLists = reuseSettlementPostings),
         )
     }
 
@@ -303,6 +314,8 @@ internal class SplitTradingConfiguration(
             if (archiveQueryEnabled) out.writeUTF("archive-query-v1")
             if (dispatchBatchCompressionEnabled) out.writeUTF("compressed-dispatch-batch-v1")
             if (compactMarketBatchesEnabled) out.writeUTF("market-transport-batches-v1")
+            if (compactLimitDispatchEnabled) out.writeUTF("limit-gtc-dispatch-batch-v1")
+            if (compactGtcAdmission64Enabled) out.writeUTF("compact-gtc-admission-64-v1;version=0x5402")
             if (compactResultBatchEnabled) out.writeUTF("limit-ioc-admission-batch-v1")
             if (inputContractVersion == 2) out.writeUTF("limit-fok-admission-batch-v1")
         }
@@ -319,6 +332,7 @@ internal class SplitTradingConfiguration(
             if (recoveryLedgerConfigured) out.writeUTF("funds-recovery-ledger-v1")
             if (resultBatchCompressionEnabled) out.writeUTF(SplitBatchCompression.WIRE_CAPABILITY)
             if (compactResultBatchEnabled) out.writeUTF("compact-result-batch-v3;limit-fok=16,17")
+            if (compactGtcResult32Enabled) out.writeUTF("compact-result-gtc-32-v1;flags=20,21")
         }
 
     private fun writeOrderDeliveryLimits(out: DataOutputStream) =

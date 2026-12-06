@@ -13,6 +13,11 @@ import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.OrderQueryOrderState
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.port.LedgerIngestionPosition
+import com.exchange.core.api.trading.application.port.LedgerIngestionPositionChangedException
+import com.exchange.core.api.trading.application.port.LedgerIngestionRecord
+import com.exchange.core.api.trading.application.port.LedgerIngestionSource
+import com.exchange.core.api.trading.application.port.LedgerIngestionStoreUnavailableException
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
 import com.exchange.core.api.trading.application.port.OrderQueryOriginsPendingException
@@ -81,7 +86,10 @@ import org.springframework.aop.framework.ProxyFactory
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
 import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.transaction.support.TransactionTemplate
@@ -119,9 +127,14 @@ class PostgresOrderQueryFeedStoreTest {
         migratedFillFixture = storeFillHistoryBeforeUpgrade()
         migrations.target("15").load().migrate()
         migratedLedgerFixture = fixture()
-        migratedLedgerFixture.feed.applyLedgerPage(listOf(migratedLedgerFixture.ledgerBatch(1)))
         migratedBalanceFixture = fixture(supportedOnlyA = true)
-        migratedBalanceFixture.feed.applyLedgerPage(listOf(migratedBalanceFixture.ledgerBatch(1)))
+        for (fixture in listOf(migratedLedgerFixture, migratedBalanceFixture)) {
+            // V15 시점의 저장 경로로 V22에 추가된 Kafka 소유권 검사 전에 기존 데이터를 만든다.
+            fixture.query.withTransaction {
+                fixture.query.lockedProgress()
+                fixture.feed.writeLedgerPageWithLock(listOf(fixture.ledgerBatch(1)), fixture.feed.readLedgerHead())
+            }
+        }
         // 이전 실행 버전의 LIMIT JSON에는 시장가 필드가 없었다. 그 형식을 실제 migration에 넘긴다.
         jdbc.jdbcTemplate.execute(
             """
@@ -547,6 +560,79 @@ class PostgresOrderQueryFeedStoreTest {
     }
 
     @Test
+    fun `금융 완료 페이지의 마지막 위치 쓰기가 실패하면 앞 주문의 완료도 롤백한다`() {
+        val f = fixture(settlementEnabled = true)
+        val maker = f.input(1, side = Side.SELL, quantity = 2)
+        val first = f.input(2, quantity = 1)
+        val second = f.input(3, quantity = 1)
+        val settlements =
+            listOf(maker, first, second).map { input ->
+                f.admit(input)
+                val result = assertNotNull(f.owner.apply(input).result)
+                f.match(result)
+                f.settlement(result)
+            }
+        val market = first.order.marketId.value
+        f.verify(3, 3)
+        val watermark = f.watermark(3)
+        assertFailsWith<OrderQueryUnavailableException> { f.feed.applyFinancialPage(1, watermark) }
+        assertEquals(3L, f.feed.applySettlementPage(settlements))
+        val before = f.feed.progress()
+        val firstPending = f.read(first).record
+        val secondPending = f.read(second).record
+        assertEquals(OrderQueryFinancialStatus.PENDING, firstPending?.financialStatus)
+        assertEquals(OrderQueryFinancialStatus.PENDING, secondPending?.financialStatus)
+
+        jdbc.jdbcTemplate.execute(
+            """
+            create function order_query.reject_financial_page_cursor() returns trigger language plpgsql as '
+            begin
+                if old.financial_through <> 2 or not exists (
+                    select 1 from order_query.order_record where namespace = new.namespace and market_id = new.market_id
+                        and order_id = tg_argv[0] and cast(record_payload ->> ''financialThrough'' as bigint) = 2
+                ) then
+                    raise exception ''prior financial effects were not applied inside the page'' using errcode = ''23514'';
+                end if;
+                raise exception ''injected financial page cursor failure'';
+            end';
+            """.trimIndent(),
+        )
+        jdbc.jdbcTemplate.execute(
+            """
+            create trigger reject_financial_page_cursor after update of financial_through on order_query.feed_stream
+            for each row when (new.namespace = '${f.parameters.getValue("namespace")}' and new.financial_through = 3)
+            execute function order_query.reject_financial_page_cursor('${first.order.orderId.value}')
+            """.trimIndent(),
+        )
+        try {
+            assertFailsWith<OrderQueryUnavailableException> { f.feed.applyFinancialPage(1, watermark) }
+        } finally {
+            jdbc.jdbcTemplate.execute("drop trigger reject_financial_page_cursor on order_query.feed_stream")
+            jdbc.jdbcTemplate.execute("drop function order_query.reject_financial_page_cursor()")
+        }
+        assertEquals(before, f.feed.progress())
+        assertEquals(firstPending, f.read(first).record)
+        assertEquals(secondPending, f.read(second).record)
+
+        val reopened = f.reopen()
+        reopened.verify(3, 3)
+        val revision = before.appliedRevision + 3
+        assertEquals(revision, reopened.feed.applyFinancialPage(1, watermark))
+        assertEquals(
+            3L,
+            reopened.feed
+                .progress()
+                .financialThrough
+                .getValue(market),
+        )
+        assertEquals(2L, reopened.read(first).record?.financialThrough)
+        assertEquals(3L, reopened.read(second).record?.financialThrough)
+        assertEquals(OrderQueryFinancialStatus.APPLIED, reopened.read(maker).record?.financialStatus)
+        assertEquals(revision, reopened.feed.applyFinancialPage(1, watermark))
+        assertEquals(revision, reopened.feed.progress().appliedRevision)
+    }
+
+    @Test
     fun `먼저 받은 정산 위치는 주문을 만들지 않고 늦은 매칭의 금융 상태를 되돌리지 않는다`() {
         val f = fixture()
         f.verify(1, 1)
@@ -688,6 +774,59 @@ class PostgresOrderQueryFeedStoreTest {
     }
 
     @Test
+    fun `매칭 페이지의 두 번째 영수증이 실패하면 앞 결과도 롤백하고 재시도에서 한 번씩 저장한다`() {
+        val f = fixture()
+        val maker = f.input(1, side = Side.SELL)
+        val taker = f.input(2, quantity = 1)
+        val admissions = listOf(maker to f.admissionBytes(maker), taker to f.admissionBytes(taker))
+        f.feed.applyAdmissionPage(admissions)
+        f.feed.applyAdmissionPage(admissions)
+        assertEquals(1L, f.receiptCount("ADMISSION", 1))
+        assertEquals(1L, f.receiptCount("ADMISSION", 2))
+        val resting = f.owner.apply(maker).result!!
+        val matched = f.owner.apply(taker).result!!
+        val results = listOf(resting to f.resultBytes(resting), matched to f.resultBytes(matched))
+        val previous = f.feed.progress()
+        val previousMaker = f.read(maker)
+        val previousTaker = f.read(taker)
+        jdbc.jdbcTemplate.execute(
+            """
+            create function order_query.reject_second_matching_receipt() returns trigger language plpgsql as '
+            begin raise exception ''injected matching page receipt failure''; end';
+            """.trimIndent(),
+        )
+        jdbc.jdbcTemplate.execute(
+            """
+            create trigger reject_second_matching_receipt before insert on order_query.source_receipt
+            for each row when (new.source_kind = 'MATCHING' and new.source_sequence = 2)
+            execute function order_query.reject_second_matching_receipt()
+            """.trimIndent(),
+        )
+        try {
+            assertFailsWith<OrderQueryUnavailableException> { f.feed.applyMatchingPage(results) }
+        } finally {
+            jdbc.jdbcTemplate.execute("drop trigger reject_second_matching_receipt on order_query.source_receipt")
+            jdbc.jdbcTemplate.execute("drop function order_query.reject_second_matching_receipt()")
+        }
+        assertEquals(previous, f.feed.progress())
+        assertEquals(previousMaker, f.read(maker))
+        assertEquals(previousTaker, f.read(taker))
+        assertEquals(0L, f.receiptCount("MATCHING", 1))
+        assertEquals(0L, f.receiptCount("MATCHING", 2))
+
+        val reopened = f.reopen()
+        reopened.feed.applyMatchingPage(results)
+        val applied = reopened.feed.progress()
+        reopened.feed.applyMatchingPage(results)
+        assertEquals(applied, reopened.feed.progress())
+        assertEquals(previous.appliedRevision + 2, applied.appliedRevision)
+        assertEquals(2L, applied.matchingThrough.getValue(resting.stream.marketId.value))
+        assertEquals(1L, reopened.receiptCount("MATCHING", 1))
+        assertEquals(1L, reopened.receiptCount("MATCHING", 2))
+        assertEquals(1L, reopened.read(taker).record!!.filledQuantity)
+    }
+
+    @Test
     fun `두 번째 체결의 분개 저장 실패는 두 체결과 저장 위치를 함께 롤백한다`() {
         val f = fixture(settlementEnabled = true)
         val firstMaker = f.owner.apply(f.input(1, side = Side.SELL, quantity = 1)).result!!
@@ -736,6 +875,61 @@ class PostgresOrderQueryFeedStoreTest {
         assertEquals(2L, f.settlementTransactionCount())
         assertEquals(8L, f.settlementPostingCount())
         assertEquals(0L, progressAfterRetry.financialThrough.getValue(market))
+    }
+
+    @Test
+    fun `정산 페이지의 두 번째 결과 쓰기가 실패하면 앞 결과와 저장 위치도 롤백한다`() {
+        val f = fixture(settlementEnabled = true)
+        val maker = f.owner.apply(f.input(1, side = Side.SELL, quantity = 2)).result!!
+        val firstMatch = f.owner.apply(f.input(2, quantity = 1)).result!!
+        val secondMatch = f.owner.apply(f.input(3, quantity = 1)).result!!
+        val market = firstMatch.stream.marketId.value
+        val page = listOf(f.settlement(maker), f.settlement(firstMatch), f.settlement(secondMatch))
+        val secondSettlementId =
+            page
+                .last()
+                .fills
+                .single()
+                .transaction.ledgerTransactionId
+
+        jdbc.jdbcTemplate.execute(
+            """
+            create function order_query.reject_settlement_page_posting() returns trigger language plpgsql as '
+            begin raise exception ''injected settlement page posting failure''; end';
+            """.trimIndent(),
+        )
+        jdbc.jdbcTemplate.execute(
+            """
+            create trigger reject_settlement_page_posting before insert on order_query.settlement_posting
+            for each row when (new.settlement_id = '$secondSettlementId' and new.posting_sequence = 2)
+            execute function order_query.reject_settlement_page_posting()
+            """.trimIndent(),
+        )
+        try {
+            assertFailsWith<OrderQueryUnavailableException> { f.feed.applySettlementPage(page) }
+        } finally {
+            jdbc.jdbcTemplate.execute("drop trigger reject_settlement_page_posting on order_query.settlement_posting")
+            jdbc.jdbcTemplate.execute("drop function order_query.reject_settlement_page_posting()")
+        }
+        assertEquals(
+            0L,
+            f.feed
+                .progress()
+                .settlementThrough
+                .getValue(market),
+        )
+        assertEquals(0L, f.settlementTransactionCount())
+        assertEquals(0L, f.settlementPostingCount())
+
+        val reopened = f.reopen()
+        assertEquals(1L, reopened.feed.applySettlement(page.first()))
+        assertEquals(3L, reopened.feed.applySettlementPage(page))
+        assertEquals(3L, reopened.feed.applySettlementPage(page))
+        assertEquals(2L, reopened.settlementTransactionCount())
+        assertEquals(8L, reopened.settlementPostingCount())
+        val progress = reopened.feed.progress()
+        assertEquals(3L, progress.settlementThrough.getValue(market))
+        assertEquals(0L, progress.financialThrough.getValue(market))
     }
 
     @Test
@@ -1149,6 +1343,228 @@ class PostgresOrderQueryFeedStoreTest {
         assertEquals(0L, f.feed.ledgerThrough())
         assertEquals(1L, f.feed.applyLedgerPage(page))
     }
+
+    @Test
+    fun `원장 페이지를 삽입한 뒤 Kafka 위치 쓰기에 실패하면 모든 신규 분개를 함께 롤백한다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val store = PostgresFundsLedgerIngestionStore(f.query, f.feed, jdbc)
+        val first = store.append(expected = null, source = source, offset = 0, batch = f.ledgerBatch(1))
+        val next = listOf(LedgerIngestionRecord(4, f.ledgerBatch(2)), LedgerIngestionRecord(7, f.ledgerBatch(3)))
+        val observer = NamedParameterJdbcTemplate(dataSource())
+
+        observer.jdbcTemplate.execute(
+            """
+            create function order_query.reject_test_kafka_position() returns trigger language plpgsql as ${'$'}${'$'}
+            begin
+                if new.namespace = tg_argv[0] then
+                    if (select count(*) from order_query.funds_ledger_batch
+                        where namespace = new.namespace and sequence between 2 and 3) <> 2 then
+                        raise exception 'position write arrived before the ledger page';
+                    end if;
+                    raise exception 'position write rejected after ledger insert';
+                end if;
+                return new;
+            end;
+            ${'$'}${'$'};
+            create trigger reject_test_kafka_position before update on order_query.kafka_funds_ledger_position
+                for each row execute function order_query.reject_test_kafka_position('${f.query.namespaceKey}');
+            """.trimIndent(),
+        )
+        try {
+            val failure =
+                assertFailsWith<LedgerIngestionStoreUnavailableException> {
+                    store.appendPage(first, source, next)
+                }
+            assertTrue(assertNotNull(failure.cause?.message).contains("position write rejected after ledger insert"))
+            assertEquals(listOf(1L), storedLedgerSequences(observer, f))
+            assertEquals(listOf(1L to 1L), storedKafkaOffsets(observer, f))
+        } finally {
+            observer.jdbcTemplate.execute("drop trigger reject_test_kafka_position on order_query.kafka_funds_ledger_position")
+            observer.jdbcTemplate.execute("drop function order_query.reject_test_kafka_position()")
+        }
+
+        val reopened = f.reopen()
+        val restartedStore = PostgresFundsLedgerIngestionStore(reopened.query, reopened.feed, jdbc)
+        val saved = restartedStore.readPosition()
+        assertEquals(first, saved)
+        assertEquals(LedgerIngestionPosition(source, nextOffset = 8, ledgerThrough = 3), restartedStore.appendPage(saved, source, next))
+        assertEquals(listOf(1L, 2L, 3L), storedLedgerSequences(observer, f))
+        assertEquals(listOf(8L to 3L), storedKafkaOffsets(observer, f))
+    }
+
+    @Test
+    fun `Kafka 오프셋 공백과 동일 원장을 허용하며 충돌이나 낡은 위치는 저장하지 않는다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val store = PostgresFundsLedgerIngestionStore(f.query, f.feed, jdbc)
+        val first = store.append(expected = null, source = source, offset = 2, batch = f.ledgerBatch(1))
+        val second = store.append(first, source, offset = 5, batch = f.ledgerBatch(2))
+        val afterDuplicate = store.append(second, source, offset = 8, batch = f.ledgerBatch(1))
+        assertEquals(LedgerIngestionPosition(source, nextOffset = 9, ledgerThrough = 2), afterDuplicate)
+
+        val conflicts = listOf(f.ledgerBatch(2, amount = 201), f.ledgerBatch(2, position = 65), f.ledgerBatch(4))
+        for (conflict in conflicts) {
+            assertFailsWith<OrderQueryLedgerException> { store.append(afterDuplicate, source, offset = 9, batch = conflict) }
+        }
+        assertFailsWith<LedgerIngestionPositionChangedException> { store.append(second, source, offset = 9, batch = f.ledgerBatch(3)) }
+        assertFailsWith<IllegalArgumentException> { store.append(afterDuplicate, source, offset = 8, batch = f.ledgerBatch(3)) }
+        assertEquals(afterDuplicate, store.readPosition())
+        assertEquals(listOf(1L, 2L), storedLedgerSequences(jdbc, f))
+        assertEquals(listOf(9L to 2L), storedKafkaOffsets(jdbc, f))
+    }
+
+    @Test
+    fun `재전달 분개와 신규 분개를 묶어 저장하고 충돌이 생기면 페이지 전체를 유지한다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val store = PostgresFundsLedgerIngestionStore(f.query, f.feed, jdbc)
+        val firstPage = listOf(LedgerIngestionRecord(2, f.ledgerBatch(1)), LedgerIngestionRecord(5, f.ledgerBatch(2)))
+        val saved = store.appendPage(null, source, firstPage)
+
+        val conflict = listOf(LedgerIngestionRecord(7, f.ledgerBatch(2, amount = 201)), LedgerIngestionRecord(9, f.ledgerBatch(3)))
+        assertFailsWith<OrderQueryLedgerException> { store.appendPage(saved, source, conflict) }
+        assertEquals(saved, store.readPosition())
+        assertEquals(listOf(1L, 2L), storedLedgerSequences(jdbc, f))
+
+        val replayAndNew = listOf(LedgerIngestionRecord(7, f.ledgerBatch(2)), LedgerIngestionRecord(9, f.ledgerBatch(3)))
+        val expected = LedgerIngestionPosition(source, nextOffset = 10, ledgerThrough = 3)
+        assertEquals(expected, store.appendPage(saved, source, replayAndNew))
+        assertEquals(expected, store.readPosition())
+        assertEquals(listOf(1L, 2L, 3L), storedLedgerSequences(jdbc, f))
+    }
+
+    @Test
+    fun `원장에 대응하는 Kafka 위치가 없거나 원장 순번에 공백이 있으면 재개하지 않는다`() {
+        val legacy = fixture(supportedOnlyA = true)
+        legacy.feed.applyLedgerPage(listOf(legacy.ledgerBatch(1)))
+        val legacyStore = PostgresFundsLedgerIngestionStore(legacy.query, legacy.feed, jdbc)
+        assertFailsWith<IllegalStateException> { legacyStore.readPosition() }
+
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val store = PostgresFundsLedgerIngestionStore(f.query, f.feed, jdbc)
+        assertNull(store.readPosition())
+        val first = store.append(expected = null, source = source, offset = 0, batch = f.ledgerBatch(1))
+        store.append(first, source, offset = 1, batch = f.ledgerBatch(2))
+        jdbc.update("delete from order_query.funds_ledger_batch where namespace = :namespace and sequence = 1", f.parameters)
+        assertFailsWith<OrderQueryLedgerException> { store.readPosition() }
+    }
+
+    @Test
+    fun `전환 대조가 다르거나 오래됐거나 재개 위치 쓰기가 실패하면 기존 원장이 계속 저장된다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val store = PostgresFundsLedgerIngestionStore(f.query, f.feed, jdbc)
+        val first = f.ledgerBatch(1)
+        val second = f.ledgerBatch(2)
+        val firstDigest = first.digestAfter(FundsLedgerBatch.GENESIS_DIGEST)
+        val secondDigest = second.digestAfter(firstDigest)
+        val throughSecond = LedgerIngestionPosition(source, nextOffset = 5, ledgerThrough = 2)
+        f.feed.applyArchiveLedgerPage(listOf(first, second))
+        assertNull(store.readCutoverPosition())
+
+        val changedFirst = f.ledgerBatch(1, amount = 101).digestAfter(FundsLedgerBatch.GENESIS_DIGEST)
+        val mismatch = assertFailsWith<OrderQueryLedgerException> { store.handoff(throughSecond, second.digestAfter(changedFirst)) }
+        assertEquals(OrderQueryRecoveryFailure.LEDGER_MISMATCH, mismatch.reason)
+        assertEquals(emptyList(), storedKafkaOffsets(jdbc, f))
+
+        val third = f.ledgerBatch(3)
+        assertEquals(3L, f.feed.applyArchiveLedgerPage(listOf(third)))
+        assertFailsWith<IllegalStateException> { store.handoff(throughSecond, secondDigest) }
+        assertEquals(emptyList(), storedKafkaOffsets(jdbc, f))
+
+        val observer = NamedParameterJdbcTemplate(dataSource())
+        observer.jdbcTemplate.execute(
+            """
+            create function order_query.reject_test_kafka_handoff() returns trigger language plpgsql as $$
+            begin
+                if new.namespace = tg_argv[0] then
+                    raise exception 'Kafka handoff rolled back after insert';
+                end if;
+                return new;
+            end;
+            $$;
+            create trigger reject_test_kafka_handoff after insert on order_query.kafka_funds_ledger_position
+                for each row execute function order_query.reject_test_kafka_handoff('${f.query.namespaceKey}');
+            """.trimIndent(),
+        )
+        try {
+            val throughThird = LedgerIngestionPosition(source, nextOffset = 7, ledgerThrough = 3)
+            val failure =
+                assertFailsWith<LedgerIngestionStoreUnavailableException> {
+                    store.handoff(throughThird, third.digestAfter(secondDigest))
+                }
+            assertTrue(assertNotNull(failure.cause?.message).contains("Kafka handoff rolled back after insert"))
+            assertEquals(emptyList(), storedKafkaOffsets(observer, f))
+            assertEquals(listOf(1L, 2L, 3L), storedLedgerSequences(observer, f))
+            assertEquals(4L, f.feed.applyArchiveLedgerPage(listOf(f.ledgerBatch(4))))
+        } finally {
+            observer.jdbcTemplate.execute("drop trigger reject_test_kafka_handoff on order_query.kafka_funds_ledger_position")
+            observer.jdbcTemplate.execute("drop function order_query.reject_test_kafka_handoff()")
+        }
+    }
+
+    @Test
+    fun `전환 커밋 응답을 잃어도 재개 위치가 남고 Archive는 더 쓰지 않는다`() {
+        val f = fixture(supportedOnlyA = true)
+        val source = LedgerIngestionSource("broker-cluster", "funds-ledger", "topic-id", 0)
+        val first = f.ledgerBatch(1)
+        val second = f.ledgerBatch(2)
+        val third = f.ledgerBatch(3)
+        val digest = second.digestAfter(first.digestAfter(FundsLedgerBatch.GENESIS_DIGEST))
+        val cut = LedgerIngestionPosition(source, nextOffset = 5, ledgerThrough = 2)
+        f.feed.applyArchiveLedgerPage(listOf(first, second))
+
+        val manager = DataSourceTransactionManager(jdbc.jdbcTemplate.dataSource!!)
+        val connectionLostAfterCommit =
+            object : PlatformTransactionManager by manager {
+                override fun commit(status: TransactionStatus) {
+                    manager.commit(status)
+                    throw TransactionSystemException("전환 커밋 결과를 받기 전에 연결이 끊겼습니다")
+                }
+            }
+        val interruptedQuery = PostgresOrderQueryStore(f.namespace, jdbc, connectionLostAfterCommit)
+        val interruptedStore = PostgresFundsLedgerIngestionStore(interruptedQuery, f.feed, jdbc)
+        val failure = assertFailsWith<LedgerIngestionStoreUnavailableException> { interruptedStore.handoff(cut, digest) }
+        assertEquals("전환 커밋 결과를 받기 전에 연결이 끊겼습니다", failure.cause?.message)
+
+        val reopened = f.reopen()
+        val reopenedStore = PostgresFundsLedgerIngestionStore(reopened.query, reopened.feed, jdbc)
+        assertEquals(cut, reopenedStore.readCutoverPosition())
+        assertFailsWith<LedgerIngestionPositionChangedException> { reopenedStore.handoff(cut.copy(nextOffset = 6), digest) }
+        assertFailsWith<OrderQueryWriteConflictException> { reopened.feed.applyLedgerPage(listOf(third)) }
+        assertEquals(2L, reopened.feed.applyArchiveLedgerPage(listOf(second, third)))
+        val gap = assertFailsWith<OrderQueryLedgerException> { reopened.feed.applyArchiveLedgerPage(listOf(f.ledgerBatch(4))) }
+        assertEquals(OrderQueryRecoveryFailure.LEDGER_INCOMPLETE, gap.reason)
+        assertEquals(listOf(1L, 2L), storedLedgerSequences(jdbc, f))
+        assertEquals(listOf(5L to 2L), storedKafkaOffsets(jdbc, f))
+
+        assertEquals(3L, reopenedStore.append(cut, source, offset = 9, batch = third).ledgerThrough)
+        assertEquals(3L, reopened.feed.applyArchiveLedgerPage(listOf(second, third)))
+        val changedThird = f.ledgerBatch(3, amount = 301)
+        assertFailsWith<OrderQueryLedgerException> { reopened.feed.applyArchiveLedgerPage(listOf(changedThird)) }
+        assertEquals(listOf(1L, 2L, 3L), storedLedgerSequences(jdbc, f))
+        assertEquals(listOf(10L to 3L), storedKafkaOffsets(jdbc, f))
+    }
+
+    private fun storedLedgerSequences(
+        observer: NamedParameterJdbcTemplate,
+        f: Fixture,
+    ): List<Long> =
+        observer.query(
+            "select sequence from order_query.funds_ledger_batch where namespace = :namespace order by sequence",
+            f.parameters,
+        ) { row, _ -> row.getLong("sequence") }
+
+    private fun storedKafkaOffsets(
+        observer: NamedParameterJdbcTemplate,
+        f: Fixture,
+    ): List<Pair<Long, Long>> =
+        observer.query(
+            "select next_offset, ledger_through from order_query.kafka_funds_ledger_position where namespace = :namespace",
+            f.parameters,
+        ) { row, _ -> row.getLong("next_offset") to row.getLong("ledger_through") }
 
     @Test
     fun `기존 원장에서 잔고를 채우고 같은 페이지를 다시 읽어도 지급은 한 번만 반영한다`() {

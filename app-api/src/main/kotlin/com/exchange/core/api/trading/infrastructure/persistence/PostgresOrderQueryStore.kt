@@ -401,6 +401,8 @@ class PostgresOrderQueryStore(
     /** 원본 receipt·cursor와 기존 정규화 batch를 같은 공용 JDBC 트랜잭션에 참여시킨다. */
     internal fun <T> withTransaction(action: () -> T): T = write(action)
 
+    internal fun <T> executeJdbcTransaction(action: () -> T): T? = transaction.execute { action() }
+
     internal fun recordsAwaitingFinancial(
         marketId: String,
         through: Long,
@@ -490,7 +492,7 @@ class PostgresOrderQueryStore(
 
     private fun <T> write(action: () -> T): T =
         try {
-            transaction.execute { action() }!!
+            executeJdbcTransaction(action)!!
         } catch (error: OrderQueryWriteConflictException) {
             throw error
         } catch (error: OrderQueryInconsistentException) {

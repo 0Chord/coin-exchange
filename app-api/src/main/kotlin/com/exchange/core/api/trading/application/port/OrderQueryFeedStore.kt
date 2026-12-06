@@ -17,6 +17,11 @@ import com.exchange.core.trading.TradingMarketContext
 
 internal const val MAX_LEDGER_PAGE_ENTRIES = 32
 
+// 조회 페이지가 원장 저장과 같은 잠금을 오래 잡지 않도록 묶음을 제한한다.
+internal const val MAX_SOURCE_PAGE_ENTRIES = 8
+internal const val MAX_SOURCE_PAGE_BYTES = 4 * 1024 * 1024
+internal const val MAX_SETTLEMENT_PAGE_ENTRIES = 32
+
 /** 소스가 보존한 범위다. genesis 증명 없이 빈 DB를 과거 전체 조회로 활성화하지 않는다. */
 data class OrderQuerySourceBounds(
     val issued: Long,
@@ -69,11 +74,25 @@ interface OrderQueryFeedStore {
         canonicalPayload: ByteArray,
     ): Long
 
+    /** 기존 사실별 검증·revision을 유지하고 페이지의 원문과 순번을 함께 커밋한다. */
+    fun applyAdmissionPage(facts: List<Pair<FundsOrderDispatch, ByteArray>>)
+
+    fun applyMatchingPage(facts: List<Pair<MatchingResultEnvelope, ByteArray>>)
+
     /** 기존 미정산 결과는 한 순번씩 반영한다. 매칭보다 앞선 watermark는 원문 없이 보존할 수 있다. */
     fun applyFinancial(watermark: MatchingFundsSettledAck): Long
 
+    /** 저장이 끝난 연속 결과의 금융 완료를 한 트랜잭션에 반영한다. */
+    fun applyFinancialPage(
+        firstSequence: Long,
+        watermark: MatchingFundsSettledAck,
+    ): Long
+
     /** 정산 분개와 마켓별 저장 위치를 한 트랜잭션에 저장하고 해당 결과 순번을 돌려준다. */
     fun applySettlement(fact: SettlementFact): Long
+
+    /** 한 마켓의 연속 정산 분개와 마지막 저장 순번을 함께 커밋한다. */
+    fun applySettlementPage(facts: List<SettlementFact>): Long
 
     fun ledgerThrough(): Long
 
@@ -81,6 +100,9 @@ interface OrderQueryFeedStore {
 
     /** 연속된 분개 묶음을 한 트랜잭션으로 검증·저장하고 커밋 뒤 마지막 순번을 반환한다. */
     fun applyLedgerPage(batches: List<FundsLedgerBatch>): Long
+
+    /** Archive 직접 저장을 수행하거나 Kafka가 저장한 원문과 대조해 확인한 마지막 순번을 반환한다. */
+    fun applyArchiveLedgerPage(batches: List<FundsLedgerBatch>): Long = applyLedgerPage(batches)
 
     fun reconcileLedger(
         scope: LedgerReconciliationScope,

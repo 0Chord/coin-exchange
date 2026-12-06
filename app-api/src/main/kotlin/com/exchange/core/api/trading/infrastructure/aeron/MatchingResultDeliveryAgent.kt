@@ -690,6 +690,10 @@ internal class MatchingResultDeliveryAgent(
 
         val standardEnd = minOf(next, stream.batchIndex + SplitResultDeliveryCodec.MAX_BATCH_ENTRIES)
         val results = stream.batch.subList(stream.batchIndex, standardEnd)
+        if (configuration.compactGtcResult32Enabled && results.size == SplitResultDeliveryCodec.COMPACT_GTC_32_ENTRIES) {
+            val frame = transport.newCompactFrame(results, byteLimit.toInt(), now)
+            if (frame != null) return Prepared(stream, results.size, frame)
+        }
         val command =
             if (results.size == 1) SplitResultDeliveryCommand.Apply(results.single()) else SplitResultDeliveryCommand.ApplyBatch(results)
         val frame = transport.newFrame(command, now)

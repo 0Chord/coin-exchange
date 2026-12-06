@@ -14,6 +14,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryStore
 import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.aeron.AeronSplitArchiveSource
 import com.exchange.core.api.trading.infrastructure.aeron.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.ArchiveReplayReuseMetrics
 import com.exchange.core.api.trading.infrastructure.aeron.OrderQueryFeedWorker
 import com.exchange.core.api.trading.infrastructure.aeron.PublicOrderBookWorker
 import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveMember
@@ -161,8 +162,8 @@ class OrderQueryConfig {
             namespace = namespace,
             consumerId = environment.getRequiredProperty("exchange.order-query.consumer-id"),
             configuration = configuration,
-            fundsSource = archiveSource(archiveNodes.funds),
-            matchingSources = mapOf(configuration.matchingLineage to archiveSource(archiveNodes.matching)),
+            fundsSource = archiveNodes.openFundsSource(),
+            matchingSources = mapOf(configuration.matchingLineage to archiveNodes.openMatchingSource()),
             applyBalances = { context -> balances.hasPendingPage() && balances.applyNextPage(context) },
             protection = protection.ifAvailable,
         )
@@ -176,8 +177,7 @@ class OrderQueryConfig {
         archiveNodes: OrderQueryArchiveNodes,
         protection: ObjectProvider<SplitRecoveryDurabilityGate>,
     ): PublicOrderBookWorker {
-        val matchingNodes = archiveNodes.matching
-        val configuration = matchingNodes.first().configuration
+        val configuration = archiveNodes.matching.first().configuration
         val context = configuration.matchingConfiguration.markets.single()
         val market = context.market.marketId.value
         require(namespace.fundsLineage == configuration.fundsLineage && namespace.markets == setOf(market)) {
@@ -193,21 +193,15 @@ class OrderQueryConfig {
                     if (ready) gate.cut?.matching?.appliedThrough else null
                 }
             }
-        return PublicOrderBookWorker(configuration, newSource = { archiveSource(matchingNodes, protectedThrough) })
+        return PublicOrderBookWorker(configuration, newSource = { archiveNodes.openMatchingSource(protectedThrough) })
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "exchange.order-query", name = ["source"], havingValue = "archive")
     internal fun orderQueryArchiveNodes(environment: Environment): OrderQueryArchiveNodes {
-        val configFiles =
-            environment.getRequiredProperty("exchange.order-query.archive-node-configs").split(',').map { Path.of(it.trim()).normalize() }
-        require(configFiles.size in 2..6 && configFiles.distinct().size == configFiles.size && configFiles.all(Path::isAbsolute))
-        val nodes =
-            configFiles.map { file ->
-                val values = Properties()
-                Files.newInputStream(file).use(values::load)
-                splitTradingSettings(values.stringPropertyNames().associateWith(values::getProperty))
-            }
+        val nodeProperties = readOrderQueryNodeProperties(environment)
+        require(nodeProperties.size >= 2)
+        val nodes = nodeProperties.map(::splitTradingSettings)
         require(nodes.all { it.resultDeliveryEnabled && it.configuration.archiveQueryEnabled })
         require(nodes.map { it.configuration.resultTopologySha256 }.distinct().size == 1) { "Archive 역할의 배치 설정이 다릅니다" }
         require(nodes.map { it.transport.driverDirectory }.distinct().size == nodes.size) { "Archive 멤버 드라이버 경로가 겹칩니다" }
@@ -217,10 +211,32 @@ class OrderQueryConfig {
         require(funds.isNotEmpty() && matching.isNotEmpty()) { "자금·매칭 Archive 설정을 모두 지정해야 합니다" }
         return OrderQueryArchiveNodes(funds = funds, matching = matching)
     }
+}
+
+internal fun readOrderQueryNodeProperties(environment: Environment): List<Map<String, String>> {
+    val configFiles =
+        environment.getRequiredProperty("exchange.order-query.archive-node-configs").split(',').map { Path.of(it.trim()).normalize() }
+    require(configFiles.size in 1..6 && configFiles.distinct().size == configFiles.size && configFiles.all(Path::isAbsolute))
+    return configFiles.map { file ->
+        val values = Properties()
+        Files.newInputStream(file).use(values::load)
+        values.stringPropertyNames().associateWith(values::getProperty)
+    }
+}
+
+internal data class OrderQueryArchiveNodes(
+    val funds: List<SplitTradingNodeSettings>,
+    val matching: List<SplitTradingNodeSettings>,
+) {
+    fun openFundsSource(replayReuse: ArchiveReplayReuseMetrics? = null): AeronSplitArchiveSource =
+        archiveSource(funds, replayReuse = replayReuse)
+
+    fun openMatchingSource(protectedThrough: (() -> Long?)? = null): AeronSplitArchiveSource = archiveSource(matching, protectedThrough)
 
     private fun archiveSource(
         nodes: List<SplitTradingNodeSettings>,
         protectedThrough: (() -> Long?)? = null,
+        replayReuse: ArchiveReplayReuseMetrics? = null,
     ): AeronSplitArchiveSource {
         val first = nodes.first()
         require(nodes.all { it.clusterId == first.clusterId && it.transport.members == first.transport.members })
@@ -236,11 +252,7 @@ class OrderQueryConfig {
             first.clusterId,
             first.configuration.resultTopologySha256,
             protectedThrough = protectedThrough,
+            replayReuse = replayReuse,
         )
     }
 }
-
-internal data class OrderQueryArchiveNodes(
-    val funds: List<SplitTradingNodeSettings>,
-    val matching: List<SplitTradingNodeSettings>,
-)
