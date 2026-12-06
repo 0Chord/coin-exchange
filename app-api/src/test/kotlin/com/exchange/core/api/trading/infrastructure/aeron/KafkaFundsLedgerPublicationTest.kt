@@ -218,7 +218,7 @@ class KafkaFundsLedgerPublicationTest {
         }
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}] {argumentsWithNames}")
     @ValueSource(booleans = [false, true])
     fun `두 분개를 묶어 발행하다 커밋 전후에 중단돼도 분개와 위치는 한 번만 남는다`(committedBeforeInterruption: Boolean) {
         kafkaContainer().use { kafka ->
@@ -257,7 +257,7 @@ class KafkaFundsLedgerPublicationTest {
         }
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}] {argumentsWithNames}")
     @ValueSource(booleans = [false, true])
     fun `Kafka 한 레코드에 묶인 원장은 커밋 응답이 끊겨도 체크포인트부터 중복 없이 이어진다`(committedBeforeInterruption: Boolean) {
         val ledgerTopic = BenchmarkLedgerFrameCodec.LEDGER_TOPIC
