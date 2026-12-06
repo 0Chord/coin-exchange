@@ -9,9 +9,10 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-# 별도 환경변수나 보존된 Archive 입력을 명시할 때만 실행하던 기존 검사다.
+# 별도 환경변수나 보존된 Archive 입력을 명시할 때만 실행하는 검사다.
 CONDITIONAL_CLASSES = {
     "com.exchange.core.api.trading.infrastructure.aeron.BoundedTradingClusterHaTest",
+    "com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerComparisonTest",
     "com.exchange.core.api.trading.infrastructure.aeron.SavedArchiveThreeCopyReplayTest",
     "com.exchange.core.api.trading.infrastructure.recovery.RemoteTradingRecoveryTest",
 }

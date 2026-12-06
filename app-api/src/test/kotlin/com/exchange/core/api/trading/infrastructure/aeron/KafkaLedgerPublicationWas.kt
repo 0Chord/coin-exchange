@@ -120,16 +120,16 @@ internal class LedgerPublicationPause(
         delegate: Producer<String, ByteArray>,
     ): Producer<String, ByteArray> =
         object : Producer<String, ByteArray> by delegate {
-            private var sequence = 0L
+            private val sequences = mutableListOf<Long>()
             private var pausedHere = false
 
             override fun send(record: ProducerRecord<String, ByteArray>): Future<RecordMetadata> {
-                if (record.topic() == ledgerTopic) sequence = FundsLedgerBatchCodec.decode(record.value()).sequence
+                if (record.topic() == ledgerTopic) sequences.add(FundsLedgerBatchCodec.decode(record.value()).sequence)
                 return delegate.send(record)
             }
 
             override fun commitTransaction() {
-                if (sequence != 6L || !pauseTaken.compareAndSet(false, true)) {
+                if (6L !in sequences || !pauseTaken.compareAndSet(false, true)) {
                     commitAndRecord()
                     return
                 }
@@ -150,9 +150,12 @@ internal class LedgerPublicationPause(
 
             private fun commitAndRecord() {
                 delegate.commitTransaction()
-                commits.add(instance to sequence)
-                if (sequence == 5L) settlementCommit.complete(instance)
-                if (sequence == 7L) subsequentCommit.complete(instance)
+                for (sequence in sequences) {
+                    commits.add(instance to sequence)
+                    if (sequence == 5L) settlementCommit.complete(instance)
+                    if (sequence == 7L) subsequentCommit.complete(instance)
+                }
+                sequences.clear()
             }
 
             override fun close(timeout: Duration) {

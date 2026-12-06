@@ -147,6 +147,24 @@ class SplitTradingRoleStartupTest {
                 environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_RESULT_MAX_READ_ENTRIES" to "96"),
             )
         assertEquals(96, expanded.resultDeliveryLimits.maxReadEntries)
+        assertFalse(expanded.compactGtcResult32Enabled)
+        val small =
+            splitTradingConfiguration(
+                manifest,
+                environment +
+                    mapOf(
+                        "SPLIT_COMPACT_RESULT_BATCH" to "true",
+                        "SPLIT_RESULT_MAX_READ_ENTRIES" to "96",
+                        "SPLIT_COMPACT_GTC_RESULT_32" to "true",
+                    ),
+            )
+        assertEquals(expanded.resultDeliveryLimits, small.resultDeliveryLimits)
+        assertEquals(expanded.topologySha256, small.topologySha256)
+        assertNotEquals(expanded.resultTopologySha256, small.resultTopologySha256)
+        assertTrue(small.forMatching(matchingLineage).compactGtcResult32Enabled)
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_GTC_RESULT_32" to "true"))
+        }
         val marketCompact =
             splitTradingConfiguration(
                 manifest,
@@ -155,6 +173,10 @@ class SplitTradingRoleStartupTest {
         assertNotEquals(compact.topologySha256, marketCompact.topologySha256)
         assertNotEquals(compact.resultTopologySha256, marketCompact.resultTopologySha256)
         assertTrue(marketCompact.forMatching(matchingLineage).compactMarketBatchesEnabled)
+        val limitDispatch = splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_LIMIT_DISPATCH" to "true"))
+        assertNotEquals(legacy.topologySha256, limitDispatch.topologySha256)
+        assertNotEquals(legacy.resultTopologySha256, limitDispatch.resultTopologySha256)
+        assertTrue(limitDispatch.forMatching(matchingLineage).compactLimitDispatchEnabled)
         assertFailsWith<IllegalArgumentException> {
             splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_MARKET_BATCHES" to "true"))
         }
@@ -162,6 +184,12 @@ class SplitTradingRoleStartupTest {
             splitTradingConfiguration(
                 manifest,
                 environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_TRANSFER_BATCH_ENABLED" to "false"),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            splitTradingConfiguration(
+                manifest,
+                environment + mapOf("SPLIT_COMPACT_LIMIT_DISPATCH" to "true", "SPLIT_TRANSFER_BATCH_ENABLED" to "false"),
             )
         }
     }

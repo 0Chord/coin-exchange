@@ -1,5 +1,6 @@
 package com.exchange.core.api.config
 
+import com.exchange.core.api.trading.infrastructure.aeron.ArchiveReplayReuseMetrics
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFactory
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
@@ -28,7 +29,7 @@ class KafkaLedgerPublicationConfig {
             ledgerTopic = environment.getRequiredProperty(prefix + "ledger-topic"),
             positionTopic = environment.getRequiredProperty(prefix + "position-topic"),
             configuration = archiveNodes.funds.first().configuration,
-            openSource = archiveNodes::openFundsSource,
+            openSource = { archiveNodes.openFundsSource(replayReuse = ArchiveReplayReuseMetrics()) },
             newTopics = environment.getProperty(prefix + "new-topics", Boolean::class.java, false),
             producerFactory = producerFactories.ifAvailable ?: KafkaLedgerPublicationProducerFactory,
         )

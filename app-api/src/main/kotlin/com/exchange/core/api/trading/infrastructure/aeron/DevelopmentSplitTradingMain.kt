@@ -182,6 +182,9 @@ internal fun splitTradingConfiguration(
         directResultReads = environment["SPLIT_DIRECT_RESULT_READS"]?.toBooleanStrict() ?: false,
         dispatchBatchCompressionEnabled = environment["SPLIT_DISPATCH_BATCH_COMPRESSION"]?.toBooleanStrict() ?: false,
         compactMarketBatchesEnabled = environment["SPLIT_COMPACT_MARKET_BATCHES"]?.toBooleanStrict() ?: false,
+        compactLimitDispatchEnabled = environment["SPLIT_COMPACT_LIMIT_DISPATCH"]?.toBooleanStrict() ?: false,
+        compactGtcResult32Enabled = environment["SPLIT_COMPACT_GTC_RESULT_32"]?.toBooleanStrict() ?: false,
+        compactGtcAdmission64Enabled = environment["SPLIT_COMPACT_GTC_ADMISSION_64"]?.toBooleanStrict() ?: false,
     )
 }
 

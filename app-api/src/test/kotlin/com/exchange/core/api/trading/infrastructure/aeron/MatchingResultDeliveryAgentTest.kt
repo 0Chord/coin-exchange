@@ -45,6 +45,8 @@ import com.exchange.core.trading.TradingRoleTopology
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.Publication
 import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -113,6 +115,50 @@ class MatchingResultDeliveryAgentTest {
             assertEquals(0, f.matching.recoveryState().resultEntries)
             assertEquals(1_025, assertNotNull(f.funds.fundsRecoveryState().results).receipts.size)
             assertNull(f.agent.failure)
+        }
+    }
+
+    @Test
+    fun `32건 GTC 형식은 같은 크기의 기존 프레임만 바꾸고 33건을 쪼개지 않는다`() {
+        for (count in listOf(32, 33)) {
+            val f =
+                Fixture(
+                    limits = MatchingResultDeliveryLimits(maxReadEntries = 96, maxInFlightEntries = 128),
+                    batchEnabled = true,
+                    sellerOpeningBalance = 64,
+                    compactGtcResult32Enabled = true,
+                )
+            f.agent.use {
+                f.produce(quantity = 64, side = Side.SELL)
+                f.cycles(12)
+                assertEquals(1L, f.confirmed())
+                val expected = List(count) { f.produce() }
+                f.advance(1_000_000)
+                f.cycles(12)
+                val batches =
+                    f.transport.fundsConnection.offers.filter {
+                        f.transport.codec
+                            .decode(it)
+                            .command is SplitResultDeliveryCommand.ApplyBatch
+                    }
+                val frame = batches.single()
+                val flags =
+                    ByteBuffer
+                        .wrap(frame)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .getShort(6)
+                        .toInt()
+                if (count == 32) assertTrue(flags in 20..21) else assertEquals(0, flags)
+                val command =
+                    assertIs<SplitResultDeliveryCommand.ApplyBatch>(
+                        f.transport.codec
+                            .decode(frame)
+                            .command,
+                    )
+                assertEquals(expected, command.results)
+                assertEquals(count + 1L, f.confirmed())
+                assertNull(f.agent.failure)
+            }
         }
     }
 
@@ -1005,6 +1051,8 @@ class MatchingResultDeliveryAgentTest {
         batchEnabled: Boolean = false,
         dispatchBytes: Long = 65_536,
         buyerOpeningBalance: Long = 1_000,
+        sellerOpeningBalance: Long = 5,
+        compactGtcResult32Enabled: Boolean = false,
     ) {
         val quote = AssetId("QUOTE")
         val asset = AssetId("A")
@@ -1059,12 +1107,14 @@ class MatchingResultDeliveryAgentTest {
                 resultDeliveryLimits = limits,
                 inputContractVersion = if (batchEnabled) 2 else 1,
                 transferBatchEnabled = batchEnabled,
+                compactResultBatchEnabled = compactGtcResult32Enabled,
+                compactGtcResult32Enabled = compactGtcResult32Enabled,
             )
         val funds =
             config.funds().also {
                 it.initialize(manifest)
                 it.prepareDevelopmentBalance(OpeningBalance("buyer-opening", buyer, quote, Amount(buyerOpeningBalance)), Instant.EPOCH)
-                it.prepareDevelopmentBalance(OpeningBalance("seller-opening", seller, asset, Amount(5)), Instant.EPOCH)
+                it.prepareDevelopmentBalance(OpeningBalance("seller-opening", seller, asset, Amount(sellerOpeningBalance)), Instant.EPOCH)
                 it.rotateEpoch(buyer, 0, 0)
                 it.rotateEpoch(seller, 0, 0)
             }

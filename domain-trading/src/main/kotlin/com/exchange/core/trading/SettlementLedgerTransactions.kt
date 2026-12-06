@@ -11,8 +11,26 @@ import com.exchange.core.order.OrderFillSettlementPlan
 import com.exchange.core.order.OrderReservation
 import java.time.Instant
 
+/** Already-proved immutable plans from the optional comparison follower. */
+class ProvedSingleFillLedger internal constructor(
+    private val calculator: SettlementLedgerTransactions,
+    private val market: MarketDefinition,
+    private val trade: SettlementExecution,
+    private val maker: OrderReservation,
+    private val makerPlan: OrderFillSettlementPlan,
+    private val taker: OrderReservation,
+    private val takerPlan: OrderFillSettlementPlan,
+) {
+    fun materialize(): LedgerTransaction =
+        calculator.create(market, trade.engineSequence, maker, makerPlan, taker, takerPlan, trade.ledgerTransactionId, trade.occurredAt)
+}
+
 /** 한 체결의 양쪽 정산 계획을 원장으로 바꾼다. 저장이나 잔고 변경은 하지 않는다. */
-class SettlementLedgerTransactions {
+class SettlementLedgerTransactions(
+    reusePostingLists: Boolean = false,
+) {
+    private val repeatedPostings = if (reusePostingLists) arrayOfNulls<PostingEntry>(128) else null
+
     /**
      * maker 다음 taker 순서로 분개를 만들고 자산별 균형을 검증한다.
      * ID·시각은 호출자가 공급하며, 가격차와 미사용 수수료 반환도 이 SETTLEMENT에 포함한다.
@@ -29,18 +47,73 @@ class SettlementLedgerTransactions {
     ): LedgerTransaction {
         validateInputs(market, engineSequence, makerReservation, takerReservation, ledgerTransactionId)
 
-        // 한쪽의 최대 다섯 항목을 maker 다음 taker 순서로 같은 버퍼에 넣는다.
-        val postings = ArrayList<LedgerPosting>(10)
-        appendPostings(postings, makerReservation, makerPlan)
-        appendPostings(postings, takerReservation, takerPlan)
+        val cache = repeatedPostings
+        val slot =
+            if (cache == null) {
+                0
+            } else {
+                (31 * makerReservation.userId.hashCode() + takerReservation.userId.hashCode()) and (cache.size - 1)
+            }
+        val repeated =
+            cache?.get(slot)?.takeIf {
+                it.maker.matches(makerReservation, makerPlan) && it.taker.matches(takerReservation, takerPlan)
+            }
+        val postings =
+            repeated?.postings ?: ArrayList<LedgerPosting>(10).apply {
+                appendPostings(this, makerReservation, makerPlan)
+                appendPostings(this, takerReservation, takerPlan)
+            }
 
-        return LedgerTransaction(
-            ledgerTransactionId = ledgerTransactionId,
-            sourceEventId = "MATCHING:${market.marketId.value}:$engineSequence",
-            transactionType = LedgerTransactionType.SETTLEMENT,
-            occurredAt = occurredAt,
-            postings = postings,
-        )
+        val transaction =
+            LedgerTransaction(
+                ledgerTransactionId = ledgerTransactionId,
+                sourceEventId = "MATCHING:${market.marketId.value}:$engineSequence",
+                transactionType = LedgerTransactionType.SETTLEMENT,
+                occurredAt = occurredAt,
+                postings = postings,
+            )
+        if (cache != null && repeated == null) {
+            val maker = PostingInputs(makerReservation, makerPlan)
+            val taker = PostingInputs(takerReservation, takerPlan)
+            if (maker.hasBoundedText() && taker.hasBoundedText()) {
+                cache[slot] = PostingEntry(maker, taker, transaction.postings)
+            }
+        }
+        return transaction
+    }
+
+    private class PostingEntry(
+        val maker: PostingInputs,
+        val taker: PostingInputs,
+        val postings: List<LedgerPosting>,
+    )
+
+    // These are all inputs of appendPostings, after both settlement plans have already been calculated.
+    private class PostingInputs(
+        reservation: OrderReservation,
+        plan: OrderFillSettlementPlan,
+    ) {
+        private val userId = reservation.userId
+        private val holdAsset = reservation.assetId
+        private val creditAsset = plan.creditAssetId
+        private val feeAsset = plan.feeAssetId
+        private val consumed = plan.holdAmountToConsume
+        private val released = plan.holdAmountToRelease
+        private val credit = plan.creditAmount
+        private val fee = plan.actualFeeAmount
+
+        fun matches(
+            reservation: OrderReservation,
+            plan: OrderFillSettlementPlan,
+        ): Boolean =
+            userId == reservation.userId && holdAsset == reservation.assetId &&
+                creditAsset == plan.creditAssetId && feeAsset == plan.feeAssetId &&
+                consumed == plan.holdAmountToConsume && released == plan.holdAmountToRelease &&
+                credit == plan.creditAmount && fee == plan.actualFeeAmount
+
+        fun hasBoundedText(): Boolean =
+            userId.value.length <= MAX_TRADING_TEXT_BYTES && holdAsset.value.length <= MAX_TRADING_TEXT_BYTES &&
+                creditAsset.value.length <= MAX_TRADING_TEXT_BYTES && feeAsset.value.length <= MAX_TRADING_TEXT_BYTES
     }
 
     /** 원장이 필요한 경로와 같은 분개 순서에서 두 자산의 균형과 수수료를 검증한다. */

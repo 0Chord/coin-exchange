@@ -402,6 +402,34 @@ data class MatchingResultStream(
     init {
         require(matchingLineage != fundsLineage && ownershipEpoch > 0 && configurationVersion > 0)
     }
+
+    @Volatile private var cachedFixedResultTextBytes = 0L
+
+    internal fun fixedResultTextBytes(): Long {
+        val cached = cachedFixedResultTextBytes
+        if (cached != 0L) return cached
+        val marketBytes = tradingTextBytes(marketId.value)
+        // The market is charged both on its own and inside resultId. Both fields have a size prefix.
+        // Of resultId, all but the format version and result sequence are fixed for this stream.
+        val bytes =
+            2L * (Int.SIZE_BYTES.toLong() + marketBytes) + 9L + // 'M' and eight ':' separators
+                matchingLineage.high.decimalWidth() + matchingLineage.low.decimalWidth() +
+                fundsLineage.high.decimalWidth() + fundsLineage.low.decimalWidth() +
+                ownershipEpoch.decimalWidth() + configurationVersion.decimalWidth()
+        cachedFixedResultTextBytes = bytes
+        return bytes
+    }
+}
+
+private fun Long.decimalWidth(): Int {
+    // Count in the negative range so Long.MIN_VALUE never has to be negated.
+    var remaining = if (this > 0L) -this else this
+    var width = if (this < 0L) 2 else 1
+    while (remaining <= -10L) {
+        remaining /= 10L
+        width++
+    }
+    return width
 }
 
 enum class MatchingOutcome { MATCHED, NOT_EXECUTED, CANCELLED, CANCEL_REJECTED, EXPIRED }
@@ -492,15 +520,27 @@ class MatchingResultEnvelope(
 object MatchingResultCharge {
     internal const val RESULT_FIXED_BYTES = 104L
     private const val EFFECT_FIXED_BYTES = 20L
+    private val fixtureResultIdSizeWithoutString = java.lang.Boolean.getBoolean("exchange.benchmark.result-id-size-without-string")
 
     fun active(input: FundsOrderDispatch): Long = input.dispatchCanonicalBytes
 
     fun effect(effect: MatchingOrderEffect): Long = Math.addExact(EFFECT_FIXED_BYTES, effect.origin.dispatchCanonicalBytes)
 
-    fun result(result: MatchingResultEnvelope): Long {
+    fun result(result: MatchingResultEnvelope): Long = this.result(result, fixtureResultIdSizeWithoutString)
+
+    internal fun result(
+        result: MatchingResultEnvelope,
+        sizeResultIdWithoutString: Boolean,
+    ): Long {
         // format/stream(두 lineage·epoch·version·direction)/seq/outcome/reason/범위/count/list 길이.
         val expiryBytes = if (result.expiredAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong()
-        val headerBytes = RESULT_FIXED_BYTES + text(result.stream.marketId.value) + text(result.resultId) + expiryBytes
+        val textBytes =
+            if (sizeResultIdWithoutString) {
+                result.stream.fixedResultTextBytes() + result.formatVersion.toLong().decimalWidth() + result.resultSequence.decimalWidth()
+            } else {
+                text(result.stream.marketId.value) + text(result.resultId)
+            }
+        val headerBytes = RESULT_FIXED_BYTES + textBytes + expiryBytes
         val inputBytes = result.input.dispatchCanonicalBytes
         var bytes = Math.addExact(headerBytes, inputBytes)
         for (event in result.events) bytes = Math.addExact(bytes, event(event))

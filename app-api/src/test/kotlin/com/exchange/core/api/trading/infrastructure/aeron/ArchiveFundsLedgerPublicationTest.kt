@@ -3,8 +3,10 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
 import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
+import com.exchange.core.api.trading.application.port.PreencodedLedgerPublicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.common.Amount
@@ -32,13 +34,22 @@ import com.exchange.core.trading.RequestToken
 import com.exchange.core.trading.TradingClusterManifest
 import com.exchange.core.trading.TradingMarketContext
 import com.exchange.core.trading.TradingResourceLimits
+import com.exchange.core.trading.TradingServiceRole
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ArchiveFundsLedgerPublicationTest {
@@ -52,6 +63,17 @@ class ArchiveFundsLedgerPublicationTest {
     private val reserved = LedgerPublicationPosition(256, 33)
 
     @Test
+    fun `선행 전송은 바이트 상한으로 프레임 끝을 만들지 않는다`() {
+        val consumedThrough = 64L
+        val withinWindow = consumedThrough + 256 * 1024
+        val beyondWindow = withinWindow + 32
+
+        assertEquals(withinWindow, archiveReplayTransferThrough(consumedThrough, withinWindow, beyondWindow))
+        assertEquals(consumedThrough, archiveReplayTransferThrough(consumedThrough, beyondWindow, beyondWindow))
+        assertEquals(consumedThrough, archiveReplayTransferThrough(consumedThrough, withinWindow, withinWindow - 32))
+    }
+
+    @Test
     fun `입금과 32건의 예약을 각 원본 프레임의 분개와 마지막 순번으로 발행한다`() {
         val publisher = RecordingPublisher()
         ArchiveFundsLedgerPublication(archive(), configuration, publisher).use { publication ->
@@ -60,6 +82,7 @@ class ArchiveFundsLedgerPublicationTest {
             assertFalse(publication.publishNext())
         }
 
+        assertEquals(listOf(listOf(opening, reserved)), publisher.pages)
         assertEquals(listOf(opening, reserved), publisher.sent.map { it.position })
         val (funding, reservations) = publisher.sent
         val first = funding.batches.single()
@@ -92,24 +115,204 @@ class ArchiveFundsLedgerPublicationTest {
     }
 
     @Test
+    fun `트랜잭션 순번 한도가 달라도 원본 프레임을 나누지 않는다`() {
+        val expected = mapOf(32 to listOf(listOf(opening), listOf(reserved)), 33 to listOf(listOf(opening, reserved)))
+        for ((limit, pages) in expected) {
+            val publisher = RecordingPublisher()
+            ArchiveFundsLedgerPublication(archive(), configuration, publisher, maxTransactionSequences = limit).use { publication ->
+                assertNull(publication.start())
+                assertEquals(reserved, publication.publishThrough(reserved.logPosition))
+            }
+            assertEquals(pages, publisher.pages)
+            assertEquals((1L..33L).toList(), publisher.sent.flatMap { frame -> frame.batches.map { it.sequence } })
+        }
+    }
+
+    @Test
     fun `예약 발행에 실패하면 같은 작업을 재사용할 수 없고 새 작업은 입금을 건너뛰고 예약부터 발행한다`() {
         val interrupted = RecordingPublisher(failAt = reserved)
         ArchiveFundsLedgerPublication(archive(), configuration, interrupted).use { publication ->
             publication.start()
+            assertEquals(opening, publication.publishThrough(opening.logPosition))
             assertFailsWith<PublicationFailed> { publication.publishThrough(reserved.logPosition) }
             assertFailsWith<IllegalStateException> { publication.publishNext() }
         }
         assertEquals(listOf(opening), interrupted.sent.map { it.position })
 
         val restart = RecordingPublisher(saved = interrupted.resumePosition())
-        ArchiveFundsLedgerPublication(archive(), configuration, restart).use { publication ->
-            assertEquals(opening, publication.start())
-            assertTrue(restart.sent.isEmpty())
-            assertEquals(reserved, publication.publishThrough(reserved.logPosition))
+        Executors.newSingleThreadExecutor().use { replayExecutor ->
+            ArchiveFundsLedgerPublication(archive(), configuration, restart, replayExecutor).use { publication ->
+                assertEquals(opening, publication.start())
+                assertTrue(restart.sent.isEmpty())
+                assertEquals(reserved, publication.publishThrough(reserved.logPosition))
+            }
         }
         assertEquals(listOf(reserved), restart.sent.map { it.position })
         val reservations = restart.sent.single().batches
         assertEquals((2L..33L).toList(), reservations.map { it.sequence })
+    }
+
+    @Test
+    fun `발행 대기 중 다음 범위를 읽되 발행 실패 시 읽어 둔 분개를 건너뛰지 않는다`() {
+        val owner = Thread.currentThread()
+        val firstPublishEntered = CountDownLatch(1)
+        val nextReadCompleted = CompletableFuture<Pair<Long, Thread>>()
+        val underlyingArchive = archive()
+        val source =
+            object : SplitArchiveSource by underlyingArchive {
+                override fun read(
+                    afterPosition: Long,
+                    consume: (RecordedApplicationFrame) -> Unit,
+                ): SplitArchiveRead {
+                    if (afterPosition == 0L) {
+                        val read = underlyingArchive.readThrough(afterPosition, opening.logPosition, consume)
+                        return read.copy(caughtUp = false, livePosition = reserved.logPosition)
+                    }
+                    assertTrue(firstPublishEntered.await(5, TimeUnit.SECONDS))
+                    val read = underlyingArchive.readThrough(afterPosition, reserved.logPosition, consume)
+                    nextReadCompleted.complete(afterPosition to Thread.currentThread())
+                    return read
+                }
+            }
+        val committed = RecordingPublisher()
+        val publishAttempts = ConcurrentLinkedQueue<Pair<Thread, List<LedgerPublicationPosition>>>()
+        val publisher =
+            object : FundsLedgerPublisher by committed {
+                override fun publish(frames: List<LedgerPublicationFrame>) {
+                    publishAttempts.add(Thread.currentThread() to frames.map { it.position })
+                    firstPublishEntered.countDown()
+                    val (afterPosition, replayThread) = nextReadCompleted.get(5, TimeUnit.SECONDS)
+                    assertEquals(opening.logPosition, afterPosition)
+                    assertNotSame(owner, replayThread)
+                    throw PublicationFailed()
+                }
+            }
+
+        Executors.newSingleThreadExecutor().use { replayExecutor ->
+            ArchiveFundsLedgerPublication(
+                source,
+                configuration,
+                publisher,
+                prefetchExecutor = replayExecutor,
+                checkActive = { assertSame(owner, Thread.currentThread()) },
+            ).use { publication ->
+                assertNull(publication.start())
+                assertFailsWith<PublicationFailed> { publication.publishNext() }
+                assertFailsWith<IllegalStateException> { publication.publishNext() }
+            }
+        }
+        assertEquals(listOf(owner to listOf(opening)), publishAttempts.toList())
+        assertNull(committed.resumePosition())
+
+        val restarted = RecordingPublisher(saved = committed.resumePosition())
+        ArchiveFundsLedgerPublication(archive(), configuration, restarted).use { publication ->
+            assertNull(publication.start())
+            assertEquals(reserved, publication.publishThrough(reserved.logPosition))
+        }
+        assertEquals((1L..33L).toList(), restarted.sent.flatMap { frame -> frame.batches.map { it.sequence } })
+    }
+
+    @Test
+    fun `리더 위치가 앞서면 발행 중 선행 읽고 빈 결과는 커밋 후 다시 읽는다`() {
+        val owner = Thread.currentThread()
+        val firstCommitComplete = AtomicBoolean()
+        val nextRead = CompletableFuture<Pair<SplitArchiveRead, Thread>>()
+        val readRanges = ConcurrentLinkedQueue<Pair<Long, Long>>()
+        val underlying = archive()
+        val source =
+            object : SplitArchiveSource by underlying {
+                override fun readThrough(
+                    afterPosition: Long,
+                    throughPosition: Long,
+                    consume: (RecordedApplicationFrame) -> Unit,
+                ): SplitArchiveRead {
+                    readRanges.add(afterPosition to throughPosition)
+                    val page = underlying.readThrough(afterPosition, throughPosition, consume).copy(livePosition = reserved.logPosition)
+                    if (afterPosition == opening.logPosition && !firstCommitComplete.get()) {
+                        nextRead.complete(page to Thread.currentThread())
+                    }
+                    return page
+                }
+            }
+        val projection = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureOrderQueryFacts = false)
+        val packed =
+            frames
+                .mapNotNull { input ->
+                    val batches = projection.applyLedger(input)
+                    if (batches.isEmpty()) return@mapNotNull null
+                    val frame = LedgerPublicationFrame(batches)
+                    val grouped = batches.size > 1
+                    val payload =
+                        if (grouped) {
+                            val record =
+                                checkNotNull(
+                                    BenchmarkLedgerFrameCodec.encode(frame, BenchmarkLedgerFrameCodec.LEDGER_TOPIC, "41:42"),
+                                )
+                            record.value()
+                        } else {
+                            FundsLedgerBatchCodec.encode(batches.single())
+                        }
+                    PreencodedLedgerPublicationFrame(lineage, frame.position, frame.firstSequence, frame.canonicalBytes, grouped, payload)
+                }.associateBy { it.position.logPosition }
+        val cache =
+            object : PreencodedArchiveLedger {
+                override val prefetchAtFiniteHead = true
+
+                override fun availableThrough(afterPosition: Long): Long =
+                    if (afterPosition == 0L || !firstCommitComplete.get()) opening.logPosition else reserved.logPosition
+
+                override fun frame(input: RecordedApplicationFrame): PreencodedLedgerPublicationFrame? = packed[input.position]
+
+                override fun archiveRead(
+                    afterPosition: Long,
+                    read: SplitArchiveRead,
+                ) = Unit
+
+                override fun checkUsable() = Unit
+
+                override fun disable() = Unit
+
+                override fun close() = Unit
+            }
+        val committed = mutableListOf<LedgerPublicationPosition>()
+        val canonicalPublisher = RecordingPublisher()
+        Executors.newSingleThreadExecutor().use { replayExecutor ->
+            ArchiveFundsLedgerPublication(
+                source,
+                configuration,
+                canonicalPublisher,
+                prefetchExecutor = replayExecutor,
+                preencoded = cache,
+                publishPreencoded = { batch ->
+                    assertSame(owner, Thread.currentThread())
+                    val position = batch.single().position
+                    if (position == opening) {
+                        val (speculative, replayThread) = nextRead.get(5, TimeUnit.SECONDS)
+                        assertNotSame(owner, replayThread)
+                        assertEquals(opening.logPosition, speculative.position)
+                        assertTrue(speculative.caughtUp)
+                        firstCommitComplete.set(true)
+                    }
+                    committed.add(position)
+                },
+            ).use { publication ->
+                assertNull(publication.start())
+                assertTrue(publication.publishNext())
+                assertTrue(publication.publishNext())
+                assertFalse(publication.publishNext())
+            }
+        }
+        assertEquals(listOf(opening, reserved), committed)
+        assertTrue(canonicalPublisher.sent.isEmpty())
+        assertEquals(
+            listOf(
+                0L to opening.logPosition,
+                opening.logPosition to opening.logPosition,
+                opening.logPosition to reserved.logPosition,
+                reserved.logPosition to reserved.logPosition,
+            ),
+            readRanges.toList(),
+        )
     }
 
     @Test
@@ -128,12 +331,15 @@ class ArchiveFundsLedgerPublicationTest {
         private val failAt: LedgerPublicationPosition? = null,
     ) : FundsLedgerPublisher {
         val sent = mutableListOf<LedgerPublicationFrame>()
+        val pages = mutableListOf<List<LedgerPublicationPosition>>()
 
         override fun resumePosition(): LedgerPublicationPosition? = sent.lastOrNull()?.position ?: saved
 
-        override fun publish(frame: LedgerPublicationFrame) {
-            if (frame.position == failAt) throw PublicationFailed()
-            sent.add(frame)
+        override fun publish(frames: List<LedgerPublicationFrame>) {
+            val positions = frames.map { it.position }
+            if (failAt != null && failAt in positions) throw PublicationFailed()
+            pages.add(positions)
+            sent.addAll(frames)
         }
 
         override fun close() = Unit

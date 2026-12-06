@@ -1,0 +1,815 @@
+{
+  "description": "Selected fields from local execution reports. Hashes identify the original unmodified reports.",
+  "conditions": {
+    "fundsMembers": 3,
+    "matchingMembers": 3,
+    "syncLevel": 2,
+    "fundsMaxPendingOrders": 1024,
+    "http": false,
+    "postgresql": false,
+    "host": "Apple M1 Pro, Docker Desktop"
+  },
+  "comparisons": {
+    "bounded-replay-60s": {
+      "comparisonReportSha256": "9fc5e12e491dae098cc4d069db86a825b077191860a0065664f7c6f116cf8e3c",
+      "engineImage": "sha256:de5b9b4e9c848a776bd23df80a4da2e55e8b0da5368d62ea2429df2257cffc01",
+      "brokerImage": "sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9",
+      "durationSeconds": 60,
+      "arms": {
+        "baseline": {
+          "admissionTps": 25840.0,
+          "admissionLatency": {
+            "samples": 1550400,
+            "p95UpperMs": 37.3,
+            "p99UpperMs": 73.2,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "settledTps": 25829.866666666665,
+          "settlementLatency": {
+            "samples": 1549792,
+            "p95UpperMs": 102.2,
+            "p99UpperMs": 188.4,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "finalSettled": 1550944,
+          "minutes": [
+            {
+              "minute": 1,
+              "settledTps": 25829.87
+            }
+          ],
+          "evidenceSha256": "bd0e7f222c14725539944102cda5c305e93d7911a8c1bca4c74b71b308b74c6a",
+          "financialInvariantPassed": true,
+          "cleanupVerified": true,
+          "kafka": {
+            "measurement": {
+              "lowerSequencesPerSecond": 50926.4,
+              "sampledSequencesPerSecond": 51255.7,
+              "upperSequencesPerSecond": 51899.96666666667,
+              "transactionP95Ms": 100.3,
+              "transactionP99Ms": 186.9,
+              "commitP95Ms": 6.1,
+              "commitP99Ms": 21.2,
+              "committedThroughLastSample": 4601906,
+              "minutes": [
+                {
+                  "minute": 1,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 38656,
+                  "sampledSequencesPerSecond": 51255.7,
+                  "lowerSequencesPerSecond": 50926.4
+                }
+              ]
+            },
+            "backlogAtStart": {
+              "lower": 0,
+              "upper": 12110
+            },
+            "backlogAtEnd": {
+              "lower": 0,
+              "upper": 38656
+            },
+            "drainAfterWindowSeconds": 0.795,
+            "audit": {
+              "ledgerRecords": 4601906,
+              "physicalLedgerRecords": 85923,
+              "groupedLedgerRecords": 69857,
+              "verifiedThrough": 4601906,
+              "verifiedCheckpoints": 766,
+              "lastLogPosition": 83575520
+            },
+            "auditPassed": true
+          },
+          "archive": {
+            "replayStarts": 413
+          },
+          "runnerParameterOverrides": {
+            "reuse_archive_replay": false
+          }
+        },
+        "bounded": {
+          "admissionTps": 28618.483333333334,
+          "admissionLatency": {
+            "samples": 1717109,
+            "p95UpperMs": 31.2,
+            "p99UpperMs": 62.8,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "settledTps": 28608.883333333335,
+          "settlementLatency": {
+            "samples": 1716533,
+            "p95UpperMs": 92.6,
+            "p99UpperMs": 161.7,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "finalSettled": 1717685,
+          "minutes": [
+            {
+              "minute": 1,
+              "settledTps": 28608.88
+            }
+          ],
+          "evidenceSha256": "fa550ab5d04c64cdef4557a5019e513ab4fe84b712096fa7652a69f7cfb99624",
+          "financialInvariantPassed": true,
+          "cleanupVerified": true,
+          "kafka": {
+            "measurement": {
+              "lowerSequencesPerSecond": 56639.26666666667,
+              "sampledSequencesPerSecond": 57008.73333333333,
+              "upperSequencesPerSecond": 57441.8,
+              "transactionP95Ms": 87.5,
+              "transactionP99Ms": 137.0,
+              "commitP95Ms": 5.1,
+              "commitP99Ms": 11.4,
+              "committedThroughLastSample": 4935388,
+              "minutes": [
+                {
+                  "minute": 1,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 25984,
+                  "sampledSequencesPerSecond": 57008.73333333333,
+                  "lowerSequencesPerSecond": 56639.26666666667
+                }
+              ]
+            },
+            "backlogAtStart": {
+              "lower": 0,
+              "upper": 11138
+            },
+            "backlogAtEnd": {
+              "lower": 0,
+              "upper": 25984
+            },
+            "drainAfterWindowSeconds": 0.98,
+            "audit": {
+              "ledgerRecords": 4935388,
+              "physicalLedgerRecords": 94565,
+              "groupedLedgerRecords": 75186,
+              "verifiedThrough": 4935388,
+              "verifiedCheckpoints": 779,
+              "lastLogPosition": 91241952
+            },
+            "auditPassed": true
+          },
+          "archive": {
+            "replayStarts": 1,
+            "reusedPages": 356,
+            "verifiedPages": 357,
+            "verifiedApplicationFrames": 123643,
+            "fallbackReason": null
+          },
+          "runnerParameterOverrides": {
+            "reuse_archive_replay": true
+          }
+        }
+      },
+      "commonRunnerParameters": {
+        "kind": "GTC",
+        "warmup_orders": 750000,
+        "measure_orders": null,
+        "duration_seconds": 60,
+        "target_rate": 0,
+        "funds_records": "bind",
+        "matching_records": "bind",
+        "compose_config_only": false,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "accept_elected_leaders": false,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "batch_admission_replies": true,
+        "admission_settlement_progress": true,
+        "progress_only_when_pending": false,
+        "producer_idle_backoff": true,
+        "pending_response_headroom": 128,
+        "historical_jvm_gc": true,
+        "engine_g1_threads": [
+          2,
+          1
+        ],
+        "funds_heap_mib": 384,
+        "result_compression": true,
+        "compact_results": true,
+        "admission_wire_metrics": false,
+        "compact_gtc_admission_64_capability": true,
+        "compact_gtc_admission_64": true,
+        "compact_gtc_result_32": true,
+        "compact_market_batches": false,
+        "compact_limit_dispatch": true,
+        "dispatch_compression": true,
+        "direct_result_reads": true,
+        "result_read_entries": 96,
+        "order_read_entries": 256,
+        "order_in_flight_entries": 768,
+        "result_in_flight_entries": 768,
+        "funds_fragment_limit": 24,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-7",
+        "records_storage": "volume",
+        "control_storage": "volume",
+        "shm_mib": 640,
+        "phase_timeout": 120,
+        "kafka_publication": true,
+        "broker_cpus": "0-7",
+        "max_transaction_sequences": 8192,
+        "funds_shared_network_driver": true,
+        "kafka_publisher_cpu_set": "6-7",
+        "kafka_grouped_ledger_values": true,
+        "expected_image_id": "sha256:de5b9b4e9c848a776bd23df80a4da2e55e8b0da5368d62ea2429df2257cffc01",
+        "kafka_ledger_only_replay": true,
+        "kafka_replay_page_kib": 512,
+        "kafka_cache_postings": true,
+        "kafka_drain_timeout": 420,
+        "follower_ledger_ring": false,
+        "follower_archive_coalesce": false,
+        "reuse_recording_log": false,
+        "gtc_frame_maker_approval_reuse": false,
+        "defer_single_fill": false,
+        "prefetch_at_finite_head": false,
+        "reuse_settlement_postings": false,
+        "engine_cpu_shares": 0
+      }
+    },
+    "follower-5m": {
+      "comparisonReportSha256": "1603004c817cf5c20c9b9ed13140684526f5b9b75e675a6a2f20586ce2ea1e9f",
+      "engineImage": "sha256:c58558ff2194f4315e40dba452975b5aa1eb11b26567c8291e5870d5f5b5eb32",
+      "brokerImage": "sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9",
+      "durationSeconds": 300,
+      "arms": {
+        "off": {
+          "admissionTps": 53758.096666666665,
+          "admissionLatency": {
+            "samples": 16127429,
+            "p95UpperMs": 14.1,
+            "p99UpperMs": 26.1,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "settledTps": 53754.89666666667,
+          "settlementLatency": {
+            "samples": 16126469,
+            "p95UpperMs": 38.9,
+            "p99UpperMs": 73.2,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "finalSettled": 16127621,
+          "minutes": [
+            {
+              "minute": 1,
+              "settledTps": 52702.28
+            },
+            {
+              "minute": 2,
+              "settledTps": 52555.9
+            },
+            {
+              "minute": 3,
+              "settledTps": 52074.15
+            },
+            {
+              "minute": 4,
+              "settledTps": 55996.1
+            },
+            {
+              "minute": 5,
+              "settledTps": 55446.05
+            }
+          ],
+          "evidenceSha256": "c88c0bf7edae7bcb0de91cf22861dd2bc3b85d1d0a676b156ebcf17627d3046a",
+          "financialInvariantPassed": true,
+          "cleanupVerified": true,
+          "runnerParameterOverrides": {
+            "kafka_publication": false,
+            "kafka_grouped_ledger_values": false,
+            "follower_ledger_ring": false,
+            "follower_archive_coalesce": false
+          }
+        },
+        "coalesced": {
+          "admissionTps": 41355.70333333333,
+          "admissionLatency": {
+            "samples": 12406711,
+            "p95UpperMs": 19.9,
+            "p99UpperMs": 38.8,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "settledTps": 41352.71666666667,
+          "settlementLatency": {
+            "samples": 12405815,
+            "p95UpperMs": 55.0,
+            "p99UpperMs": 111.8,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "finalSettled": 12406967,
+          "minutes": [
+            {
+              "minute": 1,
+              "settledTps": 43468.25
+            },
+            {
+              "minute": 2,
+              "settledTps": 42391.0
+            },
+            {
+              "minute": 3,
+              "settledTps": 39340.22
+            },
+            {
+              "minute": 4,
+              "settledTps": 42233.58
+            },
+            {
+              "minute": 5,
+              "settledTps": 39330.53
+            }
+          ],
+          "followerRing": {
+            "ready": {
+              "memberId": 2,
+              "leaderId": 1,
+              "term": 4,
+              "nonce": "8a4cd1e7-dfa8-459d-b165-dff352c923f0",
+              "scopeSha256": "50ff10e63b053a39d739a6183fa37e2f3d897124a34ab15840cf9504b1cfaa11",
+              "bindingName": "follower-ledger-ready-ring.bin",
+              "lineageHigh": 226,
+              "lineageLow": 1,
+              "bootId": "410d4dac-8630-44c4-a3f8-d16f1fbd73c7"
+            },
+            "claimed": {
+              "nonce": "8a4cd1e7-dfa8-459d-b165-dff352c923f0",
+              "term": 4,
+              "memberId": 2,
+              "leaderId": 1,
+              "bootId": "410d4dac-8630-44c4-a3f8-d16f1fbd73c7"
+            },
+            "invalidMarker": false,
+            "metrics": {
+              "claimed": true,
+              "matchedFrames": 672708,
+              "emptyFrames": 154663,
+              "matchedLedgerSequences": 26313952,
+              "matchedPayloadBytes": 7904423934,
+              "emptyPolls": 122,
+              "archiveCoalescing": true,
+              "coalescedReads": 4625,
+              "fallbackReason": null
+            },
+            "producer": {
+              "offeredFrames": 672703,
+              "writtenFrames": 672703,
+              "sampledServiceFrames": 10511,
+              "sampledServiceCpuNanos": 2644695486,
+              "sampledServiceWallNanos": 4494132491,
+              "writerCpuNanos": 46710700128,
+              "invalidated": null
+            },
+            "everyLedgerSequenceFromRing": true
+          },
+          "evidenceSha256": "93dc1c6413e771826e2db6a9a103e52f0502fba7421dc6d71f04aac8451c1461",
+          "financialInvariantPassed": true,
+          "cleanupVerified": true,
+          "kafka": {
+            "measurement": {
+              "lowerSequencesPerSecond": 82477.52666666667,
+              "sampledSequencesPerSecond": 82667.23666666666,
+              "upperSequencesPerSecond": 82824.53,
+              "transactionP95Ms": 36.8,
+              "transactionP99Ms": 75.0,
+              "commitP95Ms": 3.1,
+              "commitP99Ms": 6.5,
+              "committedThroughLastSample": 26313952,
+              "minutes": [
+                {
+                  "minute": 1,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 44520,
+                  "sampledSequencesPerSecond": 86789.98333333334,
+                  "lowerSequencesPerSecond": 85841.43333333333
+                },
+                {
+                  "minute": 2,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 17280,
+                  "sampledSequencesPerSecond": 85216.8,
+                  "lowerSequencesPerSecond": 83785.73333333334
+                },
+                {
+                  "minute": 3,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 46376,
+                  "sampledSequencesPerSecond": 78214.7,
+                  "lowerSequencesPerSecond": 77469.83333333333
+                },
+                {
+                  "minute": 4,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 60998,
+                  "sampledSequencesPerSecond": 84223.46666666666,
+                  "lowerSequencesPerSecond": 83001.46666666666
+                },
+                {
+                  "minute": 5,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 47188,
+                  "sampledSequencesPerSecond": 78891.23333333334,
+                  "lowerSequencesPerSecond": 77278.33333333333
+                }
+              ]
+            },
+            "backlogAtStart": {
+              "lower": 0,
+              "upper": 33425
+            },
+            "backlogAtEnd": {
+              "lower": 0,
+              "upper": 47188
+            },
+            "drainAfterWindowSeconds": 0.505,
+            "audit": {
+              "ledgerRecords": 26313952,
+              "physicalLedgerRecords": 518045,
+              "groupedLedgerRecords": 403953,
+              "verifiedThrough": 26313952,
+              "verifiedCheckpoints": 5186,
+              "lastLogPosition": 497905984
+            },
+            "auditPassed": true
+          },
+          "runnerParameterOverrides": {
+            "kafka_publication": true,
+            "kafka_grouped_ledger_values": true,
+            "follower_ledger_ring": true,
+            "follower_archive_coalesce": true
+          }
+        }
+      },
+      "commonRunnerParameters": {
+        "kind": "GTC",
+        "warmup_orders": 750000,
+        "measure_orders": null,
+        "duration_seconds": 300,
+        "target_rate": 0,
+        "funds_records": "bind",
+        "matching_records": "bind",
+        "compose_config_only": false,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "accept_elected_leaders": false,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "batch_admission_replies": true,
+        "admission_settlement_progress": true,
+        "progress_only_when_pending": false,
+        "producer_idle_backoff": true,
+        "pending_response_headroom": 128,
+        "historical_jvm_gc": true,
+        "engine_g1_threads": [
+          2,
+          1
+        ],
+        "funds_heap_mib": 384,
+        "result_compression": true,
+        "compact_results": true,
+        "admission_wire_metrics": false,
+        "compact_gtc_admission_64_capability": true,
+        "compact_gtc_admission_64": true,
+        "compact_gtc_result_32": true,
+        "compact_market_batches": false,
+        "compact_limit_dispatch": true,
+        "dispatch_compression": true,
+        "direct_result_reads": true,
+        "result_read_entries": 96,
+        "order_read_entries": 256,
+        "order_in_flight_entries": 768,
+        "result_in_flight_entries": 768,
+        "funds_fragment_limit": 24,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-7",
+        "records_storage": "volume",
+        "control_storage": "volume",
+        "shm_mib": 640,
+        "phase_timeout": 120,
+        "broker_cpus": "0-7",
+        "max_transaction_sequences": 8192,
+        "funds_shared_network_driver": true,
+        "kafka_publisher_cpu_set": "6-7",
+        "expected_image_id": "sha256:c58558ff2194f4315e40dba452975b5aa1eb11b26567c8291e5870d5f5b5eb32",
+        "kafka_ledger_only_replay": true,
+        "kafka_replay_page_kib": 512,
+        "kafka_cache_postings": true,
+        "kafka_drain_timeout": 420
+      }
+    },
+    "queue512-5m": {
+      "comparisonReportSha256": "9d180e77d80c0cc256650aa321cb2b8460aa21502a5ad1d7baf64949664ec367",
+      "engineImage": "sha256:b9ca1493fa04202775354b9e7e1f71fbcbde05dad465bf7d938d87864618385a",
+      "brokerImage": "sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9",
+      "durationSeconds": 300,
+      "arms": {
+        "off": {
+          "admissionTps": 42708.94,
+          "admissionLatency": {
+            "samples": 12812682,
+            "p95UpperMs": 18.8,
+            "p99UpperMs": 46.1,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "settledTps": 42706.38,
+          "settlementLatency": {
+            "samples": 12811914,
+            "p95UpperMs": 53.4,
+            "p99UpperMs": 126.1,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "finalSettled": 12813066,
+          "minutes": [
+            {
+              "minute": 1,
+              "settledTps": 47181.13
+            },
+            {
+              "minute": 2,
+              "settledTps": 34223.72
+            },
+            {
+              "minute": 3,
+              "settledTps": 45248.03
+            },
+            {
+              "minute": 4,
+              "settledTps": 36107.72
+            },
+            {
+              "minute": 5,
+              "settledTps": 50771.3
+            }
+          ],
+          "evidenceSha256": "3b86ca9750a081d5b482414d84b2daf7bc740f80176375709835b6ddeb429688",
+          "financialInvariantPassed": true,
+          "cleanupVerified": true,
+          "runnerParameterOverrides": {
+            "kafka_publication": false,
+            "kafka_grouped_ledger_values": false,
+            "follower_ledger_ring": false,
+            "follower_archive_coalesce": false
+          }
+        },
+        "on": {
+          "admissionTps": 34069.236666666664,
+          "admissionLatency": {
+            "samples": 10220771,
+            "p95UpperMs": 25.3,
+            "p99UpperMs": 54.2,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "settledTps": 34067.17333333333,
+          "settlementLatency": {
+            "samples": 10220152,
+            "p95UpperMs": 71.2,
+            "p99UpperMs": 149.8,
+            "resolutionMs": 0.1,
+            "overflowSamples": 0
+          },
+          "finalSettled": 10221304,
+          "minutes": [
+            {
+              "minute": 1,
+              "settledTps": 26950.37
+            },
+            {
+              "minute": 2,
+              "settledTps": 38640.72
+            },
+            {
+              "minute": 3,
+              "settledTps": 39361.45
+            },
+            {
+              "minute": 4,
+              "settledTps": 32487.98
+            },
+            {
+              "minute": 5,
+              "settledTps": 32895.35
+            }
+          ],
+          "followerRing": {
+            "ready": {
+              "memberId": 2,
+              "leaderId": 1,
+              "term": 0,
+              "nonce": "6ad71daf-5039-4aab-9e4a-2d1e9b39eb0f",
+              "scopeSha256": "1ee9e6b1d88bdf5811ab1a334874709ee4111dba130225a5e6e6ea7eee225d3c",
+              "bindingName": "follower-ledger-ready-ring.bin",
+              "lineageHigh": 226,
+              "lineageLow": 1,
+              "bootId": "2fc85a3d-e8b3-4ed7-a7f8-760ce67121f0",
+              "queueBurstDiagnosticsEnabled": true,
+              "appliedQueueCapacity": 512
+            },
+            "claimed": {
+              "nonce": "6ad71daf-5039-4aab-9e4a-2d1e9b39eb0f",
+              "term": 0,
+              "memberId": 2,
+              "leaderId": 1,
+              "bootId": "2fc85a3d-e8b3-4ed7-a7f8-760ce67121f0"
+            },
+            "invalidMarker": true,
+            "metrics": {
+              "claimed": true,
+              "matchedFrames": 388697,
+              "emptyFrames": 90850,
+              "matchedLedgerSequences": 15637769,
+              "matchedPayloadBytes": 4695058393,
+              "emptyPolls": 123,
+              "archiveCoalescing": true,
+              "prefetchAtFiniteHead": false,
+              "coalescedReads": 2820,
+              "coalescingWaitNanos": 89826017956,
+              "finiteHeadBehindLeaderReads": 2446,
+              "fallbackReason": "follower probe cannot be claimed again"
+            },
+            "producer": {
+              "offeredFrames": 392443,
+              "writtenFrames": 392433,
+              "sampledServiceFrames": 6132,
+              "sampledServiceCpuNanos": 1937484260,
+              "sampledServiceWallNanos": 3536029170,
+              "writerCpuNanos": 34287129513,
+              "invalidated": "shared frame ring overflow",
+              "queueBurstDiagnosticsEnabled": true,
+              "appliedQueueCapacity": 512,
+              "maxSampledAppliedQueueDepth": 413,
+              "appliedQueueOverflow": null,
+              "writerFinalizedMonotonicNs": 115955764928486
+            },
+            "appliedQueue": {
+              "capacity": 512,
+              "peakDepthLowerBound": 413,
+              "sampledDepthLowerBoundAcrossWarmupAndDrain": 413,
+              "overflow": null,
+              "overflowInMeasuredWindow": false,
+              "overflowInvalidatedRingInMeasuredWindow": false,
+              "lastWriterSampleToOverflowMs": null,
+              "invalidated": "shared frame ring overflow",
+              "fallback": "follower probe cannot be claimed again"
+            },
+            "everyLedgerSequenceFromRing": false
+          },
+          "evidenceSha256": "4ce1509927f2ca7bb2f336f6edd9b932238d7c2d095186c20c71c613dff61130",
+          "financialInvariantPassed": true,
+          "cleanupVerified": true,
+          "kafka": {
+            "measurement": {
+              "lowerSequencesPerSecond": 47125.83666666667,
+              "sampledSequencesPerSecond": 47332.75666666667,
+              "upperSequencesPerSecond": 47332.75666666667,
+              "transactionP95Ms": 50.7,
+              "transactionP99Ms": 135.3,
+              "commitP95Ms": 4.2,
+              "commitP99Ms": 10.7,
+              "committedThroughLastSample": 21942626,
+              "minutes": [
+                {
+                  "minute": 1,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 64576,
+                  "sampledSequencesPerSecond": 53897.46666666667,
+                  "lowerSequencesPerSecond": 52862.86666666667
+                },
+                {
+                  "minute": 2,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 58519,
+                  "sampledSequencesPerSecond": 77382.38333333333,
+                  "lowerSequencesPerSecond": 76142.91666666667
+                },
+                {
+                  "minute": 3,
+                  "unpublishedLowerBound": 0,
+                  "unpublishedUpperBound": 46418,
+                  "sampledSequencesPerSecond": 78924.58333333333,
+                  "lowerSequencesPerSecond": 77626.63333333333
+                },
+                {
+                  "minute": 4,
+                  "unpublishedLowerBound": 2356071,
+                  "unpublishedUpperBound": 2357415,
+                  "sampledSequencesPerSecond": 26459.35,
+                  "lowerSequencesPerSecond": 25257.416666666668
+                },
+                {
+                  "minute": 5,
+                  "unpublishedLowerBound": 6303172,
+                  "unpublishedUpperBound": 6304857,
+                  "sampledSequencesPerSecond": 0.0,
+                  "lowerSequencesPerSecond": 0.0
+                }
+              ]
+            },
+            "backlogAtStart": {
+              "lower": 0,
+              "upper": 62076
+            },
+            "backlogAtEnd": {
+              "lower": 6303172,
+              "upper": 6304857
+            },
+            "drainAfterWindowSeconds": 76.089,
+            "audit": {
+              "ledgerRecords": 21942626,
+              "physicalLedgerRecords": 422784,
+              "groupedLedgerRecords": 334344,
+              "verifiedThrough": 21942626,
+              "verifiedCheckpoints": 4021,
+              "lastLogPosition": 411122528
+            },
+            "auditPassed": true
+          },
+          "runnerParameterOverrides": {
+            "kafka_publication": true,
+            "kafka_grouped_ledger_values": true,
+            "follower_ledger_ring": true,
+            "follower_archive_coalesce": true
+          }
+        }
+      },
+      "commonRunnerParameters": {
+        "kind": "GTC",
+        "warmup_orders": 750000,
+        "measure_orders": null,
+        "duration_seconds": 300,
+        "target_rate": 0,
+        "funds_records": "bind",
+        "matching_records": "bind",
+        "compose_config_only": false,
+        "expected_funds_leader": 1,
+        "expected_matching_leader": 2,
+        "accept_elected_leaders": false,
+        "settlement_probe": false,
+        "admission_batch": true,
+        "batch_admission_replies": true,
+        "admission_settlement_progress": true,
+        "progress_only_when_pending": false,
+        "producer_idle_backoff": true,
+        "pending_response_headroom": 128,
+        "historical_jvm_gc": true,
+        "engine_g1_threads": [
+          2,
+          1
+        ],
+        "funds_heap_mib": 384,
+        "result_compression": true,
+        "compact_results": true,
+        "admission_wire_metrics": false,
+        "compact_gtc_admission_64_capability": true,
+        "compact_gtc_admission_64": true,
+        "compact_gtc_result_32": true,
+        "compact_market_batches": false,
+        "compact_limit_dispatch": true,
+        "dispatch_compression": true,
+        "direct_result_reads": true,
+        "result_read_entries": 96,
+        "order_read_entries": 256,
+        "order_in_flight_entries": 768,
+        "result_in_flight_entries": 768,
+        "funds_fragment_limit": 24,
+        "node_cpus": 0.0,
+        "client_cpus": 2.0,
+        "cpu_set": "0-7",
+        "records_storage": "volume",
+        "control_storage": "volume",
+        "shm_mib": 640,
+        "phase_timeout": 120,
+        "broker_cpus": "0-7",
+        "max_transaction_sequences": 8192,
+        "funds_shared_network_driver": true,
+        "kafka_publisher_cpu_set": "6-7",
+        "expected_image_id": "sha256:b9ca1493fa04202775354b9e7e1f71fbcbde05dad465bf7d938d87864618385a",
+        "codec_mode": "size",
+        "kafka_ledger_only_replay": true,
+        "kafka_replay_page_kib": 512,
+        "kafka_cache_postings": true,
+        "kafka_drain_timeout": 420,
+        "reuse_archive_replay": false,
+        "reuse_recording_log": false,
+        "defer_single_fill": false,
+        "prefetch_at_finite_head": false,
+        "reuse_settlement_postings": false,
+        "engine_cpu_shares": 0
+      }
+    }
+  }
+}

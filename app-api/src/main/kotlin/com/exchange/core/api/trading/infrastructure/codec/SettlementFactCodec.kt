@@ -99,14 +99,26 @@ internal object SettlementFactCodec {
     internal fun writeTransaction(
         output: DataOutputStream,
         transaction: LedgerTransaction,
+        cachedPostings: ((DataOutputStream, List<LedgerPosting>) -> Unit)? = null,
     ) {
         output.text(transaction.ledgerTransactionId)
         output.text(transaction.sourceEventId)
         output.writeLong(transaction.occurredAt.epochSecond)
         output.writeInt(transaction.occurredAt.nano)
-        require(transaction.postings.size in 1..MAX_POSTINGS)
-        output.writeByte(transaction.postings.size)
-        for (posting in transaction.postings) {
+        if (cachedPostings == null) {
+            writePostings(output, transaction.postings)
+        } else {
+            cachedPostings(output, transaction.postings)
+        }
+    }
+
+    internal fun writePostings(
+        output: DataOutputStream,
+        postings: List<LedgerPosting>,
+    ) {
+        require(postings.size in 1..MAX_POSTINGS)
+        output.writeByte(postings.size)
+        for (posting in postings) {
             output.text(posting.accountId)
             output.text(posting.assetId.value)
             output.writeByte(if (posting.side == LedgerPostingSide.DEBIT) 0 else 1)
