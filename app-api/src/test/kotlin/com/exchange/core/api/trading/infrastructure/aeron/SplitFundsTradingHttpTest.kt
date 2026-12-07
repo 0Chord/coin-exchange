@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
+import com.exchange.core.api.trading.application.CandleQueryUseCase
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
@@ -108,6 +109,8 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.net.http.WebSocketHandshakeException
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
@@ -117,7 +120,9 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Properties
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -139,6 +144,275 @@ class SplitFundsTradingHttpTest {
     private val json = JsonMapper.builder().build()
     private val lineage = ClusterLineage(41, 42)
     private val testSettings: SplitTradingHttpTestSettings get() = SplitTradingHttpTestSettings(directory, lineage)
+
+    @Test
+    fun `공개 시세 WebSocket은 부분 체결·취소와 DB 복구를 같은 호가·봉으로 보여준다`() {
+        withTradingNodes(archiveQuery = true) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                    val url = wasUrl(was)
+                    val foreignOrigin =
+                        assertFailsWith<ExecutionException> {
+                            http
+                                .newWebSocketBuilder()
+                                .header("Origin", "https://example.invalid")
+                                .buildAsync(
+                                    URI.create(url.replaceFirst("http://", "ws://") + "/api/trading/v3/market-data/ws"),
+                                    object : WebSocket.Listener {},
+                                ).get(5, TimeUnit.SECONDS)
+                        }
+                    assertEquals(403, assertIs<WebSocketHandshakeException>(foreignOrigin.cause).response.statusCode())
+                    MarketDataSocketProbe(http, url, json).use { socket ->
+                        socket.subscribe("s1")
+                        assertWebSocketBook(http, url, socket, through = 0)
+
+                        socket.send(
+                            """{"op":"replaceSubscription","subscriptionId":"bad","marketId":"BTC-USDT","topics":["candles"],"interval":"2m"}""",
+                        )
+                        val rejected = socket.receive("지원하지 않는 봉 주기 오류") { it.path("type").asString() == "error" }
+                        assertEquals("bad", rejected.path("subscriptionId").asString())
+                        assertEquals("invalidSubscription", rejected.path("code").asString())
+
+                        val seller = prepareLimitOrderBook(harness, http, url, "seller", "SELL", listOf(100L to 3L)).single()
+                        assertWebSocketBook(http, url, socket, through = 1, askQuantity = 3)
+                        val buyer = post(http, url, "/markets/BTC-USDT/orders", orderBody("buyer", "BUY", 1))
+                        assertEquals(202, buyer.statusCode(), buyer.body())
+                        awaitQuery(harness, http, url, seller, "PARTIALLY_FILLED", 1, 2, 0)
+                        assertWebSocketBook(http, url, socket, through = 2, askQuantity = 2)
+                        assertWebSocketCandles(http, url, socket, through = 2)
+
+                        val jdbc = harness.database.jdbc()
+                        checkNotNull(jdbc.dataSource).connection.use { connection ->
+                            connection.autoCommit = false
+                            try {
+                                connection.createStatement().use { statement ->
+                                    val updated =
+                                        statement.executeUpdate("update order_query.candle set volume = 999 where interval_code = '1m'")
+                                    assertEquals(1, updated)
+                                }
+                                MarketDataSocketProbe(http, url, json).use { joining ->
+                                    joining.subscribe("during-rollback")
+                                    assertWebSocketCandles(http, url, joining, through = 2, subscriptionId = "during-rollback")
+                                }
+                            } finally {
+                                connection.rollback()
+                            }
+                        }
+
+                        harness.database.whilePaused {
+                            socket.receive("DB 중단 상태") {
+                                it.path("topic").asString() == "candles" && it.path("state").asString() == "unavailable"
+                            }
+                            val cancel =
+                                post(
+                                    http,
+                                    url,
+                                    "/markets/BTC-USDT/orders/$seller/cancel",
+                                    """{"userId":"seller","channel":0,"epoch":1,"sequence":2,"expectedConfigurationVersion":1}""",
+                                )
+                            assertEquals(202, cancel.statusCode(), cancel.body())
+                            assertWebSocketBook(http, url, socket, through = 3)
+                        }
+                        assertWebSocketCandles(http, url, socket, through = 3)
+                    }
+
+                    MarketDataSocketProbe(http, url, json).use { reconnected ->
+                        reconnected.subscribe("s2")
+                        assertWebSocketBook(http, url, reconnected, through = 3, subscriptionId = "s2")
+                        assertWebSocketCandles(http, url, reconnected, through = 3, subscriptionId = "s2")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `공개 시세 WebSocket 비교 부하에서 정산과 활성 주기 공유 조회를 측정한다`() {
+        withTradingNodes(archiveQuery = true, sellerOpeningAmount = 100, buyerOpeningAmount = 10_000) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                archiveBalanceWas(harness, run = 0, orderBookEnabled = true).use { was ->
+                    val url = wasUrl(was)
+                    prepareLimitOrderBook(harness, http, url, "seller", "SELL", listOf(100L to 100L), buyerOpeningAmount = 10_000)
+                    val candleReads = AtomicInteger()
+                    val candleQuery = was.getBean(CandleQueryUseCase::class.java) as Advised
+                    candleQuery.addAdvice(
+                        MethodInterceptor { invocation ->
+                            if (invocation.method.name == "get") candleReads.incrementAndGet()
+                            invocation.proceed()
+                        },
+                    )
+
+                    val submittedAt = ConcurrentHashMap<Long, Long>()
+                    val observedBooks = ConcurrentHashMap<Long, Long>()
+                    val observedCandles = ConcurrentHashMap<Long, Long>()
+                    var buyerSequence = 0L
+
+                    fun acknowledgeReceipts() {
+                        val acknowledged =
+                            post(
+                                http,
+                                url,
+                                "/channels/0/ack",
+                                """{"userId":"buyer","epoch":1,"through":$buyerSequence}""",
+                            )
+                        assertEquals(200, acknowledged.statusCode(), acknowledged.body())
+                        assertEquals(buyerSequence, json.readTree(acknowledged.body()).path("retiredThrough").longValue())
+                    }
+
+                    fun window(
+                        name: String,
+                        count: Int,
+                        client: MarketDataSocketProbe? = null,
+                    ) {
+                        val readsBefore = candleReads.get()
+                        val started = System.nanoTime()
+                        val accepted = ArrayList<Long>(count)
+                        val settled = ArrayList<Long>(count)
+                        val first = buyerSequence + 2
+                        repeat(count) { index ->
+                            val scheduledAt = started + TimeUnit.MILLISECONDS.toNanos(100L * index)
+                            while (System.nanoTime() < scheduledAt) LockSupport.parkNanos(scheduledAt - System.nanoTime())
+                            val input = ++buyerSequence
+                            val resultSequence = input + 1
+                            val sentAt = System.nanoTime()
+                            submittedAt[resultSequence] = sentAt
+                            val order = post(http, url, "/markets/BTC-USDT/orders", orderBody("buyer", "BUY", 1, sequence = input))
+                            accepted.add(System.nanoTime() - sentAt)
+                            assertEquals(202, order.statusCode(), order.body())
+                            await("시세 부하의 정산 순번 $resultSequence") {
+                                harness.fundsSnapshot
+                                    .get()
+                                    ?.results
+                                    ?.streams
+                                    ?.single()
+                                    ?.resultThrough == resultSequence
+                            }
+                            settled.add(System.nanoTime() - sentAt)
+                            if (count > 10 && index == 9) acknowledgeReceipts()
+                        }
+                        val settlementElapsed = System.nanoTime() - started
+                        val last = buyerSequence + 1
+                        client?.receive("부하 종료 호가") { it.path("asOfMatchingResultSequence").asLong(-1) == last }
+                        client?.receive("부하 종료 봉") { it.path("asOfSettlementResultSequence").asLong(-1) == last }
+                        val lookupElapsed = System.nanoTime() - started
+                        val reads = candleReads.get() - readsBefore
+                        if (client == null) {
+                            assertEquals(0, reads)
+                        } else {
+                            assertTrue(reads in 1..(TimeUnit.NANOSECONDS.toMillis(lookupElapsed) / 500L + 2L))
+                        }
+                        val books = observedBooks.filterKeys { it in first..last }.values.toList()
+                        val candles = observedCandles.filterKeys { it in first..last }.values.toList()
+                        println(
+                            "MARKET_DATA_PROBE $name settlements=$count tps=${count * 1e9 / settlementElapsed} " +
+                                "accept_ms=${marketDataLatency(accepted)} settle_ms=${marketDataLatency(settled)} " +
+                                "book_ms=${marketDataLatency(books)} candle_ms=${marketDataLatency(candles)} " +
+                                "candle_reads=$reads window_ms=${TimeUnit.NANOSECONDS.toMillis(lookupElapsed)}",
+                        )
+                        acknowledgeReceipts()
+                    }
+
+                    window("warmup", 10)
+                    window("0", 20)
+                    val sockets = mutableListOf<MarketDataSocketProbe>()
+                    try {
+                        val observer =
+                            MarketDataSocketProbe(http, url, json, observe = { frame ->
+                                val now = System.nanoTime()
+                                val matching = frame.path("asOfMatchingResultSequence").asLong(-1)
+                                submittedAt[matching]?.let { observedBooks.putIfAbsent(matching, now - it) }
+                                val settlement = frame.path("asOfSettlementResultSequence").asLong(-1)
+                                submittedAt[settlement]?.let { observedCandles.putIfAbsent(settlement, now - it) }
+                            })
+                        sockets.add(observer)
+                        observer.subscribe("observer")
+                        window("1", 20, observer)
+
+                        repeat(99) { index ->
+                            val client = MarketDataSocketProbe(http, url, json)
+                            sockets.add(client)
+                            client.subscribe("normal-$index")
+                        }
+                        val slow = MarketDataSocketProbe(http, url, json, receiveFrames = false)
+                        sockets.add(slow)
+                        slow.send(
+                            """{"op":"replaceSubscription","subscriptionId":"slow","marketId":"BTC-USDT","topics":["orderBook","candles"],"interval":"1m"}""",
+                        )
+                        window("100+1", 20, observer)
+                        val last = buyerSequence + 1
+                        sockets.subList(1, 100).forEach { client ->
+                            client.receive("부하 종료 정상 연결의 호가") {
+                                it.path("asOfMatchingResultSequence").asLong(-1) == last
+                            }
+                        }
+                    } finally {
+                        sockets.asReversed().forEach(MarketDataSocketProbe::close)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun marketDataLatency(values: List<Long>): String {
+        val sorted = values.sorted()
+        if (sorted.isEmpty()) return "n/a"
+
+        fun percentile(percent: Int): Long = sorted[(sorted.size * percent + 99) / 100 - 1]
+        return "${percentile(95) / 1e6}/${percentile(99) / 1e6}(n=${sorted.size})"
+    }
+
+    private fun assertWebSocketBook(
+        http: HttpClient,
+        url: String,
+        socket: MarketDataSocketProbe,
+        through: Long,
+        askQuantity: Long? = null,
+        subscriptionId: String = "s1",
+    ) {
+        val ws =
+            socket.receive("호가 순번 $through") {
+                it.path("topic").asString() == "orderBook" &&
+                    it.path("asOfMatchingResultSequence").asString() == through.toString()
+            }
+        assertEquals(subscriptionId, ws.path("subscriptionId").asString())
+        assertEquals("ready", ws.path("state").asString())
+        assertTrue(ws.path("asOfMatchingResultSequence").isString)
+        awaitOrderBook(http, url, through, askQuantity = askQuantity)
+        assertEquals(json.readTree("[]"), ws.path("bids"))
+        if (askQuantity == null) {
+            assertEquals(json.readTree("[]"), ws.path("asks"))
+        } else {
+            assertEquals(json.readTree("""[{"price":"100","quantity":"$askQuantity"}]"""), ws.path("asks"))
+        }
+    }
+
+    private fun assertWebSocketCandles(
+        http: HttpClient,
+        url: String,
+        socket: MarketDataSocketProbe,
+        through: Long,
+        subscriptionId: String = "s1",
+    ) {
+        val ws =
+            socket.receive("정산 순번 $through 봉") {
+                it.path("topic").asString() == "candles" && it.path("state").asString() == "ready" &&
+                    it.path("asOfSettlementResultSequence").asString() == through.toString()
+            }
+        assertEquals(subscriptionId, ws.path("subscriptionId").asString())
+        assertTrue(ws.path("sourceSettlementResultSequence").isString)
+        val from = Instant.parse(ws.path("from").asString())
+        val to = Instant.parse(ws.path("to").asString())
+        assertEquals(Duration.ofMinutes(60), Duration.between(from, to))
+        assertCommittedChart(http, url, through, volume = 1, closingPrice = 100)
+        val candle = ws.path("candles").single()
+        assertTrue(Instant.parse(candle.path("startedAt").asString()) in from..<to)
+        for (field in listOf("open", "high", "low", "close")) {
+            assertTrue(candle.path(field).isString)
+            assertEquals("100", candle.path(field).asString())
+        }
+        assertTrue(candle.path("volume").isString)
+        assertEquals("1", candle.path("volume").asString())
+    }
 
     @Test
     fun `시장가 매수는 수수료 포함 예산과 반환을 HTTP에서 확인하고 같은 기록으로 복원한다`() {
