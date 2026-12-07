@@ -181,7 +181,7 @@ internal class OrderQueryController(
         require(pageSize in 1..200) { "invalid candle count" }
         val result =
             try {
-                candleQuery.get(marketId, candleInterval, pageSize)
+                candleQuery.get(marketId, candleInterval, pageSize).result
             } catch (error: RuntimeException) {
                 CandleQueryResult(queryFailure(error))
             }
