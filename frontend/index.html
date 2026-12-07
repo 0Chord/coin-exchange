@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#17458b" />
+    <title>BTC/USDT | 업이더</title>
+  </head>
+  <body>
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <strong class="brand">업이더</strong>
+        <span class="top-section">거래소</span>
+      </div>
+    </header>
+
+    <main class="terminal" data-pane="chart" aria-label="BTC/USDT 현물 거래">
+      <header class="market">
+        <div class="market-name">
+          <h1>BTC<span> / USDT</span></h1>
+          <span>비트코인</span>
+        </div>
+        <div class="market-price">
+          <div class="caption">최근 정산 체결가</div>
+          <div class="last-price"><strong id="last-price">—</strong> <span>USDT</span></div>
+        </div>
+        <dl class="market-details">
+          <div><dt>매수 1호가</dt><dd id="best-bid">—</dd></div>
+          <div><dt>매도 1호가</dt><dd id="best-ask">—</dd></div>
+          <div><dt>체결 시각</dt><dd id="settled-at">—</dd></div>
+        </dl>
+      </header>
+
+      <nav class="mobile-panes" aria-label="거래소 보기">
+        <button type="button" data-pane-button="chart" aria-controls="chart-panel" aria-pressed="true">차트</button>
+        <button type="button" data-pane-button="book" aria-controls="book-panel" aria-pressed="false">호가</button>
+      </nav>
+
+      <div class="workspace">
+        <section class="chart" id="chart-panel" aria-labelledby="chart-title">
+          <div class="panel-heading">
+            <h2 id="chart-title">차트</h2>
+            <span class="status" id="chart-status" role="status"></span>
+          </div>
+          <div class="periods" id="periods" role="group" aria-label="봉 주기"></div>
+          <div class="chart-readout" id="chart-readout"></div>
+          <div class="chart-area" id="chart-area">
+            <svg id="chart-plot" role="img" aria-label="BTC/USDT 시가, 고가, 저가, 종가 및 거래량 차트"></svg>
+            <p class="empty-chart" id="empty-chart"></p>
+          </div>
+        </section>
+
+        <section class="book" id="book-panel" aria-labelledby="book-title">
+          <div class="panel-heading">
+            <h2 id="book-title">공개 호가</h2>
+            <span class="status" id="book-status" role="status"></span>
+          </div>
+          <div class="book-depth" role="group" aria-label="호가 깊이">
+            <button type="button" data-depth="5" aria-pressed="true">5호가</button>
+            <button type="button" data-depth="10" aria-pressed="false">10호가</button>
+          </div>
+          <p class="empty-book" id="empty-book" hidden>표시할 호가가 없습니다.</p>
+          <table class="book-table" aria-label="BTC/USDT 공개 호가">
+            <colgroup><col class="price-column" /><col /><col /></colgroup>
+            <thead>
+              <tr><th scope="col">가격 <span>USDT</span></th><th scope="col">수량 <span>BTC</span></th><th scope="col">누적 <span>BTC</span></th></tr>
+            </thead>
+            <tbody id="asks" aria-label="매도 호가"></tbody>
+            <tbody class="spread">
+              <tr><td colspan="3"><div><span>매도 / 매수</span><span>스프레드 <strong id="spread">—</strong></span></div></td></tr>
+            </tbody>
+            <tbody id="bids" aria-label="매수 호가"></tbody>
+          </table>
+        </section>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,229 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+const fixture = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_FIXTURE_PORT ?? 17843) + "/__fixture";
+
+async function control(request: APIRequestContext, body?: object) {
+  const result = body ? await request.post(fixture, { data: body }) : await request.get(fixture);
+  expect(result.ok()).toBeTruthy();
+  return result.json();
+}
+
+const exactPrice = "9007199254740993";
+const exactPriceText = "9,007,199,254.740993";
+const initialBook = {
+  type: "snapshot",
+  topic: "orderBook",
+  state: "ready",
+  asOfMatchingResultSequence: "103",
+  bids: [{ price: "67248400000", quantity: "7400000" }],
+  asks: [],
+};
+const initialCandle = {
+  startedAt: "2026-12-07T05:32:00Z",
+  open: "67248000000",
+  high: "67248600000",
+  low: "67247900000",
+  close: "67248400000",
+  volume: "7400000",
+};
+const candleFrame = {
+  type: "snapshot",
+  topic: "candles",
+  state: "lagging",
+  interval: "1m",
+  from: "2026-12-07T04:33:00Z",
+  to: "2026-12-07T05:33:00Z",
+  asOfSettlementResultSequence: "10",
+  sourceSettlementResultSequence: "11",
+  candles: [initialCandle],
+};
+
+test.beforeEach(async ({ request }) => {
+  await control(request, { op: "reset" });
+});
+
+test("retains exact HTTP and WebSocket prices when old GETs and earlier sequences arrive late", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  let release = () => {};
+  const staleGet = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/trades/latest", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: '{"code":"LATEST_SETTLED_TRADE","trade":{"price":' + exactPrice + ',"settledAt":"2026-12-07T05:32:18Z"}}',
+  }));
+  await page.route("**/order-book", async (route) => {
+    await staleGet;
+    await route.fulfill({
+      json: { code: "ORDER_BOOK_FOUND", asOfMatchingResultSequence: 101,
+        bids: [{ price: 67248400000, quantity: "7400000" }], asks: [] },
+    });
+  });
+  await page.goto("/");
+  await expect(page.locator("#last-price")).toHaveText(exactPriceText);
+  expect(await page.locator(".last-price").evaluate((element) => {
+    const digits = element.querySelector("strong")!.lastChild!;
+    const range = document.createRange();
+    range.selectNodeContents(digits);
+    const last = range.getBoundingClientRect();
+    const unit = element.querySelector("span")!.getBoundingClientRect();
+    return unit.left >= last.right - 1 || unit.top >= last.bottom - 1;
+  })).toBe(true);
+  await expect.poll(async () => (await control(request)).subscribers).toBe(1);
+  await control(request, { op: "frame", frame: initialBook });
+  await expect(page.locator("#best-bid")).toHaveText("67,248.40");
+  const received = page.waitForResponse("**/order-book");
+  await control(request, { op: "frame", frame: {
+    ...initialBook,
+    asOfMatchingResultSequence: "105",
+    bids: [{ price: exactPrice, quantity: exactPrice }],
+  } });
+  await expect(page.locator("#best-bid")).toHaveText(exactPriceText);
+  release();
+  await (await received).finished();
+  await control(request, { op: "frame", frame: { ...initialBook, asOfMatchingResultSequence: "104" } });
+
+  // An observed frame gives the older writes time to reach the UI before this assertion.
+  await control(request, { op: "frame", frame: candleFrame });
+  await expect(page.locator("#chart-status")).toHaveText("반영 지연");
+  await expect(page.locator("#best-bid")).toHaveText(exactPriceText);
+  expect((await control(request)).originMismatches).toBe(0);
+  await page.getByRole("button", { name: "호가", exact: true }).click();
+  await expect(page.locator("#bids .level.bid td").nth(1)).toHaveText("90,071,992.54740993");
+  expect(await page.locator("#bids .level.bid td").evaluateAll((cells) =>
+    cells.every((cell) => cell.scrollWidth <= cell.clientWidth && Array.from(cell.childNodes)
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .every((text) => {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return range.getClientRects().length === 1;
+      })))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await control(request, { op: "frame", frame: { ...initialBook, asOfMatchingResultSequence: "106", bids: [] } });
+  await expect(page.locator("#empty-book")).toBeVisible();
+  await control(request, { op: "frame", frame: { type: "status", topic: "orderBook", state: "notReady" } });
+  await expect(page.locator("#book-status")).toHaveText("준비 중");
+  await expect(page.locator("#empty-book")).toBeHidden();
+});
+
+test("keeps the candle revision when its window advances and drops messages from a previous subscription", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+  await control(request, { op: "frame", frame: candleFrame });
+  await expect(page.locator("#chart-status")).toHaveText("반영 지연");
+  await expect(page.locator("#chart-readout")).toContainText("67,248.40");
+
+  const nextWindow = {
+    ...candleFrame,
+    from: "2026-12-07T04:34:00Z",
+    to: "2026-12-07T05:34:00Z",
+    candles: [{ ...initialCandle, startedAt: "2026-12-07T05:33:00Z", close: "67248500000" }],
+  };
+  await control(request, { op: "frame", frame: nextWindow });
+  await expect(page.locator("#chart-readout")).toContainText("67,248.50");
+  await expect(page.locator("#chart-readout")).toContainText("05:33");
+  await control(request, { op: "frame", frame: {
+    type: "status", topic: "candles", state: "notReady",
+  } });
+  await expect(page.locator("#chart-status")).toHaveText("준비 중");
+  await expect(page.locator("#chart-readout")).toContainText("05:33");
+  await page.getByRole("button", { name: "5분", exact: true }).click();
+  await expect(page.getByRole("button", { name: "5분", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#chart-readout")).toContainText("5분봉");
+  await control(request, { op: "frame", frame: { ...candleFrame, subscriptionId: "s1" } });
+  await control(request, { op: "frame", frame: { type: "status", topic: "orderBook", state: "unavailable" } });
+  await expect(page.locator("#book-status")).toHaveText("조회 불가");
+  await expect(page.locator("#chart-readout")).toContainText("5분봉");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+
+  await control(request, { op: "frame", frame: {
+    ...candleFrame,
+    interval: "5m",
+    state: "ready",
+    from: "2026-12-07T00:35:00Z",
+    to: "2026-12-07T05:35:00Z",
+    candles: [],
+  } });
+  await expect(page.locator("#empty-chart")).toHaveText("이 구간의 체결 내역이 없습니다.");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+});
+
+for (const width of [1024, 390, 320]) {
+  test(`shows the actual chart axes and book columns within ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto("/");
+    await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+    await page.evaluate(() => document.fonts.ready);
+    const periodPositions = await page.locator("#periods button").evaluateAll((buttons) =>
+      buttons.map((button) => button.getBoundingClientRect().top));
+    expect(new Set(periodPositions).size).toBe(1);
+    expect(await page.locator("#periods button").evaluateAll((buttons) => buttons.every((button) => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const lines = range.getClientRects();
+      return lines.length === 1 && lines[0].width <= button.clientWidth;
+    }))).toBe(true);
+    const priceLabels = await page.locator(".price-tick").allTextContents();
+    expect(priceLabels.length).toBeGreaterThan(1);
+    expect(priceLabels.every((label) => label?.endsWith(".00"))).toBe(true);
+    expect(await page.locator("#chart-plot text").evaluateAll((labels) => labels.every((label) => {
+      const text = label as SVGTextElement;
+      const bounds = text.getBBox();
+      const plotWidth = text.ownerSVGElement!.viewBox.baseVal.width;
+      return bounds.x >= 0 && bounds.x + bounds.width <= plotWidth;
+    }))).toBe(true);
+    const image = await page.screenshot({ animations: "disabled", fullPage: true });
+    await testInfo.attach(`upether-chart-${width}`, { body: image, contentType: "image/png" });
+
+    if (width < 711) await page.getByRole("button", { name: "호가", exact: true }).click();
+    await expect(page.locator("#book-status")).toBeVisible();
+    await page.getByRole("button", { name: "10호가" }).click();
+    await expect(page.locator(".level.ask")).toHaveCount(10);
+    await expect(page.locator(".level.bid")).toHaveCount(10);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(await page.locator(".level td").evaluateAll((cells) =>
+      cells.every((cell) => cell.scrollWidth <= cell.clientWidth))).toBe(true);
+    if (width < 711) {
+      await testInfo.attach(`upether-book-${width}`, {
+        body: await page.screenshot({ animations: "disabled", fullPage: true }),
+        contentType: "image/png",
+      });
+    }
+  });
+}
+
+test("keeps one active WebSocket over 60 seconds of period changes and reconnects", async ({ page, request }) => {
+  test.setTimeout(85_000);
+  const start = performance.now();
+  await page.goto("/");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+  const firstDisplay = performance.now() - start;
+  const stableAt = performance.now();
+  for (const label of ["5분", "1시간", "주", "월"]) {
+    const updateAt = performance.now();
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.locator("#chart-readout")).toContainText(label + "봉");
+    expect((await control(request)).connections).toBe(1);
+    const subscriptionCount = (await control(request)).subscriptions;
+    await control(request, { op: "pauseSnapshots", enabled: true });
+    await control(request, { op: "disconnect" });
+    await expect(page.locator("#book-status")).toHaveText("다시 연결 중");
+    await expect.poll(async () => (await control(request)).subscriptions).toBeGreaterThan(subscriptionCount);
+    await control(request, { op: "frame", frame: initialBook });
+    await expect(page.locator("#book-status")).toHaveText("갱신 정상");
+    await control(request, { op: "pauseSnapshots", enabled: false });
+    await expect.poll(async () => (await control(request)).connections).toBe(1);
+    expect(await page.locator("[data-candle]").count()).toBeLessThanOrEqual(60);
+    expect(await page.locator(".level.ask").count()).toBeLessThanOrEqual(10);
+    expect(await page.locator(".level.bid").count()).toBeLessThanOrEqual(10);
+    console.log(`${label} change and reconnect: ${Math.round(performance.now() - updateAt)}ms`);
+    await delay(15_000);
+    expect((await control(request)).connections).toBe(1);
+  }
+  for (const label of ["15분", "일", "연", "1분"]) {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.locator("#chart-readout")).toContainText(label + "봉");
+  }
+  console.log(`Initial display: ${Math.round(firstDisplay)}ms; observed ${Math.round((performance.now() - stableAt) / 1000)}s of live WS`);
+});
