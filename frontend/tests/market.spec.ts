@@ -43,6 +43,74 @@ test.beforeEach(async ({ request }) => {
   await control(request, { op: "reset" });
 });
 
+test("refreshes the latest trade after the first settlement and coalesces newer hints", async ({ page, request }) => {
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  const fetches: number[] = [];
+  let releaseFirst = () => {};
+  let releaseCoalesced = () => {};
+  const heldFirst = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const heldCoalesced = new Promise<void>((resolve) => { releaseCoalesced = resolve; });
+  const latestTrade = (sequence: number, price: string, settledAt: string) =>
+    `{"code":"LATEST_SETTLED_TRADE","asOfSettlementResultSequence":${sequence},"trade":{"price":${price},"settledAt":"${settledAt}"}}`;
+  await page.route("**/trades/latest", async (route) => {
+    fetches.push(performance.now());
+    let body: string;
+    if (fetches.length === 1) {
+      body = '{"code":"NO_SETTLED_TRADE_AS_OF","asOfSettlementResultSequence":10}';
+    } else if (fetches.length === 2) {
+      await heldFirst;
+      body = latestTrade(11, "100000000", "2026-12-07T05:32:18Z");
+    } else if (fetches.length === 3) {
+      await heldCoalesced;
+      body = latestTrade(13, exactPrice, "2026-12-07T05:32:58Z");
+    } else if (fetches.length === 4) {
+      await route.fulfill({ status: 503, json: { code: "QUERY_UNAVAILABLE" } });
+      return;
+    } else {
+      body = latestTrade(12, "100000001", "2026-12-07T05:32:20Z");
+    }
+    await route.fulfill({ contentType: "application/json", body });
+  });
+  const publishSettlement = (sequence: number) => control(request, { op: "frame", frame: {
+    ...candleFrame,
+    state: "ready",
+    asOfSettlementResultSequence: String(sequence),
+    sourceSettlementResultSequence: String(sequence),
+    candles: [{ ...initialCandle, close: String(67248000000 + sequence * 10000) }],
+  } });
+
+  const initialRead = page.waitForResponse("**/trades/latest");
+  await page.goto("/");
+  await initialRead;
+  await expect(page.locator("#last-price")).toHaveText("—");
+  await expect.poll(async () => (await control(request)).subscribers).toBe(1);
+  await publishSettlement(11);
+  try {
+    await expect.poll(() => fetches.length).toBe(2);
+    await publishSettlement(12);
+    await publishSettlement(13);
+    await expect(page.locator("#chart-readout")).toContainText("67,248.13");
+    expect(fetches).toHaveLength(2);
+    releaseFirst();
+    await expect(page.locator("#last-price")).toHaveText("100.00");
+  } finally {
+    releaseFirst();
+    releaseCoalesced();
+  }
+  await expect(page.locator("#last-price")).toHaveText(exactPriceText);
+  await expect(page.locator("#settled-at")).toHaveText("05:32:58 UTC");
+  expect(fetches[2] - fetches[1]).toBeGreaterThanOrEqual(900);
+
+  for (const sequence of [14, 15]) {
+    const response = page.waitForResponse("**/trades/latest");
+    await publishSettlement(sequence);
+    await (await response).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    await expect(page.locator("#last-price")).toHaveText(exactPriceText);
+    await expect(page.locator("#settled-at")).toHaveText("05:32:58 UTC");
+  }
+});
+
 test("retains exact HTTP and WebSocket prices when old GETs and earlier sequences arrive late", async ({ page, request }) => {
   await page.setViewportSize({ width: 320, height: 820 });
   await control(request, { op: "pauseSnapshots", enabled: true });
@@ -51,7 +119,7 @@ test("retains exact HTTP and WebSocket prices when old GETs and earlier sequence
   await page.route("**/trades/latest", (route) => route.fulfill({
     status: 200,
     contentType: "application/json",
-    body: '{"code":"LATEST_SETTLED_TRADE","trade":{"price":' + exactPrice + ',"settledAt":"2026-12-07T05:32:18Z"}}',
+    body: '{"code":"LATEST_SETTLED_TRADE","asOfSettlementResultSequence":11,"trade":{"price":' + exactPrice + ',"settledAt":"2026-12-07T05:32:18Z"}}',
   }));
   await page.route("**/order-book", async (route) => {
     await staleGet;

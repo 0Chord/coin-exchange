@@ -6,6 +6,7 @@ const api = "/api/trading/v3";
 const market = api + "/markets/" + marketId;
 const topics = ["orderBook", "candles"] as const;
 const heartbeatTimeout = 30_000;
+const tradeRefreshInterval = 1_000;
 
 type Topic = (typeof topics)[number];
 type RecordValue = Record<string, unknown>;
@@ -40,6 +41,7 @@ export type MarketState = {
 
 type Subscription = { id: string; interval: Interval };
 type Revision = { sequence: string; to?: number };
+type TradeSnapshot = { through: bigint; trade?: Trade };
 
 function object(value: unknown): RecordValue {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -109,6 +111,19 @@ function trade(value: unknown): Trade {
   return { price: integer(price), settledAt: instant(settledAt) };
 }
 
+function latestTrade(raw: RecordValue): Reading<TradeSnapshot> {
+  if (raw.code !== "LATEST_SETTLED_TRADE" && raw.code !== "NO_SETTLED_TRADE_AS_OF") {
+    return { status: httpStatus(raw.code) };
+  }
+  return {
+    status: "ready",
+    data: {
+      through: BigInt(integer(raw.asOfSettlementResultSequence)),
+      trade: raw.code === "LATEST_SETTLED_TRADE" ? trade(raw.trade) : undefined,
+    },
+  };
+}
+
 function isSourceStatus(value: unknown): value is SourceStatus {
   return value === "notReady" || value === "unavailable" || value === "inconsistent";
 }
@@ -164,6 +179,47 @@ export function connectMarketData(render: (state: MarketState) => void) {
   let retryTimer: number | undefined;
   let watchdog: number | undefined;
   let retryDelay = 250;
+  let tradeThrough = -1n;
+  let wantedTradeThrough = -1n;
+  let tradeReadRequested = true;
+  let tradeReadInFlight = false;
+  let tradeReadTimer: number | undefined;
+  let nextTradeReadAt = 0;
+
+  function scheduleTradeRead() {
+    if (!tradeReadRequested || tradeReadInFlight || tradeReadTimer !== undefined || lifetime.signal.aborted) return;
+    if (tradeThrough >= 0n && tradeThrough >= wantedTradeThrough) {
+      tradeReadRequested = false;
+      return;
+    }
+    tradeReadTimer = window.setTimeout(() => {
+      tradeReadTimer = undefined;
+      tradeReadRequested = false;
+      tradeReadInFlight = true;
+      nextTradeReadAt = performance.now() + tradeRefreshInterval;
+      void read("/trades/latest", lifetime.signal, latestTrade).then(({ data, status }) => {
+        tradeReadInFlight = false;
+        if (lifetime.signal.aborted) return;
+        if (data && data.through >= tradeThrough) {
+          tradeThrough = data.through;
+          state.trade = { status, data: data.trade };
+          render(state);
+        } else if (tradeThrough < 0n) {
+          state.trade = { status };
+          render(state);
+        }
+        scheduleTradeRead();
+      });
+    }, Math.max(0, Math.ceil(nextTradeReadAt - performance.now())));
+  }
+
+  function observeTradeSource(through: bigint, recovering: boolean) {
+    if (through <= tradeThrough || through < wantedTradeThrough) return;
+    if (through === wantedTradeThrough && !recovering) return;
+    wantedTradeThrough = through;
+    tradeReadRequested = true;
+    scheduleTradeRead();
+  }
 
   function subscribe() {
     if (socket?.readyState !== WebSocket.OPEN) return;
@@ -212,8 +268,10 @@ export function connectMarketData(render: (state: MarketState) => void) {
         if (raw.interval !== state.interval) return false;
         const data = candleSeries(raw, true);
         if (regressed(data, candleRevisions.get(state.interval))) return false;
+        const previousStatus = state.candles.status;
         state.candles = { data, status: raw.state };
         candleRevisions.set(state.interval, { sequence: data.sequence, to: data.to });
+        observeTradeSource(BigInt(data.sourceSequence), isSourceStatus(previousStatus) || previousStatus === "reconnecting");
       }
     } else {
       return false;
@@ -301,14 +359,7 @@ export function connectMarketData(render: (state: MarketState) => void) {
     state.book = reading;
     render(state);
   });
-  void read<Trade>("/trades/latest", lifetime.signal, (raw) => {
-    if (raw.code === "LATEST_SETTLED_TRADE") return { data: trade(raw.trade), status: "ready" };
-    return { status: raw.code === "NO_SETTLED_TRADE_AS_OF" ? "ready" : httpStatus(raw.code) };
-  }).then((reading) => {
-    if (lifetime.signal.aborted) return;
-    state.trade = reading;
-    render(state);
-  });
+  scheduleTradeRead();
   loadCandles(state.interval);
   open();
 
@@ -326,6 +377,7 @@ export function connectMarketData(render: (state: MarketState) => void) {
       lifetime.abort();
       candleRequest?.abort();
       window.clearTimeout(retryTimer);
+      window.clearTimeout(tradeReadTimer);
       if (socket) disconnect(socket);
     },
   };

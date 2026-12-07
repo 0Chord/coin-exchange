@@ -152,6 +152,7 @@ const server = createServer(async (request, response) => {
   if (url.pathname === marketPath + "/trades/latest") {
     return json(response, {
       code: "LATEST_SETTLED_TRADE",
+      asOfSettlementResultSequence: raw("10"),
       trade: { price: raw("67248600000"), quantity: raw("7400000"), settledAt: "2026-12-07T05:32:18Z" },
     });
   }
