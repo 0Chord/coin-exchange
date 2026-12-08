@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.redis
 
+import com.exchange.core.api.trading.application.Candle
 import com.exchange.core.api.trading.application.CandleInterval
 import com.exchange.core.api.trading.application.CandleQueryResult
 import com.exchange.core.api.trading.application.CandleQueryWindow
@@ -9,6 +10,7 @@ import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import io.lettuce.core.ClientOptions
 import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisConnectionException
 import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
@@ -18,6 +20,7 @@ import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.sync.RedisCommands
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
+import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -73,29 +76,74 @@ internal class RedisMarketDataCache(
         interval: CandleInterval,
         count: Int,
     ): CandleQueryWindow {
-        require(count in 1..CANDLE_COUNT)
+        require(count in 1..CANDLE_HISTORY_COUNT)
         val window =
             read(
                 candlesKey(market, interval),
                 CandleQueryWindow::class.java,
-                { statusWindow(interval, CANDLE_COUNT, it) },
-            ) { window ->
-                if (window.from >= window.to) return@read false
-                val result = window.result
-                if (result.code in SOURCE_STATUS_CODES) return@read true
-                val projected = result.asOfSettlementResultSequence
-                val source = result.sourceSettlementResultSequence
-                result.code == OrderQueryCode.CANDLES_FOUND &&
-                    result.marketId == market && result.interval == interval.code &&
-                    projected != null && projected >= 0 && source != null && source >= projected &&
-                    result.candles != null
+                { statusWindow(interval, count, it) },
+            ) { value ->
+                validCandleWindow(market, interval, value)
             }
-        if (count == CANDLE_COUNT) return window
+        if (window.result.code != OrderQueryCode.CANDLES_FOUND || count == CANDLE_HISTORY_COUNT) return window
+
         val from = interval.shift(window.to, -count.toLong())
-        return window.copy(
-            from = from,
-            result = window.result.copy(candles = window.result.candles?.filter { it.startedAt >= from }),
-        )
+        val candles = checkNotNull(window.result.candles).dropWhile { it.startedAt < from }
+        return window.copy(from = from, result = window.result.copy(candles = candles))
+    }
+
+    private fun validCandleWindow(
+        market: String,
+        interval: CandleInterval,
+        window: CandleQueryWindow,
+    ): Boolean {
+        val validRange =
+            try {
+                window.to == interval.start(window.to) &&
+                    window.from == interval.shift(window.to, -CANDLE_HISTORY_COUNT.toLong())
+            } catch (_: DateTimeException) {
+                false
+            }
+        if (!validRange) return false
+
+        val result = window.result
+        if (result.from != null || result.to != null ||
+            (result.marketId != null && result.marketId != market) ||
+            (result.interval != null && result.interval != interval.code)
+        ) {
+            return false
+        }
+        val projected = result.asOfSettlementResultSequence
+        val source = result.sourceSettlementResultSequence
+        val hasIdentity = result.marketId == market && result.interval == interval.code
+        val validProgress = hasIdentity && projected != null && projected >= 0 && source != null && source >= projected
+        if (result.code in SOURCE_STATUS_CODES) {
+            val withoutProgress = result.code != OrderQueryCode.QUERY_CATCHING_UP && projected == null && source == null
+            return result.candles == null && (withoutProgress || validProgress)
+        }
+
+        val candles: List<Candle?> = result.candles ?: return false
+        if (result.code != OrderQueryCode.CANDLES_FOUND || !validProgress || candles.size > CANDLE_HISTORY_COUNT) {
+            return false
+        }
+
+        var previousStart: Instant? = null
+        for (candle in candles) {
+            if (candle == null) return false
+            val start = candle.startedAt
+            if (start < window.from || start >= window.to || start != interval.start(start) ||
+                (previousStart != null && start <= previousStart)
+            ) {
+                return false
+            }
+            if (candle.low <= 0 || candle.open !in candle.low..candle.high || candle.close !in candle.low..candle.high ||
+                candle.volume.length !in 1..38 || candle.volume.first() !in '1'..'9' || candle.volume.any { it !in '0'..'9' }
+            ) {
+                return false
+            }
+            previousStart = start
+        }
+        return true
     }
 
     fun writeBook(
@@ -125,7 +173,7 @@ internal class RedisMarketDataCache(
     private fun candlesKey(
         market: String,
         interval: CandleInterval,
-    ) = key(market, "candles:${interval.code}")
+    ) = key(market, "candles:v2:${interval.code}")
 
     private fun <T : Any> read(
         key: String,
@@ -141,8 +189,14 @@ internal class RedisMarketDataCache(
                 val decoded: T? = json.readValue(value, type)
                 if (decoded != null && valid(decoded)) decoded else status(OrderQueryCode.QUERY_INCONSISTENT)
             }
-        } catch (_: RedisException) {
-            status(OrderQueryCode.QUERY_UNAVAILABLE)
+        } catch (error: RedisException) {
+            val code =
+                if (error is RedisCommandExecutionException && error.message?.startsWith("WRONGTYPE ") == true) {
+                    OrderQueryCode.QUERY_INCONSISTENT
+                } else {
+                    OrderQueryCode.QUERY_UNAVAILABLE
+                }
+            status(code)
         } catch (_: JacksonException) {
             status(OrderQueryCode.QUERY_INCONSISTENT)
         }
@@ -186,7 +240,7 @@ internal class RedisMarketDataCache(
     }
 
     companion object {
-        const val CANDLE_COUNT = 60
+        const val CANDLE_HISTORY_COUNT = 200
         private const val CACHE_TTL_MS = 3_000L
         private const val MAX_PENDING_COMMANDS = 64
         private val COMMAND_TIMEOUT = Duration.ofMillis(250)

@@ -67,7 +67,7 @@ internal class RedisMarketDataCacheWorker(
         if (progress == null || progress.code != OrderQueryCode.CANDLES_FOUND) {
             windows.remove(key)
             val code = progress?.code ?: OrderQueryCode.QUERY_UNAVAILABLE
-            val status = RedisMarketDataCache.statusWindow(interval, RedisMarketDataCache.CANDLE_COUNT, code)
+            val status = RedisMarketDataCache.statusWindow(interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT, code)
             if (progress?.sourceThrough == null) return status
             return status.copy(
                 result =
@@ -89,13 +89,14 @@ internal class RedisMarketDataCacheWorker(
             return previous
         }
 
-        val read = available { candles.get(market, interval, RedisMarketDataCache.CANDLE_COUNT) }
+        val read = available { candles.get(market, interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT) }
         if (read != null && read.result.code == OrderQueryCode.CANDLES_FOUND) {
             windows[key] = read
         } else {
             windows.remove(key)
         }
-        return read ?: RedisMarketDataCache.statusWindow(interval, RedisMarketDataCache.CANDLE_COUNT, OrderQueryCode.QUERY_UNAVAILABLE)
+        return read
+            ?: RedisMarketDataCache.statusWindow(interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT, OrderQueryCode.QUERY_UNAVAILABLE)
     }
 
     private fun <T> available(read: () -> T): T? =

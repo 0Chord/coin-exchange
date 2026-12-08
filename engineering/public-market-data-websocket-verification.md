@@ -35,7 +35,7 @@ BTC-USDT 브라우저는 같은 WAS의 `/api/trading/v3/market-data/ws`에서 �
 
 JDK 25에서 공급 WAS 한 대와 같은 앱을 기동한 전달 WAS A·B를 서로 다른 HTTP 포트로 연결했다. 실제 자금·매칭 각 1노드, PostgreSQL 16 및 Redis 7.4 컨테이너를 사용했다. A·B는 매칭 Archive를 열지 않으며, 기동 후 DataSource에서 JDBC 연결을 요청하면 테스트가 해당 요청을 세고 차단한다.
 
-세 WAS에 `exchange.market-data.redis-url`을 지정하고 공급 WAS에 `exchange.market-data.redis-publisher=true`를 지정한다. 공급 WAS는 500ms 주기로 커밋된 봉의 반영 위치를 확인하고, 순번이나 시간 창이 바뀌면 전체 창을 다시 읽는다. 시세 읽기 경로는 같은 마켓과 주기의 Redis 조회를 공유한다. 최근 60개 구간보다 긴 이력은 공급 WAS의 기존 조회에서 제공한다.
+세 WAS에 `exchange.market-data.redis-url`을 지정하고 공급 WAS에 `exchange.market-data.redis-publisher=true`를 지정한다. 공급 WAS는 500ms 주기로 커밋된 봉의 반영 위치를 확인하고, 순번이나 시간 창이 바뀌면 전체 창을 다시 읽는다. 공급 WAS는 마켓과 주기별 최근 200구간을 새 봉 키에 게시한다. REST는 요청의 마켓과 주기 하나를 읽어 1~200구간을 제공하고, WebSocket은 선택한 주기의 60구간을 보낸다. Redis를 설정한 공급·전달 WAS는 차트 요청을 Redis에서 처리한다.
 
 | 입력 | 관측 결과 |
 |---|---|
