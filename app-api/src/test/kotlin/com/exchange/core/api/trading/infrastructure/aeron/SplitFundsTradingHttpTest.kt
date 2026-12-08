@@ -1,7 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
+import com.exchange.core.api.trading.application.Candle
+import com.exchange.core.api.trading.application.CandleInterval
+import com.exchange.core.api.trading.application.CandleQueryResult
 import com.exchange.core.api.trading.application.CandleQueryUseCase
+import com.exchange.core.api.trading.application.CandleQueryWindow
 import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
@@ -386,6 +390,7 @@ class SplitFundsTradingHttpTest {
                                 assertMarketDataStatus(cold, "cold-b", "orderBook", "notReady")
                                 assertMarketDataStatus(cold, "cold-b", "candles", "notReady")
                             }
+                            assertCachedCandleBounds(http, urlB, wasB.getBean(RedisMarketDataCache::class.java))
 
                             archiveBalanceWas(harness, run = 3, orderBookEnabled = true, extraArgs = cacheWriterArgs).use {
                                 readers.forEach { (url, socket, id) ->
@@ -410,6 +415,52 @@ class SplitFundsTradingHttpTest {
         }
         assertEquals(0, jdbcA.get(), "공개 시세 WAS A의 JDBC 연결 시도")
         assertEquals(0, jdbcB.get(), "공개 시세 WAS B의 JDBC 연결 시도")
+    }
+
+    private fun assertCachedCandleBounds(
+        http: HttpClient,
+        url: String,
+        cache: RedisMarketDataCache,
+    ) {
+        val market = "BTC-USDT"
+        val interval = CandleInterval.FIVE_MINUTES
+        val from = Instant.parse("2024-01-01T08:00:00Z")
+        val firstCandle = Instant.parse("2024-01-01T08:05:00Z")
+        val trimmedFrom = Instant.parse("2024-01-01T12:45:00Z")
+        val lastCandle = Instant.parse("2024-01-01T12:50:00Z")
+        val to = Instant.parse("2024-01-01T13:00:00Z")
+        val window =
+            CandleQueryWindow(
+                from,
+                to,
+                CandleQueryResult(
+                    OrderQueryCode.CANDLES_FOUND,
+                    marketId = market,
+                    interval = interval.code,
+                    asOfSettlementResultSequence = 3L,
+                    sourceSettlementResultSequence = 3L,
+                    candles = listOf(Candle(firstCandle, 100, 100, 100, 100, "1"), Candle(lastCandle, 101, 101, 101, 101, "2")),
+                ),
+            )
+
+        val cases = listOf(Triple(60, from, listOf(firstCandle, lastCandle)), Triple(3, trimmedFrom, listOf(lastCandle)))
+        for ((count, expectedFrom, expectedStarts) in cases) {
+            val request =
+                HttpRequest
+                    .newBuilder(URI.create("$url/api/trading/v3/markets/$market/candles?interval=${interval.code}&count=$count"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build()
+            cache.writeCandles(market, interval, window, System.currentTimeMillis())
+            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, response.statusCode(), response.body())
+            val body = json.readTree(response.body())
+            assertEquals("CANDLES_FOUND", body.path("code").asString())
+            assertEquals(expectedFrom.toString(), body.path("from").asString())
+            assertEquals(to.toString(), body.path("to").asString())
+            val candleStarts = body.path("candles").values().map { it.path("startedAt").asString() }
+            assertEquals(expectedStarts.map(Instant::toString), candleStarts)
+        }
     }
 
     private fun assertCachedLatestPrice(
