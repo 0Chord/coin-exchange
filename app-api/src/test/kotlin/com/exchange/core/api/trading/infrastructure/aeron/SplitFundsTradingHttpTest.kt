@@ -96,6 +96,7 @@ import io.lettuce.core.RedisCommandTimeoutException
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.UnsafeBuffer
 import org.aopalliance.intercept.MethodInterceptor
+import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
 import org.junit.jupiter.api.io.TempDir
@@ -257,6 +258,194 @@ class SplitFundsTradingHttpTest {
             }
         }
     }
+
+    @Test
+    fun `PostgreSQL이 멈춘 동안 공개 시세 WAS 두 대가 새로 기동한다`() {
+        MarketDataRedis().use { redis ->
+            redis.start()
+            val redisUrl = "redis://${redis.host}:${redis.getMappedPort(6379)}/0"
+            withTradingNodes(archiveQuery = true, restartableDatabase = true) { harness ->
+                HttpClient.newHttpClient().use { http ->
+                    val publisherArgs =
+                        arrayOf(
+                            "--exchange.market-data.redis-url=$redisUrl",
+                            "--exchange.market-data.redis-publisher=true",
+                        )
+                    archiveBalanceWas(harness, run = 0, orderBookEnabled = true, extraArgs = publisherArgs).use { publisher ->
+                        val publisherUrl = wasUrl(publisher)
+                        val seller = prepareLimitOrderBook(harness, http, publisherUrl, "seller", "SELL", listOf(100L to 3L)).single()
+                        val buyer = post(http, publisherUrl, "/markets/BTC-USDT/orders", orderBody("buyer", "BUY", 1))
+                        assertEquals(202, buyer.statusCode(), buyer.body())
+                        awaitQuery(harness, http, publisherUrl, seller, "PARTIALLY_FILLED", 1, 2, 0)
+                        assertCachedLatestPrice(http, publisherUrl, through = 2)
+                        assertCommittedChart(http, publisherUrl, through = 2, volume = 1, closingPrice = 100)
+                        verifyPublicMarketDataColdBoot(harness, http, redisUrl, publisherUrl, seller)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun verifyPublicMarketDataColdBoot(
+        harness: TradingHarness,
+        http: HttpClient,
+        redisUrl: String,
+        publisherUrl: String,
+        seller: String,
+    ) {
+        val jdbcA = AtomicInteger()
+        val jdbcB = AtomicInteger()
+        val readers = mutableListOf<ConfigurableApplicationContext>()
+        val sockets = mutableListOf<MarketDataSocketProbe>()
+        val inheritedTradingArgs =
+            harness.database.properties
+                .filterKeys { it.startsWith("spring.datasource.") }
+                .map { (key, value) -> "--$key=$value" }
+                .toTypedArray() +
+                arrayOf(
+                    "--exchange.market-admin.enabled=true",
+                    "--exchange.market-data.redis-publisher=true",
+                    "--exchange.order-query.source=archive",
+                    "--exchange.order-query.consumer-id=public-must-not-consume",
+                    "--TRADING_GATEWAY_RUN_ROOT=${directory.resolve("public-market-a")}",
+                    "--TRADING_GATEWAY_INGRESS_ENDPOINTS=${harness.fundsSettings.fundsIngressEndpoints}",
+                    "--TRADING_GATEWAY_EGRESS_ENDPOINT=127.0.0.1:${harness.basePort + 34}",
+                )
+        try {
+            harness.database.whileStopped {
+                readers += publicMarketDataWas(redisUrl, jdbcA, *inheritedTradingArgs)
+                readers += publicMarketDataWas(redisUrl, jdbcB)
+                assertTrue(wasUrl(readers[0]) != wasUrl(readers[1]))
+
+                readers.forEachIndexed { index, was ->
+                    assertTrue(was.getBeansOfType(DataSource::class.java).isEmpty())
+                    assertTrue(was.getBeansOfType(Flyway::class.java).isEmpty())
+                    val url = wasUrl(was)
+                    val subscription = "cold-$index"
+                    val socket = MarketDataSocketProbe(http, url, json)
+                    sockets += socket
+                    socket.subscribe(subscription)
+                    assertWebSocketBook(http, url, socket, through = 2, askQuantity = 2, subscriptionId = subscription)
+                    assertMarketDataStatus(socket, subscription, "candles", "unavailable")
+                    assertEquals(503, getCandles(http, url, CandleInterval.ONE_MINUTE, 200).statusCode())
+                    assertEquals(503, getLatestSettledTrade(http, url).statusCode())
+                    assertPublicMarketDataRoutes(http, url, socket, seller)
+                }
+
+                readers[0].close()
+                sockets[0].awaitDisconnect()
+                sockets[0].close()
+                val cancelled =
+                    post(
+                        http,
+                        publisherUrl,
+                        "/markets/BTC-USDT/orders/$seller/cancel",
+                        """{"userId":"seller","channel":0,"epoch":1,"sequence":2,"expectedConfigurationVersion":1}""",
+                    )
+                assertEquals(202, cancelled.statusCode(), cancelled.body())
+                assertWebSocketBook(http, wasUrl(readers[1]), sockets[1], through = 3, subscriptionId = "cold-1")
+
+                readers[0] = publicMarketDataWas(redisUrl, jdbcA, *inheritedTradingArgs)
+                val restartedUrl = wasUrl(readers[0])
+                val restartedSocket = MarketDataSocketProbe(http, restartedUrl, json)
+                sockets[0] = restartedSocket
+                restartedSocket.subscribe("cold-0")
+                val firstBook =
+                    restartedSocket.receive("교체 WAS의 첫 정상 호가") {
+                        it.path("topic").asString() == "orderBook" && it.path("state").asString() == "ready"
+                    }
+                assertEquals("cold-0", firstBook.path("subscriptionId").asString())
+                assertEquals("3", firstBook.path("asOfMatchingResultSequence").asString())
+                assertEquals(json.readTree("[]"), firstBook.path("asks"))
+                awaitOrderBook(http, restartedUrl, through = 3)
+                assertMarketDataStatus(restartedSocket, "cold-0", "candles", "unavailable")
+            }
+
+            readers.forEachIndexed { index, was ->
+                val url = wasUrl(was)
+                assertWebSocketCandles(http, url, sockets[index], through = 3, subscriptionId = "cold-$index")
+                assertCachedLatestPrice(http, url, through = 3)
+                val history = getCandles(http, url, CandleInterval.ONE_MINUTE, 200)
+                assertEquals(200, history.statusCode(), history.body())
+                val window = json.readTree(history.body())
+                assertEquals(
+                    Duration.ofMinutes(200),
+                    Duration.between(Instant.parse(window.path("from").asString()), Instant.parse(window.path("to").asString())),
+                )
+                assertEquals(3, window.path("asOfSettlementResultSequence").intValue())
+            }
+
+            readers[0].close()
+            sockets[0].awaitDisconnect()
+            val urlB = wasUrl(readers[1])
+            MarketDataSocketProbe(http, urlB, json).use { reconnected ->
+                reconnected.subscribe("cold-reconnected")
+                assertWebSocketBook(http, urlB, reconnected, through = 3, subscriptionId = "cold-reconnected")
+                assertWebSocketCandles(http, urlB, reconnected, through = 3, subscriptionId = "cold-reconnected")
+            }
+            assertEquals(0, jdbcA.get(), "공개 시세 WAS A의 기동과 요청 과정에서 JDBC 연결 시도")
+            assertEquals(0, jdbcB.get(), "공개 시세 WAS B의 기동과 요청 과정에서 JDBC 연결 시도")
+        } finally {
+            sockets.asReversed().forEach(MarketDataSocketProbe::close)
+            readers.asReversed().forEach(ConfigurableApplicationContext::close)
+        }
+    }
+
+    private fun assertPublicMarketDataRoutes(
+        http: HttpClient,
+        url: String,
+        socket: MarketDataSocketProbe,
+        orderId: String,
+    ) {
+        val privateGetPaths =
+            listOf(
+                "/api/trading/v3/orders?userId=seller",
+                "/api/trading/v3/users/seller/balances/BTC",
+                "/api/trading/v3/markets/BTC-USDT/orders/$orderId",
+                "/api/admin/market-configurations",
+            )
+        for (path in privateGetPaths) {
+            val request =
+                HttpRequest
+                    .newBuilder(URI.create(url + path))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build()
+            assertEquals(404, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode(), path)
+        }
+        val order = post(http, url, "/markets/BTC-USDT/orders", orderBody("seller", "SELL", 1, sequence = 2))
+        assertEquals(404, order.statusCode(), order.body())
+
+        val unsupportedMarket = HttpRequest.newBuilder(URI.create("$url/api/trading/v3/markets/ETH-USDT/order-book")).GET().build()
+        assertEquals(400, http.send(unsupportedMarket, HttpResponse.BodyHandlers.ofString()).statusCode())
+        socket.send(
+            """{"op":"replaceSubscription","subscriptionId":"other-market","marketId":"ETH-USDT","topics":["orderBook"]}""",
+        )
+        val rejected =
+            socket.receive("허용하지 않은 마켓 구독 오류") {
+                it.path("type").asString() == "error" && it.path("subscriptionId").asString() == "other-market"
+            }
+        assertEquals("invalidSubscription", rejected.path("code").asString())
+    }
+
+    private fun publicMarketDataWas(
+        redisUrl: String,
+        jdbcAttempts: AtomicInteger,
+        vararg extraArgs: String,
+    ): ConfigurableApplicationContext =
+        SpringApplicationBuilder(ExchangeCoreApplication::class.java)
+            .guardMarketDataJdbc(jdbcAttempts) { true }
+            .run(
+                "--server.port=0",
+                "--spring.main.banner-mode=off",
+                "--logging.level.root=ERROR",
+                "--exchange.market-data.delivery-only=true",
+                "--exchange.market-data.redis-url=$redisUrl",
+                "--exchange.order-query.funds-lineage-high=${lineage.high}",
+                "--exchange.order-query.funds-lineage-low=${lineage.low}",
+                "--exchange.order-query.supported-markets=BTC-USDT",
+                *extraArgs,
+            )
 
     @Test
     fun `Redis 시세는 만료된 지연 쓰기와 손상된 값에서 복구한다`() {
@@ -431,8 +620,8 @@ class SplitFundsTradingHttpTest {
             candleRequestJdbcAttempts = publisherCandleJdbc,
         ).use { publisher ->
             val orderUrl = wasUrl(publisher)
-            cacheReaderWas(harness, run = 1, redisUrl, jdbcA).use { wasA ->
-                cacheReaderWas(harness, run = 2, redisUrl, jdbcB).use { wasB ->
+            publicMarketDataWas(redisUrl, jdbcA).use { wasA ->
+                publicMarketDataWas(redisUrl, jdbcB).use { wasB ->
                     val urlA = wasUrl(wasA)
                     val urlB = wasUrl(wasB)
                     assertTrue(urlA != urlB)
@@ -750,24 +939,6 @@ class SplitFundsTradingHttpTest {
         }
     }
 
-    private fun cacheReaderWas(
-        harness: TradingHarness,
-        run: Int,
-        redisUrl: String,
-        jdbcAttempts: AtomicInteger,
-    ): ConfigurableApplicationContext {
-        val denyJdbc = AtomicBoolean()
-        return SpringApplicationBuilder(ExchangeCoreApplication::class.java)
-            .guardMarketDataJdbc(jdbcAttempts, denyJdbc::get)
-            .run(
-                *wasArguments(harness, gatewayRoot = "redis-reader-$run", egressOffset = 32 + run),
-                "--exchange.market-data.redis-url=$redisUrl",
-            ).also {
-                check(it.getBean(DataSource::class.java) is MarketDataJdbcGuard)
-                denyJdbc.set(true)
-            }
-    }
-
     private fun SpringApplicationBuilder.guardMarketDataJdbc(
         attempts: AtomicInteger,
         denyJdbc: () -> Boolean,
@@ -830,7 +1001,7 @@ class SplitFundsTradingHttpTest {
         private fun checkAllowed() {
             if (!denyJdbc()) return
             attempts.incrementAndGet()
-            error("공개 시세 전달 WAS가 기동 후 JDBC 연결을 요청했습니다")
+            error("공개 시세 전달 WAS가 JDBC 연결을 요청했습니다")
         }
 
         override fun close() {
@@ -6685,6 +6856,7 @@ class SplitFundsTradingHttpTest {
         market: MarketDefinition? = null,
         sellerOpeningAmount: Long = 3,
         buyerOpeningAmount: Long = 1_000,
+        restartableDatabase: Boolean = false,
         decorateFunds: (ClusteredService) -> ClusteredService = { it },
         verify: (TradingHarness) -> Unit,
     ) {
@@ -6697,7 +6869,10 @@ class SplitFundsTradingHttpTest {
         val fundsSnapshot = AtomicReference<FundsRoleRecoveryState?>()
         val settlementGate = SettlementGate()
         val sourceReplies = SourceReplyGate()
-        OrderQueryTestDatabase(socketTimeoutSeconds = if (archiveQuery) 2 else null).use { database ->
+        OrderQueryTestDatabase(
+            socketTimeoutSeconds = if (archiveQuery) 2 else null,
+            keepHostPortOnStop = restartableDatabase,
+        ).use { database ->
             DevelopmentSplitTradingNode
                 .start(
                     fundsSettings,

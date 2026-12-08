@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 
 /** 같은 WAS의 검증 DB 저장 또는 기존 Archive 원장 쓰기 전환을 연결한다. */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 @ConditionalOnProperty(prefix = "exchange.ledger-ingestion", name = ["enabled"], havingValue = "true")
 class KafkaLedgerIngestionConfig {
     @Bean(initMethod = "start")

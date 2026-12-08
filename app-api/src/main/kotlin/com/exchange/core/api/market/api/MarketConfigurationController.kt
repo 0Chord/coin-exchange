@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController
 
 /** 등록은 설정을 보관할 뿐 실행 중인 노드에 적용하지 않는다. */
 @RestController
+@ConditionalOnProperty(name = ["exchange.market-data.delivery-only"], havingValue = "false", matchIfMissing = true)
 @ConditionalOnProperty(name = ["exchange.market-admin.enabled"], havingValue = "true")
 @RequestMapping("/api/admin/market-configurations", produces = ["application/json"])
 class MarketConfigurationController(

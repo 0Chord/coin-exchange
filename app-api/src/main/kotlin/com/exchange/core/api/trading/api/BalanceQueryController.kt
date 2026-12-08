@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.api
 import com.exchange.core.api.trading.application.BalanceQueryCode
 import com.exchange.core.api.trading.application.BalanceQueryUseCase
 import com.fasterxml.jackson.annotation.JsonInclude
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
+@ConditionalOnProperty(name = ["exchange.market-data.delivery-only"], havingValue = "false", matchIfMissing = true)
 @RequestMapping("/api/trading/v3")
 internal class BalanceQueryController(
     private val useCase: BalanceQueryUseCase,

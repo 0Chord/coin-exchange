@@ -27,6 +27,7 @@ import java.nio.file.Path
 
 /** 주문은 자금 엔진에 전달하고 조회와 같은 funds lineage를 사용한다. */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 class BoundedTradingGatewayConfig {
     @Bean
     fun boundedTradingOrderUseCase(gateway: BoundedTradingOrderGateway): BoundedTradingOrderUseCase = BoundedTradingOrderUseCase(gateway)

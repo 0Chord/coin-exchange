@@ -19,6 +19,7 @@ import java.nio.file.Path
  * 이 reader는 쓰기 API가 없으며, 공유 경로에서 인증서를 생성하거나 복구하지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 class RemoteRecoveryGateConfig {
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = ["TRADING_GATEWAY_PROTECTION"], havingValue = "remote")

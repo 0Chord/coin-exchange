@@ -54,3 +54,32 @@ Redis 쓰기를 시세 유효기간보다 오래 막았다가 풀어도 이전 �
   --tests '*SplitFundsTradingHttpTest.*두 WAS는 JDBC 없이 Redis*' \
   --tests '*SplitFundsTradingHttpTest.*만료된 지연 쓰기*' --console=plain
 ```
+
+## PostgreSQL 중단 중 공개 시세 WAS 기동 (#251)
+
+기존 `app-api` 실행 설정에서 다음 값을 전달 WAS에 지정한다. 자금 계보와 허용 마켓은 Redis에 게시하는 공급 WAS 설정에 맞춘다.
+
+| 설정 | 값 |
+|---|---|
+| `exchange.market-data.delivery-only` | `true` |
+| `exchange.market-data.redis-url` | 공급 WAS가 사용하는 Redis URL |
+| `exchange.order-query.funds-lineage-high` · `exchange.order-query.funds-lineage-low` | 공급 WAS의 자금 계보 |
+| `exchange.order-query.supported-markets` | 허용 마켓 ID 목록 |
+
+전달 WAS는 공개 호가, 최근 체결가, 봉 GET과 `/api/trading/v3/market-data/ws`를 제공한다. 주문·잔고와 관리자 요청은 거래 WAS로 보낸다. 전달 WAS에는 JDBC 연결 풀, Flyway, Aeron 및 Kafka 원장 작업을 등록하지 않는다. Redis 공급 WAS는 기존 거래 실행 설정과 `exchange.market-data.redis-publisher=true`를 사용한다.
+
+PostgreSQL 중단 중에도 매칭 Archive가 건강하면 호가가 갱신된다. 공급 WAS가 PostgreSQL에서 최근 체결가나 봉을 읽을 수 없으면 준비 중 또는 조회 불가가 전달된다. 공급이 재개되면 열린 소켓과 GET에서 최신 순번을 확인할 수 있다.
+
+```sh
+./gradlew -p "$(git rev-parse --show-toplevel)" :app-api:test \
+  --tests '*SplitFundsTradingHttpTest.*PostgreSQL이 멈춘 동안 공개 시세 WAS 두 대가 새로 기동한다*' \
+  --tests '*SplitFundsTradingHttpTest.*두 WAS는 JDBC 없이 Redis*' --console=plain
+```
+
+### #251 실행 결과
+
+PostgreSQL 16 컨테이너를 종료한 뒤 공개 WAS A와 B가 서로 다른 포트에서 기동했다. A·B의 기동부터 요청 처리까지 JDBC 연결 시도는 각각 0건이었다. B가 주문 취소 후 호가 순번 3을 받는 동안 A를 교체했고, 교체된 A의 첫 정상 호가도 순번 3이었다. 봉과 최근 체결가는 DB 중단 중 503을 반환했고, DB 재기동 뒤 두 WAS에서 순번 3까지 반영됐다. 빈 Redis를 재기동하고 공급 WAS가 다시 게시한 뒤 GET과 WebSocket도 복구됐다.
+
+같은 호스트에서 BTC-USDT, 자금·매칭 각 1노드, Redis 7.4로 부하를 비교했다. 같은 지정가 주문을 100ms 간격으로 조건별 20건씩 두 번 보냈고, 공개 WAS 1·2대에 각각 총 WebSocket 100개와 차트 GET 20건을 넣었다. 모든 구간에서 주문 20건이 접수·정산됐다. 공개 조회 구간의 GET이 모두 성공했고 100개 소켓이 마지막 호가와 봉을 받았다. Redis GET은 1대에서 52·53회, 2대에서 83·83회였다. 두 회차의 로컬 관측이며 최대 처리량은 별도 부하에서 측정해야 한다.
+
+로컬 앱 테스트 37건, 운영 구조 검사 9건, ktlint와 CI 테스트 분류 검사를 통과했다. 교체 A의 첫 정상 프레임 검증을 추가한 뒤 해당 통합 테스트와 test ktlint를 다시 통과했다.

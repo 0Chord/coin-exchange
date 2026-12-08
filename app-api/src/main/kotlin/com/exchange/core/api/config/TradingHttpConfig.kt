@@ -17,6 +17,7 @@ import tools.jackson.databind.type.LogicalType
 class TradingHttpConfig {
     /** 결과 기한은 gateway가 관리한다. 별도 MVC timeout이 식별자 없는 500 응답을 만들지 않게 한다. */
     @Bean
+    @TradingWasOnly
     fun tradingAsyncSupport(): WebMvcConfigurer =
         object : WebMvcConfigurer {
             override fun configureAsyncSupport(configurer: AsyncSupportConfigurer) {
