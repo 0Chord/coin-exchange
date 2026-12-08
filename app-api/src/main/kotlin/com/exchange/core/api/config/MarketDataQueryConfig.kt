@@ -1,7 +1,6 @@
 package com.exchange.core.api.config
 
 import com.exchange.core.api.trading.application.CandleQueryUseCase
-import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.OrderQueryUseCase
 import com.exchange.core.api.trading.application.PublicMarketDataUseCase
@@ -23,20 +22,12 @@ internal class MarketDataQueryConfig {
         orderQuery: OrderQueryUseCase,
         candleQuery: CandleQueryUseCase,
         redis: ObjectProvider<RedisMarketDataCache>,
-        environment: Environment,
     ): PublicMarketDataUseCase {
         val cache = redis.ifAvailable
         if (cache == null) {
             return PublicMarketDataUseCaseImpl(orderQuery::getOrderBook, orderQuery::getLatestSettledTrade, candleQuery::get)
         }
-        val historyAvailable = environment.getProperty("exchange.market-data.redis-publisher", Boolean::class.java, false)
-        return PublicMarketDataUseCaseImpl(cache::orderBook, cache::latestTrade) { market, interval, count ->
-            when {
-                count <= RedisMarketDataCache.CANDLE_COUNT -> cache.candles(market, interval, count)
-                historyAvailable -> candleQuery.get(market, interval, count)
-                else -> RedisMarketDataCache.statusWindow(interval, count, OrderQueryCode.QUERY_NOT_READY)
-            }
-        }
+        return PublicMarketDataUseCaseImpl(cache::orderBook, cache::latestTrade, cache::candles)
     }
 
     @Bean(destroyMethod = "close")
