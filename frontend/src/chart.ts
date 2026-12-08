@@ -164,26 +164,38 @@ export function createChart(
     readout.innerHTML = pointLabel(selected, interval);
   }
 
-  new ResizeObserver(draw).observe(area);
-  plot.addEventListener("pointermove", (event) => {
+  function movePointer(event: PointerEvent) {
     const position = event.clientX - plot.getBoundingClientRect().left;
     const nearest = points.reduce<{ x: number; candle: Candle } | undefined>((best, candidate) =>
       !best || Math.abs(candidate.x - position) < Math.abs(best.x - position) ? candidate : best, undefined);
     if (nearest?.candle.startedAt === selectedTime) return;
     selectedTime = nearest?.candle.startedAt;
     draw();
-  });
-  plot.addEventListener("pointerleave", () => {
+  }
+
+  function leavePlot() {
     selectedTime = undefined;
     draw();
-  });
+  }
 
-  return (next: CandleSeries | undefined, nextInterval: Interval) => {
-    if (series === next && interval === nextInterval) return;
-    if (interval !== nextInterval) selectedTime = undefined;
-    series = next;
-    interval = nextInterval;
-    receivedAt = Date.now();
-    draw();
+  const observer = new ResizeObserver(draw);
+  observer.observe(area);
+  plot.addEventListener("pointermove", movePointer);
+  plot.addEventListener("pointerleave", leavePlot);
+
+  return {
+    update(next: CandleSeries | undefined, nextInterval: Interval) {
+      if (series === next && interval === nextInterval) return;
+      if (interval !== nextInterval) selectedTime = undefined;
+      series = next;
+      interval = nextInterval;
+      receivedAt = Date.now();
+      draw();
+    },
+    dispose() {
+      observer.disconnect();
+      plot.removeEventListener("pointermove", movePointer);
+      plot.removeEventListener("pointerleave", leavePlot);
+    },
   };
 }

@@ -405,6 +405,26 @@ for (const width of [1024, 390, 320]) {
   });
 }
 
+test("keeps the mobile book depth and one subscription across panel switches", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+  await expect.poll(async () => (await control(request)).subscriptions).toBe(1);
+
+  await page.getByRole("button", { name: "호가", exact: true }).click();
+  await page.getByRole("button", { name: "10호가", exact: true }).click();
+  await expect(page.locator("#asks tr")).toHaveCount(10);
+  await page.getByRole("button", { name: "차트", exact: true }).click();
+  await expect(page.locator("#chart-plot [data-candle]").first()).toBeVisible();
+  await page.getByRole("button", { name: "호가", exact: true }).click();
+
+  await expect(page.getByRole("button", { name: "10호가", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#asks tr")).toHaveCount(10);
+  expect(await control(request)).toMatchObject({ connections: 1, subscriptions: 1 });
+  await page.goto("about:blank");
+  await expect.poll(async () => (await control(request)).connections).toBe(0);
+});
+
 test("keeps one active WebSocket over 60 seconds of period changes and reconnects", async ({ page, request }) => {
   test.setTimeout(85_000);
   const start = performance.now();
