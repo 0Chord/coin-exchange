@@ -64,6 +64,7 @@ object ProductionBoundaryInputs {
                 "$TRADING_APPLICATION.CandleInterval",
                 "$TRADING_APPLICATION.Candle",
                 "$TRADING_APPLICATION.CandleQueryResult",
+                "$TRADING_APPLICATION.CandleQueryWindow",
                 "$TRADING_APPLICATION.PublicOrderBookQueryResult",
                 "$TRADING_APPLICATION.PublicOrderBookLevel",
                 "$TRADING_APPLICATION.OrderFill",
