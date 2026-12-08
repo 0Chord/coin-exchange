@@ -1534,7 +1534,8 @@ class GtcServerRestartTest {
                 if ((awaitReconnect || awaitRecovery) && response.statusCode() == 503 && System.nanoTime() < deadline) {
                     val rejection = json.readTree(response.body())
                     val reason = rejection.path("reason").asString()
-                    if (rejection.path("status").asString() == "NOT_SUBMITTED" && (awaitRecovery || reason == "GATEWAY_UNAVAILABLE")) {
+                    val retryableAfterReconnect = reason == "GATEWAY_UNAVAILABLE" || reason == "QUEUE_TIMEOUT"
+                    if (rejection.path("status").asString() == "NOT_SUBMITTED" && (awaitRecovery || retryableAfterReconnect)) {
                         Thread.sleep(100)
                         continue
                     }
