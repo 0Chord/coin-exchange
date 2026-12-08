@@ -237,6 +237,7 @@ class OrderQueryConfigurationTest {
             context.register(
                 OrderQueryProductAutoConfigurationTestConfig::class.java,
                 OrderQueryConfig::class.java,
+                MarketDataQueryConfig::class.java,
                 OrderQueryController::class.java,
             )
             context.refresh()

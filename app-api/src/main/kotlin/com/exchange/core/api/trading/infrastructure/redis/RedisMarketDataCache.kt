@@ -1,0 +1,210 @@
+package com.exchange.core.api.trading.infrastructure.redis
+
+import com.exchange.core.api.trading.application.CandleInterval
+import com.exchange.core.api.trading.application.CandleQueryResult
+import com.exchange.core.api.trading.application.CandleQueryWindow
+import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
+import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.application.OrderQueryNamespace
+import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
+import io.lettuce.core.ClientOptions
+import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisConnectionException
+import io.lettuce.core.RedisException
+import io.lettuce.core.RedisURI
+import io.lettuce.core.SetArgs
+import io.lettuce.core.SocketOptions
+import io.lettuce.core.api.StatefulRedisConnection
+import io.lettuce.core.api.sync.RedisCommands
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** 확정된 시세의 최신 전체값만 보관한다. 연결은 첫 읽기 또는 쓰기에 연다. */
+internal class RedisMarketDataCache(
+    url: String,
+    namespace: OrderQueryNamespace,
+    private val json: JsonMapper,
+) : AutoCloseable {
+    private val prefix = "exchange:market-data:v1:${namespace.fundsLineage.high}:${namespace.fundsLineage.low}"
+    private val client = RedisClient.create(RedisURI.create(url).apply { timeout = COMMAND_TIMEOUT })
+    private val lock = ReentrantLock()
+
+    @Volatile
+    private var connection: StatefulRedisConnection<String, String>? = null
+    private var closed = false
+
+    init {
+        client.options =
+            ClientOptions
+                .builder()
+                .socketOptions(SocketOptions.builder().connectTimeout(COMMAND_TIMEOUT).build())
+                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                .requestQueueSize(MAX_PENDING_COMMANDS)
+                .build()
+    }
+
+    fun orderBook(market: String): PublicOrderBookQueryResult =
+        read(key(market, "book"), PublicOrderBookQueryResult::class.java, ::PublicOrderBookQueryResult) { book ->
+            if (book.code in SOURCE_STATUS_CODES) return@read true
+            book.code == OrderQueryCode.ORDER_BOOK_FOUND &&
+                book.marketId == market &&
+                (book.asOfMatchingResultSequence ?: -1) >= 0 &&
+                book.bids != null && book.asks != null
+        }
+
+    fun latestTrade(market: String): LatestSettledTradeQueryResult =
+        read(key(market, "ticker"), LatestSettledTradeQueryResult::class.java, ::LatestSettledTradeQueryResult) { result ->
+            if (result.code in SOURCE_STATUS_CODES) return@read true
+            if (result.marketId != market || (result.asOfSettlementResultSequence ?: -1) < 0) return@read false
+            when (result.code) {
+                OrderQueryCode.LATEST_SETTLED_TRADE -> result.trade != null
+                OrderQueryCode.NO_SETTLED_TRADE_AS_OF -> result.trade == null
+                else -> false
+            }
+        }
+
+    fun candles(
+        market: String,
+        interval: CandleInterval,
+        count: Int,
+    ): CandleQueryWindow {
+        require(count in 1..CANDLE_COUNT)
+        val window =
+            read(
+                candlesKey(market, interval),
+                CandleQueryWindow::class.java,
+                { statusWindow(interval, CANDLE_COUNT, it) },
+            ) { window ->
+                if (window.from >= window.to) return@read false
+                val result = window.result
+                if (result.code in SOURCE_STATUS_CODES) return@read true
+                val projected = result.asOfSettlementResultSequence
+                val source = result.sourceSettlementResultSequence
+                result.code == OrderQueryCode.CANDLES_FOUND &&
+                    result.marketId == market && result.interval == interval.code &&
+                    projected != null && projected >= 0 && source != null && source >= projected &&
+                    result.candles != null
+            }
+        if (count == CANDLE_COUNT) return window
+        val from = interval.shift(window.to, -count.toLong())
+        return window.copy(
+            from = from,
+            result = window.result.copy(candles = window.result.candles?.filter { it.startedAt >= from }),
+        )
+    }
+
+    fun writeBook(
+        market: String,
+        book: PublicOrderBookQueryResult,
+        observedAtMillis: Long,
+    ) = write(key(market, "book"), book, observedAtMillis)
+
+    fun writeLatestTrade(
+        market: String,
+        trade: LatestSettledTradeQueryResult,
+        observedAtMillis: Long,
+    ) = write(key(market, "ticker"), trade, observedAtMillis)
+
+    fun writeCandles(
+        market: String,
+        interval: CandleInterval,
+        window: CandleQueryWindow,
+        observedAtMillis: Long,
+    ) = write(candlesKey(market, interval), window, observedAtMillis)
+
+    private fun key(
+        market: String,
+        channel: String,
+    ) = "$prefix:$market:$channel"
+
+    private fun candlesKey(
+        market: String,
+        interval: CandleInterval,
+    ) = key(market, "candles:${interval.code}")
+
+    private fun <T : Any> read(
+        key: String,
+        type: Class<T>,
+        status: (OrderQueryCode) -> T,
+        valid: (T) -> Boolean,
+    ): T =
+        try {
+            val value = commands().get(key)
+            if (value == null) {
+                status(OrderQueryCode.QUERY_NOT_READY)
+            } else {
+                val decoded: T? = json.readValue(value, type)
+                if (decoded != null && valid(decoded)) decoded else status(OrderQueryCode.QUERY_INCONSISTENT)
+            }
+        } catch (_: RedisException) {
+            status(OrderQueryCode.QUERY_UNAVAILABLE)
+        } catch (_: JacksonException) {
+            status(OrderQueryCode.QUERY_INCONSISTENT)
+        }
+
+    private fun write(
+        key: String,
+        value: Any,
+        observedAtMillis: Long,
+    ) {
+        val expiresAtMillis = observedAtMillis + CACHE_TTL_MS
+        if (expiresAtMillis <= System.currentTimeMillis()) return
+        // Redis가 지연된 쓰기를 실행해도 기존 시세의 유효기간은 연장하지 않는다.
+        commands().set(key, json.writeValueAsString(value), SetArgs().pxAt(expiresAtMillis))
+    }
+
+    private fun commands(): RedisCommands<String, String> {
+        connection?.let { return it.sync() }
+        val acquired =
+            try {
+                lock.tryLock(COMMAND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw RedisConnectionException("공개 시세 Redis 연결이 중단됐습니다", error)
+            }
+        if (!acquired) throw RedisConnectionException("공개 시세 Redis 연결 시간이 초과됐습니다")
+        try {
+            if (closed) throw RedisConnectionException("공개 시세 Redis가 종료됐습니다")
+            return (connection ?: client.connect().also { connection = it }).sync()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    override fun close() {
+        lock.withLock {
+            closed = true
+            connection?.close()
+            connection = null
+            client.shutdown()
+        }
+    }
+
+    companion object {
+        const val CANDLE_COUNT = 60
+        private const val CACHE_TTL_MS = 3_000L
+        private const val MAX_PENDING_COMMANDS = 64
+        private val COMMAND_TIMEOUT = Duration.ofMillis(250)
+        private val SOURCE_STATUS_CODES =
+            setOf(
+                OrderQueryCode.QUERY_NOT_READY,
+                OrderQueryCode.QUERY_CATCHING_UP,
+                OrderQueryCode.QUERY_UNAVAILABLE,
+                OrderQueryCode.QUERY_INCONSISTENT,
+            )
+
+        fun statusWindow(
+            interval: CandleInterval,
+            count: Int,
+            code: OrderQueryCode,
+        ): CandleQueryWindow {
+            val to = interval.shift(interval.start(Instant.now()), 1)
+            return CandleQueryWindow(interval.shift(to, -count.toLong()), to, CandleQueryResult(code))
+        }
+    }
+}

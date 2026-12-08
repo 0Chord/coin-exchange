@@ -53,6 +53,7 @@ dependencies {
     implementation("com.google.protobuf:protobuf-java:$protobufVersion")
     implementation("at.yawk.lz4:lz4-java:1.10.1")
     implementation("io.aeron:aeron-cluster:$aeronVersion")
+    implementation("io.lettuce:lettuce-core")
     implementation("org.rocksdb:rocksdbjni:10.1.3")
 
     implementation("org.springframework.boot:spring-boot-starter-actuator")

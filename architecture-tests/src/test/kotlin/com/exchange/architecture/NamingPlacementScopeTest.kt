@@ -129,11 +129,11 @@ class NamingPlacementScopeTest {
         assertFalse(inspect(ProductionScopeImporter().load(listOf(ModuleOutput("app-api", listOf(output))), expectations)).evaluated)
     }
 
-    @Test fun `프로젝트 정책은 이유를 가진 정확한 32개 폴더다`() {
+    @Test fun `프로젝트 정책은 이유를 가진 정확한 33개 폴더다`() {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(32, p.folders.size)
+        assertEquals(33, p.folders.size)
         assertEquals("com.exchange.core.ledger", p.folders.single { it.id == "domain-ledger" }.packageName)
         assertEquals("com.exchange.core.trading", p.folders.single { it.id == "domain-trading" }.packageName)
         assertEquals("com.exchange.core.api.ledger.application", p.folders.single { it.id == "ledger-application" }.packageName)
@@ -148,6 +148,7 @@ class NamingPlacementScopeTest {
         )
         assertEquals("market-persistence", p.naming.storeTargets["market-ports"])
         assertEquals("com.exchange.core.api.trading.infrastructure.kafka", p.folders.single { it.id == "trading-kafka" }.packageName)
+        assertEquals("com.exchange.core.api.trading.infrastructure.redis", p.folders.single { it.id == "trading-redis" }.packageName)
         assertEquals("trading-persistence", p.naming.storeTargets["trading-ports"])
         assertEquals("trading-history", p.naming.storeTargets["domain-trading"])
         assertEquals("com.exchange.core.api.trading.infrastructure.history", p.folders.single { it.id == "trading-history" }.packageName)

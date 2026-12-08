@@ -2,7 +2,6 @@ package com.exchange.core.api.trading.api
 
 import com.exchange.core.api.trading.application.CandleInterval
 import com.exchange.core.api.trading.application.CandleQueryResult
-import com.exchange.core.api.trading.application.CandleQueryUseCase
 import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.OrderFillCursor
 import com.exchange.core.api.trading.application.OrderFillQueryResult
@@ -14,6 +13,7 @@ import com.exchange.core.api.trading.application.OrderQueryOrderState
 import com.exchange.core.api.trading.application.OrderQueryRecord
 import com.exchange.core.api.trading.application.OrderQueryResult
 import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.PublicMarketDataUseCase
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -39,7 +39,7 @@ import java.time.Instant
 @RequestMapping("/api/trading/v3")
 internal class OrderQueryController(
     private val useCase: OrderQueryUseCase,
-    private val candleQuery: CandleQueryUseCase,
+    private val marketData: PublicMarketDataUseCase,
 ) {
     @GetMapping("/markets/{marketId}/orders/{orderId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun get(
@@ -160,7 +160,7 @@ internal class OrderQueryController(
         useCase.validateMarket(marketId)
         val result =
             try {
-                useCase.getLatestSettledTrade(marketId)
+                marketData.latestTrade(marketId)
             } catch (error: RuntimeException) {
                 LatestSettledTradeQueryResult(queryFailure(error))
             }
@@ -181,7 +181,7 @@ internal class OrderQueryController(
         require(pageSize in 1..200) { "invalid candle count" }
         val result =
             try {
-                candleQuery.get(marketId, candleInterval, pageSize).result
+                marketData.candles(marketId, candleInterval, pageSize).result
             } catch (error: RuntimeException) {
                 CandleQueryResult(queryFailure(error))
             }
@@ -192,7 +192,8 @@ internal class OrderQueryController(
     fun getOrderBook(
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
     ): ResponseEntity<PublicOrderBookQueryResult> {
-        val result = useCase.getOrderBook(marketId)
+        useCase.validateMarket(marketId)
+        val result = marketData.orderBook(marketId)
         return ResponseEntity.status(status(result.code)).body(result)
     }
 
