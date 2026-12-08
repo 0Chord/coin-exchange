@@ -6,6 +6,8 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.WebSocket
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -20,6 +22,7 @@ internal class MarketDataSocketProbe(
 ) : AutoCloseable {
     private val messages = LinkedBlockingDeque<JsonNode>()
     private val transportError = AtomicReference<Throwable?>()
+    private val disconnected = CompletableFuture<Unit>()
     private val socket =
         http
             .newWebSocketBuilder()
@@ -37,7 +40,7 @@ internal class MarketDataSocketProbe(
                         webSocket: WebSocket,
                         data: CharSequence,
                         last: Boolean,
-                    ): java.util.concurrent.CompletionStage<*>? {
+                    ): CompletionStage<*>? {
                         fragment.append(data)
                         if (last) {
                             val message = json.readTree(fragment.toString())
@@ -49,11 +52,21 @@ internal class MarketDataSocketProbe(
                         return null
                     }
 
+                    override fun onClose(
+                        webSocket: WebSocket,
+                        statusCode: Int,
+                        reason: String,
+                    ): CompletionStage<*>? {
+                        disconnected.complete(Unit)
+                        return null
+                    }
+
                     override fun onError(
                         webSocket: WebSocket,
                         error: Throwable,
                     ) {
                         transportError.set(error)
+                        disconnected.complete(Unit)
                     }
                 },
             ).get(5, TimeUnit.SECONDS)
@@ -91,6 +104,10 @@ internal class MarketDataSocketProbe(
         } finally {
             deferred.asReversed().forEach(messages::addFirst)
         }
+    }
+
+    fun awaitDisconnect() {
+        disconnected.get(5, TimeUnit.SECONDS)
     }
 
     override fun close() {

@@ -30,3 +30,27 @@ BTC-USDT 브라우저는 같은 WAS의 `/api/trading/v3/market-data/ws`에서 �
   --tests '*SplitFundsTradingHttpTest.*WebSocket*' \
   --tests '*OrderQueryHttpTest.*봉*'
 ```
+
+## Redis를 통한 두 WAS 검증
+
+JDK 25에서 공급 WAS 한 대와 같은 앱을 기동한 전달 WAS A·B를 서로 다른 HTTP 포트로 연결했다. 실제 자금·매칭 각 1노드, PostgreSQL 16 및 Redis 7.4 컨테이너를 사용했다. A·B는 매칭 Archive를 열지 않으며, 기동 후 DataSource에서 JDBC 연결을 요청하면 테스트가 해당 요청을 세고 차단한다.
+
+세 WAS에 `exchange.market-data.redis-url`을 지정하고 공급 WAS에 `exchange.market-data.redis-publisher=true`를 지정한다. 공급 WAS는 500ms 주기로 커밋된 봉의 반영 위치를 확인하고, 순번이나 시간 창이 바뀌면 전체 창을 다시 읽는다. 시세 읽기 경로는 같은 마켓과 주기의 Redis 조회를 공유한다. 최근 60개 구간보다 긴 이력은 공급 WAS의 기존 조회에서 제공한다.
+
+| 입력 | 관측 결과 |
+|---|---|
+| HTTP 지정가 3개 접수 후 상대 주문 1개 체결 | A·B 모두 호가 순번 2, 매도 잔량 2개, 봉 거래량 1개와 최근 체결가 100을 반환했다. |
+| PostgreSQL 컨테이너를 일시 정지하고 잔량을 HTTP로 취소 | A·B 모두 봉에 조회 불가를 받으면서 호가 순번 3에서 잔량이 0개로 바뀌었다. PostgreSQL을 재개하자 봉 순번 3을 받았다. |
+| Redis를 일시 정지하고 새 매도 주문 1개 접수 | A·B 모두 호가와 봉에 조회 불가를 받았다. 주문 접수는 HTTP 202를 반환했고, 공급 WAS에서 주문이 대기 상태로 반영됐다. |
+| 공급 WAS 종료, Redis를 빈 캐시로 재시작 | 새 구독은 호가와 봉에 준비 중을 받았다. 공급 WAS를 다시 켜자 A·B 모두 순번 4, 매도 잔량 1개, 봉 거래량 1개와 체결가 100으로 돌아왔다. |
+| A의 WAS 종료 후 B에 새 WebSocket 연결 | B가 순번 4 전체 스냅샷을 반환했다. A·B의 기동 후 JDBC 연결 요청은 각각 0건이었다. |
+
+WAS들을 같은 호스트에서 실행하고 포트와 연결을 분리했다. Redis에 지속 저장을 설정하지 않아 재시작 직후 키 수가 0인지 확인했다. Docker가 재시작 시 임의 포트를 새로 배정할 수 있어 테스트 Redis는 같은 호스트 포트를 유지하며, 재시작 뒤 실제 매핑도 확인했다. 시험은 단일 마켓의 장애 회복을 검증한다.
+
+Redis 쓰기를 시세 유효기간보다 오래 막았다가 풀어도 이전 스냅샷이 돌아오지 않는지 확인했다. 키의 만료 시각은 공급 WAS가 원본을 읽기 시작한 시각에서 3초 뒤로 고정한다. 이 만료 시각은 Redis가 평가하므로 공급 WAS와 Redis의 시계 차이가 실효 유효기간에 반영된다. JSON `null`, 다른 조회 종류의 상태 코드, 필드가 빠진 정상 데이터는 `QUERY_INCONSISTENT`로 응답한다.
+
+```sh
+./gradlew -p "$(git rev-parse --show-toplevel)" :app-api:test \
+  --tests '*SplitFundsTradingHttpTest.*두 WAS는 JDBC 없이 Redis*' \
+  --tests '*SplitFundsTradingHttpTest.*만료된 지연 쓰기*' --console=plain
+```

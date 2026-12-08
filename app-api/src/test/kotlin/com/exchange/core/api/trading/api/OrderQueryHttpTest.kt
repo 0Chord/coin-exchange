@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.api
 
 import com.exchange.core.api.common.TradingOrderHttpExceptionHandler
+import com.exchange.core.api.config.MarketDataQueryConfig
 import com.exchange.core.api.config.OrderQueryConfig
 import com.exchange.core.api.trading.application.BoundedTradingOrderGateway
 import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
@@ -1217,7 +1218,13 @@ class OrderQueryHttpTest {
         "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
     ],
 )
-@Import(OrderQueryConfig::class, OrderQueryController::class, BoundedTradingOrderController::class, TradingOrderHttpExceptionHandler::class)
+@Import(
+    OrderQueryConfig::class,
+    MarketDataQueryConfig::class,
+    OrderQueryController::class,
+    BoundedTradingOrderController::class,
+    TradingOrderHttpExceptionHandler::class,
+)
 internal class OrderQueryHttpTestConfig {
     @Bean
     fun orderQueryHttpGateway(): BoundedTradingOrderGateway = mock(BoundedTradingOrderGateway::class.java)

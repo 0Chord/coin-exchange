@@ -1,10 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
+import com.exchange.core.api.trading.application.Candle
+import com.exchange.core.api.trading.application.CandleInterval
+import com.exchange.core.api.trading.application.CandleQueryResult
 import com.exchange.core.api.trading.application.CandleQueryUseCase
+import com.exchange.core.api.trading.application.CandleQueryWindow
+import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
+import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
 import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
@@ -28,6 +35,7 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCom
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresBalanceProjection
+import com.exchange.core.api.trading.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -70,6 +78,7 @@ import com.exchange.core.trading.TradingClusterManifest
 import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingLifecycle
 import com.exchange.core.trading.TradingServiceRole
+import com.github.dockerjava.api.model.ExposedPort
 import io.aeron.ChannelUri
 import io.aeron.Image
 import io.aeron.Publication
@@ -82,6 +91,7 @@ import io.aeron.driver.MediaDriver
 import io.aeron.driver.ThreadingMode
 import io.aeron.logbuffer.FrameDescriptor
 import io.aeron.logbuffer.Header
+import io.lettuce.core.RedisCommandTimeoutException
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.UnsafeBuffer
 import org.aopalliance.intercept.MethodInterceptor
@@ -102,9 +112,13 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.event.ContextClosedEvent
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DelegatingDataSource
+import org.testcontainers.containers.GenericContainer
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.KotlinModule
 import java.math.BigInteger
+import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -115,6 +129,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -129,6 +144,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.function.Supplier
+import javax.sql.DataSource
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -223,6 +239,336 @@ class SplitFundsTradingHttpTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun `두 WAS는 JDBC 없이 Redis 시세를 받고 DB와 Redis 중단에서 복구한다`() {
+        MarketDataRedis().use { redis ->
+            redis.start()
+            val url = "redis://${redis.host}:${redis.getMappedPort(6379)}/0"
+            withTradingNodes(archiveQuery = true) { harness ->
+                HttpClient.newHttpClient().use { http ->
+                    verifyCachedMarketData(harness, http, redis, url)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Redis 시세는 만료된 지연 쓰기와 손상된 값에서 복구한다`() {
+        MarketDataRedis().use { redis ->
+            redis.start()
+            val market = "BTC-USDT"
+            val uri = "redis://${redis.host}:${redis.getMappedPort(6379)}/0"
+            val namespace = OrderQueryNamespace(lineage, setOf(market))
+            val book =
+                PublicOrderBookQueryResult(
+                    OrderQueryCode.ORDER_BOOK_FOUND,
+                    marketId = market,
+                    asOfMatchingResultSequence = 42L,
+                    bids = emptyList(),
+                    asks = emptyList(),
+                )
+
+            fun redisCommand(vararg arguments: String): String {
+                val result = redis.execInContainer("redis-cli", *arguments)
+                assertEquals(0, result.exitCode, result.stderr)
+                return result.stdout.trim()
+            }
+
+            val mapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
+            RedisMarketDataCache(uri, namespace, mapper).use { cache ->
+                cache.writeBook(market, book, System.currentTimeMillis())
+                assertEquals(book, cache.orderBook(market))
+                val key = redisCommand("--scan").lineSequence().single()
+                assertEquals("1", redisCommand("DEL", key))
+
+                assertEquals("OK", redisCommand("CLIENT", "PAUSE", "8000", "WRITE"))
+                try {
+                    assertFailsWith<RedisCommandTimeoutException> {
+                        cache.writeBook(market, book, System.currentTimeMillis())
+                    }
+                    Thread.sleep(3_100L)
+                } finally {
+                    assertEquals("OK", redisCommand("CLIENT", "UNPAUSE"))
+                }
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+                do {
+                    assertEquals(OrderQueryCode.QUERY_NOT_READY, cache.orderBook(market).code)
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25))
+                } while (System.nanoTime() < deadline)
+
+                for (corrupt in listOf("null", """{"code":"ORDER_FOUND"}""", """{"code":"ORDER_BOOK_FOUND","marketId":"BTC-USDT"}""")) {
+                    assertEquals("OK", redisCommand("SET", key, corrupt))
+                    assertEquals(OrderQueryCode.QUERY_INCONSISTENT, cache.orderBook(market).code)
+                }
+
+                val fresh = book.copy(asOfMatchingResultSequence = 43L)
+                cache.writeBook(market, fresh, System.currentTimeMillis())
+                assertEquals(fresh, cache.orderBook(market))
+            }
+        }
+    }
+
+    private fun verifyCachedMarketData(
+        harness: TradingHarness,
+        http: HttpClient,
+        redis: MarketDataRedis,
+        redisUrl: String,
+    ) {
+        val cacheWriterArgs = arrayOf("--exchange.market-data.redis-url=$redisUrl", "--exchange.market-data.redis-publisher=true")
+        val jdbcA = AtomicInteger()
+        val jdbcB = AtomicInteger()
+        archiveBalanceWas(harness, run = 0, orderBookEnabled = true, extraArgs = cacheWriterArgs).use { publisher ->
+            val orderUrl = wasUrl(publisher)
+            cacheReaderWas(harness, run = 1, redisUrl, jdbcA).use { wasA ->
+                cacheReaderWas(harness, run = 2, redisUrl, jdbcB).use { wasB ->
+                    val urlA = wasUrl(wasA)
+                    val urlB = wasUrl(wasB)
+                    assertTrue(urlA != urlB)
+                    MarketDataSocketProbe(http, urlA, json).use { socketA ->
+                        socketA.subscribe("a")
+                        MarketDataSocketProbe(http, urlB, json).use { socketB ->
+                            socketB.subscribe("b")
+                            val readers = listOf(Triple(urlA, socketA, "a"), Triple(urlB, socketB, "b"))
+                            readers.forEach { (url, socket, id) ->
+                                assertWebSocketBook(http, url, socket, through = 0, subscriptionId = id)
+                            }
+                            val seller = prepareLimitOrderBook(harness, http, orderUrl, "seller", "SELL", listOf(100L to 3L)).single()
+                            val buyer = post(http, orderUrl, "/markets/BTC-USDT/orders", orderBody("buyer", "BUY", 1))
+                            assertEquals(202, buyer.statusCode(), buyer.body())
+                            awaitQuery(harness, http, orderUrl, seller, "PARTIALLY_FILLED", 1, 2, 0)
+                            readers.forEach { (url, socket, id) ->
+                                assertWebSocketBook(http, url, socket, through = 2, askQuantity = 2, subscriptionId = id)
+                                assertWebSocketCandles(http, url, socket, through = 2, subscriptionId = id)
+                                assertCachedLatestPrice(http, url, through = 2)
+                            }
+
+                            harness.database.whilePaused {
+                                readers.forEach { (_, socket, id) -> assertMarketDataStatus(socket, id, "candles", "unavailable") }
+                                val cancel =
+                                    post(
+                                        http,
+                                        orderUrl,
+                                        "/markets/BTC-USDT/orders/$seller/cancel",
+                                        """{"userId":"seller","channel":0,"epoch":1,"sequence":2,"expectedConfigurationVersion":1}""",
+                                    )
+                                assertEquals(202, cancel.statusCode(), cancel.body())
+                                readers.forEach { (url, socket, id) ->
+                                    assertWebSocketBook(http, url, socket, through = 3, subscriptionId = id)
+                                }
+                            }
+                            readers.forEach { (url, socket, id) ->
+                                assertWebSocketCandles(http, url, socket, through = 3, subscriptionId = id)
+                            }
+
+                            val redisId = redis.containerId
+                            redis.dockerClient.pauseContainerCmd(redisId).exec()
+                            try {
+                                readers.forEach { (_, socket, id) ->
+                                    assertMarketDataStatus(socket, id, "orderBook", "unavailable")
+                                    assertMarketDataStatus(socket, id, "candles", "unavailable")
+                                }
+                                val submitted =
+                                    post(http, orderUrl, "/markets/BTC-USDT/orders", orderBody("seller", "SELL", 1, sequence = 3))
+                                assertEquals(202, submitted.statusCode(), submitted.body())
+                                val orderId = json.readTree(submitted.body()).path("orderId").asString()
+                                awaitQuery(harness, http, orderUrl, orderId, "RESTING", 0, 1, 0)
+                                publisher.close()
+                            } finally {
+                                redis.dockerClient.unpauseContainerCmd(redisId).exec()
+                            }
+                            redis.dockerClient.restartContainerCmd(redisId).exec()
+                            await("Redis가 빈 캐시로 다시 기동한다") {
+                                val size = redis.execInContainer("redis-cli", "DBSIZE")
+                                size.exitCode == 0 && size.stdout.trim() == "0"
+                            }
+                            assertEquals(setOf(URI.create(redisUrl).port), redis.livePorts())
+                            MarketDataSocketProbe(http, urlB, json).use { cold ->
+                                cold.subscribe("cold-b")
+                                assertMarketDataStatus(cold, "cold-b", "orderBook", "notReady")
+                                assertMarketDataStatus(cold, "cold-b", "candles", "notReady")
+                            }
+                            assertCachedCandleBounds(http, urlB, wasB.getBean(RedisMarketDataCache::class.java))
+
+                            archiveBalanceWas(harness, run = 3, orderBookEnabled = true, extraArgs = cacheWriterArgs).use {
+                                readers.forEach { (url, socket, id) ->
+                                    assertWebSocketBook(http, url, socket, through = 4, askQuantity = 1, subscriptionId = id)
+                                    assertWebSocketCandles(http, url, socket, through = 4, subscriptionId = id)
+                                    assertCachedLatestPrice(http, url, through = 4)
+                                }
+                                socketB.close()
+                                wasA.close()
+                                socketA.awaitDisconnect()
+                                MarketDataSocketProbe(http, urlB, json).use { reconnected ->
+                                    val id = "reconnected-b"
+                                    reconnected.subscribe(id)
+                                    assertWebSocketBook(http, urlB, reconnected, through = 4, askQuantity = 1, subscriptionId = id)
+                                    assertWebSocketCandles(http, urlB, reconnected, through = 4, subscriptionId = id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(0, jdbcA.get(), "공개 시세 WAS A의 JDBC 연결 시도")
+        assertEquals(0, jdbcB.get(), "공개 시세 WAS B의 JDBC 연결 시도")
+    }
+
+    private fun assertCachedCandleBounds(
+        http: HttpClient,
+        url: String,
+        cache: RedisMarketDataCache,
+    ) {
+        val market = "BTC-USDT"
+        val interval = CandleInterval.FIVE_MINUTES
+        val from = Instant.parse("2024-01-01T08:00:00Z")
+        val firstCandle = Instant.parse("2024-01-01T08:05:00Z")
+        val trimmedFrom = Instant.parse("2024-01-01T12:45:00Z")
+        val lastCandle = Instant.parse("2024-01-01T12:50:00Z")
+        val to = Instant.parse("2024-01-01T13:00:00Z")
+        val window =
+            CandleQueryWindow(
+                from,
+                to,
+                CandleQueryResult(
+                    OrderQueryCode.CANDLES_FOUND,
+                    marketId = market,
+                    interval = interval.code,
+                    asOfSettlementResultSequence = 3L,
+                    sourceSettlementResultSequence = 3L,
+                    candles = listOf(Candle(firstCandle, 100, 100, 100, 100, "1"), Candle(lastCandle, 101, 101, 101, 101, "2")),
+                ),
+            )
+
+        val cases = listOf(Triple(60, from, listOf(firstCandle, lastCandle)), Triple(3, trimmedFrom, listOf(lastCandle)))
+        for ((count, expectedFrom, expectedStarts) in cases) {
+            val request =
+                HttpRequest
+                    .newBuilder(URI.create("$url/api/trading/v3/markets/$market/candles?interval=${interval.code}&count=$count"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build()
+            cache.writeCandles(market, interval, window, System.currentTimeMillis())
+            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, response.statusCode(), response.body())
+            val body = json.readTree(response.body())
+            assertEquals("CANDLES_FOUND", body.path("code").asString())
+            assertEquals(expectedFrom.toString(), body.path("from").asString())
+            assertEquals(to.toString(), body.path("to").asString())
+            val candleStarts = body.path("candles").values().map { it.path("startedAt").asString() }
+            assertEquals(expectedStarts.map(Instant::toString), candleStarts)
+        }
+    }
+
+    private fun assertCachedLatestPrice(
+        http: HttpClient,
+        url: String,
+        through: Long,
+    ) {
+        await("Redis 최근 체결가 순번 $through") {
+            val response = getLatestSettledTrade(http, url)
+            val trade = json.readTree(response.body())
+            response.statusCode() == 200 &&
+                trade.path("code").asString() == "LATEST_SETTLED_TRADE" &&
+                trade.path("asOfSettlementResultSequence").longValue() == through &&
+                trade.path("trade").path("price").longValue() == 100L
+        }
+    }
+
+    private fun assertMarketDataStatus(
+        socket: MarketDataSocketProbe,
+        id: String,
+        topic: String,
+        state: String,
+    ) {
+        socket.receive("$id $topic $state") {
+            it.path("type").asString() == "status" && it.path("subscriptionId").asString() == id &&
+                it.path("topic").asString() == topic && it.path("state").asString() == state
+        }
+    }
+
+    private fun cacheReaderWas(
+        harness: TradingHarness,
+        run: Int,
+        redisUrl: String,
+        jdbcAttempts: AtomicInteger,
+    ): ConfigurableApplicationContext {
+        val denyJdbc = AtomicBoolean()
+        return SpringApplicationBuilder(ExchangeCoreApplication::class.java)
+            .initializers({ context ->
+                context.addBeanFactoryPostProcessor { factory ->
+                    factory.addBeanPostProcessor(
+                        object : BeanPostProcessor {
+                            override fun postProcessAfterInitialization(
+                                bean: Any,
+                                beanName: String,
+                            ): Any =
+                                if (beanName == "dataSource" && bean is DataSource) {
+                                    MarketDataJdbcGuard(bean, denyJdbc, jdbcAttempts)
+                                } else {
+                                    bean
+                                }
+                        },
+                    )
+                }
+            })
+            .run(
+                *wasArguments(harness, gatewayRoot = "redis-reader-$run", egressOffset = 32 + run),
+                "--exchange.market-data.redis-url=$redisUrl",
+            ).also {
+                check(it.getBean(DataSource::class.java) is MarketDataJdbcGuard)
+                denyJdbc.set(true)
+            }
+    }
+
+    private class MarketDataRedis : GenericContainer<MarketDataRedis>("redis:7.4-alpine") {
+        init {
+            // Docker allocates a different host port for a dynamic binding on restart.
+            val hostPort = ServerSocket(0).use { it.localPort }
+            addFixedExposedPort(hostPort, 6379)
+            withCommand("redis-server", "--save", "", "--appendonly", "no")
+        }
+
+        fun livePorts(): Set<Int> =
+            dockerClient
+                .inspectContainerCmd(containerId)
+                .exec()
+                .networkSettings.ports.bindings[ExposedPort.tcp(6379)]
+                .orEmpty()
+                .map { it.hostPortSpec.toInt() }
+                .toSet()
+    }
+
+    private class MarketDataJdbcGuard(
+        private val target: DataSource,
+        private val denyJdbc: AtomicBoolean,
+        private val attempts: AtomicInteger,
+    ) : DelegatingDataSource(target),
+        AutoCloseable {
+        override fun getConnection(): Connection {
+            checkAllowed()
+            return super.getConnection()
+        }
+
+        override fun getConnection(
+            username: String,
+            password: String,
+        ): Connection {
+            checkAllowed()
+            return super.getConnection(username, password)
+        }
+
+        private fun checkAllowed() {
+            if (!denyJdbc.get()) return
+            attempts.incrementAndGet()
+            error("공개 시세 전달 WAS가 기동 후 JDBC 연결을 요청했습니다")
+        }
+
+        override fun close() {
+            (target as? AutoCloseable)?.close()
         }
     }
 
@@ -2259,6 +2605,7 @@ class SplitFundsTradingHttpTest {
         run: Int,
         pauseBalanceProjection: AtomicBoolean? = null,
         orderBookEnabled: Boolean = false,
+        extraArgs: Array<String> = emptyArray(),
     ): ConfigurableApplicationContext {
         val manifest = directory.resolve("manifest.bin")
         val settingsFiles =
@@ -2280,7 +2627,7 @@ class SplitFundsTradingHttpTest {
                     "--spring.datasource.hikari.connection-timeout=1500",
                     "--spring.datasource.hikari.validation-timeout=1000",
                 )
-        val was = SpringApplicationBuilder(ExchangeCoreApplication::class.java).run(*args)
+        val was = SpringApplicationBuilder(ExchangeCoreApplication::class.java).run(*args, *extraArgs)
         if (pauseBalanceProjection != null) {
             try {
                 val projection = was.getBean(PostgresBalanceProjection::class.java) as Advised
