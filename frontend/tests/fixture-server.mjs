@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { LosslessNumber, stringify } from "lossless-json";
 import { WebSocketServer } from "ws";
+import { handleTradingFixture } from "./trading-fixture.mjs";
 
 const port = Number(process.env.FIXTURE_PORT ?? 17843);
 const api = "/api/trading/v3";
@@ -121,6 +122,7 @@ const raw = (value) => new LosslessNumber(value);
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, `http://127.0.0.1:${port}`);
+  if (await handleTradingFixture(request, response, url, json)) return;
   if (url.pathname === "/__fixture") {
     if (request.method === "POST") {
       let body = "";

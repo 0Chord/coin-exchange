@@ -1,0 +1,244 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { priceText, quantityText } from "../format";
+import {
+  createTradingClient, type OrderInput, type TradeBalance, type TradeCommandResult,
+  type TradeOrder, type TradeReading, type TradingClient,
+} from "../trading-client";
+import "../trading.css";
+import { OrderEntry } from "./OrderEntry";
+import { PriceText } from "./PriceText";
+import { keepPrevious, orderStateLabel, TradingOrderDetail } from "./TradingOrderDetail";
+
+type OrderPage = NonNullable<Awaited<ReturnType<TradingClient["orders"]>>["data"]>;
+type Selection = { orderId: string; admissionSequence?: string };
+type Intent = "order" | "cancel";
+
+const commandErrorLabel: Record<string, string> = {
+  INSUFFICIENT_BALANCE: "주문에 필요한 잔고가 부족합니다.",
+  EXECUTION_CONTEXT_MISMATCH: "주문 설정 버전이 맞지 않습니다. 개발 환경 설정을 확인하세요.",
+  INVALID_INPUT: "주문 입력값을 확인하세요.",
+  INVALID_REQUEST: "주문 조건과 입력값을 확인하세요.",
+  MISSING_SESSION: "기존 주문 세션을 찾을 수 없습니다. 주문을 시작한 브라우저에서 다시 시도하세요.",
+  SESSION_UNAVAILABLE: "주문 세션을 사용할 수 없습니다.",
+  COMMAND_IN_PROGRESS: "다른 탭에서 처리 중인 요청이 있습니다.",
+  NO_PENDING_COMMAND: "다시 보낼 요청이 없습니다.",
+  SEQUENCE_EXHAUSTED: "이 주문 세션의 요청 한도에 도달했습니다.",
+};
+
+function mergeOrders(newer: TradeOrder[], older: TradeOrder[]) {
+  const known = new Set(newer.map((order) => order.orderId));
+  return [...newer, ...older.filter((order) => !known.has(order.orderId))];
+}
+
+function commandText({ status, code }: TradeCommandResult, intent: Intent) {
+  if (status === "accepted") return intent === "order" ? "주문 접수" : "취소 접수";
+  if (status === "pending") {
+    return (intent === "cancel" ? "취소" : "주문") + " 접수 결과를 받지 못했습니다.";
+  }
+  return commandErrorLabel[code] ?? (status === "rejected" ? "요청이 거절됐습니다." : "요청을 보낼 수 없습니다.") + " (" + code + ")";
+}
+
+export function TradingPanel({ userId, children }: { userId: string; children: ReactNode }) {
+  const client = useMemo(() => createTradingClient(userId), [userId]);
+  const [latest, setLatest] = useState<TradeReading<OrderPage>>({ status: "waiting" });
+  const [history, setHistory] = useState<OrderPage>();
+  const [historyError, setHistoryError] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [balances, setBalances] = useState<Record<"BTC" | "USDT", TradeReading<TradeBalance>>>({
+    BTC: { status: "waiting" },
+    USDT: { status: "waiting" },
+  });
+  const [selected, setSelected] = useState<Selection | undefined>(() => {
+    const pendingOrderId = client.pending()?.orderId;
+    return pendingOrderId ? { orderId: pendingOrderId } : client.lastOrder();
+  });
+  const [pending, setPending] = useState(() => client.pending());
+  const [command, setCommand] = useState<{ intent: Intent; orderId?: string; result?: TradeCommandResult }>();
+  const [sending, setSending] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [requestedCancellations, setRequestedCancellations] = useState(() => {
+    const receipt = client.lastOrder();
+    return new Set(receipt?.cancelId ? [receipt.orderId] : []);
+  });
+  const sendingRef = useRef(false);
+  const historyRequest = useRef<AbortController | undefined>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    async function poll() {
+      const [orders, btc, usdt] = await Promise.all([
+        client.orders(undefined, signal), client.balance("BTC", signal), client.balance("USDT", signal),
+      ]);
+      if (signal.aborted) return;
+      setLatest((current) => keepPrevious(current, orders));
+      if (orders.data) {
+        const newestOrders = orders.data.orders;
+        setHistory((current) => current && { ...current, orders: mergeOrders(newestOrders, current.orders) });
+      }
+      setBalances((current) => ({ BTC: keepPrevious(current.BTC, btc), USDT: keepPrevious(current.USDT, usdt) }));
+      timer = window.setTimeout(poll, 1_500);
+    }
+    function syncPending() {
+      const receipt = client.lastOrder();
+      setPending(client.pending());
+      if (receipt?.cancelId) setRequestedCancellations((current) => new Set(current).add(receipt.orderId));
+    }
+    void poll();
+    window.addEventListener("storage", syncPending);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener("storage", syncPending);
+    };
+  }, [client, refresh]);
+
+  useEffect(() => () => historyRequest.current?.abort(), [client]);
+
+  const updateHistoryOrder = useCallback((order: TradeOrder) => {
+    setHistory((current) => {
+      const saved = current?.orders.find((row) => row.orderId === order.orderId);
+      if (!current || !saved || (saved.state === order.state && saved.financialStatus === order.financialStatus)) return current;
+      return { ...current, orders: current.orders.map((row) => row.orderId === order.orderId ? order : row) };
+    });
+  }, []);
+
+  async function loadMore() {
+    const before = history ? history.nextCursor : latest.data?.nextCursor;
+    if (!before || historyRequest.current) return;
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    setLoadingHistory(true);
+    setHistoryError(false);
+    // Freeze the orders already shown before following their cursor.
+    setHistory((current) => current ?? latest.data);
+    try {
+      const page = await client.orders(before, controller.signal);
+      if (controller.signal.aborted) return;
+      if (page.data) {
+        const older = page.data;
+        setHistory((current) => ({
+          ...older,
+          orders: mergeOrders(current?.orders ?? [], older.orders),
+        }));
+      } else {
+        setHistoryError(true);
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoadingHistory(false);
+      historyRequest.current = undefined;
+    }
+  }
+
+  async function send(intent: Intent, execute: () => Promise<TradeCommandResult>, orderId?: string) {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setCommand({ intent, orderId });
+    try {
+      const result = await execute();
+      setPending(client.pending());
+      setCommand({ intent, orderId, result });
+      if (result.status === "accepted" && result.orderId) {
+        const orderId = result.orderId;
+        setSelected((current) => ({
+          orderId,
+          admissionSequence: result.admissionSequence ??
+            (current?.orderId === orderId ? current.admissionSequence : undefined),
+        }));
+        if (intent === "cancel") setRequestedCancellations((current) => new Set(current).add(orderId));
+        setRefresh((version) => version + 1);
+      }
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  }
+
+  const rows = history?.orders ?? latest.data?.orders ?? [];
+  const canLoadMore = history ? history.nextCursor !== undefined : latest.data?.nextCursor !== undefined;
+  const actionsDisabled = sending || pending !== undefined;
+  const intent = pending?.kind ?? command?.intent;
+  const targetOrder = pending ? pending.orderId : command?.orderId;
+  const cancelInDetail = intent === "cancel" && targetOrder !== undefined && targetOrder === selected?.orderId;
+  const result = command?.intent === intent && command?.orderId === targetOrder ? command?.result : undefined;
+  let statusText = "";
+  if (sending) statusText = intent === "cancel" ? "취소 요청을 보내는 중" : "주문 요청을 보내는 중";
+  else if (result && intent) statusText = commandText(result, intent);
+  else if (pending) statusText = pending.kind === "cancel" ? "취소 접수 결과를 확인해야 합니다." : "주문 접수 결과를 확인해야 합니다.";
+
+  const commandStatus = (statusText || pending) && (
+    <div className="trade-command">
+      <p className="trade-command-status" role="status">{statusText}</p>
+      {pending && (
+        <button className="trade-secondary" type="button" disabled={sending}
+          onClick={() => void send(pending.kind, client.retry, pending.orderId)}>
+          같은 요청 다시 보내기
+        </button>
+      )}
+    </div>
+  );
+  const showStatusInEntry = !cancelInDetail && (intent !== "cancel" || Boolean(pending) || sending);
+
+  return (
+    <section className="trading-workspace" id="trading-panel" aria-label="BTC-USDT 거래">
+      {children}
+      <OrderEntry balances={balances} disabled={actionsDisabled} commandStatus={showStatusInEntry ? commandStatus : undefined}
+        onOrder={(input) => void send("order", () => client.submit(input))} />
+      <section className="trade-history" aria-labelledby="trade-history-heading">
+        <h2 id="trade-history-heading" className="trade-heading">내 주문</h2>
+        <div className="trade-history-content">
+          {latest.status !== "ready" &&
+            <p className="trade-note">{latest.status === "waiting" ? "주문 목록 반영 대기 중" : "주문 목록을 갱신할 수 없습니다."}</p>}
+          {latest.status === "ready" && latest.lagging && <p className="trade-note">주문 목록 갱신 대기 중</p>}
+          {latest.status === "ready" && rows.length === 0 && <p className="trade-note">주문 내역이 없습니다.</p>}
+          {rows.length > 0 && (
+            <ul className="trade-order-list">
+              {rows.map((order) => {
+                const side = order.side === "BUY" ? "매수" : "매도";
+                const type = order.orderType === "LIMIT" ? "지정가" : "시장가";
+                const state = orderStateLabel[order.state] ?? order.state;
+                const amounts: string[] = [];
+                if (order.price !== undefined) amounts.push(priceText(order.price) + " USDT");
+                if (order.quoteBudget !== undefined) amounts.push(priceText(order.quoteBudget) + " USDT");
+                if (order.initialQuantity !== undefined) amounts.push(quantityText(order.initialQuantity) + " BTC");
+                return (
+                  <li key={order.orderId}>
+                    <button
+                      type="button"
+                      aria-label={["주문 상세", order.orderId, side, type, order.timeInForce, state, ...amounts].join(" ")}
+                      aria-pressed={selected?.orderId === order.orderId}
+                      onClick={() => setSelected({ orderId: order.orderId, admissionSequence: order.admissionSequence })}
+                    >
+                      <span>
+                        <strong className={order.side === "BUY" ? "trade-buy" : "trade-sell"}>{side}</strong>
+                        {" "}{type}{" "}{order.timeInForce}
+                      </span>
+                      <span>{state}</span>
+                      <span className="trade-order-amount">
+                        {amounts.map((amount) => <span key={amount}><PriceText value={amount} /></span>)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {historyError && <p className="trade-note" role="status">이전 주문을 불러올 수 없습니다.</p>}
+          {canLoadMore && (
+            <button className="trade-secondary" type="button" disabled={loadingHistory} onClick={() => void loadMore()}>
+              주문 더 보기
+            </button>
+          )}
+          {selected?.orderId && (
+            <TradingOrderDetail key={selected.orderId} client={client} selected={selected} refresh={refresh}
+              actionsDisabled={actionsDisabled} cancellationRequested={requestedCancellations.has(selected.orderId)}
+              cancellationStatus={cancelInDetail ? commandStatus : undefined} onOrderRead={updateHistoryOrder}
+              onCancel={(orderId) => void send("cancel", () => client.cancel(orderId), orderId)} />
+          )}
+        </div>
+      </section>
+    </section>
+  );
+}
