@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration
 
 /** 관리 기능은 명시적으로 켠 경우에만 조립한다. */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 @ConditionalOnProperty(name = ["exchange.market-admin.enabled"], havingValue = "true")
 class MarketConfigurationAdminConfig {
     @Bean

@@ -22,6 +22,11 @@ class OrderQueryNamespace(
         this.markets.forEach(::requireOrderQueryText)
     }
 
+    internal fun validateMarket(marketId: String) {
+        requireOrderQueryText(marketId)
+        require(marketId in markets) { "unsupported query market" }
+    }
+
     fun requireRecord(record: OrderQueryRecord) {
         require(record.fundsLineage == fundsLineage && record.marketId in markets) { "record is outside the query namespace" }
     }

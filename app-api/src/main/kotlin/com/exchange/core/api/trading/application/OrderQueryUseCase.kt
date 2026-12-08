@@ -177,8 +177,7 @@ open class OrderQueryUseCase(
     }
 
     internal open fun validateMarket(marketId: String) {
-        requireOrderQueryText(marketId)
-        require(marketId in store.namespace.markets) { "unsupported query market" }
+        store.namespace.validateMarket(marketId)
     }
 
     private fun resolveOrder(

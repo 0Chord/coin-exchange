@@ -1,0 +1,2 @@
+org.springframework.boot.autoconfigure.AutoConfigurationImportFilter=\
+com.exchange.core.api.config.MarketDataDeliveryAutoConfigurationFilter

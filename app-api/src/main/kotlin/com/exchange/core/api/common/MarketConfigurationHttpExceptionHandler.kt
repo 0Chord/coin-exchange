@@ -21,6 +21,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 /** 마켓 설정 API의 응답 형식과 오류 응답을 변환한다. */
 @ControllerAdvice(basePackages = ["com.exchange.core.api.market.api"])
+@ConditionalOnProperty(name = ["exchange.market-data.delivery-only"], havingValue = "false", matchIfMissing = true)
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @ConditionalOnProperty(name = ["exchange.market-admin.enabled"], havingValue = "true")
 class MarketConfigurationHttpExceptionHandler {

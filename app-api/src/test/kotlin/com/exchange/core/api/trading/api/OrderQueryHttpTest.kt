@@ -1222,6 +1222,7 @@ class OrderQueryHttpTest {
     OrderQueryConfig::class,
     MarketDataQueryConfig::class,
     OrderQueryController::class,
+    PublicMarketDataController::class,
     BoundedTradingOrderController::class,
     TradingOrderHttpExceptionHandler::class,
 )

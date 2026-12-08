@@ -26,7 +26,6 @@ import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandlePr
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
-import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.TradingServiceRole
 import io.aeron.cluster.ClusterMember
 import org.springframework.beans.factory.ObjectProvider
@@ -42,20 +41,14 @@ import java.util.Properties
 
 /** 주문 접수와 같은 WAS에서 공용 RDB 연결과 마이그레이션을 사용하는 조회 구성이다. */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 class OrderQueryConfig {
     @Bean
     fun orderQueryNamespace(environment: Environment): OrderQueryNamespace {
-        val prefix = "exchange.order-query."
-        require(environment.getProperty(prefix + "source", "live") in setOf("live", "archive")) { "잘못된 주문 조회 원본 설정입니다" }
-        val markets = environment.getRequiredProperty(prefix + "supported-markets").split(',').map(String::trim)
-        require(markets.none(String::isBlank) && markets.distinct().size == markets.size) { "invalid order query markets" }
-        return OrderQueryNamespace(
-            ClusterLineage(
-                environment.getRequiredProperty(prefix + "funds-lineage-high").toLong(),
-                environment.getRequiredProperty(prefix + "funds-lineage-low").toLong(),
-            ),
-            markets.toSet(),
-        )
+        require(environment.getProperty("exchange.order-query.source", "live") in setOf("live", "archive")) {
+            "잘못된 주문 조회 원본 설정입니다"
+        }
+        return readOrderQueryNamespace(environment)
     }
 
     @Bean
