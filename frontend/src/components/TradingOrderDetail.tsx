@@ -34,7 +34,6 @@ type Props = {
   actionsDisabled: boolean;
   cancellationRequested: boolean;
   cancellationStatus: ReactNode;
-  onOrderRead: (order: TradeOrder) => void;
   onCancel: (orderId: string) => void;
 };
 
@@ -95,7 +94,7 @@ export function keepPrevious<T>(current: TradeReading<T>, next: TradeReading<T>)
   return next.status === "waiting" || next.status === "unavailable" ? { ...next, data: current.data } : next;
 }
 
-export function TradingOrderDetail({ client, selected, refresh, actionsDisabled, cancellationRequested, cancellationStatus, onOrderRead, onCancel }: Props) {
+export function TradingOrderDetail({ client, selected, refresh, actionsDisabled, cancellationRequested, cancellationStatus, onCancel }: Props) {
   const { orderId, admissionSequence } = selected;
   const [order, setOrder] = useState<TradeReading<TradeOrder>>({ status: "waiting" });
   const [fills, setFills] = useState<TradeReading<FillPage>>({ status: "waiting" });
@@ -113,7 +112,6 @@ export function TradingOrderDetail({ client, selected, refresh, actionsDisabled,
       ]);
       if (signal.aborted) return;
       setOrder((current) => keepPrevious(current, latestOrder));
-      if (latestOrder.status === "ready" && latestOrder.data) onOrderRead(latestOrder.data);
       setFills((current) => keepPrevious(current, latestFills));
       timer = window.setTimeout(poll, pollDelay);
     }
@@ -122,7 +120,7 @@ export function TradingOrderDetail({ client, selected, refresh, actionsDisabled,
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [client, orderId, admissionSequence, fillCursor, refresh, onOrderRead]);
+  }, [client, orderId, admissionSequence, fillCursor, refresh]);
 
   function visitFills(pages: FillCursor[]) {
     setFills({ status: "waiting" });

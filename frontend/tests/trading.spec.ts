@@ -6,6 +6,7 @@ const orderPath = "/api/trading/v3/markets/BTC-USDT/orders";
 const epochPath = "/api/trading/v3/channels/0/epoch";
 const ackPath = "/api/trading/v3/channels/0/ack";
 const firstOrderId = "O2" + "1".padStart(32, "0");
+const olderOrderId = "O2" + "4".padStart(32, "0");
 
 type Call = { path: string; payload?: string; query?: Record<string, string> };
 type Observations = { calls: Call[]; booked: number; returned: number; retiredThrough: number };
@@ -226,10 +227,9 @@ test("shows exact order and fill cursors, separates pending settlement from a co
   await expect(page.getByLabel("USDT 잔고").locator("dd")).toHaveCount(0);
   const sequence = "9007199254740993";
   const selected = "O2" + sequence.padStart(32, "0");
-  const older = "O2" + "4".padStart(32, "0");
 
   await page.getByRole("button", { name: "주문 더 보기" }).click();
-  await expect(page.getByRole("button", { name: "주문 상세 " + older })).toBeVisible();
+  await expect(page.getByRole("button", { name: "주문 상세 " + olderOrderId })).toBeVisible();
   await page.getByRole("button", { name: "주문 상세 " + selected }).click();
   await expect(page.getByText("확정 수수료 합계")).toBeVisible();
   const completeFill = page.getByRole("listitem").filter({ hasText: "TRADE-1" });
@@ -255,7 +255,7 @@ test("shows exact order and fill cursors, separates pending settlement from a co
     }) }),
   ]));
 
-  const olderOrder = page.getByRole("button", { name: "주문 상세 " + older });
+  const olderOrder = page.getByRole("button", { name: "주문 상세 " + olderOrderId });
   await olderOrder.click();
   await expect(olderOrder.getByText("미체결", { exact: true })).toBeVisible();
   const detail = page.getByRole("region", { name: "주문 상세" });
@@ -263,6 +263,22 @@ test("shows exact order and fill cursors, separates pending settlement from a co
   await expect(detail.getByText("예약금 반환 완료", { exact: true })).toBeVisible();
   await expect(olderOrder.getByText("취소", { exact: true })).toBeVisible();
   await expect.poll(async () => (await control(request)).retiredThrough).toBe(1);
+});
+
+test("updates a loaded older order after a fill while its detail stays closed", async ({ page, request }) => {
+  await control(request, { op: "reset", scenario: "history" });
+  await page.goto(app);
+  const loadMore = page.getByRole("button", { name: "주문 더 보기" });
+  const olderOrder = page.getByRole("button", { name: "주문 상세 " + olderOrderId });
+  await expect(loadMore).toBeEnabled();
+  await expect(olderOrder).toHaveCount(0);
+  await loadMore.click();
+  await expect(olderOrder.getByText("미체결", { exact: true })).toBeVisible();
+  await expect(olderOrder).toHaveAttribute("aria-pressed", "false");
+
+  await control(request, { op: "fillOlderOrder" });
+  await expect(olderOrder.getByText("전량 체결", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "주문 상세" })).toHaveCount(0);
 });
 
 test("trading stays reachable without horizontal overflow on mobile and desktop", async ({ page, request }) => {

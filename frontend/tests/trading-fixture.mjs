@@ -10,6 +10,7 @@ const balancesPath = api + "/users/" + userId + "/balances/";
 const raw = (value) => new LosslessNumber(String(value));
 const orderId = (value) => "O2" + String(value).padStart(32, "0");
 const highSequence = "9007199254740993";
+const olderHistorySequence = "4";
 const zeroFee = { amount: "0", assetId: "BTC" };
 
 function reset(options = {}) {
@@ -62,16 +63,16 @@ function order(sequence, input, adjustments = {}) {
 }
 
 function historyOrder(sequence) {
-  return order(sequence, {
+  return state.orders.get(orderId(sequence)) ?? order(sequence, {
     side: "BUY", orderType: "LIMIT", timeInForce: "GTC", price: raw(100000000), quantity: raw(200000000),
-  }, sequence === "4" ? {} : { state: "FILLED", filledQuantity: raw(200000000), remainingQuantity: raw(0) });
+  }, sequence === olderHistorySequence ? {} : { state: "FILLED", filledQuantity: raw(200000000), remainingQuantity: raw(0) });
 }
 
 function orderList(url) {
   const before = url.searchParams.get("beforeAdmissionSequence");
   if (state.scenario === "history") {
     return before
-      ? { orders: [historyOrder("4")], nextBeforeAdmissionSequence: null }
+      ? { orders: [historyOrder(olderHistorySequence)], nextBeforeAdmissionSequence: null }
       : { orders: [historyOrder(highSequence)], nextBeforeAdmissionSequence: raw(highSequence) };
   }
   return { orders: [...state.orders.values()].reverse(), nextBeforeAdmissionSequence: null };
@@ -106,13 +107,21 @@ function finishReturn(id = orderId(1)) {
   state.returned++;
 }
 
+function fillOlderOrder() {
+  const target = historyOrder(olderHistorySequence);
+  state.orders.set(target.orderId, {
+    ...target, state: "FILLED", filledQuantity: target.initialQuantity, remainingQuantity: raw(0),
+  });
+}
+
 function acceptCommand(path, body) {
   const sequence = body.sequence.toString();
   const cancel = path.endsWith("/cancel");
   let outcome = { status: "ACCEPTED", userId, channel: 0, epoch: raw(1), sequence: body.sequence, marketId };
   if (cancel) {
     const id = path.split("/").at(-2);
-    const target = state.orders.get(id) ?? (state.scenario === "history" && id === orderId(4) ? historyOrder("4") : undefined);
+    const target = state.orders.get(id) ?? (state.scenario === "history" && id === orderId(olderHistorySequence)
+      ? historyOrder(olderHistorySequence) : undefined);
     if (!target) throw new Error("cancel sent before order exists");
     state.orders.set(target.orderId, {
       ...target, state: "CANCELLED", financialStatus: "PENDING", pendingReason: "SETTLEMENT",
@@ -152,6 +161,7 @@ export async function handleTradingFixture(request, response, url, json) {
       const command = JSON.parse(await readBody(request));
       if (command.op === "reset") state = reset(command);
       if (command.op === "finishReturn") finishReturn();
+      if (command.op === "fillOlderOrder") fillOlderOrder();
       if (command.op === "catchingUp") state.catchingUp = command.enabled;
       if (command.op === "rejectNextOrder") state.rejectNextOrder = true;
     }

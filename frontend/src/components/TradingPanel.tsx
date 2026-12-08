@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { priceText, quantityText } from "../format";
 import {
   createTradingClient, type OrderInput, type TradeBalance, type TradeCommandResult,
@@ -12,6 +12,9 @@ import { keepPrevious, orderStateLabel, TradingOrderDetail } from "./TradingOrde
 type OrderPage = NonNullable<Awaited<ReturnType<TradingClient["orders"]>>["data"]>;
 type Selection = { orderId: string; admissionSequence?: string };
 type Intent = "order" | "cancel";
+
+const activeOrderStates = new Set(["MATCHING_PENDING", "RESTING", "PARTIALLY_FILLED"]);
+const historicalOrdersPerPoll = 4;
 
 const commandErrorLabel: Record<string, string> = {
   INSUFFICIENT_BALANCE: "주문에 필요한 잔고가 부족합니다.",
@@ -62,22 +65,55 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
   });
   const sendingRef = useRef(false);
   const historyRequest = useRef<AbortController | undefined>(undefined);
+  const historyRows = useRef<TradeOrder[]>([]);
+  const lastRefreshedOrderId = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    historyRows.current = history?.orders ?? [];
+  }, [history]);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
+    let newestIds = new Set<string>();
+    let refreshingOlder = false;
+    async function refreshOlderOrders() {
+      const rows = historyRows.current;
+      const start = rows.findIndex((order) => order.orderId === lastRefreshedOrderId.current) + 1;
+      const candidates = [...rows.slice(start), ...rows.slice(0, start)]
+        .filter((order) => !newestIds.has(order.orderId) &&
+          (activeOrderStates.has(order.state) || order.financialStatus === "PENDING"))
+        .slice(0, historicalOrdersPerPoll);
+      if (candidates.length === 0) return;
+
+      const results = await Promise.all(candidates.map((order) => client.order(order.orderId, order.admissionSequence, signal)));
+      if (signal.aborted) return;
+      lastRefreshedOrderId.current = candidates.at(-1)?.orderId;
+      const updatedOrders = new Map<string, TradeOrder>();
+      for (const { data } of results) {
+        if (data && !newestIds.has(data.orderId)) updatedOrders.set(data.orderId, data);
+      }
+      if (updatedOrders.size > 0) {
+        setHistory((current) => current && { ...current, orders: current.orders.map((order) => updatedOrders.get(order.orderId) ?? order) });
+      }
+    }
     async function poll() {
       const [orders, btc, usdt] = await Promise.all([
         client.orders(undefined, signal), client.balance("BTC", signal), client.balance("USDT", signal),
       ]);
       if (signal.aborted) return;
       setLatest((current) => keepPrevious(current, orders));
+      setBalances((current) => ({ BTC: keepPrevious(current.BTC, btc), USDT: keepPrevious(current.USDT, usdt) }));
       if (orders.data) {
         const newestOrders = orders.data.orders;
+        newestIds = new Set(newestOrders.map((order) => order.orderId));
         setHistory((current) => current && { ...current, orders: mergeOrders(newestOrders, current.orders) });
+        if (historyRows.current.length > 0 && !refreshingOlder) {
+          refreshingOlder = true;
+          void refreshOlderOrders().finally(() => { refreshingOlder = false; });
+        }
       }
-      setBalances((current) => ({ BTC: keepPrevious(current.BTC, btc), USDT: keepPrevious(current.USDT, usdt) }));
       timer = window.setTimeout(poll, 1_500);
     }
     function syncPending() {
@@ -95,14 +131,6 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
   }, [client, refresh]);
 
   useEffect(() => () => historyRequest.current?.abort(), [client]);
-
-  const updateHistoryOrder = useCallback((order: TradeOrder) => {
-    setHistory((current) => {
-      const saved = current?.orders.find((row) => row.orderId === order.orderId);
-      if (!current || !saved || (saved.state === order.state && saved.financialStatus === order.financialStatus)) return current;
-      return { ...current, orders: current.orders.map((row) => row.orderId === order.orderId ? order : row) };
-    });
-  }, []);
 
   async function loadMore() {
     const before = history ? history.nextCursor : latest.data?.nextCursor;
@@ -234,7 +262,7 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
           {selected?.orderId && (
             <TradingOrderDetail key={selected.orderId} client={client} selected={selected} refresh={refresh}
               actionsDisabled={actionsDisabled} cancellationRequested={requestedCancellations.has(selected.orderId)}
-              cancellationStatus={cancelInDetail ? commandStatus : undefined} onOrderRead={updateHistoryOrder}
+              cancellationStatus={cancelInDetail ? commandStatus : undefined}
               onCancel={(orderId) => void send("cancel", () => client.cancel(orderId), orderId)} />
           )}
         </div>
