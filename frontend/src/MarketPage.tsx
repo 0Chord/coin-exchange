@@ -3,12 +3,14 @@ import { ChartPanel } from "./components/ChartPanel";
 import { LatestTradePrice } from "./components/LatestTradePrice";
 import { OrderBookPanel } from "./components/OrderBookPanel";
 import { PriceText } from "./components/PriceText";
+import { TradingPanel } from "./components/TradingPanel";
 import { priceText } from "./format";
 import { connectMarketData, type MarketState } from "./market-data";
 
 const baseAsset = "BTC";
 const quoteAsset = "USDT";
 const marketLabel = baseAsset + "/" + quoteAsset;
+const demoUserId = import.meta.env.VITE_TRADING_DEMO_USER_ID?.trim();
 const notReady = { status: "notReady" } as const;
 const settlesAtFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "UTC",
@@ -19,7 +21,7 @@ const settlesAtFormat = new Intl.DateTimeFormat("ko-KR", {
 });
 
 export function MarketPage() {
-  const [pane, setPane] = useState<"chart" | "book">("chart");
+  const [pane, setPane] = useState<"chart" | "book" | "trade">("chart");
   const [marketState, setMarketState] = useState<MarketState>();
   const market = useRef<ReturnType<typeof connectMarketData> | null>(null);
 
@@ -43,6 +45,17 @@ export function MarketPage() {
   const trade = marketState?.trade.data;
   const bestBid = book.data?.bids[0];
   const bestAsk = book.data?.asks[0];
+  const workspace = (
+    <div className="workspace">
+      <ChartPanel
+        marketLabel={marketLabel}
+        reading={marketState?.candles ?? notReady}
+        interval={marketState?.interval ?? "1m"}
+        onIntervalChange={(interval) => market.current?.selectInterval(interval)}
+      />
+      <OrderBookPanel marketLabel={marketLabel} baseAsset={baseAsset} quoteAsset={quoteAsset} reading={book} />
+    </div>
+  );
 
   return (
     <>
@@ -100,17 +113,20 @@ export function MarketPage() {
           >
             호가
           </button>
+          {demoUserId && (
+            <button
+              type="button"
+              data-pane-button="trade"
+              aria-controls="trading-panel"
+              aria-pressed={pane === "trade"}
+              onClick={() => setPane("trade")}
+            >
+              주문
+            </button>
+          )}
         </nav>
 
-        <div className="workspace">
-          <ChartPanel
-            marketLabel={marketLabel}
-            reading={marketState?.candles ?? notReady}
-            interval={marketState?.interval ?? "1m"}
-            onIntervalChange={(interval) => market.current?.selectInterval(interval)}
-          />
-          <OrderBookPanel marketLabel={marketLabel} baseAsset={baseAsset} quoteAsset={quoteAsset} reading={book} />
-        </div>
+        {demoUserId ? <TradingPanel userId={demoUserId}>{workspace}</TradingPanel> : workspace}
       </main>
     </>
   );
