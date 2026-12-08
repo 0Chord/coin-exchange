@@ -8,12 +8,18 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
+internal data class CandleQueryWindow(
+    val from: Instant,
+    val to: Instant,
+    val result: CandleQueryResult,
+)
+
 internal interface CandleQueryUseCase {
     fun get(
         marketId: String,
         interval: CandleInterval,
         count: Int,
-    ): CandleQueryResult
+    ): CandleQueryWindow
 }
 
 internal open class CandleQueryUseCaseImpl(
@@ -24,16 +30,18 @@ internal open class CandleQueryUseCaseImpl(
         marketId: String,
         interval: CandleInterval,
         count: Int,
-    ): CandleQueryResult {
+    ): CandleQueryWindow {
         val currentStart = interval.start(Instant.now())
-        val until = interval.shift(currentStart, 1)
-        val from = interval.shift(until, -count.toLong())
-        return try {
-            reader.read(marketId, interval, from, until, count)
-        } catch (_: OrderQueryUnavailableException) {
-            CandleQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
-        } catch (_: OrderQueryInconsistentException) {
-            CandleQueryResult(OrderQueryCode.QUERY_INCONSISTENT)
-        }
+        val to = interval.shift(currentStart, 1)
+        val from = interval.shift(to, -count.toLong())
+        val result =
+            try {
+                reader.read(marketId, interval, from, to, count)
+            } catch (_: OrderQueryUnavailableException) {
+                CandleQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
+            } catch (_: OrderQueryInconsistentException) {
+                CandleQueryResult(OrderQueryCode.QUERY_INCONSISTENT)
+            }
+        return CandleQueryWindow(from, to, result)
     }
 }

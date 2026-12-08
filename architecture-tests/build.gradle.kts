@@ -47,6 +47,7 @@ dependencies {
     testRuntimeOnly("io.aeron:aeron-cluster:1.53.3")
     // Gateway HTTP protocol의 실제 상위 정의를 읽는다. 검사 대상과 규칙은 유지한다.
     testRuntimeOnly("org.apache.tomcat.embed:tomcat-embed-core")
+    testRuntimeOnly("org.springframework:spring-websocket")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
