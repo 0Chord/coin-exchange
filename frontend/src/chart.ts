@@ -73,6 +73,7 @@ export function createChart(
 ) {
   let series: CandleSeries | undefined;
   let interval: Interval = "1m";
+  let receivedAt = Date.now();
   let selectedTime: number | undefined;
   let points: { x: number; candle: Candle }[] = [];
 
@@ -104,7 +105,7 @@ export function createChart(
     const bottom = height - 31;
     const priceBottom = bottom - 71;
     const volumeHeight = 56;
-    const end = series.to !== undefined ? slot(series.to, interval) : slot(latest.startedAt, interval) + 1;
+    const end = series.to !== undefined ? slot(series.to, interval) : slot(receivedAt, interval) + 1;
     const start = series.from !== undefined ? slot(series.from, interval) : end - 60;
     const count = Math.min(60, Math.max(1, end - start));
     const step = (edge - left) / count;
@@ -182,6 +183,7 @@ export function createChart(
     if (interval !== nextInterval) selectedTime = undefined;
     series = next;
     interval = nextInterval;
+    receivedAt = Date.now();
     draw();
   };
 }

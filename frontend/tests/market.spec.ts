@@ -43,6 +43,106 @@ test.beforeEach(async ({ request }) => {
   await control(request, { op: "reset" });
 });
 
+test("retries the latest trade for the same settlement after a transient 503", async ({ page, request }) => {
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  let reads = 0;
+  let allowRecovery = () => {};
+  const recovery = new Promise<void>((resolve) => { allowRecovery = resolve; });
+  await page.route("**/trades/latest", async (route) => {
+    reads++;
+    if (reads === 1) {
+      await route.continue();
+    } else if (reads === 2) {
+      await route.fulfill({ status: 503, json: { code: "QUERY_UNAVAILABLE" } });
+    } else {
+      await recovery;
+      await route.fulfill({ json: {
+        code: "LATEST_SETTLED_TRADE",
+        asOfSettlementResultSequence: 11,
+        trade: { price: 100000000, settledAt: "2026-12-07T05:32:38Z" },
+      } });
+    }
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#last-price")).toHaveText("67,248.60");
+  await expect.poll(async () => (await control(request)).subscribers).toBe(1);
+  const failed = page.waitForResponse((response) => response.url().endsWith("/trades/latest") && response.status() === 503);
+  await control(request, { op: "frame", frame: { ...candleFrame, state: "ready", asOfSettlementResultSequence: "11" } });
+  try {
+    await (await failed).finished();
+    await expect(page.locator("#last-price")).toHaveText("67,248.60");
+    await expect.poll(() => reads).toBe(3);
+  } finally {
+    allowRecovery();
+  }
+  await expect(page.locator("#last-price")).toHaveText("100.00");
+  await expect(page.locator("#settled-at")).toHaveText("05:32:38 UTC");
+  expect((await control(request)).subscriptions).toBe(1);
+});
+
+test("retries the first price read and accepts a confirmed empty result without a chart update", async ({ page, request }) => {
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  let reads = 0;
+  await page.route("**/trades/latest", async (route) => {
+    reads++;
+    if (reads === 1) {
+      await route.fulfill({ status: 503, json: { code: "QUERY_NOT_READY" } });
+    } else {
+      await route.fulfill({ json: { code: "NO_SETTLED_TRADE_AS_OF", asOfSettlementResultSequence: 10 } });
+    }
+  });
+
+  const initialEmpty = page.waitForResponse((response) => response.url().endsWith("/trades/latest") && response.ok());
+  await page.goto("/");
+  await expect.poll(() => reads).toBe(2);
+  await (await initialEmpty).finished();
+  await expect(page.locator("#last-price")).toHaveText("—");
+  await delay(1_100);
+  expect(reads).toBe(2);
+});
+
+test("aborts a hung latest trade request and retries the same settlement", async ({ page, request }) => {
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  let reads = 0;
+  let abortedReads = 0;
+  let releaseHungRead = () => {};
+  const hungRead = new Promise<void>((resolve) => { releaseHungRead = resolve; });
+  page.on("requestfailed", (failed) => {
+    if (failed.url().endsWith("/trades/latest") && failed.failure()?.errorText === "net::ERR_ABORTED") abortedReads++;
+  });
+  await page.route("**/trades/latest", async (route) => {
+    reads++;
+    if (reads === 1) {
+      await route.continue();
+    } else if (reads === 2) {
+      await hungRead;
+      await route.abort().catch(() => {});
+    } else {
+      await route.fulfill({ json: {
+        code: "LATEST_SETTLED_TRADE",
+        asOfSettlementResultSequence: 11,
+        trade: { price: 100000000, settledAt: "2026-12-07T05:32:38Z" },
+      } });
+    }
+  });
+
+  try {
+    await page.goto("/");
+    await expect(page.locator("#last-price")).toHaveText("67,248.60");
+    await expect.poll(async () => (await control(request)).subscribers).toBe(1);
+    await control(request, { op: "frame", frame: { ...candleFrame, state: "ready", asOfSettlementResultSequence: "11" } });
+    await expect.poll(() => reads).toBe(2);
+    await expect(page.locator("#last-price")).toHaveText("67,248.60");
+    await expect(page.locator("#last-price")).toHaveText("100.00", { timeout: 9_000 });
+    expect(abortedReads).toBe(1);
+    expect(reads).toBe(3);
+    expect((await control(request)).subscriptions).toBe(1);
+  } finally {
+    releaseHungRead();
+  }
+});
+
 test("refreshes the latest trade after the first settlement and coalesces newer hints", async ({ page, request }) => {
   await control(request, { op: "pauseSnapshots", enabled: true });
   const fetches: number[] = [];
@@ -215,6 +315,26 @@ test("keeps the candle revision when its window advances and drops messages from
   } });
   await expect(page.locator("#empty-chart")).toHaveText("이 구간의 체결 내역이 없습니다.");
   await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+});
+
+test("shows the current candle window before the WebSocket snapshot arrives", async ({ page, request }) => {
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  await page.clock.setFixedTime(new Date("2026-12-07T05:32:30Z"));
+  await page.route("**/candles?interval=1m&count=60", (route) => route.fulfill({ json: {
+    code: "CANDLES_FOUND",
+    interval: "1m",
+    asOfSettlementResultSequence: 10,
+    sourceSettlementResultSequence: 10,
+    candles: [{ ...initialCandle, startedAt: "2026-12-07T05:00:00Z" }],
+  } }));
+
+  await page.goto("/");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+  await expect(page.locator("#chart-plot [data-candle]")).toHaveCount(1);
+  const timeLabels = page.locator("#chart-plot text.axis-text:not(.price-tick)");
+  await expect(timeLabels.first()).toHaveText("04:33");
+  await expect(timeLabels.last()).toHaveText("05:32");
+  await expect(page.locator("#chart-readout")).toContainText("05:00");
 });
 
 for (const width of [1024, 390, 320]) {

@@ -7,6 +7,8 @@ const market = api + "/markets/" + marketId;
 const topics = ["orderBook", "candles"] as const;
 const heartbeatTimeout = 30_000;
 const tradeRefreshInterval = 1_000;
+const tradeMaxRetryInterval = 8_000;
+const latestTradeReadTimeout = 3_000;
 
 type Topic = (typeof topics)[number];
 type RecordValue = Record<string, unknown>;
@@ -181,43 +183,45 @@ export function connectMarketData(render: (state: MarketState) => void) {
   let retryDelay = 250;
   let tradeThrough = -1n;
   let wantedTradeThrough = -1n;
-  let tradeReadRequested = true;
   let tradeReadInFlight = false;
   let tradeReadTimer: number | undefined;
   let nextTradeReadAt = 0;
+  let tradeRetryDelay = tradeRefreshInterval;
 
   function scheduleTradeRead() {
-    if (!tradeReadRequested || tradeReadInFlight || tradeReadTimer !== undefined || lifetime.signal.aborted) return;
-    if (tradeThrough >= 0n && tradeThrough >= wantedTradeThrough) {
-      tradeReadRequested = false;
-      return;
-    }
+    if (tradeReadInFlight || tradeReadTimer !== undefined || lifetime.signal.aborted) return;
+    if (tradeThrough >= 0n && tradeThrough >= wantedTradeThrough) return;
     tradeReadTimer = window.setTimeout(() => {
       tradeReadTimer = undefined;
-      tradeReadRequested = false;
       tradeReadInFlight = true;
       nextTradeReadAt = performance.now() + tradeRefreshInterval;
-      void read("/trades/latest", lifetime.signal, latestTrade).then(({ data, status }) => {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(latestTradeReadTimeout)]);
+      void read("/trades/latest", signal, latestTrade).then(({ data, status }) => {
         tradeReadInFlight = false;
         if (lifetime.signal.aborted) return;
+        const previousThrough = tradeThrough;
         if (data && data.through >= tradeThrough) {
           tradeThrough = data.through;
           state.trade = { status, data: data.trade };
           render(state);
-        } else if (tradeThrough < 0n) {
-          state.trade = { status };
+        } else if (!data && state.trade.status !== status) {
+          state.trade = { ...state.trade, status };
           render(state);
+        }
+        if (tradeThrough > previousThrough) {
+          tradeRetryDelay = tradeRefreshInterval;
+        } else {
+          nextTradeReadAt = performance.now() + tradeRetryDelay;
+          tradeRetryDelay = Math.min(tradeRetryDelay * 2, tradeMaxRetryInterval);
         }
         scheduleTradeRead();
       });
     }, Math.max(0, Math.ceil(nextTradeReadAt - performance.now())));
   }
 
-  function observeTradeSource(through: bigint, recovering: boolean) {
-    if (through <= tradeThrough || through < wantedTradeThrough) return;
-    if (through === wantedTradeThrough && !recovering) return;
+  function observeTradeSource(through: bigint) {
+    if (through <= tradeThrough || through <= wantedTradeThrough) return;
     wantedTradeThrough = through;
-    tradeReadRequested = true;
     scheduleTradeRead();
   }
 
@@ -268,10 +272,9 @@ export function connectMarketData(render: (state: MarketState) => void) {
         if (raw.interval !== state.interval) return false;
         const data = candleSeries(raw, true);
         if (regressed(data, candleRevisions.get(state.interval))) return false;
-        const previousStatus = state.candles.status;
         state.candles = { data, status: raw.state };
         candleRevisions.set(state.interval, { sequence: data.sequence, to: data.to });
-        observeTradeSource(BigInt(data.sourceSequence), isSourceStatus(previousStatus) || previousStatus === "reconnecting");
+        observeTradeSource(BigInt(data.sourceSequence));
       }
     } else {
       return false;
