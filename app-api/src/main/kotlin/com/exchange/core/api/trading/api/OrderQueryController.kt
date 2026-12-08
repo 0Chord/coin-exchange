@@ -181,7 +181,12 @@ internal class OrderQueryController(
         require(pageSize in 1..200) { "invalid candle count" }
         val result =
             try {
-                marketData.candles(marketId, candleInterval, pageSize).result
+                val window = marketData.candles(marketId, candleInterval, pageSize)
+                if (window.result.code == OrderQueryCode.CANDLES_FOUND) {
+                    window.result.copy(from = window.from, to = window.to)
+                } else {
+                    window.result
+                }
             } catch (error: RuntimeException) {
                 CandleQueryResult(queryFailure(error))
             }

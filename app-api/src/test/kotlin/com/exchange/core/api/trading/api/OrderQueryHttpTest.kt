@@ -614,7 +614,10 @@ class OrderQueryHttpTest {
 
     @Test
     fun `차트는 준비 중과 빈 기간을 구분하고 집계 테이블만 조회한다`() {
-        assertResponse(503, "QUERY_NOT_READY", candles())
+        val notReady = candles()
+        assertResponse(503, "QUERY_NOT_READY", notReady)
+        assertFalse(body(notReady).has("from"))
+        assertFalse(body(notReady).has("to"))
         for (query in listOf("?interval=1s", "?interval=", "?count=0", "?count=201", "?count=abc")) {
             assertEquals(400, candles(query).statusCode(), query)
         }
@@ -622,15 +625,27 @@ class OrderQueryHttpTest {
         assertResponse(202, "QUERY_CATCHING_UP", candles())
 
         projection().applyNextPage("BTC-USDT")
+        val firstPossibleEnd = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
         val empty = candles()
+        val lastPossibleEnd = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
         assertResponse(200, "CANDLES_FOUND", empty)
-        assertEquals("1m", body(empty).path("interval").asString())
-        assertEquals(json.readTree("[]"), body(empty).path("candles"))
+        val emptyBody = body(empty)
+        assertEquals("1m", emptyBody.path("interval").asString())
+        assertEquals(json.readTree("[]"), emptyBody.path("candles"))
+        val from = Instant.parse(emptyBody.path("from").asString())
+        val to = Instant.parse(emptyBody.path("to").asString())
+        assertTrue(to in firstPossibleEnd..lastPossibleEnd)
+        assertEquals(to.minusSeconds(60 * 60), from)
 
         val jdbc = database.jdbc()
         jdbc.execute("alter table order_query.settlement_transaction rename to unavailable_settlement_transaction")
         try {
-            assertEquals(body(empty), body(candles()))
+            val withoutTransactions = candles()
+            assertResponse(200, "CANDLES_FOUND", withoutTransactions)
+            val windowFields = setOf("from", "to")
+            val expectedFields = emptyBody.properties().filterNot { it.key in windowFields }.toSet()
+            val actualFields = body(withoutTransactions).properties().filterNot { it.key in windowFields }.toSet()
+            assertEquals(expectedFields, actualFields)
         } finally {
             jdbc.execute("alter table order_query.unavailable_settlement_transaction rename to settlement_transaction")
         }
