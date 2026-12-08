@@ -337,6 +337,30 @@ test("shows the current candle window before the WebSocket snapshot arrives", as
   await expect(page.locator("#chart-readout")).toContainText("05:00");
 });
 
+test("keeps the server candle window when the HTTP response crosses a minute boundary", async ({ page, request }) => {
+  await control(request, { op: "pauseSnapshots", enabled: true });
+  await page.clock.setFixedTime(new Date("2026-12-07T05:32:59.950Z"));
+  await page.route("**/candles?interval=1m&count=60", async (route) => {
+    await page.clock.setFixedTime(new Date("2026-12-07T05:33:00.050Z"));
+    await route.fulfill({ json: {
+      code: "CANDLES_FOUND",
+      interval: "1m",
+      asOfSettlementResultSequence: 10,
+      sourceSettlementResultSequence: 10,
+      from: "2026-12-07T04:33:00Z",
+      to: "2026-12-07T05:33:00Z",
+      candles: [{ ...initialCandle, startedAt: "2026-12-07T04:33:00Z" }],
+    } });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#chart-status")).toHaveText("갱신 정상");
+  const timeLabels = page.locator("#chart-plot text.axis-text:not(.price-tick)");
+  await expect(timeLabels.first()).toHaveText("04:33");
+  await expect(timeLabels.last()).toHaveText("05:32");
+  await expect(page.locator("#chart-plot [data-candle]")).toHaveCount(1);
+});
+
 for (const width of [1024, 390, 320]) {
   test(`shows the actual chart axes and book columns within ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 820 });

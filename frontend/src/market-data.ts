@@ -98,7 +98,8 @@ function candle(raw: unknown): Candle {
   };
 }
 
-function candleSeries(raw: RecordValue, hasWindow: boolean): CandleSeries {
+function candleSeries(raw: RecordValue, windowRequired = false): CandleSeries {
+  const hasWindow = windowRequired || raw.from !== undefined || raw.to !== undefined;
   return {
     sequence: integer(raw.asOfSettlementResultSequence),
     sourceSequence: integer(raw.sourceSettlementResultSequence),
@@ -333,7 +334,7 @@ export function connectMarketData(render: (state: MarketState) => void) {
     void read<CandleSeries>("/candles?interval=" + interval + "&count=60", request.signal, (raw) => {
       if (raw.code !== "CANDLES_FOUND") return { status: httpStatus(raw.code) };
       if (raw.interval !== interval) return { status: "unavailable" };
-      const data = candleSeries(raw, false);
+      const data = candleSeries(raw);
       return {
         data,
         status: BigInt(data.sequence) < BigInt(data.sourceSequence) ? "lagging" : "ready",
@@ -343,8 +344,8 @@ export function connectMarketData(render: (state: MarketState) => void) {
       if (reading.data) {
         const previous = candleRevisions.get(interval);
         if (regressed(reading.data, previous)) return;
-        if (!previous || previous.sequence !== reading.data.sequence) {
-          candleRevisions.set(interval, { sequence: reading.data.sequence });
+        if (reading.data.to !== undefined || previous?.sequence !== reading.data.sequence) {
+          candleRevisions.set(interval, { sequence: reading.data.sequence, to: reading.data.to });
         }
       }
       state.candles = reading;
