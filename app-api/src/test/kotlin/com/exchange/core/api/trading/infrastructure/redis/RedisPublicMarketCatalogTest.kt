@@ -1,0 +1,177 @@
+package com.exchange.core.api.trading.infrastructure.redis
+
+import com.exchange.core.api.trading.application.CandleInterval
+import com.exchange.core.api.trading.application.CandleQueryResult
+import com.exchange.core.api.trading.application.CandleQueryWindow
+import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
+import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.application.PublicMarket
+import com.exchange.core.api.trading.application.PublicMarketAccess
+import com.exchange.core.api.trading.application.PublicMarketCatalog
+import com.exchange.core.api.trading.application.PublicMarketCatalogRead
+import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
+import com.exchange.core.trading.ClusterLineage
+import org.junit.jupiter.api.Test
+import org.testcontainers.containers.GenericContainer
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.KotlinModule
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class RedisPublicMarketCatalogTest {
+    @Test
+    fun `활성 목록은 준비된 같은 버전의 시세만 열고 이전 버전으로 돌아가지 않는다`() {
+        CatalogRedis().use { redis ->
+            redis.start()
+            val url = "redis://${redis.host}:${redis.getMappedPort(6379)}"
+            val lineage = ClusterLineage(41, 42)
+            val json = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
+            val legacy = { RedisMarketDataCache(url, lineage, json, setOf("BTC-USDT")) }
+            RedisMarketDataCache(url, lineage, json).use { publisher ->
+                RedisMarketDataCache(url, lineage, json).use { reader ->
+                    legacy().use { legacyReader ->
+                        verifyPublicCatalog(redis, publisher, reader, legacyReader, legacy)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun verifyPublicCatalog(
+        redis: GenericContainer<*>,
+        publisher: RedisMarketDataCache,
+        reader: RedisMarketDataCache,
+        legacyReader: RedisMarketDataCache,
+        newLegacyReader: () -> RedisMarketDataCache,
+    ) {
+        val btc = PublicMarket("BTC-USDT", "BTC", "USDT", 8, 6, "100", "1000000", true)
+        val sui = PublicMarket("SUI-KRW", "SUI", "KRW", 9, 0, "1000", "1000000", false)
+        val previous = PublicMarketCatalog("9223372036854775806", listOf(btc))
+        val next = PublicMarketCatalog("9223372036854775807", listOf(btc, sui))
+        val notReady = PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_NOT_READY)
+        assertEquals(notReady, reader.catalog())
+        assertEquals(OrderQueryCode.QUERY_NOT_READY, reader.orderBook(btc.marketId).code)
+        assertEquals(PublicMarketAccess.CATALOG_UNAVAILABLE, legacyReader.marketAccess(btc.marketId))
+        val legacyBook = PublicOrderBookQueryResult(OrderQueryCode.ORDER_BOOK_FOUND, btc.marketId, 2L, emptyList(), emptyList())
+        publisher.writeBook(btc.marketId, legacyBook, System.currentTimeMillis())
+        assertEquals(PublicMarketAccess.ACTIVE, legacyReader.marketAccess(btc.marketId))
+        assertEquals(legacyBook, legacyReader.orderBook(btc.marketId))
+
+        assertFalse(publisher.publishCatalog(previous))
+        publishEmptyMarket(publisher, btc.marketId, previous.configurationVersion, sequence = 11L)
+        assertTrue(publisher.publishCatalog(previous))
+        assertEquals(PublicMarketCatalogRead.Ready(previous), reader.catalog())
+        assertFailsWith<IllegalArgumentException> { reader.orderBook(sui.marketId) }
+
+        publishEmptyMarket(publisher, btc.marketId, next.configurationVersion, sequence = 12L)
+        assertFalse(publisher.publishCatalog(next))
+        assertEquals(11L, reader.orderBook(btc.marketId).asOfMatchingResultSequence)
+        publishEmptyMarket(publisher, sui.marketId, next.configurationVersion)
+        assertTrue(publisher.publishCatalog(next))
+        assertEquals(PublicMarketCatalogRead.Ready(next), reader.catalog())
+        assertEquals(12L, reader.orderBook(btc.marketId).asOfMatchingResultSequence)
+        val emptyBook = reader.orderBook(sui.marketId)
+        assertEquals(OrderQueryCode.ORDER_BOOK_FOUND, emptyBook.code)
+        assertEquals(PublicMarketCatalogRead.Ready(next), legacyReader.catalog())
+        assertEquals(PublicMarketAccess.ACTIVE, legacyReader.marketAccess(sui.marketId))
+        assertEquals(emptyBook, legacyReader.orderBook(sui.marketId))
+        assertEquals(emptyList(), emptyBook.asks)
+        assertEquals(OrderQueryCode.NO_SETTLED_TRADE_AS_OF, reader.latestTrade(sui.marketId).code)
+        for (interval in CandleInterval.entries) {
+            val candles = reader.candles(sui.marketId, interval, 60)
+            assertEquals(interval.shift(candles.to, -60), candles.from)
+            assertEquals(emptyList(), candles.result.candles)
+        }
+        assertFalse(publisher.publishCatalog(previous))
+        assertTrue(publisher.publishCatalog(next))
+        val catalogKey = "exchange:market-data:v1:41:42:active-catalog"
+        val current = redis.execInContainer("redis-cli", "GET", catalogKey)
+        assertEquals(0, current.exitCode)
+        val canonical = current.stdout.trim()
+        val numericVersion = canonical.replace("\"${next.configurationVersion}\"", next.configurationVersion)
+        val fractionalScale = canonical.replace("\"baseAssetScale\":9", "\"baseAssetScale\":9.5")
+        val noMarkets = """{"configurationVersion":"${next.configurationVersion}","markets":[]}"""
+        for (damagedCatalog in listOf(noMarkets, numericVersion, fractionalScale)) {
+            val damaged = redis.execInContainer("redis-cli", "SET", catalogKey, damagedCatalog)
+            assertEquals(0, damaged.exitCode)
+            assertEquals(PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_INCONSISTENT), reader.catalog())
+            assertEquals(PublicMarketAccess.CATALOG_UNAVAILABLE, reader.marketAccess(sui.marketId))
+            assertEquals(OrderQueryCode.QUERY_INCONSISTENT, reader.orderBook(sui.marketId).code)
+            if (damagedCatalog != numericVersion) assertFalse(publisher.publishCatalog(previous))
+            assertTrue(publisher.publishCatalog(next))
+            assertEquals(PublicMarketCatalogRead.Ready(next), reader.catalog())
+        }
+        val later = System.currentTimeMillis()
+        val lastBook = emptyBook.copy(asOfMatchingResultSequence = Long.MAX_VALUE)
+        publisher.writeBook(sui.marketId, lastBook, later, next.configurationVersion)
+        val staleBook = emptyBook.copy(asOfMatchingResultSequence = Long.MAX_VALUE - 1L)
+        publisher.writeBook(sui.marketId, staleBook, later + 1L, next.configurationVersion)
+        assertEquals(lastBook, reader.orderBook(sui.marketId))
+        val unavailable = PublicOrderBookQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
+        publisher.writeBook(sui.marketId, unavailable, later + 2L, next.configurationVersion)
+        publisher.writeBook(sui.marketId, staleBook, later + 3L, next.configurationVersion)
+        assertEquals(unavailable, reader.orderBook(sui.marketId))
+
+        val interval = CandleInterval.ONE_MINUTE
+        val latest = candleWindow(sui.marketId, interval, sequence = 10L, source = 15L)
+        publisher.writeCandles(sui.marketId, interval, latest, later, next.configurationVersion)
+        val staleWindow = candleWindow(sui.marketId, interval, sequence = 11L, source = 14L)
+        publisher.writeCandles(sui.marketId, interval, staleWindow, later + 1L, next.configurationVersion)
+        assertEquals(latest, reader.candles(sui.marketId, interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT))
+
+        assertEquals(0, redis.execInContainer("redis-cli", "FLUSHDB").exitCode)
+        assertEquals(notReady, reader.catalog())
+        newLegacyReader().use { coldReader ->
+            assertEquals(PublicMarketAccess.CATALOG_UNAVAILABLE, coldReader.marketAccess(btc.marketId))
+            assertEquals(OrderQueryCode.QUERY_NOT_READY, coldReader.orderBook(btc.marketId).code)
+            assertEquals(OrderQueryCode.QUERY_NOT_READY, coldReader.orderBook(sui.marketId).code)
+        }
+        publisher.writeBook(btc.marketId, legacyBook, System.currentTimeMillis())
+        assertEquals(OrderQueryCode.QUERY_NOT_READY, legacyReader.orderBook(btc.marketId).code)
+        assertEquals(PublicMarketAccess.CATALOG_UNAVAILABLE, legacyReader.marketAccess(btc.marketId))
+        assertFalse(publisher.publishCatalog(next))
+        publishEmptyMarket(publisher, btc.marketId, next.configurationVersion, sequence = 12L)
+        publishEmptyMarket(publisher, sui.marketId, next.configurationVersion)
+        assertTrue(publisher.publishCatalog(next))
+        assertEquals(PublicMarketCatalogRead.Ready(next), reader.catalog())
+    }
+
+    private fun publishEmptyMarket(
+        publisher: RedisMarketDataCache,
+        market: String,
+        version: String,
+        sequence: Long = 0L,
+    ) {
+        val observed = System.currentTimeMillis()
+        val book = PublicOrderBookQueryResult(OrderQueryCode.ORDER_BOOK_FOUND, market, sequence, emptyList(), emptyList())
+        publisher.writeBook(market, book, observed, version)
+        val latest = LatestSettledTradeQueryResult(OrderQueryCode.NO_SETTLED_TRADE_AS_OF, market, 0L)
+        publisher.writeLatestTrade(market, latest, observed, version)
+        for (interval in CandleInterval.entries) {
+            publisher.writeCandles(market, interval, candleWindow(market, interval, 0L, 0L), observed, version)
+        }
+    }
+
+    private fun candleWindow(
+        market: String,
+        interval: CandleInterval,
+        sequence: Long,
+        source: Long,
+    ): CandleQueryWindow {
+        val to = interval.shift(interval.start(Instant.now()), 1L)
+        return CandleQueryWindow(
+            interval.shift(to, -RedisMarketDataCache.CANDLE_HISTORY_COUNT.toLong()),
+            to,
+            CandleQueryResult(OrderQueryCode.CANDLES_FOUND, market, interval.code, sequence, source, emptyList()),
+        )
+    }
+
+    private class CatalogRedis : GenericContainer<CatalogRedis>("redis:7.4-alpine") {
+        init {
+            withExposedPorts(6379)
+        }
+    }
+}

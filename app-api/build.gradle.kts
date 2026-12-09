@@ -291,6 +291,14 @@ tasks.register<JavaExec>("runDevelopmentMarketRegistration") {
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
 }
 
+tasks.register<JavaExec>("runDevelopmentMarketActivationPlan") {
+    group = "application"
+    description = "등록한 마켓 설정과 기존 manifest를 대조해 다음 마켓 활성화 manifest를 생성한다."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketActivationPlanKt")
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
 tasks.register<JavaExec>("runTradingGateway") {
     group = "application"
     description = "자금 엔진 주문 접수와 공용 RDB 조회를 제공하는 단일 HTTP 서버를 실행한다."

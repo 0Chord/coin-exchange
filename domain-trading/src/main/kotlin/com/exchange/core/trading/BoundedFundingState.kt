@@ -1534,7 +1534,8 @@ class BoundedFundingState(
                 // 처리 경계 뒤의 비연속 요청도 실제 최초 응답이 보관되어 있으면 유효하다.
                 val entry = requireNotNull(channel.cancelEntries.singleOrNull { it.sequence == request.sequence })
                 require(
-                    entry.intent == CancelIntent(input.order.marketId, input.order.orderId, configuration.manifest.configurationVersion),
+                    entry.intent.marketId == input.order.marketId && entry.intent.targetOrderId == input.order.orderId &&
+                        configuration.manifest.supportsCommandVersion(entry.intent.marketId, entry.intent.expectedConfigurationVersion),
                 )
                 require(entry.receipt == CancelReceipt(CancelCode.ACCEPTED, identity.cancelId, input.order.orderId, input.dispatchSequence))
             }
@@ -1717,7 +1718,7 @@ class BoundedFundingState(
         val receiptInputs = hashSetOf<Pair<MarketId, Long>>()
         for (channel in saved.financial.inbox.channels) {
             for (entry in channel.cancelEntries) {
-                require(entry.intent.expectedConfigurationVersion == configuration.manifest.configurationVersion)
+                require(configuration.manifest.supportsCommandVersion(entry.intent.marketId, entry.intent.expectedConfigurationVersion))
                 require(entry.intent.marketId in configuration.manifest.markets.map { it.market.marketId })
                 if (entry.receipt.code == CancelCode.ACCEPTED) {
                     val sequence = requireNotNull(entry.receipt.inputSequence)
@@ -2192,7 +2193,7 @@ class BoundedFundingState(
                 require(channel.userId in candidate.accounts)
                 for (entry in channel.entries) {
                     val context = requireNotNull(candidate.contexts[entry.intent.marketId])
-                    require(entry.intent.expectedConfigurationVersion == manifest.configurationVersion)
+                    require(manifest.supportsCommandVersion(entry.intent.marketId, entry.intent.expectedConfigurationVersion))
                     val receipt = entry.receipt
                     if (receipt.code == AdmissionCode.ACCEPTED) {
                         val sequence = requireNotNull(receipt.admissionSequence)

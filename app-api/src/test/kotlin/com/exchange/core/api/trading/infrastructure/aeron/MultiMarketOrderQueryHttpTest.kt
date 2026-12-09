@@ -34,8 +34,9 @@ import io.aeron.driver.MediaDriver
 import io.aeron.driver.ThreadingMode
 import io.aeron.logbuffer.Header
 import org.agrona.DirectBuffer
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext
 import tools.jackson.databind.json.JsonMapper
@@ -48,6 +49,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
@@ -66,14 +68,35 @@ class MultiMarketOrderQueryHttpTest {
     private val ethLineage = ClusterLineage(61, 62)
     private val markets = listOf("BTC-USDT", "ETH-USDT")
 
-    @Test
-    fun `두 실제 매칭 담당의 체결을 같은 WAS GET과 전역 접수 및 마켓별 원본 ACK에서 확인한다`() {
+    @ParameterizedTest(name = "Archive 원본={0}")
+    @ValueSource(booleans = [false, true])
+    fun `두 실제 매칭 담당의 체결을 같은 WAS의 GET과 마켓별 진행 순번으로 확인한다`(archive: Boolean) {
         val base = availablePorts()
         val manifest = manifest()
         val file = directory.resolve("manifest.bin").also { Files.write(it, BoundedTradingStateCodec().encodeManifest(manifest)) }
-        val fundsSettings = settings(file, TradingServiceRole.FUNDS, base, null)
-        val btcSettings = settings(file, TradingServiceRole.MATCHING, base, 0)
-        val ethSettings = settings(file, TradingServiceRole.MATCHING, base, 1)
+        val environments =
+            listOf(
+                environment(file, TradingServiceRole.FUNDS, base, null, archive),
+                environment(file, TradingServiceRole.MATCHING, base, 0, archive),
+                environment(file, TradingServiceRole.MATCHING, base, 1, archive),
+            )
+        val (fundsSettings, btcSettings, ethSettings) = environments.map(::splitTradingSettings)
+        val archiveProperties =
+            if (archive) {
+                val nodeFiles =
+                    environments.mapIndexed { index, values ->
+                        directory.resolve("archive-multi-$index.properties").also { path ->
+                            val properties = Properties().apply { putAll(values) }
+                            Files.newOutputStream(path).use { properties.store(it, null) }
+                        }
+                    }
+                mapOf(
+                    "exchange.order-query.source" to "archive",
+                    "exchange.order-query.archive-node-configs" to nodeFiles.joinToString(","),
+                )
+            } else {
+                emptyMap()
+            }
         assertEquals(fundsSettings.configuration.topologySha256, btcSettings.configuration.topologySha256)
         assertEquals(fundsSettings.configuration.topologySha256, ethSettings.configuration.topologySha256)
         val captured = AtomicReference<FundsRoleRecoveryState?>()
@@ -133,7 +156,7 @@ class MultiMarketOrderQueryHttpTest {
                                                 "TRADING_GATEWAY_RUN_ROOT" to directory.resolve("gateway").toString(),
                                                 "TRADING_GATEWAY_INGRESS_ENDPOINTS" to fundsSettings.fundsIngressEndpoints,
                                                 "TRADING_GATEWAY_EGRESS_ENDPOINT" to "127.0.0.1:${base + 48}",
-                                            )
+                                            ) + archiveProperties
                                     val args =
                                         properties.map { (key, value) -> "--$key=$value" } +
                                             listOf("--server.port=0", "--spring.main.banner-mode=off", "--logging.level.root=ERROR")
@@ -177,37 +200,42 @@ class MultiMarketOrderQueryHttpTest {
                                                     saved.results,
                                                 ).streams.associate { it.stream.marketId.value to it.resultThrough },
                                             )
-                                            OrderQuerySourceClient(endpoint(fundsSettings), 10_000).use { fundSource ->
-                                                OrderQuerySourceClient(endpoint(btcSettings), 10_000).use { btcSource ->
-                                                    OrderQuerySourceClient(endpoint(ethSettings), 10_000).use { ethSource ->
-                                                        val btc = btcSource.request(OrderQuerySourceCommand.Describe)
-                                                        val eth = ethSource.request(OrderQuerySourceCommand.Describe)
-                                                        for (peer in listOf(btc, eth)) {
-                                                            assertEquals("DESCRIBED", peer.code)
-                                                            assertEquals("query-multi", peer.consumerId)
-                                                            assertEquals(fundsSettings.configuration.topologySha256, peer.topologySha256)
-                                                        }
-                                                        assertEquals(btcLineage, btc.lineage)
-                                                        assertEquals(ethLineage, eth.lineage)
-                                                        assertNotEquals(btc.lineage, eth.lineage)
-                                                        assertEquals(setOf("BTC-USDT"), btc.streams.keys)
-                                                        assertEquals(setOf("ETH-USDT"), eth.streams.keys)
-                                                        assertEquals(fundsLineage, btc.streams.getValue("BTC-USDT").fundsLineage)
-                                                        assertEquals(fundsLineage, eth.streams.getValue("ETH-USDT").fundsLineage)
-                                                        await("두 마켓 조회 ACK와 전역 접수 ACK") {
-                                                            funds.poll()
-                                                            val global = fundSource.request(OrderQuerySourceCommand.Describe)
-                                                            val first = btcSource.request(OrderQuerySourceCommand.Describe)
-                                                            val second = ethSource.request(OrderQuerySourceCommand.Describe)
-                                                            global.progress.single { it.market == null }.let {
-                                                                it.issued == 4L && it.retiredThrough == 4L
-                                                            } &&
-                                                                first.progress.single().let {
-                                                                    it.issued == 2L && it.retiredThrough == 2L
+                                            if (!archive) {
+                                                OrderQuerySourceClient(endpoint(fundsSettings), 10_000).use { fundSource ->
+                                                    OrderQuerySourceClient(endpoint(btcSettings), 10_000).use { btcSource ->
+                                                        OrderQuerySourceClient(endpoint(ethSettings), 10_000).use { ethSource ->
+                                                            val btc = btcSource.request(OrderQuerySourceCommand.Describe)
+                                                            val eth = ethSource.request(OrderQuerySourceCommand.Describe)
+                                                            for (peer in listOf(btc, eth)) {
+                                                                assertEquals("DESCRIBED", peer.code)
+                                                                assertEquals("query-multi", peer.consumerId)
+                                                                assertEquals(
+                                                                    fundsSettings.configuration.topologySha256,
+                                                                    peer.topologySha256,
+                                                                )
+                                                            }
+                                                            assertEquals(btcLineage, btc.lineage)
+                                                            assertEquals(ethLineage, eth.lineage)
+                                                            assertNotEquals(btc.lineage, eth.lineage)
+                                                            assertEquals(setOf("BTC-USDT"), btc.streams.keys)
+                                                            assertEquals(setOf("ETH-USDT"), eth.streams.keys)
+                                                            assertEquals(fundsLineage, btc.streams.getValue("BTC-USDT").fundsLineage)
+                                                            assertEquals(fundsLineage, eth.streams.getValue("ETH-USDT").fundsLineage)
+                                                            await("두 마켓 조회 ACK와 전역 접수 ACK") {
+                                                                funds.poll()
+                                                                val global = fundSource.request(OrderQuerySourceCommand.Describe)
+                                                                val first = btcSource.request(OrderQuerySourceCommand.Describe)
+                                                                val second = ethSource.request(OrderQuerySourceCommand.Describe)
+                                                                global.progress.single { it.market == null }.let {
+                                                                    it.issued == 4L && it.retiredThrough == 4L
                                                                 } &&
-                                                                second.progress.single().let {
-                                                                    it.issued == 2L && it.retiredThrough == 2L
-                                                                }
+                                                                    first.progress.single().let {
+                                                                        it.issued == 2L && it.retiredThrough == 2L
+                                                                    } &&
+                                                                    second.progress.single().let {
+                                                                        it.issued == 2L && it.retiredThrough == 2L
+                                                                    }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -388,53 +416,53 @@ class MultiMarketOrderQueryHttpTest {
         assertTrue(condition(), "$description 제한 시간 초과. ${detail()}")
     }
 
-    private fun settings(
+    private fun environment(
         file: Path,
         role: TradingServiceRole,
         base: Int,
         owner: Int?,
-    ): SplitTradingNodeSettings {
+        archive: Boolean,
+    ): Map<String, String> {
         val port = if (owner == null) base else base + 16 * (owner + 1)
-        val environment =
-            mapOf(
-                "SPLIT_MODE" to "RESULT_SETTLEMENT_DEV",
-                "SPLIT_ROLE" to role.name,
-                "SPLIT_MANIFEST" to file.toString(),
-                "SPLIT_INPUT_CONTRACT_VERSION" to "2",
-                "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
-                "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
-                "EXCHANGE_ORDER_QUERY_CONSUMER_ID" to "query-multi",
-                "SPLIT_MATCHING_OWNER_COUNT" to "2",
-                "SPLIT_FUNDS_INGRESS" to "0=127.0.0.1:$base",
-                "SPLIT_MATCHING_0_LINEAGE_HIGH" to btcLineage.high.toString(),
-                "SPLIT_MATCHING_0_LINEAGE_LOW" to btcLineage.low.toString(),
-                "SPLIT_MATCHING_0_OWNERSHIP_EPOCH" to "1",
-                "SPLIT_MATCHING_0_MARKETS" to "BTC-USDT",
-                "SPLIT_MATCHING_0_CLUSTER_ID" to "199",
-                "SPLIT_MATCHING_0_INGRESS" to "0=127.0.0.1:${base + 16}",
-                "SPLIT_MATCHING_1_LINEAGE_HIGH" to ethLineage.high.toString(),
-                "SPLIT_MATCHING_1_LINEAGE_LOW" to ethLineage.low.toString(),
-                "SPLIT_MATCHING_1_OWNERSHIP_EPOCH" to "1",
-                "SPLIT_MATCHING_1_MARKETS" to "ETH-USDT",
-                "SPLIT_MATCHING_1_CLUSTER_ID" to "200",
-                "SPLIT_MATCHING_1_INGRESS" to "0=127.0.0.1:${base + 32}",
-                "FUNDING_RUN_ROOT" to directory.resolve(if (owner == null) "funds" else "matching-$owner").toString(),
-                "FUNDING_BASE_PORT" to port.toString(),
-                "FUNDING_MEMBER_ID" to "0",
-                "FUNDING_HOST" to "127.0.0.1",
-                "FUNDING_MEMBERS" to "0,${(0..4).joinToString(",") { "127.0.0.1:${port + it}" }}",
-                "FUNDING_RUN_ID" to "query-multi",
-            ) +
-                if (owner == null) {
-                    emptyMap()
-                } else {
-                    val lineage = if (owner == 0) btcLineage else ethLineage
-                    mapOf(
-                        "SPLIT_SELF_MATCHING_LINEAGE_HIGH" to lineage.high.toString(),
-                        "SPLIT_SELF_MATCHING_LINEAGE_LOW" to lineage.low.toString(),
-                    )
-                }
-        return splitTradingSettings(environment)
+        return mapOf(
+            "SPLIT_MODE" to "RESULT_SETTLEMENT_DEV",
+            "SPLIT_ROLE" to role.name,
+            "SPLIT_MANIFEST" to file.toString(),
+            "SPLIT_INPUT_CONTRACT_VERSION" to "2",
+            "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
+            "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
+            "EXCHANGE_ORDER_QUERY_SOURCE" to if (archive) "archive" else "live",
+            "SPLIT_MATCHING_OWNER_COUNT" to "2",
+            "SPLIT_FUNDS_INGRESS" to "0=127.0.0.1:$base",
+            "SPLIT_MATCHING_0_LINEAGE_HIGH" to btcLineage.high.toString(),
+            "SPLIT_MATCHING_0_LINEAGE_LOW" to btcLineage.low.toString(),
+            "SPLIT_MATCHING_0_OWNERSHIP_EPOCH" to "1",
+            "SPLIT_MATCHING_0_MARKETS" to "BTC-USDT",
+            "SPLIT_MATCHING_0_CLUSTER_ID" to "199",
+            "SPLIT_MATCHING_0_INGRESS" to "0=127.0.0.1:${base + 16}",
+            "SPLIT_MATCHING_1_LINEAGE_HIGH" to ethLineage.high.toString(),
+            "SPLIT_MATCHING_1_LINEAGE_LOW" to ethLineage.low.toString(),
+            "SPLIT_MATCHING_1_OWNERSHIP_EPOCH" to "1",
+            "SPLIT_MATCHING_1_MARKETS" to "ETH-USDT",
+            "SPLIT_MATCHING_1_CLUSTER_ID" to "200",
+            "SPLIT_MATCHING_1_INGRESS" to "0=127.0.0.1:${base + 32}",
+            "FUNDING_RUN_ROOT" to directory.resolve(if (owner == null) "funds" else "matching-$owner").toString(),
+            "FUNDING_BASE_PORT" to port.toString(),
+            "FUNDING_MEMBER_ID" to "0",
+            "FUNDING_HOST" to "127.0.0.1",
+            "FUNDING_MEMBERS" to "0,${(0..4).joinToString(",") { "127.0.0.1:${port + it}" }}",
+            "FUNDING_RUN_ID" to "query-multi",
+        ) +
+            (if (archive) emptyMap() else mapOf("EXCHANGE_ORDER_QUERY_CONSUMER_ID" to "query-multi")) +
+            if (owner == null) {
+                emptyMap()
+            } else {
+                val lineage = if (owner == 0) btcLineage else ethLineage
+                mapOf(
+                    "SPLIT_SELF_MATCHING_LINEAGE_HIGH" to lineage.high.toString(),
+                    "SPLIT_SELF_MATCHING_LINEAGE_LOW" to lineage.low.toString(),
+                )
+            }
     }
 
     private fun manifest(): TradingClusterManifest {

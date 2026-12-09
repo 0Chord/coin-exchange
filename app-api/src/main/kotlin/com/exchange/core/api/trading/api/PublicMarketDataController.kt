@@ -4,11 +4,13 @@ import com.exchange.core.api.trading.application.CandleInterval
 import com.exchange.core.api.trading.application.CandleQueryResult
 import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.application.PublicMarketCatalogRead
 import com.exchange.core.api.trading.application.PublicMarketDataUseCase
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import org.springframework.dao.DataAccessException
+import org.springframework.http.CacheControl
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.transaction.TransactionException
@@ -23,11 +25,22 @@ import org.springframework.web.bind.annotation.RestController
 internal class PublicMarketDataController(
     private val marketData: PublicMarketDataUseCase,
 ) {
+    @GetMapping("/markets", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun getMarkets(): ResponseEntity<Any> =
+        when (val result = marketData.catalog()) {
+            is PublicMarketCatalogRead.Ready -> {
+                ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result.catalog)
+            }
+
+            is PublicMarketCatalogRead.Unavailable -> {
+                ResponseEntity.status(503).cacheControl(CacheControl.noStore()).body(mapOf("code" to result.code))
+            }
+        }
+
     @GetMapping("/markets/{marketId}/trades/latest", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getLatestSettledTrade(
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
     ): ResponseEntity<LatestSettledTradeQueryResult> {
-        marketData.validateMarket(marketId)
         val result =
             try {
                 marketData.latestTrade(marketId)
@@ -43,7 +56,6 @@ internal class PublicMarketDataController(
         @RequestParam(required = false) interval: String?,
         @RequestParam(required = false) count: String?,
     ): ResponseEntity<CandleQueryResult> {
-        marketData.validateMarket(marketId)
         val intervalCode = interval ?: "1m"
         val candleInterval =
             CandleInterval.entries.firstOrNull { it.code == intervalCode } ?: throw IllegalArgumentException("unsupported candle interval")
@@ -67,7 +79,6 @@ internal class PublicMarketDataController(
     fun getOrderBook(
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
     ): ResponseEntity<PublicOrderBookQueryResult> {
-        marketData.validateMarket(marketId)
         val result = marketData.orderBook(marketId)
         return ResponseEntity.status(queryStatus(result.code)).body(result)
     }

@@ -12,6 +12,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
+import com.exchange.core.api.trading.application.port.OrderQueryMarketActivation
 import com.exchange.core.api.trading.application.port.OrderQueryOriginsPendingException
 import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
@@ -77,18 +78,16 @@ class PostgresOrderQueryFeedStore(
         contexts: Map<String, TradingMarketContext>,
         sourceIdentity: String?,
         settlementEnabled: Boolean,
+        activation: OrderQueryMarketActivation?,
     ) {
         require(consumerId.isNotBlank() && consumerId.length <= 256 && consumerId.none(Character::isISOControl))
         require(sourceIdentity == null || sourceIdentity.matches(Regex("[a-f0-9]{64}")))
+        require(activation == null || (settlementEnabled && sourceIdentity != null && activation.previousSourceIdentities.isNotEmpty()))
         require(streams.isNotEmpty() && streams.keys == contexts.keys && streams.keys.containsAll(query.namespace.markets))
         streams.forEach { (market, stream) ->
             require(stream.marketId.value == market && stream.fundsLineage == query.namespace.fundsLineage)
             require(contexts.getValue(market).market.marketId == stream.marketId)
         }
-        this.consumerId = consumerId
-        this.streams = streams.toMap()
-        this.contexts = contexts.toMap()
-        this.settlementEnabled = settlementEnabled
         val sourceConfiguration =
             mutableMapOf<String, Any?>(
                 "streams" to streams.toSortedMap(),
@@ -97,27 +96,66 @@ class PostgresOrderQueryFeedStore(
             )
         if (settlementEnabled) sourceConfiguration["settlementEnabled"] = true
         val configuration = mapper.writeValueAsString(sourceConfiguration)
-        guarded {
-            query.initialize()
+        val initializeProjection = {
             query.withTransaction {
-                query.lockedProgress()
+                if (activation == null) query.initialize() else query.initializeForMarketActivation()
+                val storedMarkets = query.lockSupportedMarkets()
+                if (activation != null) requirePublishedAssetScales(activation.requiredPreviousAssetScales, activation.assetScales)
+                val configurationParameters = parameters + mapOf("consumer" to consumerId, "configuration" to configuration)
                 jdbc.update(
                     """
                     insert into order_query.feed_consumer(namespace, consumer_id, configuration_payload)
                     values (:namespace, :consumer, cast(:configuration as jsonb)) on conflict (namespace) do nothing
                     """.trimIndent(),
-                    parameters + mapOf("consumer" to consumerId, "configuration" to configuration),
+                    configurationParameters,
                 )
-                val sameConfiguration =
+                val storedConfiguration =
                     jdbc.queryForObject(
                         """
-                        select consumer_id = :consumer and configuration_payload = cast(:configuration as jsonb)
-                        from order_query.feed_consumer where namespace = :namespace
+                        select configuration_payload::text from order_query.feed_consumer
+                        where namespace = :namespace and consumer_id = :consumer
                         """.trimIndent(),
-                        parameters + mapOf("consumer" to consumerId, "configuration" to configuration),
-                        Boolean::class.java,
+                        configurationParameters,
+                        String::class.java,
                     )
-                require(sameConfiguration == true) { "source identity differs from the durable checkpoint" }
+                val registered = mapper.readTree(checkNotNull(storedConfiguration))
+                val desired = mapper.readTree(configuration)
+                if (registered != desired) {
+                    require(
+                        activation != null && registered.path("sourceIdentity").isString &&
+                            registered.path("sourceIdentity").asString() in activation.previousSourceIdentities &&
+                            registered.path("settlementEnabled").asBoolean(false) && settlementEnabled &&
+                            storedMarkets.size < query.namespace.markets.size && query.namespace.markets.containsAll(storedMarkets),
+                    ) { "source identity differs from the durable checkpoint" }
+                    require(
+                        registered.path("streams").size() == storedMarkets.size &&
+                            registered.path("contexts").size() == storedMarkets.size &&
+                            storedMarkets.all { market ->
+                                registered.path("streams").path(market) == desired.path("streams").path(market) &&
+                                    registered.path("contexts").path(market) == desired.path("contexts").path(market)
+                            },
+                    ) { "existing order query market assignment changed" }
+                    val previousProgress =
+                        jdbc.queryForList(
+                            "select market_id from order_query.feed_stream where namespace = :namespace",
+                            parameters,
+                            String::class.java,
+                        )
+                    require(previousProgress.toSet() == storedMarkets) { "stored stream checkpoints differ from the active markets" }
+                    query.addActivatedMarkets()
+                    jdbc.update(
+                        """
+                        update order_query.feed_consumer
+                        set configuration_payload = cast(:configuration as jsonb),
+                            initial_sources_verified = false, bootstrap_complete = false
+                        where namespace = :namespace and consumer_id = :consumer
+                        """.trimIndent(),
+                        configurationParameters,
+                    )
+                } else {
+                    require(storedMarkets == query.namespace.markets) { "stored query markets differ from the current configuration" }
+                }
+                query.lockedProgress()
                 streams.keys.forEach { market ->
                     jdbc.update(
                         """
@@ -129,9 +167,121 @@ class PostgresOrderQueryFeedStore(
                 }
             }
         }
+        if (activation == null) guarded(initializeProjection) else initializeProjection()
+        this.consumerId = consumerId
+        this.streams = streams.toMap()
+        this.contexts = contexts.toMap()
+        this.settlementEnabled = settlementEnabled
     }
 
     override fun progress(): OrderQueryFeedProgress = guarded { query.withTransaction { lockedProgress() } }
+
+    internal fun publishCatalogIfCurrent(
+        sourceIdentity: String,
+        markets: Set<String>,
+        assetScales: Map<String, Int>,
+        publish: () -> Unit,
+    ) {
+        if (!::consumerId.isInitialized) return
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) { "catalog publication requires its own transactions" }
+        val newlyBound =
+            query.withTransaction {
+                if (!catalogIsCurrent(sourceIdentity, markets)) return@withTransaction false
+                val stored = publishedAssetScales()
+                requireSamePublishedScales(stored, assetScales)
+                val missing = assetScales.filterKeys { it !in stored }
+                if (missing.isEmpty()) {
+                    publish()
+                } else {
+                    jdbc.batchUpdate(
+                        """
+                        insert into order_query.published_asset_scale(namespace, asset_id, scale)
+                        values (:namespace, :asset, :scale)
+                        """.trimIndent(),
+                        missing.entries.map { (asset, scale) -> parameters + mapOf("asset" to asset, "scale" to scale) }.toTypedArray(),
+                    )
+                }
+                missing.isNotEmpty()
+            }
+        if (newlyBound) {
+            // 새 자릿수가 DB에서 확정된 뒤 Redis에 공개한다. 중간에 배치가 바뀌었다면 새 작성자가 게시한다.
+            query.withTransaction {
+                if (catalogIsCurrent(sourceIdentity, markets)) {
+                    check(publishedAssetScales() == assetScales) { "published asset scale binding disappeared" }
+                    publish()
+                }
+            }
+        }
+    }
+
+    internal fun verifyActivationAssetScales(
+        sourceIdentities: Set<String>,
+        requiredPreviousAssets: Set<String>,
+        candidateScales: Map<String, Int>,
+    ) {
+        query.withTransaction {
+            query.lockSupportedMarkets()
+            val sourceIdentity =
+                jdbc
+                    .query(
+                        "select configuration_payload ->> 'sourceIdentity' from order_query.feed_consumer where namespace = :namespace",
+                        parameters,
+                    ) { row, _ -> row.getString(1) }
+                    .singleOrNull()
+            if (sourceIdentity == null || sourceIdentity !in sourceIdentities) {
+                throw OrderQueryInconsistentException("activation asset scale source identity differs")
+            }
+            requirePublishedAssetScales(requiredPreviousAssets, candidateScales)
+        }
+    }
+
+    private fun requirePublishedAssetScales(
+        requiredPreviousAssets: Set<String>,
+        candidateScales: Map<String, Int>,
+    ) {
+        val stored = publishedAssetScales()
+        if (!stored.keys.containsAll(requiredPreviousAssets)) {
+            throw OrderQueryInconsistentException("previous asset scale has not been durably published")
+        }
+        requireSamePublishedScales(stored, candidateScales)
+    }
+
+    private fun publishedAssetScales(): Map<String, Int> =
+        jdbc
+            .query(
+                "select asset_id, scale from order_query.published_asset_scale where namespace = :namespace",
+                parameters,
+            ) { row, _ -> row.getString("asset_id") to row.getInt("scale") }
+            .toMap()
+
+    private fun requireSamePublishedScales(
+        stored: Map<String, Int>,
+        requested: Map<String, Int>,
+    ) {
+        if (stored.any { (asset, scale) -> requested[asset] != scale }) {
+            throw OrderQueryInconsistentException("published asset scale differs")
+        }
+    }
+
+    private fun catalogIsCurrent(
+        sourceIdentity: String,
+        markets: Set<String>,
+    ): Boolean {
+        // 마켓 전환과 같은 행을 잠가 이전 작성자가 Redis 목록을 다시 열지 못하게 한다.
+        if (query.lockSupportedMarkets() != markets || query.lockedProgress().lifecycle != OrderQueryLifecycle.READY) return false
+        return jdbc.queryForObject(
+            """
+            select exists (
+                select 1 from order_query.feed_consumer
+                where namespace = :namespace and consumer_id = :consumer
+                  and initial_sources_verified and bootstrap_complete
+                  and configuration_payload ->> 'sourceIdentity' = :source
+            )
+            """.trimIndent(),
+            parameters + mapOf("consumer" to consumerId, "source" to sourceIdentity),
+            Boolean::class.javaObjectType,
+        ) == true
+    }
 
     override fun verifySources(
         admission: OrderQuerySourceBounds,

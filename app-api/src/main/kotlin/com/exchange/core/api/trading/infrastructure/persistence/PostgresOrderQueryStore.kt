@@ -75,7 +75,11 @@ class PostgresOrderQueryStore(
     private val marketsPayload = mapper.writeValueAsString(namespace.markets.sorted())
     private val fills = PostgresOrderFillReader(jdbc, namespaceKey)
 
-    override fun initialize() {
+    override fun initialize() = initializeRows(verifyMarkets = true)
+
+    internal fun initializeForMarketActivation() = initializeRows(verifyMarkets = false)
+
+    private fun initializeRows(verifyMarkets: Boolean) {
         write {
             jdbc.update(
                 """
@@ -86,8 +90,41 @@ class PostgresOrderQueryStore(
                 """.trimIndent(),
                 namespaceParameters + ("markets" to marketsPayload),
             )
-            lockedProgress()
+            if (verifyMarkets) lockedProgress()
         }
+    }
+
+    internal fun lockSupportedMarkets(): Set<String> =
+        jdbc
+            .queryForObject(
+                "select supported_markets::text from order_query.query_progress where namespace = :namespace for update",
+                namespaceParameters,
+                String::class.java,
+            )?.let { json ->
+                val markets = mapper.readTree(json)
+                require(markets.isArray && markets.size() > 0)
+                val marketIds =
+                    (0 until markets.size()).map { index ->
+                        val market = markets.path(index)
+                        require(market.isString)
+                        market.asString()
+                    }
+                require(marketIds == marketIds.distinct().sorted()) { "stored market list is not canonical" }
+                marketIds.toSet()
+            }
+            ?: throw OrderQueryWriteConflictException("order query namespace is not initialized")
+
+    internal fun addActivatedMarkets() {
+        val updated =
+            jdbc.update(
+                """
+                update order_query.query_progress
+                set supported_markets = cast(:markets as jsonb), lifecycle = 'INITIALIZING', updated_at = current_timestamp
+                where namespace = :namespace and lifecycle <> 'BLOCKED'
+                """.trimIndent(),
+                namespaceParameters + ("markets" to marketsPayload),
+            )
+        require(updated == 1) { "blocked query namespace cannot change markets" }
     }
 
     override fun observe(observedRevision: Long) {

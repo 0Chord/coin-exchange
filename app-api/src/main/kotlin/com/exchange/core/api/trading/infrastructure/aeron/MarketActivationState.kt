@@ -1,0 +1,113 @@
+package com.exchange.core.api.trading.infrastructure.aeron
+
+import com.exchange.core.trading.BoundedFundingRecoveryState
+import com.exchange.core.trading.FundsDispatchSnapshot
+import com.exchange.core.trading.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.FundsResultRecoveryState
+import com.exchange.core.trading.FundsResultStreamRecovery
+import com.exchange.core.trading.FundsRoleRecoveryState
+import com.exchange.core.trading.MatchingResultStream
+import com.exchange.core.trading.MatchingRoleRecoveryState
+import com.exchange.core.trading.MatchingStreamRecovery
+import com.exchange.core.trading.TradingMarketProgressSnapshot
+
+/** 확정 전이에는 새 마켓의 빈 상태만 추가한다. 모든 기존 상태는 일반 복구 검사를 다시 거친다. */
+internal fun FundsRoleRecoveryState.appendMarkets(next: SplitTradingConfiguration): FundsRoleRecoveryState {
+    require(configuration == checkNotNull(next.previousConfiguration).dispatchConfiguration)
+    val nextDispatch = next.dispatchConfiguration
+    val before = financial
+    val marketProgress = before.markets.associateBy { it.marketId }
+    val deliveryProgress = dispatch.streams.associateBy { it.stream.marketId }
+    val result = checkNotNull(results)
+    val resultProgress = result.streams.associateBy { it.stream.marketId }
+
+    val expandedFinancial =
+        BoundedFundingRecoveryState(
+            manifest = nextDispatch.manifest,
+            lifecycle = before.lifecycle,
+            balances = before.balances,
+            feeRevenueByAsset = before.feeRevenueByAsset,
+            usedBalances = before.usedBalances,
+            preparations = before.preparations,
+            accounts = before.accounts,
+            liveOrders = before.liveOrders,
+            markets =
+                nextDispatch.assignments.map { assignment ->
+                    marketProgress[assignment.marketId] ?: TradingMarketProgressSnapshot(assignment.marketId, 0L, 0L, emptyList())
+                },
+            inbox = before.inbox,
+            lastAdmissionSequence = before.lastAdmissionSequence,
+            lastPreparationSequence = before.lastPreparationSequence,
+            preparationCanonicalBytes = before.preparationCanonicalBytes,
+            incident = before.incident,
+        )
+    val expandedDispatch =
+        FundsDispatchSnapshot(
+            streams =
+                nextDispatch.assignments.map { assignment ->
+                    deliveryProgress[assignment.marketId]
+                        ?: FundsDispatchStreamSnapshot(nextDispatch.stream(assignment.marketId), 0L, 0L, emptyList(), 0L, 0, 0L)
+                },
+            dispatchEntries = dispatch.dispatchEntries,
+            dispatchBytes = dispatch.dispatchBytes,
+            activeOrders = dispatch.activeOrders,
+            activeBytes = dispatch.activeBytes,
+        )
+    val expandedResults =
+        FundsResultRecoveryState(
+            limits = result.limits,
+            streams =
+                nextDispatch.assignments.map { assignment ->
+                    resultProgress[assignment.marketId]?.let { return@map it }
+                    val source = nextDispatch.stream(assignment.marketId)
+                    val stream =
+                        MatchingResultStream(
+                            source.matchingLineage,
+                            source.fundsLineage,
+                            source.marketId,
+                            source.ownershipEpoch,
+                            source.configurationVersion,
+                        )
+                    FundsResultStreamRecovery(stream, 0L, 0L, 0L, 0L, 0, 0L)
+                },
+            receipts = result.receipts,
+            receiptBytes = result.receiptBytes,
+        )
+    return FundsRoleRecoveryState(
+        configuration = nextDispatch,
+        financial = expandedFinancial,
+        dispatch = expandedDispatch,
+        assetTotals = assetTotals,
+        results = expandedResults,
+        approvalInputs = approvalInputs,
+        cancellations = cancellations,
+        lastCancellationSequence = lastCancellationSequence,
+        queryAdmissions = queryAdmissions,
+        querySettlements = querySettlements,
+        ledger = ledger,
+    )
+}
+
+internal fun MatchingRoleRecoveryState.appendMarkets(next: SplitTradingConfiguration): MatchingRoleRecoveryState {
+    require(configuration == checkNotNull(next.previousConfiguration).matchingConfiguration)
+    val configured = next.matchingConfiguration
+    val previousStreams = streams.associateBy { it.stream.marketId }
+    return MatchingRoleRecoveryState(
+        configuration = configured,
+        lifecycle = lifecycle,
+        matching = matching,
+        active = active,
+        streams =
+            configured.markets.map { context ->
+                val marketId = context.market.marketId
+                previousStreams[marketId]
+                    ?: MatchingStreamRecovery(configured.stream(marketId), 0L, 0L, 0L, 0L, 0L, emptyList(), 0L, 0, 0L)
+            },
+        resultEntries = resultEntries,
+        resultBytes = resultBytes,
+        activeOrders = activeOrders,
+        activeBytes = activeBytes,
+        queryResults = queryResults,
+        lastMatchingTimeEpochMillis = lastMatchingTimeEpochMillis,
+    )
+}

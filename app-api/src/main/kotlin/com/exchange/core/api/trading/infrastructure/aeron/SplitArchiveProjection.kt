@@ -43,6 +43,7 @@ internal class SplitArchiveProjection(
     private val service: SplitTradingClusterAdapter
 
     val isReady: Boolean get() = service.tradingReady
+    val activeConfigurationVersion: Long? get() = service.activeConfigurationVersion
 
     init {
         require(configuration.archiveQueryEnabled && configuration.queryRetention == null)

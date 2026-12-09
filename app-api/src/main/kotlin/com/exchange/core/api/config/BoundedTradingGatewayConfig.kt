@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.application.BoundedTradingOrderGateway
 import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
 import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.ArchiveOrderQueryFeedWorker
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronGateway
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedExecutionIdentity
 import com.exchange.core.api.trading.infrastructure.aeron.OrderQueryFeedWorker
@@ -24,13 +25,47 @@ import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 주문은 자금 엔진에 전달하고 조회와 같은 funds lineage를 사용한다. */
 @Configuration(proxyBeanMethods = false)
 @TradingWasOnly
 class BoundedTradingGatewayConfig {
     @Bean
-    fun boundedTradingOrderUseCase(gateway: BoundedTradingOrderGateway): BoundedTradingOrderUseCase = BoundedTradingOrderUseCase(gateway)
+    internal fun boundedTradingOrderUseCase(
+        gateway: BoundedTradingOrderGateway,
+        archiveNodes: ObjectProvider<OrderQueryArchiveNodes>,
+        archiveWorker: ObjectProvider<ArchiveOrderQueryFeedWorker>,
+    ): BoundedTradingOrderUseCase {
+        val configuration =
+            archiveNodes.ifAvailable
+                ?.funds
+                ?.first()
+                ?.configuration ?: return BoundedTradingOrderUseCase(gateway)
+        if (configuration.previousConfiguration == null) return BoundedTradingOrderUseCase(gateway)
+        val manifest = configuration.topology.fundsManifest
+        val genesisMarkets =
+            configuration.genesisConfiguration.topology.fundsManifest.markets
+                .map { it.market.marketId }
+                .toSet()
+        val addedMarkets =
+            manifest.markets
+                .map { it.market.marketId }
+                .filterNot { it in genesisMarkets }
+                .map { it.value }
+                .toSet()
+        val initiallyVerified = AtomicBoolean()
+        return BoundedTradingOrderUseCase(gateway) { marketId ->
+            if (marketId !in addedMarkets || initiallyVerified.get()) {
+                true
+            } else if (archiveWorker.ifAvailable?.verifiedConfigurationVersion == manifest.configurationVersion) {
+                initiallyVerified.set(true)
+                true
+            } else {
+                false
+            }
+        }
+    }
 
     @Bean
     internal fun tradingGatewayShutdown(

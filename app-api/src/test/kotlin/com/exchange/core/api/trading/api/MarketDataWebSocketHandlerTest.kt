@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.application.CandleInterval
 import com.exchange.core.api.trading.application.CandleQueryResult
 import com.exchange.core.api.trading.application.CandleQueryWindow
 import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.application.PublicMarketAccess
 import com.exchange.core.api.trading.application.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import org.junit.jupiter.api.Test
@@ -22,6 +23,7 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
@@ -40,7 +42,7 @@ class MarketDataWebSocketHandlerTest {
         val browser = session("browser") { outgoing.add(it) }
         val handler =
             MarketDataWebSocketHandler(
-                setOf("BTC-USDT"),
+                ::legacyMarketAccess,
                 { book(103) },
                 { _, interval, count ->
                     assertEquals(60, count)
@@ -85,7 +87,7 @@ class MarketDataWebSocketHandlerTest {
         val browser = session("browser") { outgoing.add(it) }
         val handler =
             MarketDataWebSocketHandler(
-                setOf("BTC-USDT"),
+                ::legacyMarketAccess,
                 { book(bookSequence.get()) },
                 { _, interval, _ ->
                     if (reads.incrementAndGet() == 1) {
@@ -148,7 +150,7 @@ class MarketDataWebSocketHandlerTest {
         val normal = normalFrames.mapIndexed { index, frames -> session("normal-$index") { frames.add(it) } }
         val handler =
             MarketDataWebSocketHandler(
-                setOf("BTC-USDT"),
+                ::legacyMarketAccess,
                 {
                     reads.incrementAndGet()
                     book(sequence.get())
@@ -194,6 +196,59 @@ class MarketDataWebSocketHandlerTest {
         }
     }
 
+    @Test
+    fun `미활성과 목록 장애의 구독 오류 뒤 기존 마켓을 유지하고 새 마켓의 전체 호가를 받는다`() {
+        val available = AtomicBoolean(true)
+        val btcSequence = AtomicLong(100L)
+        val outgoing = LinkedBlockingQueue<JsonNode>()
+        val browser = session("browser") { outgoing.add(it) }
+        val supported = setOf("BTC-USDT", "SUI-KRW")
+        val handler =
+            MarketDataWebSocketHandler(
+                { market ->
+                    when {
+                        !available.get() -> PublicMarketAccess.CATALOG_UNAVAILABLE
+                        market in supported -> PublicMarketAccess.ACTIVE
+                        else -> PublicMarketAccess.UNKNOWN
+                    }
+                },
+                { market -> book(if (market == "BTC-USDT") btcSequence.get() else 1L).copy(marketId = market) },
+                { _, interval, _ -> candles(interval) },
+                json,
+            )
+
+        handler.use {
+            handler.afterConnectionEstablished(browser)
+            val orderBook = """"orderBook""""
+            handler.handleMessage(browser, subscribe("btc", topics = orderBook))
+            assertEquals("subscribed", outgoing.next().path("type").asString())
+            assertEquals("100", outgoing.next().path("asOfMatchingResultSequence").asString())
+
+            handler.handleMessage(browser, subscribe("unknown", topics = orderBook, market = "SUI-BTC"))
+            val invalid = outgoing.next()
+            assertEquals("unknown", invalid.path("subscriptionId").asString())
+            assertEquals("invalidSubscription", invalid.path("code").asString())
+
+            available.set(false)
+            handler.handleMessage(browser, subscribe("unavailable", topics = orderBook, market = "SUI-KRW"))
+            assertEquals("marketCatalogUnavailable", outgoing.next().path("code").asString())
+            btcSequence.set(101L)
+            val retained = outgoing.next()
+            assertEquals("btc", retained.path("subscriptionId").asString())
+            assertEquals("101", retained.path("asOfMatchingResultSequence").asString())
+
+            available.set(true)
+            handler.handleMessage(browser, subscribe("sui", topics = orderBook, market = "SUI-KRW"))
+            assertEquals("subscribed", outgoing.next().path("type").asString())
+            val switched = outgoing.next()
+            assertEquals("sui", switched.path("subscriptionId").asString())
+            assertEquals("1", switched.path("asOfMatchingResultSequence").asString())
+        }
+    }
+
+    private fun legacyMarketAccess(market: String): PublicMarketAccess =
+        if (market == "BTC-USDT") PublicMarketAccess.ACTIVE else PublicMarketAccess.UNKNOWN
+
     private fun session(
         id: String,
         onClose: (CloseStatus) -> Unit = {},
@@ -217,9 +272,10 @@ class MarketDataWebSocketHandlerTest {
         id: String,
         topics: String,
         interval: String = "1m",
+        market: String = "BTC-USDT",
     ): TextMessage =
         TextMessage(
-            """{"op":"replaceSubscription","subscriptionId":"$id","marketId":"BTC-USDT","topics":[$topics],"interval":"$interval"}""",
+            """{"op":"replaceSubscription","subscriptionId":"$id","marketId":"$market","topics":[$topics],"interval":"$interval"}""",
         )
 
     private fun book(sequence: Long): PublicOrderBookQueryResult =

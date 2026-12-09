@@ -16,14 +16,14 @@ internal class PublicOrderBookWorker(
     private val nanoTime: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     private data class Publication(
-        val result: PublicOrderBookQueryResult,
+        val books: Map<String, PublicOrderBookQueryResult>,
         val caughtUpAt: Long? = null,
     )
 
     private data class PublishedBoundary(
         val position: Long,
         val applicationPosition: Long,
-        val sequence: Long,
+        val sequences: Map<String, Long>,
         val fingerprint: ByteArray,
     )
 
@@ -52,33 +52,34 @@ internal class PublicOrderBookWorker(
 
         fun boundary(
             position: Long,
-            sequence: Long,
+            sequences: Map<String, Long>,
         ): PublishedBoundary =
             PublishedBoundary(
                 position = position,
                 applicationPosition = applicationPosition,
-                sequence = sequence,
+                sequences = sequences,
                 fingerprint = fingerprint.copyOf(),
             )
 
         fun reached(
             boundary: PublishedBoundary,
-            sequence: Long,
+            sequences: Map<String, Long>,
         ): Boolean {
             if (applicationPosition < boundary.applicationPosition) return false
             require(
-                applicationPosition == boundary.applicationPosition && sequence == boundary.sequence &&
+                applicationPosition == boundary.applicationPosition && sequences == boundary.sequences &&
                     fingerprint.contentEquals(boundary.fingerprint),
             ) { "다시 재생한 Archive가 공개했던 호가의 경계와 다릅니다" }
             return true
         }
     }
 
-    private val market =
-        configuration.matchingConfiguration.markets
-            .single()
-            .market.marketId
-    private val stream = configuration.matchingConfiguration.resultStream(market)
+    private val streams =
+        configuration.matchingConfiguration.markets.associate { context ->
+            val id = context.market.marketId
+            id.value to configuration.matchingConfiguration.resultStream(id)
+        }
+    val markets: Set<String> get() = streams.keys
     private val logger = LoggerFactory.getLogger(javaClass)
     private val thread = Thread(::run, "public-order-book").apply { isDaemon = true }
 
@@ -86,22 +87,27 @@ internal class PublicOrderBookWorker(
     private var closed = false
 
     @Volatile
-    private var published = Publication(PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY))
+    private var published = unavailable(OrderQueryCode.QUERY_NOT_READY)
 
     fun start() = thread.start()
 
-    fun read(): PublicOrderBookQueryResult {
+    fun read(market: String = markets.single()): PublicOrderBookQueryResult {
         if (closed) return PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
         val current = published
-        val caughtUpAt = current.caughtUpAt ?: return current.result
-        if (nanoTime() - caughtUpAt >= MAX_AGE_NS) return PublicOrderBookQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
-        return current.result
+        val caughtUpAt = current.caughtUpAt
+        if (caughtUpAt != null && nanoTime() - caughtUpAt >= MAX_AGE_NS) {
+            return PublicOrderBookQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
+        }
+        return current.books.getValue(market)
     }
+
+    private fun unavailable(code: OrderQueryCode): Publication =
+        Publication(streams.keys.associateWith { PublicOrderBookQueryResult(code) })
 
     private fun run() {
         var source: SplitArchiveSource? = null
         var replay = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
-        var book = PublicOrderBook(stream)
+        var books = streams.mapValues { (_, stream) -> PublicOrderBook(stream) }
         var position = 0L
         var prefix = ArchivePrefix()
         var lastPublished: PublishedBoundary? = null
@@ -117,10 +123,12 @@ internal class PublicOrderBookWorker(
                         val page =
                             reader.read(previousPosition) { frame ->
                                 replayStarted = true
-                                for (result in replay.apply(frame).matching) book.apply(result)
+                                for (result in replay.apply(frame).matching) books.getValue(result.stream.marketId.value).apply(result)
                                 prefix.include(frame)
                                 val boundary = recoveryBoundary
-                                if (boundary != null && prefix.reached(boundary, book.appliedThrough)) recoveryBoundary = null
+                                if (boundary != null && prefix.reached(boundary, books.mapValues { it.value.appliedThrough })) {
+                                    recoveryBoundary = null
+                                }
                             }
                         require(page.position >= previousPosition) { "호가 Archive 위치가 이전보다 작습니다" }
                         position = page.position
@@ -131,13 +139,19 @@ internal class PublicOrderBookWorker(
                                 logger.warn("다시 재생한 공개 호가 Archive 위치가 짧습니다: {} < {}", position, minimumPosition)
                             }
                             caughtUpAt = null
-                            published = Publication(PublicOrderBookQueryResult(OrderQueryCode.QUERY_INCONSISTENT))
+                            published = unavailable(OrderQueryCode.QUERY_INCONSISTENT)
                         }
-                        if (page.caughtUp && restored && replay.isReady) caughtUpAt = nanoTime()
+                        if (page.caughtUp && restored && replay.isReady &&
+                            replay.activeConfigurationVersion == configuration.topology.fundsManifest.configurationVersion
+                        ) {
+                            caughtUpAt = nanoTime()
+                        }
                         val verifiedAt = caughtUpAt
                         if (verifiedAt != null) {
-                            if (lastPublished?.position != position) lastPublished = prefix.boundary(position, book.appliedThrough)
-                            publish(book, verifiedAt)
+                            if (lastPublished?.position != position) {
+                                lastPublished = prefix.boundary(position, books.mapValues { it.value.appliedThrough })
+                            }
+                            publish(books, verifiedAt)
                         }
                         if (page.caughtUp || position == previousPosition) POLL_DELAY_MS else 0L
                     } catch (failure: InterruptedException) {
@@ -154,15 +168,17 @@ internal class PublicOrderBookWorker(
                                     OrderQueryCode.QUERY_UNAVAILABLE
                                 }
                             }
-                        if (published.result.code != code) logger.warn("공개 호가 원본을 다시 확인합니다: market={}", market, failure)
-                        published = Publication(PublicOrderBookQueryResult(code))
+                        if (published.books.values.any { it.code != code }) {
+                            logger.warn("공개 호가 원본을 다시 확인합니다: markets={}", markets, failure)
+                        }
+                        published = unavailable(code)
                         caughtUpAt = null
                         // 페이지 중간에 재생이 실패하면 읽기 위치와 두 가변 상태를 함께 초기화한다.
                         if (replayStarted) {
                             closeSource(source)
                             source = null
                             replay = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
-                            book = PublicOrderBook(stream)
+                            books = streams.mapValues { (_, stream) -> PublicOrderBook(stream) }
                             position = 0
                             prefix = ArchivePrefix()
                             recoveryBoundary = lastPublished
@@ -179,24 +195,27 @@ internal class PublicOrderBookWorker(
     }
 
     private fun publish(
-        book: PublicOrderBook,
+        books: Map<String, PublicOrderBook>,
         caughtUpAt: Long,
     ) {
-        val previous = published.result
-        val result =
-            if (previous.asOfMatchingResultSequence == book.appliedThrough) {
-                previous
-            } else {
-                val snapshot = book.snapshot()
-                PublicOrderBookQueryResult(
-                    code = OrderQueryCode.ORDER_BOOK_FOUND,
-                    marketId = market.value,
-                    asOfMatchingResultSequence = snapshot.asOfMatchingResultSequence,
-                    bids = snapshot.bids,
-                    asks = snapshot.asks,
-                )
+        val previous = published.books
+        val next =
+            books.mapValues { (market, book) ->
+                val prior = previous.getValue(market)
+                if (prior.asOfMatchingResultSequence == book.appliedThrough) {
+                    prior
+                } else {
+                    val snapshot = book.snapshot()
+                    PublicOrderBookQueryResult(
+                        code = OrderQueryCode.ORDER_BOOK_FOUND,
+                        marketId = market,
+                        asOfMatchingResultSequence = snapshot.asOfMatchingResultSequence,
+                        bids = snapshot.bids,
+                        asks = snapshot.asks,
+                    )
+                }
             }
-        published = Publication(result, caughtUpAt)
+        published = Publication(next, caughtUpAt)
     }
 
     private fun closeSource(source: SplitArchiveSource?) {

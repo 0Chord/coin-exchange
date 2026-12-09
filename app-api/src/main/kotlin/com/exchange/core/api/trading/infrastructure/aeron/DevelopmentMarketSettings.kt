@@ -45,6 +45,21 @@ private val marketUnitKeys = setOf("priceTick", "quantityStep")
 private val policyKeys = setOf("productType", "feeTier", "scheduleVersion", "makerPartsPerMillion", "takerPartsPerMillion")
 private val separateDatabaseOptions = setOf("user", "password", "service", "host", "port", "dbname", "pghost", "pgport", "pgdbname")
 
+internal fun parseLegacyAssetScales(value: String?): Map<AssetId, Int> {
+    if (value == null) return emptyMap()
+
+    val scales = linkedMapOf<AssetId, Int>()
+    for (entry in value.split(',')) {
+        val pair = entry.split('=', limit = 3)
+        require(pair.size == 2) { "기존 자릿수는 자산=자릿수 형식으로 지정합니다" }
+        val asset = AssetId(pair[0].trim())
+        val scale = pair[1].trim().toInt()
+        require(scale in 0..18 && asset !in scales) { "자산 자릿수가 올바르지 않거나 중복됐습니다" }
+        scales[asset] = scale
+    }
+    return scales
+}
+
 /** 시작 경계에서만 읽는다. 미설정만 BTC 기본값이며, 잘못된 설정은 자원 생성 전에 실패한다. */
 internal fun readDevelopmentMarkets(environment: Map<String, String>): DevelopmentMarketRegistry {
     require(LEGACY_MARKETS_ENV !in environment) { "$LEGACY_MARKETS_ENV: 지원하지 않습니다. RDB 설정 버전을 지정하세요" }
@@ -152,7 +167,9 @@ private fun readMarket(
     require(node.isObject) { "$location: 객체가 필요합니다" }
     val hasMarketUnits = marketUnitKeys.any(node::has)
     val protectionKeys = if (node.has("marketOrderProtectionBps")) setOf("marketOrderProtectionBps") else emptySet()
-    requireFields(node, marketKeys + (if (hasMarketUnits) marketUnitKeys else emptySet()) + protectionKeys, location)
+    val scaleKeys = if (node.has("quoteAssetScale")) setOf("quoteAssetScale") else emptySet()
+    requireFields(node, marketKeys + (if (hasMarketUnits) marketUnitKeys else emptySet()) + protectionKeys + scaleKeys, location)
+    val quoteScale = if (scaleKeys.isEmpty()) null else integer(node, "quoteAssetScale", location).also { require(it in 0..18) }.toInt()
     val protectionBps =
         if (node.has("marketOrderProtectionBps")) {
             val value = integer(node, "marketOrderProtectionBps", location)
@@ -198,6 +215,7 @@ private fun readMarket(
                     FeeRate(integer(policy, "takerPartsPerMillion", policyLocation)),
                 ),
             ),
+            quoteAssetScale = quoteScale,
         )
     } catch (error: IllegalArgumentException) {
         throw IllegalArgumentException("$location: ${error.message}", error)

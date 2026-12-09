@@ -43,6 +43,12 @@ data class OrderQueryFeedProgress(
     val settlementThrough: Map<String, Long> = emptyMap(),
 )
 
+data class OrderQueryMarketActivation(
+    val previousSourceIdentities: Set<String>,
+    val requiredPreviousAssetScales: Set<String>,
+    val assetScales: Map<String, Int>,
+)
+
 /** 같은 WAS의 확정 사실 수집 전용이며 사용자 HTTP에 노출하지 않는다. */
 interface OrderQueryFeedStore {
     fun initialize(
@@ -51,6 +57,7 @@ interface OrderQueryFeedStore {
         contexts: Map<String, TradingMarketContext>,
         sourceIdentity: String? = null,
         settlementEnabled: Boolean = false,
+        activation: OrderQueryMarketActivation? = null,
     )
 
     fun progress(): OrderQueryFeedProgress

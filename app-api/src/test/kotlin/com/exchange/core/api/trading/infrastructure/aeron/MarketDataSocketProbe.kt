@@ -74,14 +74,13 @@ internal class MarketDataSocketProbe(
     fun subscribe(
         id: String,
         interval: String = "1m",
+        marketId: String = "BTC-USDT",
     ) {
         send(
-            """{"op":"replaceSubscription","subscriptionId":"$id","marketId":"BTC-USDT","topics":["orderBook","candles"],"interval":"$interval"}""",
+            """{"op":"replaceSubscription","subscriptionId":"$id","marketId":"$marketId","topics":["orderBook","candles"],"interval":"$interval"}""",
         )
-        val reply = messages.pollFirst(8, TimeUnit.SECONDS)
-        checkNotNull(reply) { "구독 응답이 오지 않았습니다: ${transportError.get()}" }
-        assertEquals("subscribed", reply.path("type").asString())
-        assertEquals(id, reply.path("subscriptionId").asString())
+        val reply = receive("구독 $id 응답") { it.path("subscriptionId").asString() == id }
+        assertEquals("subscribed", reply.path("type").asString(), reply.toString())
     }
 
     fun send(message: String) {

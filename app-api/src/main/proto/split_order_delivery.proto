@@ -18,7 +18,13 @@ message SplitDeliveryCommand {
     SplitAppliedAck record_ack = 14;
     SplitCancelCommand cancel = 15;
     SplitDispatchBatch apply_batch = 16;
+    SplitMarketActivation activate_markets = 17;
   }
+}
+
+message SplitMarketActivation {
+  optional string previous_topology_sha256 = 1;
+  optional string next_topology_sha256 = 2;
 }
 
 message SplitDispatchBatch {
@@ -38,6 +44,7 @@ message SplitDeliveryReply {
   optional string lifecycle = 10;
   optional SplitCancelReceipt cancellation = 11;
   repeated SplitMarketSettlementProgress settlement_progress = 12;
+  optional string prepared_activation_sha256 = 13;
 }
 
 message SplitMarketSettlementProgress {

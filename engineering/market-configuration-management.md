@@ -390,3 +390,21 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 [http-373]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L373
 
 [http-412]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L412
+
+## 분리 엔진에서 마켓 추가
+
+Phase 5의 마켓 추가는 계획된 작업 창에 기존 자금·매칭 Archive를 재사용한다. 기존 마켓 설정과 담당, 소유 epoch는 그대로 두고 마켓만 추가한다. 같은 실행물과 프로토콜로 만든 Archive 및 해당 구성 이력을 이어받는다. 기존 세대의 구성 파일은 다음 복구 때도 필요하다.
+
+1. 기존 등록 API로 이전 거래쌍을 포함한 새 버전을 등록한다. 예를 들어 기존 BTC-USDT와 SUI-USDT가 같은 USDT를 쓰면 두 거래쌍의 USDT 소수 자릿수를 동일하게 지정한다. 호가 자산이 다른 마켓의 base로 등장하지 않으면 등록 문서에서 `quoteAssetScale`을 지정한다.
+2. DB 연결 환경과 등록 시 반환된 `FUNDING_MARKET_CONFIG_VERSION`, `FUNDING_MARKET_CONFIG_SHA256`을 사용해 다음 manifest를 만든다. 기존 파일에서 호가 자산의 자릿수가 생략됐다면 기존 WAS와 manifest 생성 환경의 `EXCHANGE_MARKET_DATA_LEGACY_ASSET_SCALES`에 `USDT=6` 같은 형태로 같은 값을 지정한다. 전이 전에 기존 WAS가 활성 목록을 한 번 게시해 자릿수를 PostgreSQL에 확정해야 한다. 마지막 두 인자는 기존 배치에서 예약할 마켓·자산 한도를 조정할 때만 지정한다.
+
+   ```sh
+   ./gradlew :app-api:runDevelopmentMarketActivationPlan \
+     --args='/absolute/config/markets-v1.bin /absolute/config/markets-v2.bin 4 4'
+   ```
+
+3. 주문 진입을 닫고 기존 자금·매칭을 종료한다. 같은 실행 루트에 `FUNDING_RECOVER_EXISTING=true`, 새 파일에 `SPLIT_MANIFEST`, 기존 파일에 `SPLIT_PREVIOUS_MANIFESTS`를 지정한다. 전이가 여러 번 있었으면 오래된 파일부터 쉼표로 지정한다. 기존 담당에 다음 마켓을 배치하고 조회 WAS가 같은 자금·매칭 설정을 보도록 맞춘다.
+4. 관리자 API의 `PUT /api/admin/market-configurations/{version}/activation` 요청에 `{"sha256":"등록에서 반환받은 지문"}`을 보낸다. WAS는 모든 매칭 담당의 준비를 먼저 확인한다. 매칭 담당이 각자의 복제 로그에 활성화를 확정하면 공통 자금 엔진에 같은 전이를 보낸다. 응답이 유실되면 같은 버전과 지문으로 다시 요청한다. `GET …/{version}/activation`에서 준비 상태와 Archive·PostgreSQL 검증까지 끝난 활성 상태를 읽을 수 있다.
+5. 활성 목록과 공개 조회가 새 버전을 읽을 때까지 기다린 뒤 새 거래쌍을 화면에서 사용한다. 두 엔진의 활성 확정 뒤에도 Archive 조회가 최초 검증을 마치기 전에 새 마켓에 주문을 보내면 503을 받는다. 기존 주문과 채널 토큰의 재전송은 원래 뜻을 유지한다.
+
+원격 보호 권한이나 매칭 담당을 새로 편입하는 작업은 별도 절차다. 실행물 지문이 다른 기록을 같은 마켓 전이로 기동하면 기존 복구 검증에서 차단된다.

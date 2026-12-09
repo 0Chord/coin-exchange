@@ -6,6 +6,9 @@ import com.exchange.core.api.trading.application.CandleQueryWindow
 import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.PublicMarketCatalog
+import com.exchange.core.api.trading.application.PublicMarketCatalogRead
+import com.exchange.core.api.trading.application.PublicMarketCatalogSource
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataAccessException
@@ -22,11 +25,15 @@ internal class RedisMarketDataCacheWorker(
     private val orderQuery: OrderQueryUseCase,
     private val candles: CandleQueryUseCase,
     private val projection: PostgresCandleProjection,
+    private val catalogSource: PublicMarketCatalogSource?,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val books = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("redis-market-books").factory())
     private val settled = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("redis-market-settled").factory())
     private val windows = mutableMapOf<Pair<String, CandleInterval>, CandleQueryWindow>()
+
+    @Volatile
+    private var publishingCatalog: PublicMarketCatalog? = null
 
     fun start() {
         books.publishEvery(100, ::publishBooks)
@@ -34,29 +41,58 @@ internal class RedisMarketDataCacheWorker(
     }
 
     private fun publishBooks() {
-        for (market in markets) {
+        val catalog = publishingCatalog
+        if (catalogSource != null && catalog == null) return
+        val activeMarkets = catalog?.markets?.map { it.marketId } ?: markets
+        for (market in activeMarkets) {
             val observedAtMillis = System.currentTimeMillis()
-            cache.writeBook(market, orderQuery.getOrderBook(market), observedAtMillis)
+            cache.writeBook(market, orderQuery.getOrderBook(market), observedAtMillis, catalog?.configurationVersion)
         }
     }
 
     private fun publishSettled() {
-        for (market in markets) {
+        val verifiedCatalog = available { catalogSource?.read() }
+        val previous = publishingCatalog
+        if (verifiedCatalog != null && (previous == null || newer(verifiedCatalog, previous))) {
+            windows.clear()
+            publishingCatalog = verifiedCatalog
+        }
+        val catalog = publishingCatalog
+        if (catalogSource != null && catalog == null) return
+        val version = catalog?.configurationVersion
+        val activeMarkets = catalog?.markets?.map { it.marketId } ?: markets
+        for (market in activeMarkets) {
             val tradeObservedAtMillis = System.currentTimeMillis()
             val latestTrade = available { orderQuery.getLatestSettledTrade(market) }
             cache.writeLatestTrade(
                 market,
                 latestTrade ?: LatestSettledTradeQueryResult(OrderQueryCode.QUERY_UNAVAILABLE),
                 tradeObservedAtMillis,
+                version,
             )
 
             val candlesObservedAtMillis = System.currentTimeMillis()
             val progress = available { projection.publicationProgress(market) }
             for (interval in CandleInterval.entries) {
-                cache.writeCandles(market, interval, window(market, interval, progress), candlesObservedAtMillis)
+                cache.writeCandles(market, interval, window(market, interval, progress), candlesObservedAtMillis, version)
             }
         }
+        if (verifiedCatalog != null && verifiedCatalog == catalog) publishCatalog(verifiedCatalog)
     }
+
+    private fun publishCatalog(catalog: PublicMarketCatalog) {
+        when (val current = cache.catalog()) {
+            is PublicMarketCatalogRead.Ready -> if (!newer(catalog, current.catalog)) return
+            is PublicMarketCatalogRead.Unavailable -> if (current.code == OrderQueryCode.QUERY_UNAVAILABLE) return
+        }
+        // Postgres의 적용 상태를 다시 확인하는 잠금은 목록을 새로 공개할 때만 잡는다.
+        catalogSource?.publishIfCurrent(catalog) { cache.publishCatalog(catalog) }
+    }
+
+    private fun newer(
+        observed: PublicMarketCatalog,
+        previous: PublicMarketCatalog,
+    ): Boolean = observed.configurationVersion.toLong() > previous.configurationVersion.toLong()
 
     private fun window(
         market: String,

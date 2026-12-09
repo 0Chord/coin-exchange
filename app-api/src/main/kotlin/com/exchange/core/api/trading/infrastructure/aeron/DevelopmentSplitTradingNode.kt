@@ -133,7 +133,7 @@ internal data class SplitTradingNodeSettings(
     private fun target(lineage: ClusterLineage): SplitMatchingTarget =
         requireNotNull(targets.singleOrNull { it.lineage == lineage }) { "등록되지 않은 매칭 담당입니다" }
 
-    fun identityBytes(): ByteArray =
+    fun identityBytes(archivedConfiguration: SplitTradingConfiguration = configuration): ByteArray =
         ByteArrayOutputStream().use { bytes ->
             DataOutputStream(bytes).use { out ->
                 out.writeUTF(
@@ -147,7 +147,9 @@ internal data class SplitTradingNodeSettings(
                 )
                 out.writeUTF(mode)
                 out.writeUTF(role.name)
-                out.writeUTF(if (resultDeliveryEnabled) configuration.resultTopologySha256 else configuration.topologySha256)
+                out.writeUTF(
+                    if (resultDeliveryEnabled) archivedConfiguration.resultTopologySha256 else archivedConfiguration.topologySha256,
+                )
                 out.writeUTF(BoundedExecutionIdentity.artifactSha256)
                 out.writeUTF(BoundedExecutionIdentity.schemaSha256)
                 out.writeInt(clusterId)
@@ -327,7 +329,7 @@ internal class DevelopmentSplitTradingNode private constructor(
     val error: Throwable? get() = failure.get() ?: tasks?.failure
     val isClosed: Boolean get() = stopped.get()
     val role: Cluster.Role get() = Cluster.Role.get(checkNotNull(consensus).context().clusterNodeRoleCounter().get())
-    val tradingReady: Boolean get() = service.tradingReady
+    val tradingReady: Boolean get() = service.targetConfigurationReady
     val storageLevels: List<Int>
         get() =
             listOf(
@@ -341,7 +343,7 @@ internal class DevelopmentSplitTradingNode private constructor(
     internal val driverThreadingMode: ThreadingMode get() = checkNotNull(driver).context().threadingMode()
 
     fun requestSnapshot(): Boolean {
-        check(service.tradingReady) { "초기화되지 않은 역할의 snapshot은 요청하지 않습니다" }
+        check(service.targetConfigurationReady) { "초기화되지 않은 역할의 snapshot은 요청하지 않습니다" }
         return ClusterControl.ToggleState.SNAPSHOT.toggle(checkNotNull(consensus).context().controlToggleCounter())
     }
 
@@ -633,7 +635,7 @@ private class SplitTradingRun(
         fun open(settings: SplitTradingNodeSettings): SplitTradingRun {
             val config = settings.transport
             val root = config.runRoot
-            val expected = settings.identityBytes()
+            val expected = settings.identityBytes(settings.configuration.genesisConfiguration)
             if (config.recoverExisting) {
                 require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "복구할 분리 실행 루트가 없습니다" }
                 SplitRemoteRecoveryPromotion.requireStartupAllowed(settings)
@@ -646,6 +648,7 @@ private class SplitTradingRun(
                     require(Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) > 0) { "분리 복구 기록이 없습니다" }
                 }
             } else {
+                require(settings.configuration.previousConfiguration == null) { "새로운 실행에 기존 마켓 활성화 이력을 사용할 수 없습니다" }
                 Files.createDirectory(root)
             }
             val channel = FileChannel.open(root.resolve("recovery.lock"), CREATE, WRITE, NOFOLLOW_LINKS)
