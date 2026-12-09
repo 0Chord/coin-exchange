@@ -35,7 +35,7 @@
 | 내부 예약·정산 작업 | 책임+`Service`: `OrderFundingService`, `TradeSettlementService` | 유즈케이스가 호출하는 협력 작업. 자동 Bean 등록과는 무관 |
 | 실행 연결 | 대상+`Coordinator`: `MatchingCoordinator` | 실행 순서를 연결하는 책임. 기존 실행기의 `Processor`와 구분 |
 | 계산 | 대상+`Calculator`: `TradingFeeCalculator` | 계산 결과 산출 |
-| 기준에 따른 선택 | 대상+`Resolver`: `FeeTierResolver` | 등급·정책 선택. 계산기와 억지로 같은 이름을 쓰지 않음 |
+| 기준에 따른 선택 | 대상+`Resolver` | 상태나 설정에 따라 적용할 정책을 선택 |
 | 저장 포트 | 대상+`Store`: `OrderReservationStore` | 우리 코드가 요구하는 저장 계약 |
 | 저장 포트 구현 | 기술+대상+`Store`: `PostgresBalanceStore`, `JpaMatchingEventStore` | SQL·JPA 구현과 변환 |
 | Spring Data 인터페이스 | 대상+`Repository`: `MatchingEventRepository` | 저장 구현 안에서 사용하는 프레임워크 도구. JDBC에 추가할 의무 없음 |
