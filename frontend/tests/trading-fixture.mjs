@@ -1,10 +1,10 @@
 import { LosslessNumber, parse } from "lossless-json";
 
 const api = "/api/trading/v3";
-const marketId = "BTC-USDT";
+const baselineMarketId = "BTC-USDT";
 const userId = "browser-buyer";
 const channel = api + "/channels/0";
-const orderPath = api + "/markets/" + marketId + "/orders";
+const marketOrdersPath = /^\/api\/trading\/v3\/markets\/([^/]+)\/orders(?:\/|$)/;
 const listPath = api + "/orders";
 const balancesPath = api + "/users/" + userId + "/balances/";
 const raw = (value) => new LosslessNumber(String(value));
@@ -17,6 +17,7 @@ function reset(options = {}) {
   return {
     scenario: options.scenario ?? "partial",
     rejectNextOrder: options.rejectNextOrder ?? false,
+    configurationVersion: options.configurationVersion,
     loseOrder: options.loseOrder ?? false,
     loseCancel: options.loseCancel ?? false,
     holdReturn: options.holdReturn ?? false,
@@ -39,7 +40,7 @@ async function readBody(request) {
   return body;
 }
 
-function order(sequence, input, adjustments = {}) {
+function order(sequence, input, adjustments = {}, marketId = baselineMarketId) {
   return {
     orderId: orderId(sequence),
     userId,
@@ -92,7 +93,7 @@ function fills(url, orderRecord) {
   return {
     code: "ORDER_FOUND",
     orderId: orderRecord.orderId,
-    marketId,
+    marketId: orderRecord.marketId,
     fills: history ? [nextPage ? fill("2", "PENDING") : fill("1", "COMPLETED")]
       : state.scenario === "partial" ? [fill("1", "COMPLETED")] : [],
     nextCursor: history && !nextPage ? { resultSequence: raw(highSequence), engineSequence: raw("9007199254740995") } : null,
@@ -114,7 +115,7 @@ function fillOlderOrder() {
   });
 }
 
-function acceptCommand(path, body) {
+function acceptCommand(path, body, marketId) {
   const sequence = body.sequence.toString();
   const cancel = path.endsWith("/cancel");
   let outcome = { status: "ACCEPTED", userId, channel: 0, epoch: raw(1), sequence: body.sequence, marketId };
@@ -122,7 +123,7 @@ function acceptCommand(path, body) {
     const id = path.split("/").at(-2);
     const target = state.orders.get(id) ?? (state.scenario === "history" && id === orderId(olderHistorySequence)
       ? historyOrder(olderHistorySequence) : undefined);
-    if (!target) throw new Error("cancel sent before order exists");
+    if (target?.marketId !== marketId) throw new Error("cancel sent to a different market");
     state.orders.set(target.orderId, {
       ...target, state: "CANCELLED", financialStatus: "PENDING", pendingReason: "SETTLEMENT",
       remainingQuantity: raw(0), cancelledQuantity: raw(200000000),
@@ -133,7 +134,7 @@ function acceptCommand(path, body) {
     const changes = state.scenario === "partial"
       ? { state: "PARTIALLY_FILLED", filledQuantity: raw(100000000), remainingQuantity: raw(200000000) }
       : { state: "MATCHING_PENDING", financialStatus: "PENDING" };
-    const submittedOrder = order(sequence, body, changes);
+    const submittedOrder = order(sequence, body, changes, marketId);
     state.orders.set(submittedOrder.orderId, submittedOrder);
     state.booked++;
     outcome = { ...outcome, orderId: submittedOrder.orderId, admissionSequence: submittedOrder.admissionSequence };
@@ -164,6 +165,7 @@ export async function handleTradingFixture(request, response, url, json) {
       if (command.op === "fillOlderOrder") fillOlderOrder();
       if (command.op === "catchingUp") state.catchingUp = command.enabled;
       if (command.op === "rejectNextOrder") state.rejectNextOrder = true;
+      if (command.op === "configurationVersion") state.configurationVersion = command.value;
     }
     json(response, {
       calls: state.calls, booked: state.booked, returned: state.returned, retiredThrough: state.retiredThrough,
@@ -171,8 +173,10 @@ export async function handleTradingFixture(request, response, url, json) {
     return true;
   }
 
+  const marketId = marketOrdersPath.exec(path)?.[1];
+  const submittingOrder = marketId && path === api + "/markets/" + marketId + "/orders";
   if (path !== channel + "/epoch" && path !== channel + "/ack" && path !== listPath &&
-      path !== orderPath && !path.startsWith(orderPath + "/") && !path.startsWith(balancesPath)) return false;
+      !marketId && !path.startsWith(balancesPath)) return false;
 
   if (request.method === "POST") {
     const payload = await readBody(request);
@@ -200,7 +204,7 @@ export async function handleTradingFixture(request, response, url, json) {
     } else {
       const key = body.sequence.toString();
       const previous = state.receipts.get(key);
-      if (path === orderPath && state.rejectNextOrder) {
+      if (submittingOrder && state.rejectNextOrder) {
         state.rejectNextOrder = false;
         json(response, {
           status: "NOT_SUBMITTED", reason: "INVALID_REQUEST", userId, channel: 0, epoch: raw(1),
@@ -213,14 +217,18 @@ export async function handleTradingFixture(request, response, url, json) {
           previous.delivered = true;
           json(response, previous.outcome, 202);
         }
+      } else if (state.configurationVersion && body.expectedConfigurationVersion.toString() !== state.configurationVersion) {
+        json(response, {
+          status: "EXECUTION_CONTEXT_MISMATCH", userId, channel: 0, epoch: raw(1), sequence: body.sequence, marketId,
+        }, 409);
       } else if (!state.issued || body.epoch?.toString() !== "1" || body.channel?.toString() !== "0" ||
           key !== String(state.receipts.size + 1)) {
         json(response, { status: "INVALID_REQUEST" }, 400);
       } else {
-        const lose = path === orderPath ? state.loseOrder : state.loseCancel;
-        const outcome = acceptCommand(path, body);
+        const lose = submittingOrder ? state.loseOrder : state.loseCancel;
+        const outcome = acceptCommand(path, body, marketId);
         state.receipts.set(key, { path, payload, outcome, delivered: !lose });
-        if (lose && path === orderPath) {
+        if (lose && submittingOrder) {
           json(response, { ...outcome, status: "OUTCOME_UNKNOWN", orderId: null, admissionSequence: null }, 504);
         } else if (lose) {
           response.destroy();
@@ -247,7 +255,7 @@ export async function handleTradingFixture(request, response, url, json) {
     const id = path.endsWith("/fills") ? path.split("/").at(-2) : path.split("/").at(-1);
     const record = state.orders.get(id) ??
       (state.scenario === "history" ? historyOrder(id.slice(2).replace(/^0+/, "")) : undefined);
-    if (!record) {
+    if (!record || record.marketId !== marketId) {
       json(response, { code: "ORDER_NOT_FOUND_AS_OF", coveredAdmissionSequence: raw(highSequence) }, 404);
     } else if (path.endsWith("/fills")) {
       json(response, fills(url, record));

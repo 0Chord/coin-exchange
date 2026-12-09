@@ -5,7 +5,16 @@ import { handleTradingFixture } from "./trading-fixture.mjs";
 
 const port = Number(process.env.FIXTURE_PORT ?? 17843);
 const api = "/api/trading/v3";
-const marketPath = api + "/markets/BTC-USDT";
+const marketPath = api + "/markets/";
+const defaultMarket = {
+  marketId: "BTC-USDT", baseAssetId: "BTC", quoteAssetId: "USDT",
+  baseAssetScale: 8, quoteAssetScale: 6, priceTick: "5", quantityStep: "20000000", marketOrderEnabled: true,
+};
+const marketPrices = {
+  "SUI-BTC": "1250000",
+  "SUI-KRW": "2400",
+  "SUI-USDT": "2000000",
+};
 const baseTime = Date.parse("2026-12-07T05:32:00Z");
 const minute = 60_000;
 const monday = Date.UTC(1970, 0, 5);
@@ -56,6 +65,10 @@ function defaultState() {
   return {
     pauseSnapshots: false,
     subscriptions: 0,
+    subscriptionRequests: [],
+    catalog: { configurationVersion: "1", markets: [defaultMarket] },
+    catalogCode: undefined,
+    emptyMarkets: new Set(),
     hosts: [],
     originMismatches: 0,
     book: { asOfMatchingResultSequence: "103", asks: levels("ask"), bids: levels("bid") },
@@ -70,9 +83,30 @@ function send(socket, frame) {
   if (socket.readyState === 1) socket.send(JSON.stringify(frame));
 }
 
+function bookFor(marketId) {
+  if (marketId === defaultMarket.marketId) return state.book;
+  const price = marketPrices[marketId] ?? "1000000";
+  const bids = state.emptyMarkets.has(marketId) ? [] : [{ price, quantity: "1000000000" }];
+  return { asOfMatchingResultSequence: "1", asks: [], bids };
+}
+
+function candlesFor(marketId, interval) {
+  if (marketId === defaultMarket.marketId) return candles(interval);
+  if (state.emptyMarkets.has(marketId)) return [];
+  const price = marketPrices[marketId] ?? "1000000";
+  return [{
+    startedAt: new Date(bucket(interval, 0)).toISOString(),
+    open: price, high: price, low: price, close: price, volume: "1000000000",
+  }];
+}
+
+function settlementThrough(marketId) {
+  return marketId === defaultMarket.marketId ? "10" : "1";
+}
+
 function sendSnapshots(socket, subscription) {
-  const { id, interval } = subscription;
-  send(socket, { type: "snapshot", subscriptionId: id, topic: "orderBook", state: "ready", ...state.book });
+  const { id, interval, marketId } = subscription;
+  send(socket, { type: "snapshot", subscriptionId: id, topic: "orderBook", state: "ready", ...bookFor(marketId) });
   send(socket, {
     type: "snapshot",
     subscriptionId: id,
@@ -81,9 +115,9 @@ function sendSnapshots(socket, subscription) {
     interval,
     from: new Date(bucket(interval, -59)).toISOString(),
     to: new Date(bucket(interval, 1)).toISOString(),
-    asOfSettlementResultSequence: "10",
-    sourceSettlementResultSequence: "10",
-    candles: candles(interval),
+    asOfSettlementResultSequence: settlementThrough(marketId),
+    sourceSettlementResultSequence: settlementThrough(marketId),
+    candles: candlesFor(marketId, interval),
   });
 }
 
@@ -93,14 +127,19 @@ sockets.on("connection", (socket, request) => {
   if (!state.hosts.includes(request.headers.host)) state.hosts.push(request.headers.host);
   socket.on("message", (raw) => {
     const msg = JSON.parse(raw.toString());
-    if (msg.op !== "replaceSubscription" || msg.marketId !== "BTC-USDT" ||
+    if (state.catalogCode) {
+      send(socket, { type: "error", subscriptionId: msg.subscriptionId, code: "marketCatalogUnavailable" });
+      return;
+    }
+    if (msg.op !== "replaceSubscription" || !state.catalog.markets.some(({ marketId }) => marketId === msg.marketId) ||
         !Array.isArray(msg.topics) || !msg.topics.includes("orderBook") || !msg.topics.includes("candles") ||
         !(msg.interval in durations || msg.interval === "1mo" || msg.interval === "1y")) {
       send(socket, { type: "error", subscriptionId: msg.subscriptionId, code: "invalidSubscription" });
       return;
     }
     state.subscriptions++;
-    const subscription = { id: msg.subscriptionId, interval: msg.interval };
+    const subscription = { id: msg.subscriptionId, marketId: msg.marketId, interval: msg.interval };
+    state.subscriptionRequests.push(subscription);
     clients.set(socket, subscription);
     send(socket, { type: "subscribed", subscriptionId: subscription.id });
     if (!state.pauseSnapshots) sendSnapshots(socket, subscription);
@@ -134,6 +173,11 @@ const server = createServer(async (request, response) => {
         state = defaultState();
       }
       if (command.op === "pauseSnapshots") state.pauseSnapshots = command.enabled;
+      if (command.op === "setCatalog") {
+        state.catalog = command.catalog ?? state.catalog;
+        state.catalogCode = command.code;
+      }
+      if (command.op === "emptyMarket") state.emptyMarkets.add(command.marketId);
       if (command.op === "disconnect") {
         for (const socket of clients.keys()) socket.close(1012);
       }
@@ -147,33 +191,43 @@ const server = createServer(async (request, response) => {
       subscribers: [...clients.values()].filter(Boolean).length,
       connections: clients.size,
       subscriptions: state.subscriptions,
+      subscriptionRequests: state.subscriptionRequests,
       hosts: state.hosts,
       originMismatches: state.originMismatches,
     });
   }
-  if (url.pathname === marketPath + "/trades/latest") {
+  if (url.pathname === api + "/markets") {
+    return state.catalogCode ? json(response, { code: state.catalogCode }, 503) : json(response, state.catalog);
+  }
+  const [, marketId, resource] = /^(.+?)\/(.*)$/.exec(url.pathname.slice(marketPath.length)) ?? [];
+  const market = url.pathname.startsWith(marketPath) && state.catalog.markets.some((entry) => entry.marketId === marketId);
+  if (market && resource === "trades/latest") {
+    if (state.emptyMarkets.has(marketId)) {
+      return json(response, { code: "NO_SETTLED_TRADE_AS_OF", asOfSettlementResultSequence: raw(settlementThrough(marketId)) });
+    }
     return json(response, {
       code: "LATEST_SETTLED_TRADE",
-      asOfSettlementResultSequence: raw("10"),
-      trade: { price: raw("67248600000"), quantity: raw("7400000"), settledAt: "2026-12-07T05:32:18Z" },
+      asOfSettlementResultSequence: raw(settlementThrough(marketId)),
+      trade: { price: raw(marketPrices[marketId] ?? "67248600000"), quantity: raw("7400000"), settledAt: "2026-12-07T05:32:18Z" },
     });
   }
-  if (url.pathname === marketPath + "/order-book") {
+  if (market && resource === "order-book") {
+    const book = bookFor(marketId);
     return json(response, {
       code: "ORDER_BOOK_FOUND",
-      asOfMatchingResultSequence: raw(state.book.asOfMatchingResultSequence),
-      asks: state.book.asks.map(({ price, quantity }) => ({ price: raw(price), quantity })),
-      bids: state.book.bids.map(({ price, quantity }) => ({ price: raw(price), quantity })),
+      asOfMatchingResultSequence: raw(book.asOfMatchingResultSequence),
+      asks: book.asks.map(({ price, quantity }) => ({ price: raw(price), quantity })),
+      bids: book.bids.map(({ price, quantity }) => ({ price: raw(price), quantity })),
     });
   }
-  if (url.pathname === marketPath + "/candles") {
+  if (market && resource === "candles") {
     const interval = url.searchParams.get("interval") ?? "1m";
     return json(response, {
       code: "CANDLES_FOUND",
       interval,
-      asOfSettlementResultSequence: raw("10"),
-      sourceSettlementResultSequence: raw("10"),
-      candles: candles(interval).map(({ startedAt, open, high, low, close, volume }) => ({
+      asOfSettlementResultSequence: raw(settlementThrough(marketId)),
+      sourceSettlementResultSequence: raw(settlementThrough(marketId)),
+      candles: candlesFor(marketId, interval).map(({ startedAt, open, high, low, close, volume }) => ({
         startedAt, open: raw(open), high: raw(high), low: raw(low), close: raw(close), volume,
       })),
     });

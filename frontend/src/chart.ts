@@ -42,13 +42,13 @@ function axisTime(index: number, interval: Interval) {
   return hourMinute.format(time);
 }
 
-function pointLabel(candle: Candle, interval: Interval) {
+function pointLabel(candle: Candle, interval: Interval, baseAssetScale: number, quoteAssetScale: number) {
   return `<span>${new Date(candle.startedAt).toISOString().slice(0, 10)} ${hourMinute.format(candle.startedAt)} · ${intervals[interval]}봉</span>
-    <span>시 <b>${priceText(candle.open)}</b></span>
-    <span>고 <b>${priceText(candle.high)}</b></span>
-    <span>저 <b>${priceText(candle.low)}</b></span>
-    <span>종 <b>${priceText(candle.close)}</b></span>
-    <span>거래량 <b>${quantityText(candle.volume)}</b></span>`;
+    <span>시 <b>${priceText(candle.open, quoteAssetScale)}</b></span>
+    <span>고 <b>${priceText(candle.high, quoteAssetScale)}</b></span>
+    <span>저 <b>${priceText(candle.low, quoteAssetScale)}</b></span>
+    <span>종 <b>${priceText(candle.close, quoteAssetScale)}</b></span>
+    <span>거래량 <b>${quantityText(candle.volume, baseAssetScale)}</b></span>`;
 }
 
 function ratio(numerator: bigint, denominator: bigint) {
@@ -70,6 +70,8 @@ export function createChart(
   plot: SVGSVGElement,
   area: HTMLElement,
   readout: HTMLElement,
+  baseAssetScale: number,
+  quoteAssetScale: number,
 ) {
   let series: CandleSeries | undefined;
   let interval: Interval = "1m";
@@ -97,7 +99,7 @@ export function createChart(
     const upper = high + padding;
     const lower = low > padding ? low - padding : 0n;
     const prices = priceTicks(lower, upper);
-    const longestLabel = Math.max(...prices.map((price) => priceText(price).length), priceText(latest.close).length);
+    const longestLabel = Math.max(...prices.map((price) => priceText(price, quoteAssetScale).length), priceText(latest.close, quoteAssetScale).length);
     const axisWidth = longestLabel * 6.6 + 12;
     const edge = width - axisWidth;
     const left = 7;
@@ -119,7 +121,7 @@ export function createChart(
       const row = y(value);
       layers.push(`<path class="chart-grid" d="M${left} ${row}H${edge}"/>`);
       if (Math.abs(row - lastY) > 13) {
-        layers.push(`<text class="axis-text price-tick" x="${edge + 8}" y="${row + 3.5}">${priceText(value)}</text>`);
+        layers.push(`<text class="axis-text price-tick" x="${edge + 8}" y="${row + 3.5}">${priceText(value, quoteAssetScale)}</text>`);
       }
     }
     const ticks = width < 410 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
@@ -158,10 +160,10 @@ export function createChart(
       layers.push(`<path class="crosshair" d="M${selectedPoint.x} ${top}V${bottom}"/>`);
     }
     layers.push(`<rect class="last-label-fill" x="${edge + 1}" y="${lastY - 9}" width="${axisWidth - 2}" height="18"/>
-      <text class="last-label" x="${edge + 8}" y="${lastY + 3.5}">${priceText(latest.close)}</text>`);
+      <text class="last-label" x="${edge + 8}" y="${lastY + 3.5}">${priceText(latest.close, quoteAssetScale)}</text>`);
 
     plot.innerHTML = layers.join("");
-    readout.innerHTML = pointLabel(selected, interval);
+    readout.innerHTML = pointLabel(selected, interval, baseAssetScale, quoteAssetScale);
   }
 
   function movePointer(event: PointerEvent) {

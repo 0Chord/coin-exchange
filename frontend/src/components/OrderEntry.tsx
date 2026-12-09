@@ -1,16 +1,18 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { priceText, quantityText } from "../format";
+import type { Market } from "../market-catalog";
 import { parseTradingAmount, type OrderInput, type TradeBalance, type TradeReading } from "../trading-client";
 import { PriceText } from "./PriceText";
 
 type Props = {
-  balances: Record<"BTC" | "USDT", TradeReading<TradeBalance>>;
+  market: Market;
+  balances: ReadonlyMap<string, TradeReading<TradeBalance>>;
   disabled: boolean;
   commandStatus: ReactNode;
   onOrder: (input: OrderInput) => void;
 };
 
-export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props) {
+export function OrderEntry({ market, balances, disabled, commandStatus, onOrder }: Props) {
   const [side, setSide] = useState<OrderInput["side"]>("BUY");
   const [orderType, setOrderType] = useState<OrderInput["orderType"]>("LIMIT");
   const [timeInForce, setTimeInForce] = useState<OrderInput["timeInForce"]>("GTC");
@@ -28,22 +30,30 @@ export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props
     event.preventDefault();
     const input: OrderInput = { side, orderType, timeInForce: limit ? timeInForce : "IOC" };
     if (limit) {
-      input.price = parseTradingAmount(price, 6);
+      input.price = parseTradingAmount(price, market.quoteAssetScale);
       if (!input.price) {
-        setError("가격을 소수점 6자리 이내의 양수로 입력하세요.");
+        setError("가격은 소수점 " + market.quoteAssetScale + "자리 이내의 양수여야 합니다.");
+        return;
+      }
+      if (BigInt(input.price) % BigInt(market.priceTick) !== 0n) {
+        setError("마켓의 호가 간격에 맞춰 가격을 입력하세요.");
         return;
       }
     }
     if (marketBuy) {
-      input.quoteBudget = parseTradingAmount(budget, 6);
+      input.quoteBudget = parseTradingAmount(budget, market.quoteAssetScale);
       if (!input.quoteBudget) {
-        setError("예산을 소수점 6자리 이내의 양수로 입력하세요.");
+        setError("예산은 소수점 " + market.quoteAssetScale + "자리 이내의 양수여야 합니다.");
         return;
       }
     } else {
-      input.quantity = parseTradingAmount(quantity, 8);
+      input.quantity = parseTradingAmount(quantity, market.baseAssetScale);
       if (!input.quantity) {
-        setError("수량을 소수점 8자리 이내의 양수로 입력하세요.");
+        setError("수량은 소수점 " + market.baseAssetScale + "자리 이내의 양수여야 합니다.");
+        return;
+      }
+      if (BigInt(input.quantity) % BigInt(market.quantityStep) !== 0n) {
+        setError("마켓의 수량 간격에 맞춰 입력하세요.");
         return;
       }
     }
@@ -68,9 +78,12 @@ export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props
     <section className="trade-entry" aria-labelledby="trade-entry-heading">
       <h2 id="trade-entry-heading" className="trade-heading">주문 입력</h2>
       <div className="trade-balances" aria-label="자산 잔고">
-        {(["BTC", "USDT"] as const).map((asset) => {
-          const reading = balances[asset];
-          const format = asset === "BTC" ? quantityText : priceText;
+        {[
+          { asset: market.baseAssetId, scale: market.baseAssetScale },
+          { asset: market.quoteAssetId, scale: market.quoteAssetScale },
+        ].map(({ asset, scale }) => {
+          const reading = balances.get(asset) ?? { status: "waiting" };
+          const format = (value: string) => asset === market.baseAssetId ? quantityText(value, scale) : priceText(value, scale);
           return (
             <div className="trade-balance" key={asset} role="group" aria-label={asset + " 잔고"}>
               <strong>{asset}</strong>
@@ -95,7 +108,7 @@ export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props
           </div>
           <div className="trade-choice trade-types" role="group" aria-label="주문 방식">
             <button type="button" aria-pressed={limit} onClick={() => update(() => setOrderType("LIMIT"))}>지정가</button>
-            <button type="button" aria-pressed={!limit} onClick={() => update(() => setOrderType("MARKET"))}>시장가</button>
+            <button type="button" disabled={!market.marketOrderEnabled} aria-pressed={!limit} onClick={() => update(() => setOrderType("MARKET"))}>시장가</button>
           </div>
           <div className="trade-fields">
             {limit && (
@@ -114,7 +127,7 @@ export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props
                 <label htmlFor="trade-price">주문 가격</label>
                 <div className="trade-number">
                   <input id="trade-price" type="text" inputMode="decimal" value={price} onChange={(event) => update(() => setPrice(event.target.value))} />
-                  <span aria-hidden="true">USDT</span>
+                  <span aria-hidden="true">{market.quoteAssetId}</span>
                 </div>
               </div>
             )}
@@ -123,7 +136,7 @@ export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props
                 <label htmlFor="trade-budget">주문 예산</label>
                 <div className="trade-number">
                   <input id="trade-budget" type="text" inputMode="decimal" value={budget} onChange={(event) => update(() => setBudget(event.target.value))} />
-                  <span aria-hidden="true">USDT</span>
+                  <span aria-hidden="true">{market.quoteAssetId}</span>
                 </div>
               </div>
             ) : (
@@ -131,7 +144,7 @@ export function OrderEntry({ balances, disabled, commandStatus, onOrder }: Props
                 <label htmlFor="trade-quantity">주문 수량</label>
                 <div className="trade-number">
                   <input id="trade-quantity" type="text" inputMode="decimal" value={quantity} onChange={(event) => update(() => setQuantity(event.target.value))} />
-                  <span aria-hidden="true">BTC</span>
+                  <span aria-hidden="true">{market.baseAssetId}</span>
                 </div>
               </div>
             )}

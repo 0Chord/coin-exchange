@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { priceText, quantityText } from "../format";
+import { assetAmountText } from "../format";
+import { marketLabel, type Market, type MarketCatalog } from "../market-catalog";
 import {
-  createTradingClient, type OrderInput, type TradeBalance, type TradeCommandResult,
+  createTradingClient, type OrderReference, type TradeBalance, type TradeCommandResult,
   type TradeOrder, type TradeReading, type TradingClient,
 } from "../trading-client";
 import "../trading.css";
@@ -10,7 +11,7 @@ import { PriceText } from "./PriceText";
 import { keepPrevious, orderStateLabel, TradingOrderDetail } from "./TradingOrderDetail";
 
 type OrderPage = NonNullable<Awaited<ReturnType<TradingClient["orders"]>>["data"]>;
-type Selection = { orderId: string; admissionSequence?: string };
+type Selection = OrderReference & { admissionSequence?: string };
 type Intent = "order" | "cancel";
 
 const activeOrderStates = new Set(["MATCHING_PENDING", "RESTING", "PARTIALLY_FILLED"]);
@@ -18,7 +19,7 @@ const historicalOrdersPerPoll = 4;
 
 const commandErrorLabel: Record<string, string> = {
   INSUFFICIENT_BALANCE: "주문에 필요한 잔고가 부족합니다.",
-  EXECUTION_CONTEXT_MISMATCH: "주문 설정 버전이 맞지 않습니다. 개발 환경 설정을 확인하세요.",
+  EXECUTION_CONTEXT_MISMATCH: "마켓 설정이 바뀌었습니다. 다시 확인한 뒤 주문해 주세요.",
   INVALID_INPUT: "주문 입력값을 확인하세요.",
   INVALID_REQUEST: "주문 조건과 입력값을 확인하세요.",
   MISSING_SESSION: "기존 주문 세션을 찾을 수 없습니다. 주문을 시작한 브라우저에서 다시 시도하세요.",
@@ -41,19 +42,27 @@ function commandText({ status, code }: TradeCommandResult, intent: Intent) {
   return commandErrorLabel[code] ?? (status === "rejected" ? "요청이 거절됐습니다." : "요청을 보낼 수 없습니다.") + " (" + code + ")";
 }
 
-export function TradingPanel({ userId, children }: { userId: string; children: ReactNode }) {
+type Props = {
+  userId: string;
+  market?: Market;
+  catalog?: MarketCatalog;
+  catalogReady: boolean;
+  refreshCatalog: () => void;
+  children: ReactNode;
+};
+
+export function TradingPanel({ userId, market, catalog, catalogReady, refreshCatalog, children }: Props) {
   const client = useMemo(() => createTradingClient(userId), [userId]);
   const [latest, setLatest] = useState<TradeReading<OrderPage>>({ status: "waiting" });
   const [history, setHistory] = useState<OrderPage>();
   const [historyError, setHistoryError] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [balances, setBalances] = useState<Record<"BTC" | "USDT", TradeReading<TradeBalance>>>({
-    BTC: { status: "waiting" },
-    USDT: { status: "waiting" },
-  });
+  const [balances, setBalances] = useState(() => new Map<string, TradeReading<TradeBalance>>());
+  const baseAssetId = market?.baseAssetId;
+  const quoteAssetId = market?.quoteAssetId;
   const [selected, setSelected] = useState<Selection | undefined>(() => {
-    const pendingOrderId = client.pending()?.orderId;
-    return pendingOrderId ? { orderId: pendingOrderId } : client.lastOrder();
+    const pending = client.pending();
+    return pending?.orderId ? { marketId: pending.marketId, orderId: pending.orderId } : client.lastOrder();
   });
   const [pending, setPending] = useState(() => client.pending());
   const [command, setCommand] = useState<{ intent: Intent; orderId?: string; result?: TradeCommandResult }>();
@@ -87,7 +96,7 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
         .slice(0, historicalOrdersPerPoll);
       if (candidates.length === 0) return;
 
-      const results = await Promise.all(candidates.map((order) => client.order(order.orderId, order.admissionSequence, signal)));
+      const results = await Promise.all(candidates.map((order) => client.order(order, order.admissionSequence, signal)));
       if (signal.aborted) return;
       lastRefreshedOrderId.current = candidates.at(-1)?.orderId;
       const updatedOrders = new Map<string, TradeOrder>();
@@ -99,12 +108,22 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
       }
     }
     async function poll() {
-      const [orders, btc, usdt] = await Promise.all([
-        client.orders(undefined, signal), client.balance("BTC", signal), client.balance("USDT", signal),
+      const assets = baseAssetId && quoteAssetId ? [baseAssetId, quoteAssetId] : [];
+      const [orders, balanceResults] = await Promise.all([
+        client.orders(undefined, signal),
+        Promise.all(assets.map(async (asset) => ({ asset, reading: await client.balance(asset, signal) }))),
       ]);
       if (signal.aborted) return;
       setLatest((current) => keepPrevious(current, orders));
-      setBalances((current) => ({ BTC: keepPrevious(current.BTC, btc), USDT: keepPrevious(current.USDT, usdt) }));
+      if (balanceResults.length) {
+        setBalances((current) => {
+          const updated = new Map(current);
+          for (const { asset, reading } of balanceResults) {
+            updated.set(asset, keepPrevious(current.get(asset) ?? { status: "waiting" }, reading));
+          }
+          return updated;
+        });
+      }
       if (orders.data) {
         const newestOrders = orders.data.orders;
         newestIds = new Set(newestOrders.map((order) => order.orderId));
@@ -128,7 +147,7 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
       window.clearTimeout(timer);
       window.removeEventListener("storage", syncPending);
     };
-  }, [client, refresh]);
+  }, [client, refresh, baseAssetId, quoteAssetId]);
 
   useEffect(() => () => historyRequest.current?.abort(), [client]);
 
@@ -168,9 +187,11 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
       const result = await execute();
       setPending(client.pending());
       setCommand({ intent, orderId, result });
-      if (result.status === "accepted" && result.orderId) {
-        const orderId = result.orderId;
+      if (result.code === "EXECUTION_CONTEXT_MISMATCH") refreshCatalog();
+      if (result.status === "accepted" && result.orderId && result.marketId) {
+        const { marketId, orderId } = result;
         setSelected((current) => ({
+          marketId,
           orderId,
           admissionSequence: result.admissionSequence ??
             (current?.orderId === orderId ? current.admissionSequence : undefined),
@@ -186,7 +207,9 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
 
   const rows = history?.orders ?? latest.data?.orders ?? [];
   const canLoadMore = history ? history.nextCursor !== undefined : latest.data?.nextCursor !== undefined;
-  const actionsDisabled = sending || pending !== undefined;
+  const configurationVersion = catalogReady ? catalog?.configurationVersion : undefined;
+  const selectedMarket = catalog?.markets.find(({ marketId }) => marketId === selected?.marketId);
+  const actionsDisabled = sending || pending !== undefined || configurationVersion === undefined;
   const intent = pending?.kind ?? command?.intent;
   const targetOrder = pending ? pending.orderId : command?.orderId;
   const cancelInDetail = intent === "cancel" && targetOrder !== undefined && targetOrder === selected?.orderId;
@@ -210,10 +233,20 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
   const showStatusInEntry = !cancelInDetail && (intent !== "cancel" || Boolean(pending) || sending);
 
   return (
-    <section className="trading-workspace" id="trading-panel" aria-label="BTC-USDT 거래">
+    <section className="trading-workspace" id="trading-panel" aria-label={market ? marketLabel(market) + " 거래" : "거래"}>
       {children}
-      <OrderEntry balances={balances} disabled={actionsDisabled} commandStatus={showStatusInEntry ? commandStatus : undefined}
-        onOrder={(input) => void send("order", () => client.submit(input))} />
+      {market ? (
+        <OrderEntry
+          key={market.marketId + ":" + catalog?.configurationVersion}
+          market={market}
+          balances={balances}
+          disabled={actionsDisabled}
+          commandStatus={showStatusInEntry ? commandStatus : undefined}
+          onOrder={(input) => {
+            if (configurationVersion) void send("order", () => client.submit(market.marketId, configurationVersion, input));
+          }}
+        />
+      ) : showStatusInEntry && <div className="trade-entry">{commandStatus}</div>}
       <section className="trade-history" aria-labelledby="trade-history-heading">
         <h2 id="trade-history-heading" className="trade-heading">내 주문</h2>
         <div className="trade-history-content">
@@ -228,20 +261,24 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
                 const type = order.orderType === "LIMIT" ? "지정가" : "시장가";
                 const state = orderStateLabel[order.state] ?? order.state;
                 const amounts: string[] = [];
-                if (order.price !== undefined) amounts.push(priceText(order.price) + " USDT");
-                if (order.quoteBudget !== undefined) amounts.push(priceText(order.quoteBudget) + " USDT");
-                if (order.initialQuantity !== undefined) amounts.push(quantityText(order.initialQuantity) + " BTC");
+                const orderMarket = catalog?.markets.find(({ marketId }) => marketId === order.marketId);
+                if (orderMarket) {
+                  const { baseAssetId: base, quoteAssetId: quote } = orderMarket;
+                  if (order.price !== undefined) amounts.push(assetAmountText(order.price, quote, orderMarket));
+                  if (order.quoteBudget !== undefined) amounts.push(assetAmountText(order.quoteBudget, quote, orderMarket));
+                  if (order.initialQuantity !== undefined) amounts.push(assetAmountText(order.initialQuantity, base, orderMarket));
+                }
                 return (
                   <li key={order.orderId}>
                     <button
                       type="button"
                       aria-label={["주문 상세", order.orderId, side, type, order.timeInForce, state, ...amounts].join(" ")}
                       aria-pressed={selected?.orderId === order.orderId}
-                      onClick={() => setSelected({ orderId: order.orderId, admissionSequence: order.admissionSequence })}
+                      onClick={() => setSelected({ marketId: order.marketId, orderId: order.orderId, admissionSequence: order.admissionSequence })}
                     >
                       <span>
                         <strong className={order.side === "BUY" ? "trade-buy" : "trade-sell"}>{side}</strong>
-                        {" "}{type}{" "}{order.timeInForce}
+                        {" "}{type}{" "}{order.timeInForce}{" "}{orderMarket ? marketLabel(orderMarket) : order.marketId}
                       </span>
                       <span>{state}</span>
                       <span className="trade-order-amount">
@@ -260,10 +297,19 @@ export function TradingPanel({ userId, children }: { userId: string; children: R
             </button>
           )}
           {selected?.orderId && (
-            <TradingOrderDetail key={selected.orderId} client={client} selected={selected} refresh={refresh}
-              actionsDisabled={actionsDisabled} cancellationRequested={requestedCancellations.has(selected.orderId)}
+            <TradingOrderDetail
+              key={selected.marketId + ":" + selected.orderId}
+              client={client}
+              selected={selected}
+              market={selectedMarket}
+              refresh={refresh}
+              actionsDisabled={actionsDisabled || !selectedMarket}
+              cancellationRequested={requestedCancellations.has(selected.orderId)}
               cancellationStatus={cancelInDetail ? commandStatus : undefined}
-              onCancel={(orderId) => void send("cancel", () => client.cancel(orderId), orderId)} />
+              onCancel={(orderId) => {
+                if (configurationVersion) void send("cancel", () => client.cancel(selected, configurationVersion), orderId);
+              }}
+            />
           )}
         </div>
       </section>
