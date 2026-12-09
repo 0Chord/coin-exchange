@@ -702,6 +702,17 @@ class SplitFundsTradingHttpTest {
                                 size.exitCode == 0 && size.stdout.trim() == "0"
                             }
                             assertEquals(setOf(URI.create(redisUrl).port), redis.livePorts())
+                            val catalogRequest =
+                                HttpRequest
+                                    .newBuilder(
+                                        URI.create("$urlB/api/trading/v3/markets"),
+                                    ).timeout(Duration.ofSeconds(3))
+                                    .GET()
+                                    .build()
+                            await("공개 WAS B가 재기동한 Redis에 연결해 빈 목록을 읽는다") {
+                                val catalog = http.send(catalogRequest, HttpResponse.BodyHandlers.ofString())
+                                catalog.statusCode() == 503 && json.readTree(catalog.body()).path("code").asString() == "QUERY_NOT_READY"
+                            }
                             MarketDataSocketProbe(http, urlB, json).use { cold ->
                                 cold.subscribe("cold-b")
                                 assertMarketDataStatus(cold, "cold-b", "orderBook", "notReady")
@@ -2935,7 +2946,8 @@ class SplitFundsTradingHttpTest {
         assertEquals("READY", jdbc.queryForObject("select lifecycle from order_query.query_progress", String::class.java))
         // 이전 WAS의 READY가 남아 있어도 새 WAS가 원본 검증을 커밋하기 전에는 금액을 내주지 않는다.
         withLockedQueryRow(jdbc, "select 1 from order_query.feed_consumer where namespace = '41:42' for update") { unlock ->
-            archiveBalanceWas(harness, 1).use { restarted ->
+            val archiveWarnings = "--logging.level.${ArchiveOrderQueryFeedWorker::class.java.name}=WARN"
+            archiveBalanceWas(harness, 1, extraArgs = arrayOf(archiveWarnings)).use { restarted ->
                 val url = wasUrl(restarted)
                 try {
                     awaitBalanceUnavailable(http, url, "QUERY_NOT_READY")
@@ -2950,7 +2962,17 @@ class SplitFundsTradingHttpTest {
                     assertFailsWith<DataAccessException> { jdbc.queryForObject("select 1", Int::class.java) }
                     awaitBalanceUnavailable(http, url, "QUERY_UNAVAILABLE")
                 }
-                awaitBalance(http, url, "USDT", sequence = 4, available = 1_000, reserved = 0)
+                await("재개한 PostgreSQL에서 새 JDBC 연결과 조회를 할 수 있다") {
+                    runCatching { jdbc.queryForObject("select 1", Int::class.java) }.getOrNull() == 1
+                }
+                val archive = restarted.getBean(ArchiveOrderQueryFeedWorker::class.java)
+                awaitBalance(http, url, "USDT", sequence = 4, available = 1_000, reserved = 0, detail = {
+                    val lifecycle =
+                        runCatching {
+                            jdbc.queryForObject("select lifecycle from order_query.query_progress", String::class.java)
+                        }
+                    "PostgreSQL 조회 상태=$lifecycle, Archive 잔고 상태=${archive.balanceStatus}"
+                })
                 verifyBalanceProjectionFailure(harness, http, url)
             }
         }
@@ -3120,9 +3142,12 @@ class SplitFundsTradingHttpTest {
         available: Long,
         reserved: Long,
         userId: String = "buyer",
+        detail: () -> String = { "" },
     ) {
         var last: HttpResponse<String>? = null
-        await("$userId $asset 잔고 $available/$reserved, 원장 $sequence", { "마지막 응답 ${last?.statusCode()}: ${last?.body()}" }) {
+        await("$userId $asset 잔고 $available/$reserved, 원장 $sequence", {
+            "마지막 응답 ${last?.statusCode()}: ${last?.body()} ${detail()}"
+        }) {
             val response = getBalance(http, url, asset, userId = userId)
             last = response
             val body = json.readTree(response.body())

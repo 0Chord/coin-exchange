@@ -237,8 +237,15 @@ class DevelopmentMarketSettingsTest {
         val korean = "[${market(id = "가")}]".padEnd(65_535)
         assertEquals(65_537, korean.toByteArray(Charsets.UTF_8).size)
         assertInvalid(korean)
-        assertEquals(32, read((1..32).joinToString(",", "[", "]") { market("M$it") }).all().size)
-        assertInvalid((1..33).joinToString(",", "[", "]") { market("M$it") })
+
+        fun distinctMarkets(count: Int): String =
+            (1..count).joinToString(",", "[", "]") { assetNumber ->
+                val asset = "ASSET$assetNumber"
+                market(id = "$asset-USDT", asset = asset)
+            }
+
+        assertEquals(32, read(distinctMarkets(32)).all().size)
+        assertInvalid(distinctMarkets(33))
     }
 
     private fun assertInvalid(json: String) {

@@ -48,7 +48,10 @@ internal class MarketDataQueryConfig {
         return PublicMarketDataUseCaseImpl(
             { market -> if (market in markets) PublicMarketAccess.ACTIVE else PublicMarketAccess.UNKNOWN },
             orders::getOrderBook,
-            orders::getLatestSettledTrade,
+            { market ->
+                require(market in markets) { "unsupported query market" }
+                orders.getLatestSettledTrade(market)
+            },
             { market, interval, count ->
                 require(market in markets) { "unsupported query market" }
                 candles.get(market, interval, count)
