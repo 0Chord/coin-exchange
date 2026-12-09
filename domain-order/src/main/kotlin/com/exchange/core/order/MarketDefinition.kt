@@ -7,21 +7,9 @@ import com.exchange.core.common.Quantity
 import java.math.BigInteger
 
 /**
- * 하나의 market을 구성하는 자산 정보.
- *
- * BTC-KRW 기준:
- * - base asset: BTC
- * - quote asset: KRW
- *
- * @property marketId 마켓 식별자. 예: `BTC-KRW`
- * @property baseAssetId 거래 대상 자산. 예: BTC
- * @property quoteAssetId 가격과 대금을 표현하는 자산. 예: KRW
- * @property baseAssetScale base 자산 수량을 최소 단위로 표현할 때 사용하는 소수점 자릿수.
- * 예를 들어 BTC가 8이면 1 BTC는 100,000,000 최소 단위다
- * @property priceTick 허용 가격의 간격. 가격은 이 값의 배수여야 한다
- * @property quantityStep 허용 수량의 간격. 최소 체결 수량도 이 값의 배수여야 한다.
- * 생략하면 base 자산 1단위로 제한한다. 소수 수량을 허용하려면 가격 간격과 함께 명시한다
- * @property marketOrderProtectionBps 매칭 시작 시 최우선 반대 호가에 적용할 보호 비율. null이면 시장가는 비활성이다.
+ * @property baseAssetScale base 자산 수량을 최소 단위로 표현할 때 사용하는 소수 자릿수. BTC는 8이다.
+ * @property quantityStep 수량의 간격. 기본값은 base 자산 1단위다.
+ * @property marketOrderProtectionBps 매칭 시작 시 최우선 반대 호가 기준의 보호 비율. null이면 시장가 주문을 받지 않는다.
  */
 data class MarketDefinition(
     val marketId: MarketId,
@@ -54,7 +42,7 @@ data class MarketDefinition(
         }
     }
 
-    /** 주문·체결·잔량이 같은 마켓 단위를 지키는지 확인한다. 완료 뒤 잔량 0도 허용한다. */
+    /** 가격과 수량의 간격을 검사한다. 남은 수량이 0인 경우도 허용한다. */
     fun requireOrderUnits(
         price: Price,
         quantity: Quantity,

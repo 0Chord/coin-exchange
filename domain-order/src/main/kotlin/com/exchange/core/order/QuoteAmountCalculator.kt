@@ -12,22 +12,8 @@ private val quoteBaseUnits =
     }
 
 /**
- * base 자산의 가격과 최소 단위 수량으로 quote 자산 대금을 계산한다.
- *
- * 계산식은 `price × quantity ÷ 10^baseAssetScale`이다. 예를 들어 BTC 가격이
- * 50,000,000이고 수량이 최소 단위 기준 10,000,000이며 scale이 8이면,
- * 0.1 BTC의 대금인 5,000,000을 반환한다.
- *
- * 중간 곱셈이 Long 범위를 넘으면 수량의 정수부와 소수부를 나눠 계산한다. 각 곱셈과 최종
- * 덧셈을 Long으로 표현할 수 없는 경우에는 [BigInteger]를 사용한다. 나눗셈에
- * 나머지가 있으면 quote 자산의 최소 단위로 정확히 표현할 수 없으므로 반올림하거나
- * 버리지 않고 실패시킨다. 최종 결과가 Long 범위를 넘는 경우에도 실패한다.
- *
- * @param price base 자산 한 단위의 quote 자산 가격
- * @param quantity base 자산의 최소 단위 기준 수량
- * @param baseAssetScale base 자산 수량을 최소 단위로 표현할 때 사용하는 소수점 자릿수
- * @return quote 자산의 최소 단위 기준 금액
- * @throws IllegalArgumentException 계산 결과가 scale에 정확히 맞지 않거나 Long 범위를 초과할 경우
+ * base 최소 단위로 표현한 [quantity]에 대해 `price × quantity ÷ 10^baseAssetScale`로 quote 대금을 구한다.
+ * @throws IllegalArgumentException quote 최소 단위 미만의 나머지가 있거나 대금이 Long 범위를 넘을 때
  */
 fun calculateQuoteAmount(
     price: Price,
@@ -40,6 +26,7 @@ fun calculateQuoteAmount(
     val baseUnit = quoteBaseUnits[baseAssetScale]
     val maxQuantity = Long.MAX_VALUE / price.value
     if (quantity.value > maxQuantity) {
+        // 전체 곱은 넘쳐도 단위를 환산한 대금은 Long에 들어갈 수 있다.
         val wholeQuantity = quantity.value / baseUnit
         val fractionalQuantity = quantity.value % baseUnit
         if (wholeQuantity > maxQuantity || fractionalQuantity > maxQuantity) {
