@@ -6,11 +6,11 @@ import com.exchange.core.api.ledger.infrastructure.persistence.PostgresLedgerTra
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.application.OrderReservationReleaseService
 import com.exchange.core.api.order.application.TradeSettlementService
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.api.order.infrastructure.persistence.PostgresOrderReservationStore
 import com.exchange.core.ledger.BalanceStore
 import com.exchange.core.ledger.DevelopmentBalanceStore
 import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.order.OrderReservationStore
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions

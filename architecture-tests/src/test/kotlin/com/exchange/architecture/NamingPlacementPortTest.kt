@@ -14,11 +14,11 @@ import com.exchange.architecture.fixtures.naming.PostgresBalanceStore
 import com.exchange.architecture.fixtures.naming.PostgresInheritedStore
 import com.exchange.architecture.fixtures.naming.PostgresMixedStore
 import com.exchange.architecture.fixtures.naming.PostgresWalletStore
-import com.exchange.architecture.fixtures.naming.ReservationStore
 import com.exchange.architecture.fixtures.naming.UnknownEventPublisher
 import com.exchange.architecture.fixtures.naming.WalletContract
 import com.exchange.architecture.fixtures.naming.WalletStore
 import com.exchange.architecture.fixtures.naming.ports.EventPublisher
+import com.exchange.architecture.fixtures.naming.ports.ReservationStore
 import com.exchange.architecture.rules.NamingRules
 import com.exchange.architecture.support.AllowedSourceRoot
 import com.exchange.architecture.support.LayoutPolicy
@@ -37,15 +37,20 @@ import kotlin.test.assertTrue
 
 class NamingPlacementPortTest {
     @TempDir lateinit var root: Path
-    private val policy = namingPolicy("domain-ledger" to namingPkg, "domain-order" to namingPkg, "ledger-persistence" to namingPkg)
+    private val policy =
+        namingPolicy(
+            "domain-ledger" to namingPkg,
+            "order-ports" to ReservationStore::class.java.packageName,
+            "ledger-persistence" to namingPkg,
+        )
 
     private fun inspect(
         impl: Class<*>,
         ledger: List<Class<*>> = listOf(WalletStore::class.java),
-        order: List<Class<*>> = emptyList(),
+        orderPorts: List<Class<*>> = emptyList(),
         p: LayoutPolicy = policy,
     ): PlacementResult {
-        val groups = listOf("app-api" to listOf(impl), "domain-ledger" to ledger, "domain-order" to order).filter { it.second.isNotEmpty() }
+        val groups = listOf("app-api" to (listOf(impl) + orderPorts), "domain-ledger" to ledger).filter { it.second.isNotEmpty() }
         return NamingRules.inspectTypes(namingScope(*groups.toTypedArray()), p, p.roots.map { it.module }.toSet())
     }
 
@@ -119,7 +124,7 @@ class NamingPlacementPortTest {
         val same = inspect(JpaWalletStore::class.java, listOf(WalletStore::class.java, AuditStore::class.java))
         same.assertReady()
         assertEquals(emptyList(), same.violations)
-        val mixed = inspect(PostgresMixedStore::class.java, order = listOf(ReservationStore::class.java))
+        val mixed = inspect(PostgresMixedStore::class.java, orderPorts = listOf(ReservationStore::class.java))
         mixed.assertReady()
         assertEquals(setOf("storeArea"), mixed.items(PostgresMixedStore::class.java))
     }

@@ -26,7 +26,7 @@ object ProductionScope {
             domainModules = requiredTypes.keys - "app-api",
             externalPorts =
                 setOf(
-                    "com.exchange.core.order.OrderReservationStore",
+                    "com.exchange.core.api.order.application.port.OrderReservationStore",
                     "com.exchange.core.ledger.BalanceStore",
                     "com.exchange.core.ledger.DevelopmentBalanceStore",
                     "com.exchange.core.ledger.LedgerTransactionStore",

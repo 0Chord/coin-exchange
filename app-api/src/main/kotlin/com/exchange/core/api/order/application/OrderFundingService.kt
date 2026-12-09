@@ -1,5 +1,6 @@
 package com.exchange.core.api.order.application
 
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
@@ -13,7 +14,6 @@ import com.exchange.core.ledger.LedgerTransactionStore
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationCalculator
-import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import org.springframework.transaction.annotation.Transactional
@@ -54,7 +54,7 @@ open class OrderFundingService(
      * @param quantity base 자산 최소 단위 기준 주문 수량
      * @param feePolicySnapshot 주문 접수 시점에 확정한 maker/taker 수수료 정책
      * @return 예약·잔고·원장 저장을 마친 ACTIVE 예약. 외부 트랜잭션이면 아직 커밋 전일 수 있다
-     * @throws com.exchange.core.order.OrderReservationAlreadyExistsException 동일 주문 예약이
+     * @throws com.exchange.core.api.order.application.port.OrderReservationAlreadyExistsException 동일 주문 예약이
      * 이미 존재하는 경우
      * @throws com.exchange.core.ledger.BalanceNotFoundException 사용자·자산 잔고가 없는 경우
      * @throws com.exchange.core.ledger.InsufficientBalanceException available이 부족한 경우

@@ -30,6 +30,8 @@ object NamingRules {
     private const val BOOT = "org.springframework.boot.autoconfigure.SpringBootApplication"
     private const val ENTITY = "jakarta.persistence.Entity"
     private const val REPOSITORY = "org.springframework.data.repository.Repository"
+    private val storePortAreaIds =
+        listOf("order-ports", "domain-ledger", "domain-trading", "matching-ports", "market-ports", "trading-ports")
 
     // 컴파일러의 운반 타입만 제외한다. Kt·달러 문자는 직접 선언한 이름에도 쓰일 수 있다.
     fun namedDeclaration(type: JavaClass): Boolean =
@@ -326,14 +328,7 @@ object NamingRules {
                             t,
                             input,
                             "store-port",
-                            listOf(
-                                "domain-order",
-                                "domain-ledger",
-                                "domain-trading",
-                                "matching-ports",
-                                "market-ports",
-                                "trading-ports",
-                            ).map { area(policy, it) },
+                            storePortAreaIds.map { area(policy, it) },
                         )
                 },
             ).allowEmptyShould(true)
@@ -391,15 +386,7 @@ object NamingRules {
                                     it.id in policy.naming.storeTargets
                             }
                         if (positions.isEmpty()) {
-                            val allowedPort =
-                                listOf(
-                                    "domain-order",
-                                    "domain-ledger",
-                                    "domain-trading",
-                                    "matching-ports",
-                                    "market-ports",
-                                    "trading-ports",
-                                ).map { area(policy, it) }
+                            val allowedPort = storePortAreaIds.map { area(policy, it) }
                             if (allowedPort.any { it.module == input.modules.getValue(port.name) && it.packageName == port.packageName }) {
                                 throw PolicyInputError(port.name, "필요한 Store 영역 매핑 누락")
                             }

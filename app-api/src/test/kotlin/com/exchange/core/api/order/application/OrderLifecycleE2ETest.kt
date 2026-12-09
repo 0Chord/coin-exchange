@@ -1,5 +1,6 @@
 package com.exchange.core.api.order.application
 
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.OrderId
@@ -7,7 +8,6 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.ExchangeIntegrationTest

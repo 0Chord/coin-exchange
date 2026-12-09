@@ -129,14 +129,18 @@ class NamingPlacementScopeTest {
         assertFalse(inspect(ProductionScopeImporter().load(listOf(ModuleOutput("app-api", listOf(output))), expectations)).evaluated)
     }
 
-    @Test fun `프로젝트 정책은 이유를 가진 정확한 33개 폴더다`() {
+    @Test fun `프로젝트 정책은 허용 폴더와 저장 포트의 구현 위치를 명시한다`() {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(33, p.folders.size)
+        assertEquals(35, p.folders.size)
+        assertEquals("com.exchange.core.order.market", p.folders.single { it.id == "order-market" }.packageName)
         assertEquals("com.exchange.core.ledger", p.folders.single { it.id == "domain-ledger" }.packageName)
         assertEquals("com.exchange.core.trading", p.folders.single { it.id == "domain-trading" }.packageName)
         assertEquals("com.exchange.core.api.ledger.application", p.folders.single { it.id == "ledger-application" }.packageName)
+        assertEquals("com.exchange.core.api.order.application.port", p.folders.single { it.id == "order-ports" }.packageName)
+        assertEquals("order-persistence", p.naming.storeTargets["order-ports"])
+        assertFalse("domain-order" in p.naming.storeTargets)
         assertEquals("com.exchange.core.api.market.api", p.folders.single { it.id == "market-http" }.packageName)
         assertEquals("com.exchange.core.api.market.application", p.folders.single { it.id == "market-application" }.packageName)
         assertEquals("com.exchange.core.api.trading.api", p.folders.single { it.id == "trading-http" }.packageName)
