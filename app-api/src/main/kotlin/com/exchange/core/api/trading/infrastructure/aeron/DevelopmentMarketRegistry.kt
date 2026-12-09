@@ -15,8 +15,10 @@ import java.util.Collections
 internal data class DevelopmentMarketContext(
     val market: MarketDefinition,
     val feePolicySnapshot: TradingFeePolicySnapshot,
+    val quoteAssetScale: Int? = null,
 ) {
     init {
+        require(quoteAssetScale == null || quoteAssetScale in 0..18)
         require(feePolicySnapshot.productType == FeeProductType.SPOT) { "개발 접수에는 현물 수수료 정책이 필요합니다" }
         listOf(market.marketId.value, market.baseAssetId.value, market.quoteAssetId.value).forEach {
             AdmissionMessageFormat.text(it)
@@ -55,8 +57,28 @@ internal class DevelopmentMarketRegistry(
             require(isNotEmpty()) { "개발 마켓을 하나 이상 등록해야 합니다" }
         }
 
+    init {
+        val pairs = byMarket.values.map { it.market.baseAssetId to it.market.quoteAssetId }
+        require(pairs.distinct().size == pairs.size) { "같은 거래쌍을 여러 마켓으로 등록할 수 없습니다" }
+    }
+
     private val orderedContexts: List<DevelopmentMarketContext> =
         Collections.unmodifiableList(byMarket.values.sortedBy { it.market.marketId.value })
+
+    val assetScales: Map<AssetId, Int> =
+        buildMap {
+            fun declare(
+                asset: AssetId,
+                scale: Int,
+            ) {
+                val previous = putIfAbsent(asset, scale)
+                require(previous == null || previous == scale) { "자산별 소수 자릿수가 다릅니다" }
+            }
+            for (context in orderedContexts) {
+                declare(context.market.baseAssetId, context.market.baseAssetScale)
+                context.quoteAssetScale?.let { declare(context.market.quoteAssetId, it) }
+            }
+        }
 
     operator fun get(marketId: MarketId): DevelopmentMarketContext? = byMarket[marketId]
 

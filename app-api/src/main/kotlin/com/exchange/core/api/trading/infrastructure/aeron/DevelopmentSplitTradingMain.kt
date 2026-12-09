@@ -32,6 +32,7 @@ private data class SplitConfiguredMatchingOwner(
 private fun splitMatchingOwners(
     manifest: TradingClusterManifest,
     environment: Map<String, String>,
+    historical: Boolean = false,
 ): List<SplitConfiguredMatchingOwner> {
     fun required(name: String) = requireNotNull(environment[name]) { "$name 설정이 필요합니다" }
     val legacyNames = setOf("SPLIT_MATCHING_LINEAGE_HIGH", "SPLIT_MATCHING_LINEAGE_LOW", "SPLIT_OWNERSHIP_EPOCH", "SPLIT_MATCHING_INGRESS")
@@ -66,12 +67,13 @@ private fun splitMatchingOwners(
         val lineage = ClusterLineage(required("${prefix}LINEAGE_HIGH").toLong(), required("${prefix}LINEAGE_LOW").toLong())
         val ids = required("${prefix}MARKETS").split(',').map(String::trim)
         require(ids.isNotEmpty() && ids.all(String::isNotBlank) && ids.distinct().size == ids.size) { "담당 마켓 목록이 비었거나 중복됐습니다" }
-        require(ids.all { id -> manifest.markets.any { it.market.marketId.value == id } }) { "등록되지 않은 담당 마켓입니다" }
+        val assigned = manifest.markets.filter { it.market.marketId.value in ids }
+        require(assigned.isNotEmpty() && (historical || assigned.size == ids.size)) { "등록되지 않은 담당 마켓입니다" }
         SplitConfiguredMatchingOwner(
             lineage,
             required("${prefix}OWNERSHIP_EPOCH").toLong(),
             // manifest의 순서와 원래 ordinal을 부분집합에도 그대로 보존한다.
-            manifest.markets.filter { it.market.marketId.value in ids },
+            assigned,
             SplitMatchingTarget(lineage, required("${prefix}CLUSTER_ID").toInt(), required("${prefix}INGRESS")),
         )
     }
@@ -81,8 +83,10 @@ private fun splitMatchingOwners(
 internal fun splitTradingConfiguration(
     manifest: TradingClusterManifest,
     environment: Map<String, String>,
+    previous: SplitTradingConfiguration? = null,
+    historical: Boolean = false,
 ): SplitTradingConfiguration {
-    val owners = splitMatchingOwners(manifest, environment)
+    val owners = splitMatchingOwners(manifest, environment, historical)
     val topology =
         TradingRoleTopology(
             manifest,
@@ -185,14 +189,26 @@ internal fun splitTradingConfiguration(
         compactLimitDispatchEnabled = environment["SPLIT_COMPACT_LIMIT_DISPATCH"]?.toBooleanStrict() ?: false,
         compactGtcResult32Enabled = environment["SPLIT_COMPACT_GTC_RESULT_32"]?.toBooleanStrict() ?: false,
         compactGtcAdmission64Enabled = environment["SPLIT_COMPACT_GTC_ADMISSION_64"]?.toBooleanStrict() ?: false,
+        previousConfiguration = previous,
     )
 }
 
 internal fun readSplitTradingConfiguration(environment: Map<String, String>): SplitTradingConfiguration {
     val manifestPath = Path.of(requireNotNull(environment["SPLIT_MANIFEST"]) { "SPLIT_MANIFEST 설정이 필요합니다" })
-    require(manifestPath.isAbsolute && Files.size(manifestPath) in 1..BoundedTradingStateCodec.MAX_MANIFEST_BYTES)
-    val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(manifestPath))
-    return splitTradingConfiguration(manifest, environment)
+    val priorPaths = environment["SPLIT_PREVIOUS_MANIFESTS"]?.split(',')?.map { Path.of(it.trim()) }.orEmpty()
+    require(priorPaths.size <= 31 && priorPaths.distinct().size == priorPaths.size && manifestPath !in priorPaths)
+    val codec = BoundedTradingStateCodec()
+
+    fun readManifest(path: Path): TradingClusterManifest {
+        require(path.isAbsolute && Files.size(path) in 1..BoundedTradingStateCodec.MAX_MANIFEST_BYTES)
+        return codec.decodeManifest(Files.readAllBytes(path))
+    }
+
+    var prior: SplitTradingConfiguration? = null
+    for (path in priorPaths) {
+        prior = splitTradingConfiguration(readManifest(path), environment, previous = prior, historical = true)
+    }
+    return splitTradingConfiguration(readManifest(manifestPath), environment, previous = prior)
 }
 
 internal fun splitTradingSettings(environment: Map<String, String> = System.getenv()): SplitTradingNodeSettings {

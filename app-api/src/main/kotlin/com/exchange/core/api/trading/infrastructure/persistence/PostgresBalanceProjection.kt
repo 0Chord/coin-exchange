@@ -18,6 +18,7 @@ import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceStateException
 import com.exchange.core.ledger.ReconciliationItem
 import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingMarketContext
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
@@ -78,8 +79,10 @@ internal open class PostgresBalanceProjection(
         }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    open fun applyNextPage(context: TradingMarketContext): Boolean {
-        require(query.namespace.markets == setOf(context.market.marketId.value)) { "잔고 반영에는 단일 마켓이 필요합니다" }
+    open fun applyNextPage(contexts: Collection<TradingMarketContext>): Boolean {
+        val markets = contexts.associateBy { it.market.marketId.value }
+        require(markets.keys == query.namespace.markets) { "잔고 반영 마켓이 조회 설정과 다릅니다" }
+        val supportedAssets = markets.values.flatMapTo(linkedSetOf()) { listOf(it.market.baseAssetId, it.market.quoteAssetId) }
         return try {
             // 잔고 행 잠금이 길어지면 원래 Archive 반영 작업으로 돌아간다.
             jdbc.jdbcTemplate.execute("set local lock_timeout = '2s'")
@@ -98,7 +101,7 @@ internal open class PostgresBalanceProjection(
             for (batch in batches) {
                 if (batch.sequence != expectedSequence) missingLedger(expectedSequence)
                 require(batch.followsLogPosition(previousPosition)) { "원장 로그 위치가 올바르지 않습니다" }
-                changes.add(balanceChanges(batch, context))
+                changes.add(balanceChanges(batch, markets, supportedAssets))
                 expectedSequence = batch.sequence + 1
                 previousPosition = batch.logPosition
             }
@@ -165,11 +168,9 @@ internal open class PostgresBalanceProjection(
 
     private fun balanceChanges(
         batch: FundsLedgerBatch,
-        context: TradingMarketContext,
+        markets: Map<String, TradingMarketContext>,
+        supportedAssets: Set<AssetId>,
     ): Map<BalanceAccount, BalanceDelta> {
-        val baseAsset = context.market.baseAssetId
-        val quoteAsset = context.market.quoteAssetId
-        val supportedAssets = setOf(baseAsset, quoteAsset)
         val changes = linkedMapOf<BalanceAccount, BalanceDelta>()
         for (transaction in batch.transactions) {
             when (transaction.transactionType) {
@@ -193,7 +194,8 @@ internal open class PostgresBalanceProjection(
                     delta.available -= held
                     delta.reserved += held
                     if (reserve) {
-                        val counterpart = if (owner.asset == baseAsset) quoteAsset else baseAsset
+                        val market = reservedMarket(transaction, owner, markets).market
+                        val counterpart = if (owner.asset == market.baseAssetId) market.quoteAssetId else market.baseAssetId
                         // 자금 엔진이 성공한 예약에서 만드는 상대 자산 행이다.
                         changes.getOrPut(BalanceAccount(owner.user, counterpart), ::BalanceDelta)
                     }
@@ -210,6 +212,42 @@ internal open class PostgresBalanceProjection(
         }
         require(changes.isNotEmpty()) { "원장의 사용자 잔고 변경이 없습니다" }
         return changes
+    }
+
+    private fun reservedMarket(
+        transaction: LedgerTransaction,
+        owner: BalanceAccount,
+        markets: Map<String, TradingMarketContext>,
+    ): TradingMarketContext {
+        markets.values.singleOrNull()?.let { return it }
+        val reserveId = transaction.ledgerTransactionId
+        require(reserveId.startsWith("R2")) { "예약 분개의 주문 식별자가 올바르지 않습니다" }
+        val orderId = "O2" + reserveId.substring(2)
+        val origin =
+            jdbc
+                .query(
+                    """
+                    select market_id, admission_sequence, record_payload ->> 'userId' as user_id,
+                        record_payload ->> 'side' as side
+                    from order_query.order_record where namespace = :namespace and order_id = :orderId
+                    """.trimIndent(),
+                    namespace + ("orderId" to orderId),
+                ) { row, _ ->
+                    val market = markets.getValue(row.getString("market_id"))
+                    require(
+                        reserveId == TradingIdentifiers.reserve(query.namespace.fundsLineage, row.getLong("admission_sequence")) &&
+                            row.getString("user_id") == owner.user.value,
+                    ) { "예약 분개와 원본 주문이 일치하지 않습니다" }
+                    val asset =
+                        when (row.getString("side")) {
+                            "BUY" -> market.market.quoteAssetId
+                            "SELL" -> market.market.baseAssetId
+                            else -> throw IllegalArgumentException("예약 주문의 방향을 확인할 수 없습니다")
+                        }
+                    require(owner.asset == asset) { "예약 분개의 자산과 원본 주문이 일치하지 않습니다" }
+                    market
+                }.singleOrNull()
+        return requireNotNull(origin) { "예약 분개의 원본 주문을 찾을 수 없습니다" }
     }
 
     private fun applySettlementDeltas(

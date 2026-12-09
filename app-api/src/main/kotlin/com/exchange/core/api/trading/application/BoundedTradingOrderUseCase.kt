@@ -72,8 +72,19 @@ interface BoundedTradingOrderGateway {
 /** HTTP 변환을 연결 소유권·전송 오류 처리와 분리한다. */
 class BoundedTradingOrderUseCase(
     private val gateway: BoundedTradingOrderGateway,
+    private val canSubmit: (String) -> Boolean = { true },
 ) {
-    fun submit(submission: BoundedTradingOrderSubmission): CompletableFuture<BoundedTradingResult> = gateway.submit(submission)
+    fun submit(submission: BoundedTradingOrderSubmission): CompletableFuture<BoundedTradingResult> {
+        if (canSubmit(submission.marketId)) return gateway.submit(submission)
+        val result =
+            BoundedTradingResult(
+                code = "NOT_SUBMITTED",
+                reason = "MARKET_PREPARING",
+                protection = "LOCAL_QUORUM",
+                failureCode = "MARKET_PREPARING",
+            )
+        return CompletableFuture.completedFuture(result)
+    }
 
     fun cancel(cancellation: BoundedTradingCancellation): CompletableFuture<BoundedTradingResult> = gateway.cancel(cancellation)
 

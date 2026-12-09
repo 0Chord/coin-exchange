@@ -117,7 +117,7 @@ class MatchingIntakeConfiguration(
                     declaration.lineage,
                     context.market.marketId,
                     assignment.ownershipEpoch,
-                    manifest.configurationVersion,
+                    manifest.marketStreamVersion(context.market.marketId),
                 )
         }
     private val resultStreams =

@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.api
 
 import com.exchange.core.api.trading.application.CandleInterval
 import com.exchange.core.api.trading.application.CandleQueryWindow
+import com.exchange.core.api.trading.application.PublicMarketAccess
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import jakarta.websocket.Session
 import org.apache.tomcat.websocket.Constants
@@ -29,7 +30,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class MarketDataWebSocketHandler(
-    private val markets: Set<String>,
+    private val marketAccess: (String) -> PublicMarketAccess,
     private val orderBookQuery: (String) -> PublicOrderBookQueryResult,
     private val candleQuery: (String, CandleInterval, Int) -> CandleQueryWindow,
     private val json: JsonMapper,
@@ -89,9 +90,15 @@ internal class MarketDataWebSocketHandler(
             } catch (_: JacksonException) {
                 null
             }
-        val subscription = request?.let { MarketDataSubscription.read(it, markets) }
-        if (subscription != null && connection.replace(subscription)) return
-        connection.error(request?.subscriptionId())
+        val subscription = request?.let(MarketDataSubscription::read)
+        if (subscription == null) {
+            connection.error(request?.subscriptionId(), "invalidSubscription")
+            return
+        }
+        val access = marketAccess(subscription.marketId)
+        if (access == PublicMarketAccess.ACTIVE && connection.replace(subscription)) return
+        val code = if (access == PublicMarketAccess.CATALOG_UNAVAILABLE) "marketCatalogUnavailable" else "invalidSubscription"
+        connection.error(subscription.id, code)
     }
 
     override fun handleBinaryMessage(
@@ -266,14 +273,17 @@ internal class MarketDataWebSocketHandler(
                 true
             }
 
-        fun error(subscriptionId: String?) {
+        fun error(
+            subscriptionId: String?,
+            code: String,
+        ) {
             synchronized(lock) {
                 if (closing != null) return
                 if (controls.size == MAX_CONTROL_FRAMES) {
                     stop(CloseStatus.POLICY_VIOLATION)
                     return
                 }
-                val message = mutableMapOf("type" to "error", "code" to "invalidSubscription")
+                val message = mutableMapOf("type" to "error", "code" to code)
                 if (subscriptionId != null) message["subscriptionId"] = subscriptionId
                 controls.addLast(message)
                 wake.offer(Unit)

@@ -28,8 +28,15 @@ class TradingClusterManifest(
     val configurationVersion: Long,
     markets: List<TradingMarketContext>,
     val limits: TradingResourceLimits,
+    configurationMarkets: Map<Long, Set<MarketId>> = mapOf(configurationVersion to markets.map { it.market.marketId }.toSet()),
+    configuredAssetScales: Map<AssetId, Int> = emptyMap(),
 ) {
     val markets: List<TradingMarketContext> = Collections.unmodifiableList(markets.toList())
+    val configurationMarkets: Map<Long, Set<MarketId>> =
+        Collections.unmodifiableMap(configurationMarkets.toSortedMap().mapValues { (_, ids) -> Collections.unmodifiableSet(ids.toSet()) })
+    private val streamVersions: Map<MarketId, Long>
+    val configuredAssetScales: Map<AssetId, Int> = Collections.unmodifiableMap(LinkedHashMap(configuredAssetScales))
+    val assetScales: Map<AssetId, Int>
 
     init {
         require(algorithmId.isNotBlank() && algorithmId.length <= 128)
@@ -39,15 +46,60 @@ class TradingClusterManifest(
         require(markets.map { it.market.marketId }.distinct().size == markets.size)
         require(markets.map { it.ordinal }.distinct().size == markets.size && markets.all { it.ordinal >= 0 })
         require(markets.map { it.ordinal } == markets.map { it.ordinal }.sorted())
+        require(this.configurationMarkets.keys.all { it > 0 } && this.configurationMarkets.keys.lastOrNull() == configurationVersion)
+        require(this.configurationMarkets.getValue(configurationVersion) == markets.map { it.market.marketId }.toSet())
+        val firstVersions = linkedMapOf<MarketId, Long>()
+        for ((version, ids) in this.configurationMarkets) {
+            require(
+                ids.size > firstVersions.size && ids.containsAll(firstVersions.keys),
+            ) { "market configuration history must append markets" }
+            for (id in ids) firstVersions.putIfAbsent(id, version)
+        }
+        streamVersions = firstVersions
+
+        val scales = linkedMapOf<AssetId, Int>()
+
+        fun addScale(
+            asset: AssetId,
+            scale: Int,
+        ) {
+            val recorded = scales.putIfAbsent(asset, scale)
+            require(recorded == null || recorded == scale) { "conflicting scale for asset ${asset.value}" }
+        }
+        for (context in markets) addScale(context.market.baseAssetId, context.market.baseAssetScale)
+        val marketAssets = markets.flatMap { listOf(it.market.baseAssetId, it.market.quoteAssetId) }.toSet()
+        for ((asset, scale) in this.configuredAssetScales) {
+            require(asset in marketAssets && scale in 0..18) { "invalid configured asset scale" }
+            addScale(asset, scale)
+        }
+        assetScales = Collections.unmodifiableMap(scales)
     }
+
+    fun marketStreamVersion(marketId: MarketId): Long = streamVersions.getValue(marketId)
+
+    internal fun supportsCommandVersion(
+        marketId: MarketId,
+        version: Long,
+    ): Boolean = configurationMarkets[version]?.contains(marketId) == true
 
     override fun equals(other: Any?): Boolean =
         other is TradingClusterManifest && lineage == other.lineage && algorithmId == other.algorithmId &&
             executionArtifactSha256 == other.executionArtifactSha256 && schemaSha256 == other.schemaSha256 &&
-            configurationVersion == other.configurationVersion && markets == other.markets && limits == other.limits
+            configurationVersion == other.configurationVersion && markets == other.markets && limits == other.limits &&
+            configurationMarkets == other.configurationMarkets && configuredAssetScales == other.configuredAssetScales
 
     override fun hashCode(): Int =
-        listOf(lineage, algorithmId, executionArtifactSha256, schemaSha256, configurationVersion, markets, limits).hashCode()
+        listOf(
+            lineage,
+            algorithmId,
+            executionArtifactSha256,
+            schemaSha256,
+            configurationVersion,
+            markets,
+            limits,
+            configurationMarkets,
+            configuredAssetScales,
+        ).hashCode()
 }
 
 enum class InitializationReceipt { INITIALIZED, ALREADY_INITIALIZED }

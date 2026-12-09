@@ -92,7 +92,13 @@ class FundsDispatchConfiguration(
     private val streams =
         assignments.associate {
             it.marketId to
-                FundsDispatchStream(manifest.lineage, it.matchingLineage, it.marketId, it.ownershipEpoch, manifest.configurationVersion)
+                FundsDispatchStream(
+                    manifest.lineage,
+                    it.matchingLineage,
+                    it.marketId,
+                    it.ownershipEpoch,
+                    manifest.marketStreamVersion(it.marketId),
+                )
         }
 
     /** codec의 고정 128MiB보다 작게 보수적으로 산정한 모든 정상 상태의 저장 상한이다. */
@@ -213,6 +219,14 @@ class FundsDispatchConfiguration(
                             tradingTextBytes(context.feePolicySnapshot.productType.name) +
                             tradingTextBytes(context.feePolicySnapshot.feeTier.name),
                     )
+            }
+            if (manifest.configurationMarkets.size > 1 || manifest.configuredAssetScales.isNotEmpty()) {
+                bytes += 8
+                for ((_, markets) in manifest.configurationMarkets) {
+                    bytes += 12
+                    for (market in markets) bytes += 4 + tradingTextBytes(market.value)
+                }
+                for (asset in manifest.configuredAssetScales.keys) bytes += 8 + tradingTextBytes(asset.value)
             }
             return bytes
         }

@@ -15,6 +15,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatc
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitFeePolicy
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitInputKind
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLineage
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketActivation
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketContext
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketSettlementProgress
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitOrderInput
@@ -82,6 +83,11 @@ internal sealed interface SplitOrderDeliveryCommand {
         val topologySha256: String,
     ) : SplitOrderDeliveryCommand
 
+    data class ActivateMarkets(
+        val previousTopologySha256: String,
+        val nextTopologySha256: String,
+    ) : SplitOrderDeliveryCommand
+
     data class Control(
         val command: BoundedTradingCommand,
     ) : SplitOrderDeliveryCommand
@@ -133,6 +139,7 @@ internal data class SplitOrderDeliveryReply(
     val lifecycle: String? = null,
     val cancellation: CancelReceipt? = null,
     val settlementProgress: AdmissionSettlementProgress? = null,
+    val preparedActivationSha256: String? = null,
 )
 
 /** 고정한 입력 계약에 맞는 schema88 프레임만 읽고 쓴다. 기존 통합 v2/v3 계약은 유지한다. */
@@ -174,6 +181,16 @@ internal class SplitOrderDeliveryCodec(
 
             is SplitOrderDeliveryCommand.InitializeRole -> {
                 builder.initializeTopologySha256 = fingerprint(command.topologySha256)
+            }
+
+            is SplitOrderDeliveryCommand.ActivateMarkets -> {
+                require(inputContractVersion == 2)
+                builder.activateMarkets =
+                    SplitMarketActivation
+                        .newBuilder()
+                        .setPreviousTopologySha256(fingerprint(command.previousTopologySha256))
+                        .setNextTopologySha256(fingerprint(command.nextTopologySha256))
+                        .build()
             }
 
             is SplitOrderDeliveryCommand.Control -> {
@@ -504,6 +521,15 @@ internal class SplitOrderDeliveryCodec(
                         SplitOrderDeliveryCommand.InitializeRole(fingerprint(wire.initializeTopologySha256))
                     }
 
+                    SplitDeliveryCommand.BodyCase.ACTIVATE_MARKETS -> {
+                        require(inputContractVersion == 2)
+                        complete(wire.activateMarkets)
+                        SplitOrderDeliveryCommand.ActivateMarkets(
+                            fingerprint(wire.activateMarkets.previousTopologySha256),
+                            fingerprint(wire.activateMarkets.nextTopologySha256),
+                        )
+                    }
+
                     SplitDeliveryCommand.BodyCase.CONTROL -> {
                         val control = bounded.decodeCommandBody(wire.control)
                         require(control.correlationId == wire.correlationId) { "nested control correlation differs" }
@@ -780,6 +806,10 @@ internal class SplitOrderDeliveryCodec(
             }
         }
         reply.lifecycle?.let { builder.lifecycle = TradingLifecycle.valueOf(it).name }
+        reply.preparedActivationSha256?.let {
+            require(inputContractVersion == 2 && reply.code == "DESCRIBED")
+            builder.preparedActivationSha256 = fingerprint(it)
+        }
         reply.cancellation?.let {
             require(inputContractVersion == 2) { "cancellation receipt requires wire contract 2" }
             builder.cancellation = receipt(it)
@@ -797,7 +827,19 @@ internal class SplitOrderDeliveryCodec(
             scanContractFields(bytes, offset + HEADER_BYTES, length - HEADER_BYTES, SplitDeliveryReply.getDescriptor())
             val wire = SplitDeliveryReply.parser().parseFrom(bytes, offset + HEADER_BYTES, length - HEADER_BYTES)
             if (inputContractVersion == 1) known(wire)
-            complete(wire, setOf("ack", "expected_sequence", "control", "lifecycle", "cancellation", "settlement_progress"))
+            complete(
+                wire,
+                setOf(
+                    "ack",
+                    "expected_sequence",
+                    "control",
+                    "lifecycle",
+                    "cancellation",
+                    "settlement_progress",
+                    "prepared_activation_sha256",
+                ),
+            )
+            require(!wire.hasPreparedActivationSha256() || (inputContractVersion == 2 && wire.code == "DESCRIBED"))
             require(wire.correlationId >= 0 && wire.appliedLogPosition >= 0)
             val replyRole = role(wire.role)
             SplitOrderDeliveryReply(
@@ -812,6 +854,7 @@ internal class SplitOrderDeliveryCodec(
                 decodeControlReply(wire, replyRole),
                 if (wire.hasLifecycle()) TradingLifecycle.valueOf(wire.lifecycle).name else null,
                 if (wire.hasCancellation()) receipt(wire.cancellation) else null,
+                preparedActivationSha256 = if (wire.hasPreparedActivationSha256()) fingerprint(wire.preparedActivationSha256) else null,
             )
         }
 

@@ -131,6 +131,13 @@ class MarketConfigurationHttpTest {
     }
 
     @Test
+    fun `마켓 ID가 달라도 같은 거래쌍의 설정은 등록하지 않는다`() {
+        val market = DOCUMENT.removeSurrounding("[", "]")
+        val alias = market.replace("\"marketId\":\"BTC-USDT\"", "\"marketId\":\"BTC-USDT-ALIAS\"")
+        assertInvalidRequest(5802, """{"markets":[$market,$alias]}""".toByteArray(), expectedStage = "document")
+    }
+
+    @Test
     fun `실제 DTO 등록은 설정 내용이 같으면 최초 지문과 시각을 보존하고 실제 변경만 충돌한다`() {
         val created = server.put("100", REQUEST)
         assertEquals(200, created.statusCode())
@@ -527,11 +534,12 @@ class MarketConfigurationHttpTest {
     private fun assertInvalidRequest(
         version: Long,
         body: ByteArray,
+        expectedStage: String = "request",
     ) {
         val response = server.request("PUT", "/$version", body)
         assertEquals(400, response.statusCode(), "version=$version")
         assertEquals("INVALID_INPUT", json(response).path("code").asString())
-        assertEquals("request", json(response).path("stage").asString())
+        assertEquals(expectedStage, json(response).path("stage").asString())
         assertEquals(0, rowCount(version))
         assertSanitized(response.body())
     }

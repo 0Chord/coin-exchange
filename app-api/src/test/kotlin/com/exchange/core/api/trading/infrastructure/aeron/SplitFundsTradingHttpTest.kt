@@ -525,13 +525,13 @@ class SplitFundsTradingHttpTest {
             assertEquals("OK", command("SET", key, mapper.writeValueAsString(window)))
         }
 
-        fun getCalls(): Int =
+        fun calls(commandName: String): Int =
             command("INFO", "COMMANDSTATS")
                 .lineSequence()
-                .first { it.startsWith("cmdstat_get:") }
-                .substringAfter("calls=")
-                .substringBefore(',')
-                .toInt()
+                .firstOrNull { it.startsWith("cmdstat_$commandName:") }
+                ?.substringAfter("calls=")
+                ?.substringBefore(',')
+                ?.toInt() ?: 0
 
         val interval = CandleInterval.FIVE_MINUTES
         val to = Instant.parse("2024-03-01T00:00:00Z")
@@ -557,9 +557,12 @@ class SplitFundsTradingHttpTest {
                 result.copy(interval = otherInterval.code, candles = emptyList()),
             ),
         )
-        val getsBefore = getCalls()
+        val getsBefore = calls("get")
+        val evalsBefore = calls("eval")
         val selected = cache.candles(market, interval, 200)
-        assertEquals(getsBefore + 1, getCalls())
+        // 한 Lua 요청으로 마켓 목록과 선택한 봉 한 건만 읽는다.
+        assertEquals(evalsBefore + 1, calls("eval"))
+        assertEquals(getsBefore + 2, calls("get"))
         assertEquals(window, selected)
         assertEquals(otherMarket, cache.candles(otherMarket, interval, 200).result.marketId)
         assertEquals(emptyList(), cache.candles(market, otherInterval, 200).result.candles)
@@ -939,28 +942,6 @@ class SplitFundsTradingHttpTest {
         }
     }
 
-    private fun SpringApplicationBuilder.guardMarketDataJdbc(
-        attempts: AtomicInteger,
-        denyJdbc: () -> Boolean,
-    ): SpringApplicationBuilder =
-        initializers({ context ->
-            context.addBeanFactoryPostProcessor { factory ->
-                factory.addBeanPostProcessor(
-                    object : BeanPostProcessor {
-                        override fun postProcessAfterInitialization(
-                            bean: Any,
-                            beanName: String,
-                        ): Any =
-                            if (beanName == "dataSource" && bean is DataSource) {
-                                MarketDataJdbcGuard(bean, denyJdbc, attempts)
-                            } else {
-                                bean
-                            }
-                    },
-                )
-            }
-        })
-
     private class MarketDataRedis : GenericContainer<MarketDataRedis>("redis:7.4-alpine") {
         init {
             // Docker allocates a different host port for a dynamic binding on restart.
@@ -977,36 +958,6 @@ class SplitFundsTradingHttpTest {
                 .orEmpty()
                 .map { it.hostPortSpec.toInt() }
                 .toSet()
-    }
-
-    private class MarketDataJdbcGuard(
-        private val target: DataSource,
-        private val denyJdbc: () -> Boolean,
-        private val attempts: AtomicInteger,
-    ) : DelegatingDataSource(target),
-        AutoCloseable {
-        override fun getConnection(): Connection {
-            checkAllowed()
-            return super.getConnection()
-        }
-
-        override fun getConnection(
-            username: String,
-            password: String,
-        ): Connection {
-            checkAllowed()
-            return super.getConnection(username, password)
-        }
-
-        private fun checkAllowed() {
-            if (!denyJdbc()) return
-            attempts.incrementAndGet()
-            error("공개 시세 전달 WAS가 JDBC 연결을 요청했습니다")
-        }
-
-        override fun close() {
-            (target as? AutoCloseable)?.close()
-        }
     }
 
     @Test
@@ -7386,4 +7337,56 @@ class SplitFundsTradingHttpTest {
         archiveQuery: Boolean = false,
     ): SplitTradingNodeSettings =
         splitTradingSettings(testSettings.settingsEnvironment(manifest, role, base, consumerId, persistSettlements, archiveQuery))
+}
+
+internal fun SpringApplicationBuilder.guardMarketDataJdbc(
+    attempts: AtomicInteger,
+    denyJdbc: () -> Boolean,
+): SpringApplicationBuilder =
+    initializers({ context ->
+        context.addBeanFactoryPostProcessor { factory ->
+            factory.addBeanPostProcessor(
+                object : BeanPostProcessor {
+                    override fun postProcessAfterInitialization(
+                        bean: Any,
+                        beanName: String,
+                    ): Any =
+                        if (beanName == "dataSource" && bean is DataSource) {
+                            MarketDataJdbcGuard(bean, denyJdbc, attempts)
+                        } else {
+                            bean
+                        }
+                },
+            )
+        }
+    })
+
+private class MarketDataJdbcGuard(
+    private val target: DataSource,
+    private val denyJdbc: () -> Boolean,
+    private val attempts: AtomicInteger,
+) : DelegatingDataSource(target),
+    AutoCloseable {
+    override fun getConnection(): Connection {
+        checkAllowed()
+        return super.getConnection()
+    }
+
+    override fun getConnection(
+        username: String,
+        password: String,
+    ): Connection {
+        checkAllowed()
+        return super.getConnection(username, password)
+    }
+
+    private fun checkAllowed() {
+        if (!denyJdbc()) return
+        attempts.incrementAndGet()
+        error("공개 시세 전달 WAS가 JDBC 연결을 요청했습니다")
+    }
+
+    override fun close() {
+        (target as? AutoCloseable)?.close()
+    }
 }

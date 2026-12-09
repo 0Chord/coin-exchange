@@ -21,14 +21,11 @@ internal data class MarketDataSubscription(
     val interval: CandleInterval?,
 ) {
     companion object {
-        fun read(
-            request: JsonNode,
-            markets: Set<String>,
-        ): MarketDataSubscription? {
+        fun read(request: JsonNode): MarketDataSubscription? {
             val id = request.subscriptionId() ?: return null
             if (request.fieldText("op") != "replaceSubscription") return null
             val market = request.fieldText("marketId") ?: return null
-            if (market != "BTC-USDT" || market !in markets) return null
+            if (market.isBlank() || market.length > 256 || market.any { Character.isISOControl(it) }) return null
             val requestedTopics = request.path("topics")
             if (!requestedTopics.isArray || requestedTopics.size() !in 1..MarketDataTopic.entries.size) return null
 

@@ -1,5 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.application.MarketConfigurationRelease
+import com.exchange.core.api.market.application.MarketConfigurationStage
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.common.AssetId
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -120,6 +123,31 @@ class SplitMultiMatchingSettingsTest {
                 matchingLimitsByLineage = valid.matchingLimitsByLineage,
             )
         }
+    }
+
+    @Test
+    fun `마켓 적용 검증이 중단되면 같은 등록 버전은 준비 중으로 돌아가지 않는다`() {
+        val settings = splitTradingSettings(settingsEnvironment())
+        val document =
+            listOf("BTC", "SUI").joinToString(prefix = "[", postfix = "]") { asset ->
+                """{"marketId":"$asset-USDT","baseAssetId":"$asset","quoteAssetId":"USDT","baseQuantityScale":0,"feePolicy":""" +
+                    """{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}"""
+            }
+        val release = MarketConfigurationRelease(7, "a".repeat(64), document, Instant.EPOCH)
+        var inconsistent = false
+        val activation =
+            AeronMarketConfigurationActivation(
+                nodes = { listOf(settings) },
+                verifiedVersion = { null },
+                verificationFailed = { inconsistent },
+                verifyAssetScales = { error("종료된 적용은 자릿수를 검증하지 않습니다") },
+            )
+        assertEquals(MarketConfigurationStage.PREPARING, activation.status(release).stage)
+        inconsistent = true
+        val failed = activation.status(release)
+        assertEquals(MarketConfigurationStage.FAILED, failed.stage)
+        assertEquals("QUERY_INCONSISTENT", failed.reason)
+        assertEquals(failed, activation.activate(release))
     }
 
     @Test
