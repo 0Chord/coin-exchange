@@ -10,12 +10,6 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeePolicySnapshot
 
-enum class OrderReservationStatus {
-    ACTIVE,
-    SETTLED,
-    RELEASED,
-}
-
 /**
  * 사용자·자산별 예약 잔고 가운데 한 주문에 묶인 금액을 추적한다.
  * [reservedAmount]와 [remainingAmount]에는 각각 최초 수수료 예약액과 남은 수수료 예약액이 포함된다.

@@ -36,3 +36,9 @@ enum class OrderStatus {
     CANCELLED,
     REJECTED,
 }
+
+enum class OrderReservationStatus {
+    ACTIVE,
+    SETTLED,
+    RELEASED,
+}
