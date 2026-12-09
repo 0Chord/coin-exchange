@@ -1,9 +1,11 @@
-package com.exchange.core.order
+package com.exchange.core.order.reservation
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 
 class OrderReservationCalculator(

@@ -11,13 +11,13 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
 
 /** 잔고 소유자를 만들지 않고, 예약 요구량 계산으로 승인 원본만 만드는 테스트 준비다. */
 internal class MatchingIntakeTestFixture(

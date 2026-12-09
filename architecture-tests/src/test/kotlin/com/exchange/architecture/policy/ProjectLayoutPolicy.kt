@@ -60,6 +60,8 @@ object ProjectLayoutPolicy {
                     "접수 Protobuf 스키마가 생성한 Java 변환 코드",
                 ),
                 AllowedFolder("order-market", "domain-order", root, "$base/order/market", "마켓 거래 단위와 대금 환산"),
+                AllowedFolder("order-reservation", "domain-order", root, "$base/order/reservation", "주문별 자금 예약과 반환"),
+                AllowedFolder("order-settlement", "domain-order", root, "$base/order/settlement", "체결 정산 계산과 결과"),
             ) +
                 listOf("common", "fee", "order", "ledger", "matching", "trading").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")

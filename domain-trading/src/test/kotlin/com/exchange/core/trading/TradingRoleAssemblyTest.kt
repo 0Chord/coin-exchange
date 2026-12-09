@@ -18,12 +18,12 @@ import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.SubmitOrderCommand
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

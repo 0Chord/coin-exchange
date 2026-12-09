@@ -9,8 +9,8 @@ import com.exchange.core.matching.MatchingCommandResult
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.SubmitOrderCommand
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
 import java.time.Instant
 
 /** 정확한 과거 값을 복원하는 경계를 명시한다. 거래를 다시 적용하지 않는다. */

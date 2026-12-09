@@ -4,10 +4,10 @@ import com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistor
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.OrderAdmissionCalculator
 import com.exchange.core.trading.OrderSettlementCalculator
 import com.exchange.core.trading.SettlementLedgerTransactions

@@ -2,7 +2,7 @@ package com.exchange.core.api.order.application.port
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.reservation.OrderReservation
 
 /** 사용자 잔고 가운데 개별 주문에 묶인 금액을 `(marketId, orderId)` 키로 관리한다. */
 interface OrderReservationStore {

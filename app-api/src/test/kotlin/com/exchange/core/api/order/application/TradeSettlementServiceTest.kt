@@ -18,11 +18,11 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.BalanceNotFoundException
 import com.exchange.core.ledger.InsufficientHoldException
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.ReservationRequirement
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservationRequirement
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.junit.jupiter.api.BeforeEach

@@ -15,7 +15,7 @@ object ProductionScope {
         mapOf(
             "domain-common" to setOf("com.exchange.core.common.Amount"),
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
-            "domain-order" to setOf("com.exchange.core.order.OrderReservation"),
+            "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.MatchingEngine"),
             "domain-trading" to setOf("com.exchange.core.trading.OrderAdmissionCalculator"),

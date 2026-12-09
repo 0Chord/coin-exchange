@@ -35,7 +35,7 @@ flowchart TD
 
 maker는 먼저 기다리던 상대 주문이고, taker는 이번에 들어온 주문입니다. 각 주문의 접수 당시 수수료 정책과 이번 역할로 기존 단일 체결 계산기를 호출합니다. 잔고는 사용자·자산별로 합치지만 수수료 소수 나머지는 주문별 예약에 남깁니다.
 
-실제 금액 규칙은 기존 [한 체결 계산기](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt#L76)에 있습니다. 잔고의 [예약 소비](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L125)·[반환](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L82)·[지급](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L155)도 원본을 고치는 대신 새 값을 반환합니다. 이번 계산기는 이 값들을 다음 계산의 출발점으로 보관합니다.
+실제 금액 규칙은 기존 [한 체결 계산기](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt#L76)에 있습니다. 잔고의 [예약 소비](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L125)·[반환](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L82)·[지급](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L155)도 원본을 고치는 대신 새 값을 반환합니다. 이번 계산기는 이 값들을 다음 계산의 출발점으로 보관합니다.
 
 다음 짧은 실제 코드에서 `workingReservations`를 읽는 위치가 중요합니다. [같은 함수의 체결 반복문](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderSettlementCalculator.kt#L115)은 매번 최신 예약을 읽습니다.
 

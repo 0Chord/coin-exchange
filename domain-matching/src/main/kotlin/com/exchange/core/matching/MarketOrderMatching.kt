@@ -5,7 +5,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.calculateMarketOrderFee
+import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 
 private const val BASIS_POINT_DENOMINATOR = 10_000L

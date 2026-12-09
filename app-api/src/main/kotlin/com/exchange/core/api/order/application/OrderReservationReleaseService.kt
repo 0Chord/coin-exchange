@@ -11,8 +11,8 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionStore
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.reservation.OrderReservation
 import org.springframework.transaction.annotation.Transactional
 import java.nio.ByteBuffer
 import java.security.MessageDigest

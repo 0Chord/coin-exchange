@@ -6,8 +6,8 @@ import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.RestingOrderSnapshot
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.OrderFillSettlementPlan
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.settlement.OrderFillSettlementPlan
 import com.exchange.core.trading.TradingState
 
 private val verificationTradingStateField = DevelopmentFundingAdapter::class.java.getDeclaredField("state").apply { isAccessible = true }

@@ -308,7 +308,12 @@ object NamingRules {
     fun calculators(
         input: NamingPlacementInput,
         policy: LayoutPolicy,
-    ) = coreRule(input, policy, "Calculator", listOf("domain-fee", "domain-order", "domain-trading"))
+    ) = coreRule(
+        input,
+        policy,
+        "Calculator",
+        listOf("domain-fee", "domain-order", "order-reservation", "order-settlement", "domain-trading"),
+    )
 
     fun resolvers(
         input: NamingPlacementInput,

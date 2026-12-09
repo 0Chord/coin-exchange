@@ -6,10 +6,10 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingOrderDisposition
 import com.exchange.core.trading.MatchingOrderEffect

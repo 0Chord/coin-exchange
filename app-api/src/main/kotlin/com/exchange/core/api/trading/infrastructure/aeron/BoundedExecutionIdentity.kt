@@ -6,7 +6,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.ledger.Balance
 import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.TradingState
 import java.io.InputStream
 import java.nio.ByteBuffer

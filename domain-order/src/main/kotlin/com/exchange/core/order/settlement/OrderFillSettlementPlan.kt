@@ -1,7 +1,8 @@
-package com.exchange.core.order
+package com.exchange.core.order.settlement
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
+import com.exchange.core.order.reservation.OrderReservation
 
 /**
  * 체결 한 건에 적용할 주문별 예약과 사용자 잔고의 변경량.

@@ -4,7 +4,7 @@ import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.reservation.OrderReservation
 import java.io.DataOutputStream
 import java.io.OutputStream
 import java.security.DigestOutputStream

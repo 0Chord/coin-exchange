@@ -6,8 +6,8 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerReconciliation
 import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections
 
 /**

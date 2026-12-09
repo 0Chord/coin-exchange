@@ -10,15 +10,15 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.Balance
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderFillSettlementPlan
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementPlan
 
 /**
  * 한 주문의 모든 체결을 현재 값에서 순서대로 계산한다.

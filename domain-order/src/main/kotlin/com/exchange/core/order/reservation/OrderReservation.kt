@@ -1,4 +1,4 @@
-package com.exchange.core.order
+package com.exchange.core.order.reservation
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -9,6 +9,9 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
 
 /**
  * 사용자·자산별 예약 잔고 가운데 한 주문에 묶인 금액을 추적한다.

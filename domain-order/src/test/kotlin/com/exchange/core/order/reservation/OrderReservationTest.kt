@@ -1,4 +1,4 @@
-package com.exchange.core.order
+package com.exchange.core.order.reservation
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -13,6 +13,8 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.Side
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

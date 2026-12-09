@@ -3,11 +3,11 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeRemainder
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicReferenceArray
 

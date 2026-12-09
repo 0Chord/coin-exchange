@@ -5,8 +5,8 @@ import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResu
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.OrderAdmissionInput
 import com.exchange.core.trading.OrderAdmissionResult
 import com.exchange.core.trading.OrderAdmissionState

@@ -133,7 +133,7 @@ sequenceDiagram
 | 자금 정산은 pending 신규를 매 결과마다 소비하며 `resultSequence == marketAdmissionSequence`를 검사 | 공통 결과 순서로 진행하고, 취소 결과가 신규 pending을 소비하지 않게 함 |
 | [결과 보관](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsResultSettlement.kt)은 비교 원문을 FIFO 회수 | 미완료 취소의 terminal 증거를 이 캐시에만 의존시키지 않음 |
 | [순수 매칭 취소](../domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingEngine.kt)의 후보·적용은 이미 존재 | 재사용. 결과 공간 검사 전 주문장을 바꾸거나 취소 계획을 재계산하는 경로를 추가하지 않음 |
-| [예약 release](../domain-order/src/main/kotlin/com/exchange/core/order/OrderReservation.kt)는 잔여 금액·잔여 수수료 예약을 0으로 하고 소수 나머지는 보존 | 기존 의미 유지. 소수 나머지를 현금으로 더하거나 취소 수수료로 올림하지 않음 |
+| [예약 release](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt)는 잔여 금액·잔여 수수료 예약을 0으로 하고 소수 나머지는 보존 | 기존 의미 유지. 소수 나머지를 현금으로 더하거나 취소 수수료로 올림하지 않음 |
 
 ## 4. 식별·순서 계약
 

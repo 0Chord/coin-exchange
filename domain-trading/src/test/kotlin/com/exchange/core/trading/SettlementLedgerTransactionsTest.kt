@@ -18,11 +18,11 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.ReservationRequirement
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -17,9 +17,9 @@ import com.exchange.core.ledger.BalanceStore
 import com.exchange.core.ledger.DevelopmentBalanceStore
 import com.exchange.core.ledger.LedgerReconciliationStore
 import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.SettlementLedgerTransactions
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.test.context.TestConfiguration

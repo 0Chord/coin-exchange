@@ -8,7 +8,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.calculateMarketOrderFee
+import com.exchange.core.order.market.calculateMarketOrderFee
 import java.util.Collections
 
 /**
