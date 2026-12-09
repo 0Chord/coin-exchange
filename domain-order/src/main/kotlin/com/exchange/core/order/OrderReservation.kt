@@ -9,6 +9,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.order.market.MarketDefinition
 
 /**
  * 잔고에서 예약할 자산과 금액.
@@ -401,7 +402,7 @@ class OrderReservationCalculator internal constructor(
         market.requireOrderUnits(limitPrice, requestedQuantity)
 
         // 매도는 수량을 예약하지만 정산할 대금도 미리 검증해야 한다.
-        val quoteAmount = calculateQuoteAmount(limitPrice, requestedQuantity, market.baseAssetScale)
+        val quoteAmount = market.quoteAmount(limitPrice, requestedQuantity)
 
         return when (side) {
             Side.BUY -> {

@@ -9,12 +9,12 @@ import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.OrderAdmissionResult.Reason
 import java.time.Instant
 import java.util.HexFormat

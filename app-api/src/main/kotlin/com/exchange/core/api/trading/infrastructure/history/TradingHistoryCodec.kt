@@ -34,13 +34,13 @@ import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.SubmitOrderCommand
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderFillSettlementPlan
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.OrderAdmissionCandidate
 import com.exchange.core.trading.OrderAdmissionInput
 import com.exchange.core.trading.OrderAdmissionResult

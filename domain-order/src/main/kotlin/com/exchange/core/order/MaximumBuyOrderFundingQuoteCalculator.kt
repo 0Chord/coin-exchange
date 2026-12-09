@@ -3,6 +3,7 @@ package com.exchange.core.order
 import com.exchange.core.common.Amount
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.order.market.MarketDefinition
 import java.math.BigInteger
 
 /** 수수료 예약액을 포함해 가용 잔고 안에서 낼 수 있는 최대 매수 대금을 구한다. */

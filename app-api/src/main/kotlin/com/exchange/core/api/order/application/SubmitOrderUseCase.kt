@@ -5,9 +5,9 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.matching.MatchingEvent
 import com.exchange.core.matching.SubmitOrderCommand
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 
 /**
  * 새 주문의 검증, 자금 예약, 매칭과 체결 정산을 조율한다.

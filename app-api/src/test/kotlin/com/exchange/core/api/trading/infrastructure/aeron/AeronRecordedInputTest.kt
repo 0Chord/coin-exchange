@@ -17,7 +17,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.OrderAdmissionState
 import com.exchange.core.trading.TradingState
 import io.aeron.ChannelUri

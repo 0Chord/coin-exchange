@@ -1,10 +1,10 @@
-package com.exchange.core.order
+package com.exchange.core.order.market
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
-import java.math.BigInteger
 
 /**
  * @property baseAssetScale base 자산 수량을 최소 단위로 표현할 때 사용하는 소수 자릿수. BTC는 8이다.
@@ -17,17 +17,17 @@ data class MarketDefinition(
     val quoteAssetId: AssetId,
     val baseAssetScale: Int,
     val priceTick: Long = 1,
-    val quantityStep: Long = defaultQuantityStep(baseAssetScale),
+    val quantityStep: Long = BaseAssetScale.fromDecimalPlaces(baseAssetScale).unitsPerBaseAsset,
     val marketOrderProtectionBps: Int? = null,
 ) {
+    private val quantityScale: BaseAssetScale
+
     init {
         require(baseAssetId != quoteAssetId) {
             "base asset and quote asset must be different"
         }
 
-        require(baseAssetScale in 0..18) {
-            "baseAssetScale must be between 0 and 18"
-        }
+        quantityScale = BaseAssetScale.fromDecimalPlaces(baseAssetScale)
 
         require(priceTick > 0) { "priceTick must be positive" }
         require(quantityStep > 0) { "quantityStep must be positive" }
@@ -36,8 +36,7 @@ data class MarketDefinition(
         }
 
         // 모든 허용 가격과 부분 체결 수량의 곱이 quote 최소 단위로 정확히 나뉘어야 한다.
-        val minimumQuoteNumerator = BigInteger.valueOf(priceTick).multiply(BigInteger.valueOf(quantityStep))
-        require(minimumQuoteNumerator.mod(BigInteger.TEN.pow(baseAssetScale)) == BigInteger.ZERO) {
+        require(quantityScale.canRepresentQuote(priceTick, quantityStep)) {
             "priceTick and quantityStep must produce an exact quote amount"
         }
     }
@@ -54,9 +53,10 @@ data class MarketDefinition(
     fun requireQuantityUnits(quantity: Quantity) {
         require(quantity.value % quantityStep == 0L) { "order quantity must align with market quantity step" }
     }
-}
 
-private fun defaultQuantityStep(baseAssetScale: Int): Long {
-    require(baseAssetScale in 0..18) { "baseAssetScale must be between 0 and 18" }
-    return BigInteger.TEN.pow(baseAssetScale).longValueExact()
+    /** quote 자산의 최소 단위로 대금을 반환한다. 가격·수량 간격은 [requireOrderUnits]에서 검사한다. */
+    fun quoteAmount(
+        price: Price,
+        quantity: Quantity,
+    ): Amount = quantityScale.quoteAmount(price, quantity)
 }

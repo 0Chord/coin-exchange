@@ -7,12 +7,12 @@ import com.exchange.core.ledger.BalanceStore
 import com.exchange.core.ledger.InsufficientHoldException
 import com.exchange.core.ledger.LedgerTransactionStore
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderFillSettlementCalculator
 import com.exchange.core.order.OrderFillSettlementPlan
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationNotFoundException
 import com.exchange.core.order.OrderReservationStore
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.SettlementLedgerTransactions
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

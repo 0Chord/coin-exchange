@@ -13,10 +13,10 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.OrderAdmissionInput
 import java.time.Instant
 import com.exchange.core.api.trading.infrastructure.codec.generated.FeeTier as WireFeeTier

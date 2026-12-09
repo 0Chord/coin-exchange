@@ -14,12 +14,12 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MarketMatchingIntakeLimits

@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.market.MarketDefinition
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.test.assertEquals

@@ -11,11 +11,11 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionStore
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
 import org.springframework.transaction.annotation.Transactional
 import java.nio.ByteBuffer
 import java.security.MessageDigest

@@ -13,9 +13,9 @@ import com.exchange.core.ledger.OpeningBalanceConflictException
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.SubmitOrderCommand
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.balance
 import com.exchange.core.trading.TradingStateFixtures.btc

@@ -58,6 +58,7 @@ object ProjectLayoutPolicy {
                     "$base/api/trading/infrastructure/codec/generated",
                     "접수 Protobuf 스키마가 생성한 Java 변환 코드",
                 ),
+                AllowedFolder("order-market", "domain-order", root, "$base/order/market", "마켓 거래 단위와 대금 환산"),
             ) +
                 listOf("common", "fee", "order", "ledger", "matching", "trading").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")

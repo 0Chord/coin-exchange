@@ -9,7 +9,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
 import java.util.Collections
 
 /**
@@ -308,7 +307,7 @@ class MatchingEngine {
             }
             val failure = appendFailure()
             if (failure != null) return failure
-            val quoteAmount = calculateQuoteAmount(maker.price, quantity, market.baseAssetScale)
+            val quoteAmount = market.quoteAmount(maker.price, quantity)
             executedQuote = Math.addExact(executedQuote, quoteAmount.value)
             executedQuantity = Math.addExact(executedQuantity, quantity.value)
             actualFee = calculateMarketOrderFee(Amount(executedQuote), feeRate).value
@@ -517,7 +516,7 @@ class MatchingEngine {
         // 최대 수량을 다시 탐색하지 않는다. 한 step도 추가할 수 없으면 준비한 수량이 최대다.
         val nextQuote =
             try {
-                calculateQuoteAmount(boundaryMaker.price, Quantity(market.quantityStep), market.baseAssetScale).value
+                market.quoteAmount(boundaryMaker.price, Quantity(market.quantityStep)).value
             } catch (_: IllegalArgumentException) {
                 return // 한 step의 대금부터 Long 범위를 넘으면 현재 예산으로 살 수 없다.
             }

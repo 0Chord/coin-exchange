@@ -18,7 +18,6 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderFillSettlementCalculator
 import com.exchange.core.order.OrderFillSettlementPlan
 import com.exchange.core.order.OrderReservation
@@ -27,6 +26,7 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

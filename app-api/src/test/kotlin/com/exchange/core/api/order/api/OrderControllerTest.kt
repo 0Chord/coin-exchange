@@ -5,12 +5,12 @@ import com.exchange.core.api.matching.infrastructure.persistence.MatchingEventTy
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.ExchangeIntegrationTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test

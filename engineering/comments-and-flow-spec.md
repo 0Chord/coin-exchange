@@ -384,7 +384,7 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 | 제품 파일의 주석만 수정 | [OrderBook](../domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt) | 1·3 |
 | 제품 파일의 주석만 수정 | [PriceLevel](../domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt) | 3 |
 | 제품 파일의 주석만 수정 | [OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt) | 2 |
-| 제품 파일의 주석만 수정 | [QuoteAmountCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt) | 2 |
+| 제품 파일의 주석만 수정 | [당시 QuoteAmountCalculator](https://github.com/0Chord/coin-exchange/blob/9be693631c158eac630f3017f5b0a05c813bd067/domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt) | 2 |
 | 문서 | [흐름](flow-and-scope-contract.md)·[공통 컨벤션](conventions-design.md)·[README](../README.md)·이 명세 | 전체 설명·기록 |
 
 테스트·검사 도구·빌드 설정 변경은 없다. 전체 클래스에 새 주석을 붙이거나 유지한 파일을 수정 성과로 세지 않는다.

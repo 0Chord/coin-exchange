@@ -14,6 +14,7 @@ import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -546,7 +547,7 @@ class QueryRetentionCoreTest {
         sequence: Long,
         side: Side = Side.BUY,
         quantity: Long = 1,
-        market: com.exchange.core.order.MarketDefinition = f.a,
+        market: MarketDefinition = f.a,
         user: UserId = buyer,
     ): AdmissionReply =
         funds.admit(
@@ -560,7 +561,7 @@ class QueryRetentionCoreTest {
         sequence: Long,
         side: Side = Side.BUY,
         quantity: Long = 1,
-        market: com.exchange.core.order.MarketDefinition = f.a,
+        market: MarketDefinition = f.a,
         user: UserId = buyer,
     ): AdmissionReply.Recorded =
         assertIs<AdmissionReply.Recorded>(submit(funds, sequence, side, quantity, market, user)).also {

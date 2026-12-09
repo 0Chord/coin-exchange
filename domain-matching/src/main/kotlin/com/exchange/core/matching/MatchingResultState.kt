@@ -9,7 +9,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
 import java.util.Collections
 
 /** 한 실행자가 소유하는 결과 등록 이력. 매칭 실행·자금 반영·I/O는 수행하지 않는다. */
@@ -396,7 +395,7 @@ class MatchingResultState {
                 }
                 previousPrice = trade.price
                 totalQuantity = exactAdd(totalQuantity, trade.quantity.value)
-                totalQuote = exactAdd(totalQuote, calculateQuoteAmount(trade.price, trade.quantity, market.baseAssetScale).value)
+                totalQuote = exactAdd(totalQuote, market.quoteAmount(trade.price, trade.quantity).value)
             }
             val actualFee = calculateMarketOrderFee(Amount(totalQuote), feeRate)
             requireResult(

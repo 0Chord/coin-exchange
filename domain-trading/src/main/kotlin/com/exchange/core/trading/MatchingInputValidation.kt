@@ -21,7 +21,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
 
 /** 자금 잔고를 읽지 않고 승인 원본의 수학적 관계만 검사한다. 실제 발신자 인증은 relay의 책임이다. */
 internal object MatchingInputValidation {
@@ -324,7 +323,7 @@ internal object MatchingInputValidation {
                         executedQuote =
                             Math.addExact(
                                 executedQuote,
-                                calculateQuoteAmount(trade.price, trade.quantity, context.market.baseAssetScale).value,
+                                context.market.quoteAmount(trade.price, trade.quantity).value,
                             )
                     }
                     takerRemaining = takerRemaining?.let { remaining -> Math.subtractExact(remaining, trade.quantity.value) }
@@ -425,7 +424,7 @@ internal object MatchingInputValidation {
         val budget = requireNotNull(input.order.quoteBudget).value
         val quoteAmount =
             try {
-                calculateQuoteAmount(price, quantity, market.baseAssetScale).value
+                market.quoteAmount(price, quantity).value
             } catch (_: IllegalArgumentException) {
                 // 검증된 tick/step이므로 Long 범위를 넘는 대금은 예산에 들어갈 수 없다.
                 return

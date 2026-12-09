@@ -19,10 +19,10 @@ import com.exchange.core.matching.RestingOrderSnapshot
 import com.exchange.core.matching.SubmitOrderCommand
 import com.exchange.core.matching.SubmitOrderPlan
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
 import java.time.Instant
 import java.util.Base64
 import java.util.Collections

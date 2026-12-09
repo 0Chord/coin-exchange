@@ -4,6 +4,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.order.market.MarketDefinition
 
 class BuyOrderFundingQuoteCalculator(
     private val feeReserveCalculator: TradingFeeReserveCalculator,

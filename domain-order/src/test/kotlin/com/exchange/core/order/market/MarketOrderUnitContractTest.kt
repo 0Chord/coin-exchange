@@ -1,4 +1,4 @@
-package com.exchange.core.order
+package com.exchange.core.order.market
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -15,6 +15,12 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.order.BuyOrderFundingQuoteCalculator
+import com.exchange.core.order.OrderFillSettlementCalculator
+import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.Side
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

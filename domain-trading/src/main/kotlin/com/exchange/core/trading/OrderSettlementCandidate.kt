@@ -2,9 +2,9 @@ package com.exchange.core.trading
 
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderFillSettlementPlan
 import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.market.MarketDefinition
 import java.util.Collections
 
 /** 전체 계산을 마쳤지만 실제 잔고·예약·원장에는 반영하지 않은 한 주문의 정산 후보. */

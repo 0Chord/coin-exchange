@@ -7,6 +7,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.order.market.MarketDefinition
 
 /**
  * 체결 한 건에 적용할 주문별 예약과 사용자 잔고의 변경량.
@@ -100,22 +101,13 @@ class OrderFillSettlementCalculator(
             "BUY execution price must not exceed limit price"
         }
 
-        val tradeReserveAmountToReduce =
-            calculateQuoteAmount(
-                price = limitPrice,
-                quantity = filledQuantity,
-                baseAssetScale = market.baseAssetScale,
-            )
+        val tradeReserveAmountToReduce = market.quoteAmount(limitPrice, filledQuantity)
 
         val executionTradeAmount =
             if (executionPrice == limitPrice) {
                 tradeReserveAmountToReduce
             } else {
-                calculateQuoteAmount(
-                    price = executionPrice,
-                    quantity = filledQuantity,
-                    baseAssetScale = market.baseAssetScale,
-                )
+                market.quoteAmount(executionPrice, filledQuantity)
             }
 
         val feeCalculation =
@@ -130,12 +122,7 @@ class OrderFillSettlementCalculator(
         val nextRemainingQuantity =
             requireNotNull(reservation.remainingQuantity) - filledQuantity
 
-        val nextRemainingTradeReserveAmount =
-            calculateQuoteAmount(
-                price = limitPrice,
-                quantity = nextRemainingQuantity,
-                baseAssetScale = market.baseAssetScale,
-            )
+        val nextRemainingTradeReserveAmount = market.quoteAmount(limitPrice, nextRemainingQuantity)
 
         // 전량 체결하면 소수 나머지가 있어도 다음 체결에 대비해 묶어둘 수수료는 없다.
         val nextRemainingFeeReserveAmount =
@@ -230,12 +217,7 @@ class OrderFillSettlementCalculator(
         // SELL은 예약한 base 수량을 그대로 판매하므로 가격 개선 반환액이 없다.
         val holdAmountToRelease = Amount.ZERO
 
-        val grossCreditAmount =
-            calculateQuoteAmount(
-                price = executionPrice,
-                quantity = filledQuantity,
-                baseAssetScale = market.baseAssetScale,
-            )
+        val grossCreditAmount = market.quoteAmount(executionPrice, filledQuantity)
 
         val feeCalculation =
             tradingFeeCalculator.calculateFee(
@@ -282,7 +264,7 @@ class OrderFillSettlementCalculator(
         filledQuantity: Quantity,
     ): OrderFillSettlementPlan {
         require(reservation.assetId == market.quoteAssetId) { "BUY reservation asset must be market quote asset" }
-        val executionTradeAmount = calculateQuoteAmount(executionPrice, filledQuantity, market.baseAssetScale)
+        val executionTradeAmount = market.quoteAmount(executionPrice, filledQuantity)
         val feeCalculation =
             tradingFeeCalculator.calculateFee(
                 feeBaseAmount = executionTradeAmount,

@@ -70,7 +70,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 <details markdown="1">
 <summary>예약 감소·hold 소비·반환·지급을 구분해서 읽기</summary>
 
-[OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt)는 입력 예약을 변경하지 않고 한 주문의 정산 계획을 반환한다. DB 조회·저장·잔고 반영은 호출부의 책임이다. 아래 대금은 `가격 × 최소 단위 수량 ÷ 10^baseAssetScale`로 환산한다. [대금 계산](../domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt)은 중간 곱셈에 BigInteger를 쓰며, 최소 단위로 정확히 나눠지지 않거나 최종 Long 범위를 넘으면 거절한다.
+[OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt)는 입력 예약을 변경하지 않고 한 주문의 정산 계획을 반환한다. DB 조회·저장·잔고 반영은 호출부의 책임이다. [MarketDefinition.quoteAmount](../domain-order/src/main/kotlin/com/exchange/core/order/market/MarketDefinition.kt)는 `가격 × 최소 단위 수량 ÷ 10^baseAssetScale`로 대금을 구한다. 중간 연산을 `Long`으로 표현하기 어려우면 `BigInteger`를 사용하며, 최종 대금이 최소 단위로 정확히 표현되지 않거나 `Long` 범위를 넘으면 거절한다.
 
 | 계산 | BUY | SELL |
 | --- | --- | --- |

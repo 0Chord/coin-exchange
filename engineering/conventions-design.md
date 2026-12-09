@@ -86,6 +86,7 @@ ARCH-05는 이름·어노테이션·상속·포트 구현 관계로 확인 가�
 | domain-common | `com/exchange/core/common` | 공통 값 |
 | domain-fee | `com/exchange/core/fee` | 수수료 코어 |
 | domain-order | `com/exchange/core/order` | 주문·예약·정산 코어와 저장 포트 |
+| domain-order | `com/exchange/core/order/market` | 마켓 거래 단위와 대금 환산 |
 | domain-ledger | `com/exchange/core/ledger` | 잔고·원장 코어와 저장 포트 |
 | domain-matching | `com/exchange/core/matching` | 매칭 코어와 명시한 실행기 경계 |
 

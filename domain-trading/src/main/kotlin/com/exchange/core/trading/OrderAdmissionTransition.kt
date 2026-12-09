@@ -6,12 +6,12 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.Balance
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 
 /** callback 안에서만 쓰는 예약 결과다. 예약 원장이나 과거 잔고 객체 그래프는 소유하지 않는다. */
 internal sealed class AdmissionTransitionResult {

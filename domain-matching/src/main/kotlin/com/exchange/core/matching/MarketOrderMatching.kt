@@ -6,7 +6,6 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
 import java.math.BigInteger
 
 private const val BASIS_POINT_DENOMINATOR = 10_000L
@@ -67,7 +66,7 @@ internal fun affordableMarketQuantity(
     val feeRate = requireNotNull(command.takerFeePartsPerMillion)
     val quotePerStep =
         try {
-            calculateQuoteAmount(makerPrice, Quantity(market.quantityStep), market.baseAssetScale).value
+            market.quoteAmount(makerPrice, Quantity(market.quantityStep)).value
         } catch (_: IllegalArgumentException) {
             // 한 step부터 Long 대금을 넘으면 현재 예산으로는 어떤 양수 수량도 살 수 없다.
             return Quantity.ZERO

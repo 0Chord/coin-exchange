@@ -32,7 +32,7 @@ scale 1에서 수량 1은 base 자산 0.1개다. SELL 가격10·수량1 뒤 BUY 
 | scale1·tick2·step5, SELL10×5·SELL12×5 → BUY14×15 | 두 체결 대금5·6, 반환2·1, 구매자 사용 가능82·예약7·base10, 잔량5 |
 | 단위 위반 R1 재전송 | 최초 거절 재사용. 내용을 고친 R1은 충돌이고 새 R2로 다시 판단 |
 
-새 코어 사례는 [TradingStatePrecisionTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/TradingStatePrecisionTest.kt)에 있다. 정상 자금 준비·접수·매칭·정산을 직접 호출하며 DB·네트워크 대역은 없다. 잘못된 주문에서 돈·예약·원장·대기·순번과 기존 주문장을 비교하고, 정상 후속 주문의 실제 자산 이동까지 확인한다. 설정 경계와 양쪽 단일/연속 정산은 [MarketDefinitionTest](../domain-order/src/test/kotlin/com/exchange/core/order/MarketDefinitionTest.kt), [MarketOrderUnitContractTest](../domain-order/src/test/kotlin/com/exchange/core/order/MarketOrderUnitContractTest.kt)가 다룬다.
+새 코어 사례는 [TradingStatePrecisionTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/TradingStatePrecisionTest.kt)에 있다. 정상 자금 준비·접수·매칭·정산을 직접 호출하며 DB·네트워크 대역은 없다. 잘못된 주문에서 돈·예약·원장·대기·순번과 기존 주문장을 비교하고, 정상 후속 주문의 실제 자산 이동까지 확인한다. 설정 경계와 양쪽 단일/연속 정산은 [MarketDefinitionTest](../domain-order/src/test/kotlin/com/exchange/core/order/market/MarketDefinitionTest.kt), [MarketOrderUnitContractTest](../domain-order/src/test/kotlin/com/exchange/core/order/market/MarketOrderUnitContractTest.kt)가 다룬다.
 
 **설정 전달:** 관리 API DTO와 RDB 원문 읽기, Protobuf 명령의22·23번 필드, 노드의 설정 비교와 Archive 관찰에도 두 값을 전달한다. 서로 다른 단위의 신규 명령은 엔진 예약 전에 문맥 불일치로 거절한다. 실제 PostgreSQL·HTTP 검사는 사용자 단위의 등록/조회, 잘못된 설정의 미등록, 기존 버전의 원문·지문 보존을 확인한다.
 

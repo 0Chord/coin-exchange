@@ -6,7 +6,7 @@ import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.market.MarketDefinition
 import java.util.Collections
 
 /** 자금이 체결 한 건에 실제로 반영한 분개와 양쪽 수수료다. */
