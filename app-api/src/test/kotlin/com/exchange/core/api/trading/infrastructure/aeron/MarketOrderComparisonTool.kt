@@ -326,8 +326,6 @@ private fun comparisonNode() {
                             "compactGtcResultProof" to node.fixtureCompactGtcResultProofEnabled,
                             "reuseSettlementPostings" to (capture?.facts?.reusesSettlementPostings == true),
                             "resultIdSizeWithoutString" to java.lang.Boolean.getBoolean("exchange.benchmark.result-id-size-without-string"),
-                            "reuseLimitReservationRequirements" to
-                                java.lang.Boolean.getBoolean("exchange.benchmark.reuse-limit-reservation-requirements"),
                             "jdk" to System.getProperty("java.version"),
                             "members" to settings.transport.members,
                             "artifactSha256" to BoundedExecutionIdentity.artifactSha256,
