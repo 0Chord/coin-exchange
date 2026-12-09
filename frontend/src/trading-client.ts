@@ -1,8 +1,8 @@
 import { isLosslessNumber, LosslessNumber, parse, stringify } from "lossless-json";
+import { marketPath } from "./market-catalog";
 
 const api = "/api/trading/v3";
-const marketId = "BTC-USDT";
-const orderPath = "/markets/" + marketId + "/orders";
+const legacyMarketId = "BTC-USDT";
 const channel = 0;
 const channelPath = "/channels/" + channel;
 const maxLong = 9_223_372_036_854_775_807n;
@@ -47,15 +47,18 @@ export type TradeFill = {
 export type FillCursor = { resultSequence: string; engineSequence: string };
 export type TradeReading<T> = { status: "ready" | "waiting" | "unavailable" | "missing"; data?: T; lagging?: boolean };
 
+export type OrderReference = { marketId: string; orderId: string };
+
 export type TradeCommandResult = {
   status: "accepted" | "pending" | "rejected" | "blocked";
   code: string;
   orderId?: string;
   admissionSequence?: string;
+  marketId?: string;
 };
 
-type PendingCommand = { kind: "order" | "cancel"; orderId?: string; sequence: string; body: string };
-type OrderReceipt = { orderId: string; admissionSequence?: string; cancelId?: string };
+type PendingCommand = { kind: "order" | "cancel"; marketId: string; orderId?: string; sequence: string; body: string };
+type OrderReceipt = OrderReference & { admissionSequence?: string; cancelId?: string };
 type Session = {
   epoch: string;
   nextSequence: string;
@@ -236,16 +239,24 @@ function blocked(code: string): TradeCommandResult {
   return { status: "blocked", code };
 }
 
-function pendingResult(code: string, orderId?: string): TradeCommandResult {
-  return { status: "pending", code, orderId };
+function pendingResult(code: string, { marketId, orderId }: PendingCommand): TradeCommandResult {
+  return { status: "pending", code, marketId, orderId };
+}
+
+function marketOrders(marketId: string) {
+  return marketPath(marketId) + "/orders";
+}
+
+function orderPath({ marketId, orderId }: OrderReference) {
+  return marketOrders(marketId) + "/" + encodeURIComponent(orderId);
 }
 
 export function createTradingClient(userId: string) {
-  const key = "upether:trading:v1:" + marketId + ":" + userId;
+  const key = "upether:trading:v2:" + userId + ":" + channel;
+  const legacyKey = "upether:trading:v1:" + legacyMarketId + ":" + userId;
   const user = encodeURIComponent(userId);
 
-  function readSession(): Session | undefined {
-    const saved = localStorage.getItem(key);
+  function readSession(saved: string | null, legacy = false): Session | undefined {
     if (saved === null) return;
     const raw = object(JSON.parse(saved));
     const epoch = integer(raw.epoch);
@@ -259,20 +270,23 @@ export function createTradingClient(userId: string) {
     const pending = optional(raw.pending, (value): PendingCommand => {
       const command = object(value);
       const kind = oneOf(command.kind, ["order", "cancel"] as const);
+      const marketId = legacy ? legacyMarketId : string(command.marketId);
       const orderId = optional(command.orderId, string);
       const sequence = integer(command.sequence);
       const body = string(command.body);
       const fields = object(parse(body));
+      commandAmount(integer(fields.expectedConfigurationVersion));
       if (sequence !== nextSequence || (kind === "cancel") !== Boolean(orderId) ||
           fields.userId !== userId || integer(fields.channel) !== String(channel) ||
           integer(fields.epoch) !== epoch || integer(fields.sequence) !== sequence) {
         throw new TypeError("저장한 요청을 확인할 수 없습니다.");
       }
-      return { kind, orderId, sequence, body };
+      return { kind, marketId, orderId, sequence, body };
     });
     const lastOrder = optional(raw.lastOrder, (value): OrderReceipt => {
       const receipt = object(value);
       return {
+        marketId: legacy ? legacyMarketId : string(receipt.marketId),
         orderId: string(receipt.orderId),
         admissionSequence: optional(receipt.admissionSequence, integer),
         cancelId: optional(receipt.cancelId, string),
@@ -287,7 +301,7 @@ export function createTradingClient(userId: string) {
 
   function visibleSession(): Session | undefined {
     try {
-      return readSession();
+      return readSession(localStorage.getItem(key)) ?? readSession(localStorage.getItem(legacyKey), true);
     } catch {
       return undefined;
     }
@@ -298,8 +312,20 @@ export function createTradingClient(userId: string) {
   ): Promise<TradeCommandResult> {
     try {
       if (!navigator.locks) return blocked("SESSION_UNAVAILABLE");
-      return await navigator.locks.request(key, { ifAvailable: true }, (lock) =>
-        lock ? action(readSession()) : Promise.resolve(blocked("COMMAND_IN_PROGRESS")));
+      return await navigator.locks.request(key, { ifAvailable: true }, (lock) => {
+        if (!lock) return blocked("COMMAND_IN_PROGRESS");
+        const session = readSession(localStorage.getItem(key));
+        if (session || localStorage.getItem(legacyKey) === null) return action(session);
+        return navigator.locks.request(legacyKey, { ifAvailable: true }, (legacyLock) => {
+          if (!legacyLock) return blocked("COMMAND_IN_PROGRESS");
+          const previous = readSession(localStorage.getItem(legacyKey), true);
+          if (previous) {
+            save(previous);
+            localStorage.removeItem(legacyKey);
+          }
+          return action(previous);
+        });
+      });
     } catch {
       return blocked("SESSION_UNAVAILABLE");
     }
@@ -325,51 +351,53 @@ export function createTradingClient(userId: string) {
   }
 
   async function send(session: Session, command: PendingCommand, firstAttempt = false): Promise<TradeCommandResult> {
-    const { orderId } = command;
+    const { marketId, orderId } = command;
     if (command.kind === "cancel" && !orderId) return blocked("INVALID_INPUT");
-    const path = orderId ? orderPath + "/" + encodeURIComponent(orderId) + "/cancel" : orderPath;
+    const path = orderId ? orderPath({ marketId, orderId }) + "/cancel" : marketOrders(marketId);
     let result;
     try {
       result = await post(path, command.body);
     } catch {
-      return pendingResult("OUTCOME_UNKNOWN", command.orderId);
+      return pendingResult("OUTCOME_UNKNOWN", command);
     }
     const { status, raw } = result;
     const code = [raw.reason, raw.status, raw.code].find((value) => typeof value === "string" && value) as string | undefined;
     const reason = code ?? "OUTCOME_UNKNOWN";
-    if (status === 409) return blocked(reason);
+    const firstContextMismatch = firstAttempt && status === 409 && reason === "EXECUTION_CONTEXT_MISMATCH";
+    if (status === 409 && !firstContextMismatch) return blocked(reason);
     const firstInvalidRequest = firstAttempt && status === 400 &&
       ((raw.status === "NOT_SUBMITTED" && raw.reason === "INVALID_REQUEST") || raw.status === "INVALID_IDENTIFIER");
     if (status === 400 && !firstInvalidRequest) return blocked(reason);
     const accepted = status === 202 && raw.status === "ACCEPTED";
     const rejected = status === 422 && raw.status === "REJECTED";
-    if (!accepted && !rejected && !firstInvalidRequest) return pendingResult(reason, command.orderId);
+    if (!accepted && !rejected && !firstInvalidRequest && !firstContextMismatch) return pendingResult(reason, command);
 
     let receipt: OrderReceipt | undefined;
     try {
       if (raw.userId !== userId || integer(raw.channel) !== String(channel) ||
           integer(raw.epoch) !== session.epoch || integer(raw.sequence) !== command.sequence ||
           raw.marketId !== marketId) {
-        return pendingResult("OUTCOME_UNKNOWN", command.orderId);
+        return pendingResult("OUTCOME_UNKNOWN", command);
       }
-      if (firstInvalidRequest) {
+      if (firstInvalidRequest || firstContextMismatch) {
         // The first attempt never entered admission, so this sequence can be used again.
         save(session);
         return blocked(reason);
       }
       if (accepted && command.kind === "order") {
-        receipt = { orderId: string(raw.orderId), admissionSequence: integer(raw.admissionSequence) };
+        receipt = { marketId, orderId: string(raw.orderId), admissionSequence: integer(raw.admissionSequence) };
       } else if (accepted && orderId && orderId === raw.orderId) {
         receipt = {
+          marketId,
           orderId,
           admissionSequence: session.lastOrder?.orderId === orderId ? session.lastOrder.admissionSequence : undefined,
           cancelId: string(raw.cancelId),
         };
       } else if (accepted) {
-        return pendingResult("OUTCOME_UNKNOWN", command.orderId);
+        return pendingResult("OUTCOME_UNKNOWN", command);
       }
     } catch {
-      return pendingResult("OUTCOME_UNKNOWN", command.orderId);
+      return pendingResult("OUTCOME_UNKNOWN", command);
     }
 
     const updated: Session = {
@@ -384,6 +412,7 @@ export function createTradingClient(userId: string) {
       status: accepted ? "accepted" : "rejected",
       code: reason,
       orderId: receipt?.orderId ?? command.orderId,
+      marketId,
       admissionSequence: receipt?.admissionSequence,
     };
   }
@@ -407,18 +436,21 @@ export function createTradingClient(userId: string) {
 
   function command(
     kind: PendingCommand["kind"],
+    marketId: string,
+    configurationVersion: string,
     fields: JsonObject,
     orderId?: string,
   ): Promise<TradeCommandResult> {
     return withSession(async (existing) => {
       const session = existing ?? await begin();
       if ("status" in session) return session;
-      if (session.pending) return pendingResult("PENDING_COMMAND", session.pending.orderId);
+      if (session.pending) return pendingResult("PENDING_COMMAND", session.pending);
       if (BigInt(session.nextSequence) > maxLong) return blocked("SEQUENCE_EXHAUSTED");
       await acknowledge(session);
 
-      const pending = {
+      const pending: PendingCommand = {
         kind,
+        marketId,
         orderId,
         sequence: session.nextSequence,
         body: jsonRequest({
@@ -426,7 +458,7 @@ export function createTradingClient(userId: string) {
           channel,
           epoch: commandAmount(session.epoch),
           sequence: commandAmount(session.nextSequence),
-          expectedConfigurationVersion: 1,
+          expectedConfigurationVersion: commandAmount(configurationVersion),
           ...fields,
         }),
       };
@@ -436,23 +468,23 @@ export function createTradingClient(userId: string) {
   }
 
   return {
-    pending(): { kind: PendingCommand["kind"]; orderId?: string } | undefined {
+    pending(): Pick<PendingCommand, "kind" | "marketId" | "orderId"> | undefined {
       const pending = visibleSession()?.pending;
-      if (pending) return { kind: pending.kind, orderId: pending.orderId };
+      if (pending) return { kind: pending.kind, marketId: pending.marketId, orderId: pending.orderId };
     },
     lastOrder(): OrderReceipt | undefined {
       return visibleSession()?.lastOrder;
     },
-    submit(input: OrderInput): Promise<TradeCommandResult> {
+    submit(marketId: string, configurationVersion: string, input: OrderInput): Promise<TradeCommandResult> {
       try {
-        return command("order", orderFields(input));
+        return command("order", marketId, configurationVersion, orderFields(input));
       } catch {
         return Promise.resolve(blocked("INVALID_INPUT"));
       }
     },
-    cancel(orderId: string): Promise<TradeCommandResult> {
-      if (!orderId) return Promise.resolve(blocked("INVALID_INPUT"));
-      return command("cancel", {}, orderId);
+    cancel(target: OrderReference, configurationVersion: string): Promise<TradeCommandResult> {
+      if (!target.orderId) return Promise.resolve(blocked("INVALID_INPUT"));
+      return command("cancel", target.marketId, configurationVersion, {}, target.orderId);
     },
     retry(): Promise<TradeCommandResult> {
       return withSession(async (session) => {
@@ -463,16 +495,15 @@ export function createTradingClient(userId: string) {
     },
     orders(before?: string, signal?: AbortSignal) {
       return read(query("/orders", { userId, limit: "20", beforeAdmissionSequence: before }), "ORDER_LIST_FOUND", (raw) => ({
-        orders: list(raw.orders, readOrder).filter((order) => order.marketId === marketId),
+        orders: list(raw.orders, readOrder),
         nextCursor: optional(raw.nextBeforeAdmissionSequence, integer),
       }), signal);
     },
-    order(orderId: string, minAdmissionSequence?: string, signal?: AbortSignal) {
-      const path = orderPath + "/" + encodeURIComponent(orderId);
-      return read(query(path, { minAdmissionSequence }), "ORDER_FOUND", readOrder, signal);
+    order(target: OrderReference, minAdmissionSequence?: string, signal?: AbortSignal) {
+      return read(query(orderPath(target), { minAdmissionSequence }), "ORDER_FOUND", readOrder, signal);
     },
-    fills(orderId: string, after?: FillCursor, signal?: AbortSignal, minAdmissionSequence?: string) {
-      const path = orderPath + "/" + encodeURIComponent(orderId) + "/fills";
+    fills(target: OrderReference, after?: FillCursor, signal?: AbortSignal, minAdmissionSequence?: string) {
+      const path = orderPath(target) + "/fills";
       return read(query(path, {
         limit: "20",
         minAdmissionSequence,

@@ -1,9 +1,8 @@
 import { isLosslessNumber, parse } from "lossless-json";
 import type { Interval } from "./format";
+import { marketPath } from "./market-catalog";
 
-const marketId = "BTC-USDT";
 const api = "/api/trading/v3";
-const market = api + "/markets/" + marketId;
 const topics = ["orderBook", "candles"] as const;
 const heartbeatTimeout = 30_000;
 const tradeRefreshInterval = 1_000;
@@ -35,13 +34,14 @@ export type CandleSeries = {
 };
 export type Trade = { price: string; settledAt: number };
 export type MarketState = {
+  marketId: string;
   interval: Interval;
   book: Reading<OrderBook>;
   candles: Reading<CandleSeries>;
   trade: Reading<Trade>;
 };
 
-type Subscription = { id: string; interval: Interval };
+type Subscription = { id: string; marketId: string; interval: Interval };
 type Revision = { sequence: string; to?: number };
 type TradeSnapshot = { through: bigint; trade?: Trade };
 
@@ -144,12 +144,13 @@ function httpStatus(code: unknown): SourceStatus {
 }
 
 async function read<T>(
+  marketId: string,
   path: string,
   signal: AbortSignal,
   parseReading: (raw: RecordValue) => Reading<T>,
 ): Promise<Reading<T>> {
   try {
-    const response = await fetch(market + path, { signal, cache: "no-store" });
+    const response = await fetch(api + marketPath(marketId) + path, { signal, cache: "no-store" });
     if (!response.ok && response.status !== 503) return { status: "unavailable" };
     return parseReading(object(parse(await response.text())));
   } catch {
@@ -164,45 +165,51 @@ function regressed(next: Revision, previous?: Revision) {
     previous.to !== undefined && next.to < previous.to);
 }
 
-export function connectMarketData(render: (state: MarketState) => void) {
+type MarketRevisions = {
+  book?: Revision;
+  candles: Map<Interval, Revision>;
+  tradeThrough: bigint;
+};
+
+function watchMarket(
+  marketId: string,
+  interval: Interval,
+  revisions: MarketRevisions,
+  render: (state: MarketState) => void,
+) {
   const state: MarketState = {
-    interval: "1m",
+    marketId,
+    interval,
     book: { status: "notReady" },
     candles: { status: "notReady" },
     trade: { status: "notReady" },
   };
   const lifetime = new AbortController();
+  const { signal } = lifetime;
   const streamTopics = new Set<Topic>();
-  const candleRevisions = new Map<Interval, Revision>();
   let candleRequest: AbortController | undefined;
-  let socket: WebSocket | undefined;
-  let active: Subscription | undefined;
-  let pending: Subscription | undefined;
-  let subscriptionSequence = 0;
-  let retryTimer: number | undefined;
-  let watchdog: number | undefined;
-  let retryDelay = 250;
   let tradeThrough = -1n;
-  let wantedTradeThrough = -1n;
+  let wantedTradeThrough = revisions.tradeThrough;
   let tradeReadInFlight = false;
   let tradeReadTimer: number | undefined;
   let nextTradeReadAt = 0;
   let tradeRetryDelay = tradeRefreshInterval;
 
   function scheduleTradeRead() {
-    if (tradeReadInFlight || tradeReadTimer !== undefined || lifetime.signal.aborted) return;
+    if (tradeReadInFlight || tradeReadTimer !== undefined || signal.aborted) return;
     if (tradeThrough >= 0n && tradeThrough >= wantedTradeThrough) return;
     tradeReadTimer = window.setTimeout(() => {
       tradeReadTimer = undefined;
       tradeReadInFlight = true;
       nextTradeReadAt = performance.now() + tradeRefreshInterval;
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(latestTradeReadTimeout)]);
-      void read("/trades/latest", signal, latestTrade).then(({ data, status }) => {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(latestTradeReadTimeout)]);
+      void read(marketId, "/trades/latest", deadline, latestTrade).then(({ data, status }) => {
         tradeReadInFlight = false;
-        if (lifetime.signal.aborted) return;
+        if (signal.aborted) return;
         const previousThrough = tradeThrough;
-        if (data && data.through >= tradeThrough) {
+        if (data && data.through >= revisions.tradeThrough) {
           tradeThrough = data.through;
+          revisions.tradeThrough = data.through;
           state.trade = { status, data: data.trade };
           render(state);
         } else if (!data && state.trade.status !== status) {
@@ -226,15 +233,123 @@ export function connectMarketData(render: (state: MarketState) => void) {
     scheduleTradeRead();
   }
 
+  function loadCandles(period: Interval) {
+    candleRequest?.abort();
+    const request = new AbortController();
+    candleRequest = request;
+    void read<CandleSeries>(marketId, "/candles?interval=" + period + "&count=60", request.signal, (raw) => {
+      if (raw.code !== "CANDLES_FOUND") return { status: httpStatus(raw.code) };
+      if (raw.interval !== period) return { status: "unavailable" };
+      const data = candleSeries(raw);
+      return {
+        data,
+        status: BigInt(data.sequence) < BigInt(data.sourceSequence) ? "lagging" : "ready",
+      };
+    }).then((reading) => {
+      if (request.signal.aborted || streamTopics.has("candles")) return;
+      if (reading.data) {
+        const previous = revisions.candles.get(period);
+        if (regressed(reading.data, previous)) return;
+        if (reading.data.to !== undefined || previous?.sequence !== reading.data.sequence) {
+          revisions.candles.set(period, { sequence: reading.data.sequence, to: reading.data.to });
+        }
+      }
+      state.candles = reading;
+      render(state);
+    });
+  }
+
+  render(state);
+  void read<OrderBook>(marketId, "/order-book", signal, (raw) =>
+    raw.code === "ORDER_BOOK_FOUND"
+      ? { data: orderBook(raw), status: "ready" }
+      : { status: httpStatus(raw.code) },
+  ).then((reading) => {
+    if (signal.aborted || streamTopics.has("orderBook")) return;
+    if (reading.data) {
+      if (regressed(reading.data, revisions.book)) return;
+      revisions.book = { sequence: reading.data.sequence };
+    }
+    state.book = reading;
+    render(state);
+  });
+  scheduleTradeRead();
+  loadCandles(interval);
+
+  return {
+    markStreams(status: ViewStatus) {
+      state.book = { ...state.book, status };
+      state.candles = { ...state.candles, status };
+      render(state);
+    },
+    setInterval(period: Interval) {
+      state.interval = period;
+      state.candles = { status: "notReady" };
+      streamTopics.delete("candles");
+      render(state);
+      loadCandles(period);
+    },
+    applyMessage(raw: RecordValue) {
+      const topic = raw.topic;
+      if (topic !== "orderBook" && topic !== "candles") return false;
+      if (raw.type === "status" && isSourceStatus(raw.state)) {
+        if (topic === "orderBook") state.book = { ...state.book, status: raw.state };
+        else state.candles = { ...state.candles, status: raw.state };
+      } else if (raw.type === "snapshot" && (raw.state === "ready" || raw.state === "lagging")) {
+        if (topic === "orderBook") {
+          const data = orderBook(raw);
+          if (regressed(data, revisions.book)) return false;
+          state.book = { data, status: raw.state };
+          revisions.book = { sequence: data.sequence };
+        } else {
+          if (raw.interval !== state.interval) return false;
+          const data = candleSeries(raw, true);
+          if (regressed(data, revisions.candles.get(state.interval))) return false;
+          state.candles = { data, status: raw.state };
+          revisions.candles.set(state.interval, { sequence: data.sequence, to: data.to });
+          observeTradeSource(BigInt(data.sourceSequence));
+        }
+      } else {
+        return false;
+      }
+      streamTopics.add(topic);
+      render(state);
+      return true;
+    },
+    close() {
+      lifetime.abort();
+      candleRequest?.abort();
+      window.clearTimeout(tradeReadTimer);
+    },
+  };
+}
+
+export function connectMarketData(render: (state: MarketState) => void, refreshCatalog: () => void) {
+  const revisionsByMarket = new Map<string, MarketRevisions>();
+  let marketId: string | undefined;
+  let interval: Interval = "1m";
+  let view: ReturnType<typeof watchMarket> | undefined;
+  let closed = false;
+  let socket: WebSocket | undefined;
+  let active: Subscription | undefined;
+  let pending: Subscription | undefined;
+  let subscriptionSequence = 0;
+  let retryTimer: number | undefined;
+  let catalogRetryTimer: number | undefined;
+  let watchdog: number | undefined;
+  let retryDelay = 250;
+
   function subscribe() {
-    if (socket?.readyState !== WebSocket.OPEN) return;
-    pending = { id: "s" + ++subscriptionSequence, interval: state.interval };
+    if (socket?.readyState !== WebSocket.OPEN || !marketId) return;
+    const alreadySelected = pending ?? active;
+    if (alreadySelected?.marketId === marketId && alreadySelected.interval === interval) return;
+    pending = { id: "s" + ++subscriptionSequence, marketId, interval };
     socket.send(JSON.stringify({
       op: "replaceSubscription",
       subscriptionId: pending.id,
       marketId,
       topics,
-      interval: pending.interval,
+      interval,
     }));
   }
 
@@ -250,39 +365,20 @@ export function connectMarketData(render: (state: MarketState) => void) {
     }
     if (raw.type === "error") {
       if (pending && raw.subscriptionId === pending.id) {
+        // An earlier replacement may have been accepted while this request was pending.
+        active = undefined;
         pending = undefined;
-        state.candles = { ...state.candles, status: "unavailable" };
-        render(state);
+        view?.markStreams("unavailable");
+        window.clearTimeout(catalogRetryTimer);
+        if (raw.code === "marketCatalogUnavailable" || raw.code === "invalidSubscription") {
+          catalogRetryTimer = window.setTimeout(refreshCatalog, 1_000);
+        }
       }
       return true;
     }
-    if (pending || !active || raw.subscriptionId !== active.id) return false;
-    const topic = raw.topic;
-    if (topic !== "orderBook" && topic !== "candles") return false;
-    if (topic === "candles" && active.interval !== state.interval) return false;
-
-    if (raw.type === "status" && isSourceStatus(raw.state)) {
-      if (topic === "orderBook") state.book = { ...state.book, status: raw.state };
-      else state.candles = { ...state.candles, status: raw.state };
-    } else if (raw.type === "snapshot" && (raw.state === "ready" || raw.state === "lagging")) {
-      if (topic === "orderBook") {
-        const data = orderBook(raw);
-        if (regressed(data, state.book.data)) return false;
-        state.book = { data, status: raw.state };
-      } else {
-        if (raw.interval !== state.interval) return false;
-        const data = candleSeries(raw, true);
-        if (regressed(data, candleRevisions.get(state.interval))) return false;
-        state.candles = { data, status: raw.state };
-        candleRevisions.set(state.interval, { sequence: data.sequence, to: data.to });
-        observeTradeSource(BigInt(data.sourceSequence));
-      }
-    } else {
-      return false;
-    }
-    streamTopics.add(topic);
-    render(state);
-    return true;
+    if (pending || !view || !active || raw.subscriptionId !== active.id ||
+        active.marketId !== marketId || active.interval !== interval) return false;
+    return view.applyMessage(raw);
   }
 
   function disconnect(current: WebSocket) {
@@ -292,15 +388,16 @@ export function connectMarketData(render: (state: MarketState) => void) {
     pending = undefined;
     window.clearTimeout(watchdog);
     current.close();
-    if (lifetime.signal.aborted) return;
-    state.book = { ...state.book, status: "reconnecting" };
-    state.candles = { ...state.candles, status: "reconnecting" };
-    render(state);
-    retryTimer = window.setTimeout(open, retryDelay);
+    if (closed || !marketId) return;
+    view?.markStreams("reconnecting");
+    retryTimer = window.setTimeout(() => {
+      retryTimer = undefined;
+      if (marketId) open(true);
+    }, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 5_000);
   }
 
-  function open() {
+  function open(reconnecting = false) {
     const url = new URL(api + "/market-data/ws", window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const current = new WebSocket(url);
@@ -313,6 +410,7 @@ export function connectMarketData(render: (state: MarketState) => void) {
     current.addEventListener("open", () => {
       if (socket !== current) return;
       watch();
+      if (reconnecting) refreshCatalog();
       subscribe();
     });
     current.addEventListener("message", ({ data }) => {
@@ -327,61 +425,38 @@ export function connectMarketData(render: (state: MarketState) => void) {
     current.addEventListener("error", () => disconnect(current));
   }
 
-  function loadCandles(interval: Interval) {
-    candleRequest?.abort();
-    const request = new AbortController();
-    candleRequest = request;
-    void read<CandleSeries>("/candles?interval=" + interval + "&count=60", request.signal, (raw) => {
-      if (raw.code !== "CANDLES_FOUND") return { status: httpStatus(raw.code) };
-      if (raw.interval !== interval) return { status: "unavailable" };
-      const data = candleSeries(raw);
-      return {
-        data,
-        status: BigInt(data.sequence) < BigInt(data.sourceSequence) ? "lagging" : "ready",
-      };
-    }).then((reading) => {
-      if (request.signal.aborted || streamTopics.has("candles")) return;
-      if (reading.data) {
-        const previous = candleRevisions.get(interval);
-        if (regressed(reading.data, previous)) return;
-        if (reading.data.to !== undefined || previous?.sequence !== reading.data.sequence) {
-          candleRevisions.set(interval, { sequence: reading.data.sequence, to: reading.data.to });
+  return {
+    selectMarket(next: string | undefined) {
+      if (next !== marketId) {
+        view?.close();
+        view = undefined;
+        marketId = next;
+        if (next) {
+          const revisions = revisionsByMarket.get(next) ?? { candles: new Map(), tradeThrough: -1n };
+          revisionsByMarket.set(next, revisions);
+          view = watchMarket(next, interval, revisions, render);
         }
       }
-      state.candles = reading;
-      render(state);
-    });
-  }
-
-  render(state);
-  void read<OrderBook>("/order-book", lifetime.signal, (raw) =>
-    raw.code === "ORDER_BOOK_FOUND"
-      ? { data: orderBook(raw), status: "ready" }
-      : { status: httpStatus(raw.code) },
-  ).then((reading) => {
-    if (lifetime.signal.aborted || streamTopics.has("orderBook")) return;
-    state.book = reading;
-    render(state);
-  });
-  scheduleTradeRead();
-  loadCandles(state.interval);
-  open();
-
-  return {
-    selectInterval(interval: Interval) {
-      if (state.interval === interval) return;
-      state.interval = interval;
-      state.candles = { status: "notReady" };
-      streamTopics.delete("candles");
-      render(state);
-      loadCandles(interval);
+      if (!marketId) {
+        window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+        if (socket) disconnect(socket);
+        return;
+      }
+      if (!socket && retryTimer === undefined) open();
+      subscribe();
+    },
+    selectInterval(period: Interval) {
+      if (interval === period) return;
+      interval = period;
+      view?.setInterval(period);
       subscribe();
     },
     close() {
-      lifetime.abort();
-      candleRequest?.abort();
+      closed = true;
+      view?.close();
       window.clearTimeout(retryTimer);
-      window.clearTimeout(tradeReadTimer);
+      window.clearTimeout(catalogRetryTimer);
       if (socket) disconnect(socket);
     },
   };

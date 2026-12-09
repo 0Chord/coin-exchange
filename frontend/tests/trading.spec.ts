@@ -171,8 +171,8 @@ test("each buy and sell form sends the matching GTC, IOC, FOK, GTD or market pay
     await form.getByRole("button", { name: "지정가", exact: true }).click();
     for (const condition of ["GTC", "IOC", "FOK", "GTD"]) {
       await form.getByLabel("체결 조건").selectOption(condition);
-      await form.getByLabel("주문 가격").fill("9007199254.740993");
-      await form.getByLabel("주문 수량").fill("1.00000001");
+      await form.getByLabel("주문 가격").fill("9007199254.740995");
+      await form.getByLabel("주문 수량").fill("1.2");
       if (condition === "GTD") {
         await form.getByLabel("만료 시각").fill(close);
       } else {
@@ -183,8 +183,8 @@ test("each buy and sell form sends the matching GTC, IOC, FOK, GTD or market pay
       const submissions = (await control(request)).calls.filter((call) => call.path === orderPath && call.payload);
       const payload = submissions.at(-1)!.payload!;
       received.push(payload);
-      expect(payload).toContain('"price":9007199254740993');
-      expect(JSON.parse(payload)).toMatchObject({ side, orderType: "LIMIT", timeInForce: condition, quantity: 100000001 });
+      expect(payload).toContain('"price":9007199254740995');
+      expect(JSON.parse(payload)).toMatchObject({ side, orderType: "LIMIT", timeInForce: condition, quantity: 120000000 });
       expect(JSON.parse(payload).expiresAt).toBe(condition === "GTD" ? expiresAt : undefined);
       expect(JSON.parse(payload)).not.toHaveProperty("quoteBudget");
     }
@@ -199,7 +199,7 @@ test("each buy and sell form sends the matching GTC, IOC, FOK, GTD or market pay
       await form.getByLabel("주문 예산").fill("300.123456");
     } else {
       await expect(form.getByLabel("주문 예산")).toHaveCount(0);
-      await form.getByLabel("주문 수량").fill("1.00000001");
+      await form.getByLabel("주문 수량").fill("1.2");
     }
     await form.getByRole("button", { name: label + " 주문", exact: true }).click();
     await expect.poll(async () => (await control(request)).retiredThrough).toBe(received.length + 1);
@@ -213,7 +213,7 @@ test("each buy and sell form sends the matching GTC, IOC, FOK, GTD or market pay
       expect(sent.quoteBudget).toBe(300123456);
       expect(sent).not.toHaveProperty("quantity");
     } else {
-      expect(sent.quantity).toBe(100000001);
+      expect(sent.quantity).toBe(120000000);
       expect(sent).not.toHaveProperty("quoteBudget");
     }
   }

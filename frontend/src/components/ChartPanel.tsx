@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
 import { createChart } from "../chart";
 import { intervals, type Interval } from "../format";
+import { marketLabel, type Market } from "../market-catalog";
 import type { CandleSeries, Reading } from "../market-data";
 import { MarketStatus, marketStatusText } from "./MarketStatus";
 
 type ChartPanelProps = {
-  marketLabel: string;
+  market: Market;
   reading: Reading<CandleSeries>;
   interval: Interval;
   onIntervalChange: (interval: Interval) => void;
@@ -14,27 +15,28 @@ type ChartPanelProps = {
 
 const chartIntervals = Object.keys(intervals) as Interval[];
 
-export function ChartPanel({ marketLabel, reading, interval, onIntervalChange, idPrefix = "" }: ChartPanelProps) {
+export function ChartPanel({ market, reading, interval, onIntervalChange, idPrefix = "" }: ChartPanelProps) {
   const area = useRef<HTMLDivElement>(null);
   const plot = useRef<SVGSVGElement>(null);
   const readout = useRef<HTMLDivElement>(null);
   const chart = useRef<ReturnType<typeof createChart> | null>(null);
   const { data, status } = reading;
+  const { baseAssetScale, quoteAssetScale } = market;
   const prefix = idPrefix ? idPrefix + "-" : "";
 
   useLayoutEffect(() => {
     if (!plot.current || !area.current || !readout.current) return;
-    const renderer = createChart(plot.current, area.current, readout.current);
+    const renderer = createChart(plot.current, area.current, readout.current, baseAssetScale, quoteAssetScale);
     chart.current = renderer;
     return () => {
       renderer.dispose();
       chart.current = null;
     };
-  }, []);
+  }, [baseAssetScale, quoteAssetScale]);
 
   useLayoutEffect(() => {
     chart.current?.update(data, interval);
-  }, [data, interval]);
+  }, [data, interval, baseAssetScale, quoteAssetScale]);
 
   return (
     <section className="chart" id={prefix + "chart-panel"} aria-labelledby={prefix + "chart-title"}>
@@ -61,7 +63,7 @@ export function ChartPanel({ marketLabel, reading, interval, onIntervalChange, i
           className="chart-plot"
           id={prefix + "chart-plot"}
           role="img"
-          aria-label={marketLabel + " 시가, 고가, 저가, 종가 및 거래량 차트"}
+          aria-label={marketLabel(market) + " 시가, 고가, 저가, 종가 및 거래량 차트"}
           ref={plot}
         />
         <p className="empty-chart" id={prefix + "empty-chart"} hidden={Boolean(data?.values.length)}>
