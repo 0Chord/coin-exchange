@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.application
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import java.time.DayOfWeek.MONDAY
 import java.time.Instant
 import java.time.ZoneOffset.UTC
@@ -67,4 +68,6 @@ data class CandleQueryResult(
     val asOfSettlementResultSequence: Long? = null,
     val sourceSettlementResultSequence: Long? = null,
     val candles: List<Candle>? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val from: Instant? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val to: Instant? = null,
 )

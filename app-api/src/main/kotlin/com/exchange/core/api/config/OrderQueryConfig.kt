@@ -8,6 +8,9 @@ import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
 import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.PublicMarket
+import com.exchange.core.api.trading.application.PublicMarketCatalog
+import com.exchange.core.api.trading.application.PublicMarketCatalogSource
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.application.port.OrderQueryStore
@@ -19,6 +22,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.OrderQueryFeedWorker
 import com.exchange.core.api.trading.infrastructure.aeron.PublicOrderBookWorker
 import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveMember
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.parseLegacyAssetScales
 import com.exchange.core.api.trading.infrastructure.aeron.splitTradingSettings
 import com.exchange.core.api.trading.infrastructure.persistence.CandleProjectionWorker
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresBalanceProjection
@@ -42,30 +46,31 @@ import java.util.Properties
 
 /** 주문 접수와 같은 WAS에서 공용 RDB 연결과 마이그레이션을 사용하는 조회 구성이다. */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 class OrderQueryConfig {
     @Bean
     fun orderQueryNamespace(environment: Environment): OrderQueryNamespace {
-        val prefix = "exchange.order-query."
-        require(environment.getProperty(prefix + "source", "live") in setOf("live", "archive")) { "잘못된 주문 조회 원본 설정입니다" }
-        val markets = environment.getRequiredProperty(prefix + "supported-markets").split(',').map(String::trim)
-        require(markets.none(String::isBlank) && markets.distinct().size == markets.size) { "invalid order query markets" }
-        return OrderQueryNamespace(
-            ClusterLineage(
-                environment.getRequiredProperty(prefix + "funds-lineage-high").toLong(),
-                environment.getRequiredProperty(prefix + "funds-lineage-low").toLong(),
-            ),
-            markets.toSet(),
-        )
+        require(environment.getProperty("exchange.order-query.source", "live") in setOf("live", "archive")) {
+            "잘못된 주문 조회 원본 설정입니다"
+        }
+        return readOrderQueryNamespace(environment)
     }
 
-    @Bean
-    fun orderQueryStore(
+    @Bean("orderQueryStore")
+    internal fun orderQueryStore(
         namespace: OrderQueryNamespace,
         jdbc: NamedParameterJdbcTemplate,
         transactionManager: PlatformTransactionManager,
+        archiveNodes: ObjectProvider<OrderQueryArchiveNodes>,
     ): PostgresOrderQueryStore {
         val store = PostgresOrderQueryStore(namespace, jdbc, transactionManager)
-        store.initialize()
+        val priorConfiguration =
+            archiveNodes.ifAvailable
+                ?.funds
+                ?.first()
+                ?.configuration
+                ?.previousConfiguration
+        if (priorConfiguration == null) store.initialize()
         // 기존 DB가 READY여도 이 WAS의 원본 재검증 전에는 조회를 열지 않는다.
         store.suspendSourceReads()
         return store
@@ -74,10 +79,10 @@ class OrderQueryConfig {
     @Bean("orderQueryUseCase")
     internal fun orderQueryUseCase(
         store: OrderQueryStore,
-        orderBook: ObjectProvider<PublicOrderBookWorker>,
+        orderBooks: ObjectProvider<PublicOrderBooks>,
     ): OrderQueryUseCase =
-        OrderQueryUseCase(store) {
-            orderBook.ifAvailable?.read() ?: PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
+        OrderQueryUseCase(store) { market ->
+            orderBooks.ifAvailable?.read(market) ?: PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
         }
 
     @Bean
@@ -157,33 +162,98 @@ class OrderQueryConfig {
         protection: ObjectProvider<SplitRecoveryDurabilityGate>,
     ): ArchiveOrderQueryFeedWorker {
         val configuration = archiveNodes.funds.first().configuration
+        val contexts = configuration.topology.fundsManifest.markets
         return ArchiveOrderQueryFeedWorker(
             store = feed,
             namespace = namespace,
             consumerId = environment.getRequiredProperty("exchange.order-query.consumer-id"),
             configuration = configuration,
             fundsSource = archiveNodes.openFundsSource(),
-            matchingSources = mapOf(configuration.matchingLineage to archiveNodes.openMatchingSource()),
-            applyBalances = { context -> balances.hasPendingPage() && balances.applyNextPage(context) },
+            matchingSources = archiveNodes.matchingByLineage.keys.associateWith { archiveNodes.openMatchingSource(it) },
+            applyBalances = { balances.hasPendingPage() && balances.applyNextPage(contexts) },
             protection = protection.ifAvailable,
         )
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "exchange.order-query", name = ["source"], havingValue = "archive")
+    @ConditionalOnProperty(name = ["exchange.market-data.redis-publisher"], havingValue = "true")
+    internal fun archiveMarketCatalogSource(
+        archiveNodes: OrderQueryArchiveNodes,
+        feed: ArchiveOrderQueryFeedWorker,
+        store: PostgresOrderQueryFeedStore,
+        environment: Environment,
+    ): PublicMarketCatalogSource {
+        val configuration = archiveNodes.funds.first().configuration
+        val manifest = configuration.topology.fundsManifest
+        val legacyScales = parseLegacyAssetScales(environment.getProperty("exchange.market-data.legacy-asset-scales"))
+        val assets = manifest.markets.flatMap { listOf(it.market.baseAssetId, it.market.quoteAssetId) }.toSet()
+        require(legacyScales.keys.all { it in assets }) { "활성 배치에 없는 자산의 기존 자릿수입니다" }
+        require(legacyScales.all { (asset, scale) -> manifest.assetScales[asset]?.let { it == scale } ?: true }) {
+            "기존 자릿수와 적용할 마켓 구성의 자릿수가 다릅니다"
+        }
+        if (configuration.previousConfiguration != null) {
+            val genesis = configuration.genesisConfiguration.topology.fundsManifest
+            val missing = genesis.markets.map { it.market.quoteAssetId }.filterNot(genesis.assetScales::containsKey)
+            require(missing.all(legacyScales::containsKey)) { "마켓 추가 전에 기존 호가 자산의 자릿수를 지정해야 합니다" }
+        }
+        val assetScales = legacyScales + manifest.assetScales
+        val markets =
+            manifest.markets.mapNotNull { context ->
+                val definition = context.market
+                val quoteScale = assetScales[definition.quoteAssetId] ?: return@mapNotNull null
+                PublicMarket(
+                    marketId = definition.marketId.value,
+                    baseAssetId = definition.baseAssetId.value,
+                    quoteAssetId = definition.quoteAssetId.value,
+                    baseAssetScale = definition.baseAssetScale,
+                    quoteAssetScale = quoteScale,
+                    priceTick = definition.priceTick.toString(),
+                    quantityStep = definition.quantityStep.toString(),
+                    marketOrderEnabled = definition.marketOrderProtectionBps != null,
+                )
+            }
+        val catalog =
+            if (markets.size == manifest.markets.size) {
+                PublicMarketCatalog(manifest.configurationVersion.toString(), markets.sortedBy { it.marketId })
+            } else {
+                null
+            }
+        return object : PublicMarketCatalogSource {
+            override val enabled = catalog != null
+
+            override fun read(): PublicMarketCatalog? =
+                catalog?.takeIf { feed.verifiedConfigurationVersion == manifest.configurationVersion }
+
+            override fun publishIfCurrent(
+                catalog: PublicMarketCatalog,
+                publish: () -> Unit,
+            ) {
+                if (read() != catalog) return
+                val marketIds = catalog.markets.map { it.marketId }.toSet()
+                store.publishCatalogIfCurrent(configuration.topologySha256, marketIds, assetScales.mapKeys { it.key.value }, publish)
+            }
+        }
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
     @ConditionalOnProperty(prefix = "exchange.order-query", name = ["source"], havingValue = "archive")
     @ConditionalOnProperty(prefix = "exchange.order-query", name = ["order-book-enabled"], havingValue = "true")
-    internal fun publicOrderBookWorker(
+    internal fun publicOrderBookWorkers(
         namespace: OrderQueryNamespace,
         archiveNodes: OrderQueryArchiveNodes,
         protection: ObjectProvider<SplitRecoveryDurabilityGate>,
-    ): PublicOrderBookWorker {
-        val configuration = archiveNodes.matching.first().configuration
-        val context = configuration.matchingConfiguration.markets.single()
-        val market = context.market.marketId.value
-        require(namespace.fundsLineage == configuration.fundsLineage && namespace.markets == setOf(market)) {
+    ): PublicOrderBooks {
+        val configuration = archiveNodes.funds.first().configuration
+        val markets =
+            configuration.topology.fundsManifest.markets
+                .map { it.market.marketId.value }
+                .toSet()
+        require(namespace.fundsLineage == configuration.fundsLineage && namespace.markets == markets) {
             "공개 호가의 원본 계보 또는 마켓 설정이 조회 설정과 다릅니다"
         }
         val gate = protection.ifAvailable
+        require(gate == null || markets.size == 1) { "외부 복원 보호의 공개 호가는 단일 마켓에서만 지원합니다" }
         val protectedThrough =
             if (gate == null) {
                 null
@@ -193,7 +263,14 @@ class OrderQueryConfig {
                     if (ready) gate.cut?.matching?.appliedThrough else null
                 }
             }
-        return PublicOrderBookWorker(configuration, newSource = { archiveNodes.openMatchingSource(protectedThrough) })
+        val workers =
+            archiveNodes.matchingByLineage.map { (lineage, nodes) ->
+                PublicOrderBookWorker(
+                    nodes.first().configuration,
+                    newSource = { archiveNodes.openMatchingSource(lineage, protectedThrough) },
+                )
+            }
+        return PublicOrderBooks(workers)
     }
 
     @Bean
@@ -216,7 +293,7 @@ class OrderQueryConfig {
 internal fun readOrderQueryNodeProperties(environment: Environment): List<Map<String, String>> {
     val configFiles =
         environment.getRequiredProperty("exchange.order-query.archive-node-configs").split(',').map { Path.of(it.trim()).normalize() }
-    require(configFiles.size in 1..6 && configFiles.distinct().size == configFiles.size && configFiles.all(Path::isAbsolute))
+    require(configFiles.size in 1..9 && configFiles.distinct().size == configFiles.size && configFiles.all(Path::isAbsolute))
     return configFiles.map { file ->
         val values = Properties()
         Files.newInputStream(file).use(values::load)
@@ -231,7 +308,12 @@ internal data class OrderQueryArchiveNodes(
     fun openFundsSource(replayReuse: ArchiveReplayReuseMetrics? = null): AeronSplitArchiveSource =
         archiveSource(funds, replayReuse = replayReuse)
 
-    fun openMatchingSource(protectedThrough: (() -> Long?)? = null): AeronSplitArchiveSource = archiveSource(matching, protectedThrough)
+    val matchingByLineage = matching.groupBy { it.configuration.matchingLineage }
+
+    fun openMatchingSource(
+        lineage: ClusterLineage,
+        protectedThrough: (() -> Long?)? = null,
+    ): AeronSplitArchiveSource = archiveSource(matchingByLineage.getValue(lineage), protectedThrough)
 
     private fun archiveSource(
         nodes: List<SplitTradingNodeSettings>,
@@ -254,5 +336,29 @@ internal data class OrderQueryArchiveNodes(
             protectedThrough = protectedThrough,
             replayReuse = replayReuse,
         )
+    }
+}
+
+internal class PublicOrderBooks(
+    private val workers: List<PublicOrderBookWorker>,
+) : AutoCloseable {
+    private val byMarket = workers.flatMap { worker -> worker.markets.map { market -> market to worker } }.toMap()
+
+    fun start() = workers.forEach { it.start() }
+
+    fun read(market: String): PublicOrderBookQueryResult =
+        byMarket[market]?.read(market) ?: PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
+
+    override fun close() {
+        var failure: RuntimeException? = null
+        for (worker in workers) {
+            try {
+                worker.close()
+            } catch (error: RuntimeException) {
+                val prior = failure
+                if (prior == null) failure = error else prior.addSuppressed(error)
+            }
+        }
+        failure?.let { throw it }
     }
 }

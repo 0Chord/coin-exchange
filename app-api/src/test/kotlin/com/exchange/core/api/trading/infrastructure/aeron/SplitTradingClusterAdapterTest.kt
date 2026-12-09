@@ -1900,6 +1900,212 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `기존 snapshot 및 신규 시장 전이 tail 재생은 주문장과 접수 원문을 보존한다`() {
+        val previous = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val nextMarket = MarketDefinition(MarketId("SECOND-QUOTE"), AssetId("SECOND"), quote, 0)
+        val next = addMarket(previous, nextMarket)
+        val activation = SplitOrderDeliveryCommand.ActivateMarkets(previous.topologySha256, next.topologySha256)
+        val funds = fixture(TradingServiceRole.FUNDS, results = true, settings = previous)
+        val matching = fixture(TradingServiceRole.MATCHING, results = true, settings = previous)
+        prepare(funds)
+        matching.initialize()
+        val originalOrder = admit(1, 3)
+        val originalReceipt = assertNotNull(funds.command(originalOrder).control?.admission)
+        val dispatch = funds.read(1).entries.single()
+        assertEquals("APPLIED", matching.command(SplitOrderDeliveryCommand.Apply(dispatch)).code)
+        val result = matching.readResult(1).entries.single()
+        assertEquals("APPLIED", funds.resultCommand(SplitResultDeliveryCommand.Apply(result)).code)
+        val originalMarketStream = previous.dispatchConfiguration.stream(market.marketId)
+
+        val restoredMatching = fixture(TradingServiceRole.MATCHING, false, matching.position, results = true, settings = next)
+        restoredMatching.service.onStart(restoredMatching.cluster, snapshotImage(matching.snapshot()))
+        assertEquals(7L, restoredMatching.service.activeConfigurationVersion)
+        assertFalse(restoredMatching.service.targetConfigurationReady)
+        restoredMatching.replay(activation)
+        restoredMatching.role(Cluster.Role.LEADER)
+        assertTrue(restoredMatching.service.targetConfigurationReady)
+        assertEquals(
+            dispatch.order.orderId,
+            restoredMatching
+                .matching()
+                .restingOrders(market.marketId)
+                .single()
+                .orderId,
+        )
+        assertTrue(restoredMatching.matching().restingOrders(nextMarket.marketId).isEmpty())
+        assertEquals(result, restoredMatching.readResult(1).entries.single())
+
+        val restoredFunds = fixture(TradingServiceRole.FUNDS, false, funds.position, results = true, settings = next)
+        restoredFunds.service.onStart(restoredFunds.cluster, snapshotImage(funds.snapshot()))
+        assertFalse(restoredFunds.service.targetConfigurationReady)
+        restoredFunds.replay(activation)
+        restoredFunds.role(Cluster.Role.LEADER)
+        assertEquals(8L, restoredFunds.service.activeConfigurationVersion)
+        assertEquals(originalMarketStream, next.dispatchConfiguration.stream(market.marketId))
+        assertEquals(8L, next.dispatchConfiguration.stream(nextMarket.marketId).configurationVersion)
+        assertEquals(originalReceipt, restoredFunds.command(originalOrder).control?.admission)
+        assertEquals("EXECUTION_CONTEXT_MISMATCH", restoredFunds.command(admit(2, 1)).code)
+        assertEquals("ALREADY_ACTIVATED", restoredFunds.command(activation).code)
+        val reserved = Balance(user, quote, Amount(700), Amount(300))
+        assertEquals(reserved, restoredFunds.funds().currentBalance(user, quote))
+
+        val newSnapshot = restoredFunds.snapshot()
+        val reopened = fixture(TradingServiceRole.FUNDS, false, restoredFunds.position, results = true, settings = next)
+        reopened.service.onStart(reopened.cluster, snapshotImage(newSnapshot))
+        reopened.role(Cluster.Role.LEADER)
+        assertEquals(8L, reopened.service.activeConfigurationVersion)
+        assertEquals(originalReceipt, reopened.command(originalOrder).control?.admission)
+        assertEquals(reserved, reopened.funds().currentBalance(user, quote))
+    }
+
+    @Test
+    fun `매칭이 먼저 활성화되면 이전 자금 배치 확인은 재연결하고 두 배치가 같아진 뒤 정산 전송을 연다`() {
+        val previous = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val market = MarketDefinition(MarketId("SECOND-QUOTE"), AssetId("SECOND"), quote, 0)
+        val next = addMarket(previous, market)
+        val fundsEndpoint = SplitOrderDeliveryEndpoint("/unused-driver", "0=localhost:9000", "localhost:0", 198, 2)
+        val matchingEndpoint = fundsEndpoint.copy(clusterId = 199)
+        var fundsTopology = previous.resultTopologySha256
+        var now = 0L
+        var retries = 0
+        val wire = SplitResultDeliveryCodec(2)
+        val factory =
+            SplitResultDeliveryConnectionFactory { endpoint, _, receive ->
+                var pending: Long? = null
+                val funds = endpoint == fundsEndpoint
+                val connection =
+                    object : SplitResultDeliveryConnection {
+                        override val isClosed = false
+
+                        override fun offer(bytes: ByteArray): Long {
+                            val request = wire.decode(bytes)
+                            assertEquals(SplitResultDeliveryCommand.DescribePeer, request.command)
+                            pending = request.correlationId
+                            return 1
+                        }
+
+                        override fun poll(): Int {
+                            val correlation = pending ?: return 0
+                            pending = null
+                            receive(
+                                SplitResultDeliveryReply(
+                                    correlation,
+                                    "DESCRIBED",
+                                    if (funds) TradingServiceRole.FUNDS else TradingServiceRole.MATCHING,
+                                    if (funds) next.fundsLineage else next.matchingLineage,
+                                    if (funds) fundsTopology else next.resultTopologySha256,
+                                    1,
+                                    lifecycle = TradingLifecycle.RUNNING,
+                                ),
+                            )
+                            return 1
+                        }
+
+                        override fun keepAlive() = true
+
+                        override fun close() = Unit
+                    }
+                object : SplitResultDeliveryConnectAttempt {
+                    override fun poll(): SplitResultDeliveryConnection = connection
+
+                    override fun close() = Unit
+                }
+            }
+        lateinit var transport: MatchingResultDeliveryTransport
+        transport =
+            MatchingResultDeliveryTransport(
+                next,
+                fundsEndpoint,
+                matchingEndpoint,
+                next.resultDeliveryLimits,
+                factory,
+                isCurrentGeneration = { true },
+                onFundsReply = { error("업무 응답을 받을 단계가 아닙니다") },
+                onMatchingReply = { error("업무 응답을 받을 단계가 아닙니다") },
+                onReconnectRequired = { _, _, role ->
+                    assertEquals(TradingServiceRole.FUNDS, role)
+                    retries++
+                    transport.close(role)
+                    transport.retryAfter(now + 1, role)
+                },
+                nanoTime = { now },
+            )
+        transport.use {
+            repeat(2) { transport.poll(now) }
+            assertEquals(1, retries)
+            assertFalse(transport.ready)
+            assertTrue(transport.matchingReady)
+
+            fundsTopology = next.resultTopologySha256
+            now += 2
+            repeat(2) { transport.poll(now) }
+            assertTrue(transport.ready)
+            assertEquals(1, retries)
+        }
+    }
+
+    private fun addMarket(
+        previous: SplitTradingConfiguration,
+        market: MarketDefinition,
+    ): SplitTradingConfiguration {
+        val before = previous.topology.fundsManifest
+        val existing = before.markets.single()
+        val registered =
+            DevelopmentMarketRegistry(
+                listOf(
+                    DevelopmentMarketContext(existing.market, existing.feePolicySnapshot, quoteAssetScale = 0),
+                    DevelopmentMarketContext(market, existing.feePolicySnapshot, quoteAssetScale = 0),
+                ),
+                configurationVersion = 8,
+                contentSha256 = "a".repeat(64),
+            )
+        assertFailsWith<IllegalArgumentException> { marketActivationManifest(before, registered) }
+        assertFailsWith<IllegalArgumentException> { marketActivationManifest(before, registered, legacyAssetScales = mapOf(quote to 6)) }
+        val manifest = marketActivationManifest(before, registered, legacyAssetScales = mapOf(quote to 0))
+        val contexts = manifest.markets
+        val assignments = previous.topology.assignments + TradingMarketAssignment(market.marketId, previous.matchingLineage, 1)
+        val topology = TradingRoleTopology(manifest, assignments)
+
+        fun declaration(
+            role: TradingServiceRole,
+            lineage: ClusterLineage,
+        ) = TradingRoleDeclaration(role, lineage, 8, contexts, assignments.associate { it.marketId to it.ownershipEpoch })
+
+        val dispatch = previous.dispatchLimits
+        val matching = previous.matchingLimits
+        return SplitTradingConfiguration(
+            topology,
+            declaration(TradingServiceRole.FUNDS, previous.fundsLineage),
+            declaration(TradingServiceRole.MATCHING, previous.matchingLineage),
+            dispatchLimits =
+                FundsDispatchLimits(
+                    dispatch.marketLimits + (market.marketId to dispatch.marketLimits.values.single()),
+                    dispatch.maxDispatchEntries,
+                    dispatch.maxDispatchBytes,
+                    dispatch.maxActiveOrders,
+                    dispatch.maxActiveBytes,
+                ),
+            matchingLimits =
+                MatchingIntakeLimits(
+                    matching.marketLimits + (market.marketId to matching.marketLimits.values.single()),
+                    matching.maxResultEntries,
+                    matching.maxResultBytes,
+                    matching.maxActiveOrders,
+                    matching.maxActiveBytes,
+                    matching.maxSingleResultBytes,
+                    matching.maxResultEvents,
+                    matching.maxCandidateEvents,
+                ),
+            resultLimits = previous.resultLimits,
+            deliveryLimits = previous.deliveryLimits,
+            resultDeliveryLimits = previous.resultDeliveryLimits,
+            inputContractVersion = 2,
+            archiveQueryEnabled = true,
+            previousConfiguration = previous,
+        )
+    }
+
+    @Test
     fun `자금 snapshot 뒤 결과 tail은 최초 시각으로 정산하고 매칭 ACK tail은 payload 회수를 복원한다`() {
         val funds = fixture(TradingServiceRole.FUNDS, results = true)
         prepare(funds)

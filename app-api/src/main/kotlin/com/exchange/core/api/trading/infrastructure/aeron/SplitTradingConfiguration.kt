@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.application.port.OrderQueryMarketActivation
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
@@ -70,11 +71,13 @@ internal class SplitTradingConfiguration(
     val compactLimitDispatchEnabled: Boolean = false,
     val compactGtcResult32Enabled: Boolean = false,
     val compactGtcAdmission64Enabled: Boolean = false,
+    val previousConfiguration: SplitTradingConfiguration? = null,
 ) {
     val matchingDeclarations: List<TradingRoleDeclaration> =
         Collections.unmodifiableList(matchingDeclarations.sortedWith(compareBy({ it.lineage.high }, { it.lineage.low })))
     val matchingLimitsByLineage: Map<ClusterLineage, MatchingIntakeLimits> =
         Collections.unmodifiableMap(LinkedHashMap(matchingLimitsByLineage))
+    val genesisConfiguration: SplitTradingConfiguration get() = previousConfiguration?.genesisConfiguration ?: this
     val fundsLineage get() = topology.fundsManifest.lineage
     val matchingLineage get() = matchingDeclaration.lineage
     val dispatchConfiguration = FundsDispatchConfiguration(topology, dispatchLimits, inputContractVersion, queryRetention)
@@ -90,6 +93,22 @@ internal class SplitTradingConfiguration(
     val recoveryLedgerConfigured = queryRetention?.capabilityVersion == 2 && topology.fundsManifest.markets.size == 1
     val topologySha256: String
     val resultTopologySha256: String
+
+    fun orderQueryMarketActivation(): OrderQueryMarketActivation? {
+        val previous = previousConfiguration ?: return null
+        val genesis = genesisConfiguration.topology.fundsManifest
+        val requiredPreviousAssetScales =
+            genesis.markets
+                .map { it.market.quoteAssetId }
+                .filterNot(genesis.assetScales::containsKey)
+                .map { it.value }
+                .toSet()
+        return OrderQueryMarketActivation(
+            previousSourceIdentities = generateSequence(previous) { it.previousConfiguration }.map { it.topologySha256 }.toSet(),
+            requiredPreviousAssetScales = requiredPreviousAssetScales,
+            assetScales = topology.fundsManifest.assetScales.mapKeys { it.key.value },
+        )
+    }
 
     /** 자기 담당만 고르되 전체 배치·한도·공통 지문은 모든 노드에 보존한다. */
     fun forMatching(lineage: ClusterLineage): SplitTradingConfiguration {
@@ -117,6 +136,7 @@ internal class SplitTradingConfiguration(
             compactLimitDispatchEnabled,
             compactGtcResult32Enabled,
             compactGtcAdmission64Enabled,
+            previousConfiguration?.forMatching(lineage),
         )
     }
 
@@ -172,13 +192,77 @@ internal class SplitTradingConfiguration(
             require(inputContractVersion == 2 && queryRetention == null) {
                 "Archive 조회는 입력 계약 2에서 실시간 원본 보관 없이 사용합니다"
             }
-            require(matchingDeclarations.size == 1 && topology.fundsManifest.markets.size == 1) {
-                "Archive 조회는 단일 마켓에서 사용합니다"
-            }
         }
         validateRoleAssembly()
+        previousConfiguration?.let(::requireAppendOnlyActivation)
+            ?: require(topology.fundsManifest.configurationMarkets.size == 1) { "마켓 구성 이력에 선행 증명이 필요합니다" }
         topologySha256 = sha256(orderDeliveryConfigurationBytes())
         resultTopologySha256 = sha256(resultDeliveryConfigurationBytes())
+    }
+
+    private fun requireAppendOnlyActivation(previous: SplitTradingConfiguration) {
+        val before = previous.topology.fundsManifest
+        val after = topology.fundsManifest
+        require(archiveQueryEnabled && previous.archiveQueryEnabled) { "마켓 추가에는 Archive 조회 구성이 필요합니다" }
+        require(before.lineage == after.lineage && before.algorithmId == after.algorithmId)
+        require(before.executionArtifactSha256 == after.executionArtifactSha256 && before.schemaSha256 == after.schemaSha256)
+        require(after.configurationVersion > before.configurationVersion && after.markets.size > before.markets.size)
+        require(after.markets.take(before.markets.size) == before.markets) { "기존 마켓 설정·순서를 변경할 수 없습니다" }
+        require(
+            after.configurationMarkets.entries
+                .toList()
+                .dropLast(1)
+                .associate { it.toPair() } == before.configurationMarkets,
+        ) {
+            "선행 거래 구성 이력이 다릅니다"
+        }
+        val marketPairs = after.markets.map { it.market.baseAssetId to it.market.quoteAssetId }
+        require(marketPairs.distinct().size == marketPairs.size) { "중복 거래쌍을 활성화할 수 없습니다" }
+        require(before.assetScales.all { (asset, scale) -> after.assetScales[asset] == scale })
+        require(after.markets.all { it.market.quoteAssetId in after.assetScales }) { "거래 자산의 소수 자릿수가 필요합니다" }
+        require(before.limits.copy(maxMarkets = after.limits.maxMarkets, maxAssets = after.limits.maxAssets) == after.limits)
+        require(after.limits.maxMarkets >= before.limits.maxMarkets && after.limits.maxAssets >= before.limits.maxAssets)
+        require(previous.matchingDeclarations.map { it.lineage } == matchingDeclarations.map { it.lineage }) {
+            "마켓 추가는 기존 매칭 담당에서 실행해야 합니다"
+        }
+        require(previous.topology.assignments.all { it in topology.assignments }) { "기존 매칭 담당이나 소유 epoch가 다릅니다" }
+        require(previous.inputContractVersion == inputContractVersion)
+        require(
+            previous.resultLimits == resultLimits && previous.deliveryLimits == deliveryLimits &&
+                previous.resultDeliveryLimits == resultDeliveryLimits,
+        )
+        require(
+            previous.dispatchLimits.marketLimits.all { (market, limit) -> dispatchLimits.marketLimits[market] == limit } &&
+                previous.dispatchLimits.maxDispatchEntries == dispatchLimits.maxDispatchEntries &&
+                previous.dispatchLimits.maxDispatchBytes == dispatchLimits.maxDispatchBytes &&
+                previous.dispatchLimits.maxActiveOrders == dispatchLimits.maxActiveOrders &&
+                previous.dispatchLimits.maxActiveBytes == dispatchLimits.maxActiveBytes,
+        )
+        require(
+            previous.matchingLimitsByLineage.all { (lineage, beforeLimits) ->
+                val afterLimits = matchingLimitsByLineage.getValue(lineage)
+                beforeLimits.marketLimits.all { (market, limit) -> afterLimits.marketLimits[market] == limit } &&
+                    beforeLimits.maxResultEntries == afterLimits.maxResultEntries &&
+                    beforeLimits.maxResultBytes == afterLimits.maxResultBytes &&
+                    beforeLimits.maxActiveOrders == afterLimits.maxActiveOrders &&
+                    beforeLimits.maxActiveBytes == afterLimits.maxActiveBytes &&
+                    beforeLimits.maxSingleResultBytes == afterLimits.maxSingleResultBytes &&
+                    beforeLimits.maxResultEvents == afterLimits.maxResultEvents &&
+                    beforeLimits.maxCandidateEvents == afterLimits.maxCandidateEvents
+            },
+        )
+        require(
+            previous.transferBatchEnabled == transferBatchEnabled && previous.directResultReads == directResultReads &&
+                previous.resultBatchCompressionEnabled == resultBatchCompressionEnabled &&
+                previous.compactResultBatchEnabled == compactResultBatchEnabled &&
+                previous.dispatchBatchCompressionEnabled == dispatchBatchCompressionEnabled &&
+                previous.compactMarketBatchesEnabled == compactMarketBatchesEnabled &&
+                previous.compactLimitDispatchEnabled == compactLimitDispatchEnabled &&
+                previous.compactGtcResult32Enabled == compactGtcResult32Enabled &&
+                previous.compactGtcAdmission64Enabled == compactGtcAdmission64Enabled,
+        ) {
+            "마켓 추가 중 거래·정산 전송 형식을 바꿀 수 없습니다"
+        }
     }
 
     /** 취소는 결과의 자금 반영까지 이어지는 명시적 양방향 실행에서만 활성화한다. */

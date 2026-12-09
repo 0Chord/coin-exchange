@@ -1,9 +1,5 @@
 package com.exchange.core.api.trading.api
 
-import com.exchange.core.api.trading.application.CandleInterval
-import com.exchange.core.api.trading.application.CandleQueryResult
-import com.exchange.core.api.trading.application.CandleQueryUseCase
-import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.OrderFillCursor
 import com.exchange.core.api.trading.application.OrderFillQueryResult
 import com.exchange.core.api.trading.application.OrderListQueryResult
@@ -14,7 +10,6 @@ import com.exchange.core.api.trading.application.OrderQueryOrderState
 import com.exchange.core.api.trading.application.OrderQueryRecord
 import com.exchange.core.api.trading.application.OrderQueryResult
 import com.exchange.core.api.trading.application.OrderQueryUseCase
-import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -23,10 +18,9 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
-import org.springframework.dao.DataAccessException
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.transaction.TransactionException
 import org.springframework.util.MultiValueMap
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -36,10 +30,10 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 
 @RestController
+@ConditionalOnProperty(name = ["exchange.market-data.delivery-only"], havingValue = "false", matchIfMissing = true)
 @RequestMapping("/api/trading/v3")
 internal class OrderQueryController(
     private val useCase: OrderQueryUseCase,
-    private val candleQuery: CandleQueryUseCase,
 ) {
     @GetMapping("/markets/{marketId}/orders/{orderId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun get(
@@ -54,7 +48,7 @@ internal class OrderQueryController(
             } catch (error: RuntimeException) {
                 OrderQueryResult(queryFailure(error))
             }
-        return ResponseEntity.status(status(result.code)).body(response(result))
+        return ResponseEntity.status(queryStatus(result.code)).body(response(result))
     }
 
     @GetMapping("/orders", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -110,7 +104,7 @@ internal class OrderQueryController(
                 coveredAdmissionSequence = result.progress?.coveredAdmissionSequence,
                 freshness = result.progress?.freshness,
             )
-        return ResponseEntity.status(status(result.code)).body(response)
+        return ResponseEntity.status(queryStatus(result.code)).body(response)
     }
 
     @GetMapping("/markets/{marketId}/orders/{orderId}/fills", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -150,66 +144,8 @@ internal class OrderQueryController(
                 coveredAdmissionSequence = result.progress?.coveredAdmissionSequence,
                 settledFeeTotal = result.settledFeeTotal,
             )
-        return ResponseEntity.status(status(result.code)).body(body)
+        return ResponseEntity.status(queryStatus(result.code)).body(body)
     }
-
-    @GetMapping("/markets/{marketId}/trades/latest", produces = [MediaType.APPLICATION_JSON_VALUE])
-    fun getLatestSettledTrade(
-        @PathVariable @NotBlank @Size(max = 256) marketId: String,
-    ): ResponseEntity<LatestSettledTradeQueryResult> {
-        useCase.validateMarket(marketId)
-        val result =
-            try {
-                useCase.getLatestSettledTrade(marketId)
-            } catch (error: RuntimeException) {
-                LatestSettledTradeQueryResult(queryFailure(error))
-            }
-        return ResponseEntity.status(status(result.code)).body(result)
-    }
-
-    @GetMapping("/markets/{marketId}/candles", produces = [MediaType.APPLICATION_JSON_VALUE])
-    fun getCandles(
-        @PathVariable @NotBlank @Size(max = 256) marketId: String,
-        @RequestParam(required = false) interval: String?,
-        @RequestParam(required = false) count: String?,
-    ): ResponseEntity<CandleQueryResult> {
-        useCase.validateMarket(marketId)
-        val intervalCode = interval ?: "1m"
-        val candleInterval =
-            CandleInterval.entries.firstOrNull { it.code == intervalCode } ?: throw IllegalArgumentException("unsupported candle interval")
-        val pageSize = if (count == null) 60 else requireNotNull(count.toIntOrNull()) { "invalid candle count" }
-        require(pageSize in 1..200) { "invalid candle count" }
-        val result =
-            try {
-                candleQuery.get(marketId, candleInterval, pageSize)
-            } catch (error: RuntimeException) {
-                CandleQueryResult(queryFailure(error))
-            }
-        return ResponseEntity.status(status(result.code)).body(result)
-    }
-
-    @GetMapping("/markets/{marketId}/order-book", produces = [MediaType.APPLICATION_JSON_VALUE])
-    fun getOrderBook(
-        @PathVariable @NotBlank @Size(max = 256) marketId: String,
-    ): ResponseEntity<PublicOrderBookQueryResult> {
-        val result = useCase.getOrderBook(marketId)
-        return ResponseEntity.status(status(result.code)).body(result)
-    }
-
-    private fun queryFailure(error: RuntimeException): OrderQueryCode =
-        when (error) {
-            is TransactionException, is DataAccessException -> OrderQueryCode.QUERY_UNAVAILABLE
-            else -> throw error
-        }
-
-    private fun status(code: OrderQueryCode): Int =
-        when (code) {
-            OrderQueryCode.ORDER_FOUND, OrderQueryCode.LATEST_SETTLED_TRADE, OrderQueryCode.NO_SETTLED_TRADE_AS_OF -> 200
-            OrderQueryCode.ORDER_LIST_FOUND, OrderQueryCode.CANDLES_FOUND, OrderQueryCode.ORDER_BOOK_FOUND -> 200
-            OrderQueryCode.QUERY_CATCHING_UP -> 202
-            OrderQueryCode.ORDER_NOT_FOUND_AS_OF -> 404
-            OrderQueryCode.QUERY_NOT_READY, OrderQueryCode.QUERY_UNAVAILABLE, OrderQueryCode.QUERY_INCONSISTENT -> 503
-        }
 
     private fun response(result: OrderQueryResult): OrderQueryResponse {
         val record = result.record

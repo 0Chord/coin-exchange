@@ -6,6 +6,7 @@ import java.time.Instant
 /** 등록은 실행 중인 노드의 설정 적용과 별개다. 이미 등록한 버전은 변경하지 않는다. */
 class MarketConfigurationUseCase(
     private val marketConfigurationStore: MarketConfigurationStore,
+    private val activation: MarketConfigurationActivation? = null,
 ) {
     fun register(
         version: Long,
@@ -22,6 +23,24 @@ class MarketConfigurationUseCase(
         requireVersion(version)
         return marketConfigurationStore.find(version)
             ?: throw MarketConfigurationException(MarketConfigurationError.NOT_FOUND, "lookup", version)
+    }
+
+    fun activate(
+        version: Long,
+        sha256: String,
+    ): MarketConfigurationActivationStatus {
+        val release = find(version)
+        if (sha256 != release.sha256) {
+            throw MarketConfigurationException(MarketConfigurationError.CONTENT_CONFLICT, "activation-digest", version)
+        }
+        val selected =
+            activation ?: throw MarketConfigurationException(MarketConfigurationError.RESULT_UNCONFIRMED, "activation-setup", version)
+        return selected.activate(release)
+    }
+
+    fun activationStatus(version: Long): MarketConfigurationActivationStatus {
+        val release = find(version)
+        return activation?.status(release) ?: MarketConfigurationActivationStatus(version, MarketConfigurationStage.REGISTERED)
     }
 
     fun list(
@@ -41,6 +60,20 @@ class MarketConfigurationUseCase(
         const val MAX_DOCUMENT_BYTES = 65_536
     }
 }
+
+interface MarketConfigurationActivation {
+    fun activate(release: MarketConfigurationRelease): MarketConfigurationActivationStatus
+
+    fun status(release: MarketConfigurationRelease): MarketConfigurationActivationStatus
+}
+
+enum class MarketConfigurationStage { REGISTERED, PREPARING, ACTIVE, FAILED }
+
+data class MarketConfigurationActivationStatus(
+    val configVersion: Long,
+    val stage: MarketConfigurationStage,
+    val reason: String? = null,
+)
 
 data class MarketConfigurationRegistration(
     val configVersion: Long,

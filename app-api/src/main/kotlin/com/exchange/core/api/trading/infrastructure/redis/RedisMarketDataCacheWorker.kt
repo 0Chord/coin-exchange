@@ -1,0 +1,167 @@
+package com.exchange.core.api.trading.infrastructure.redis
+
+import com.exchange.core.api.trading.application.CandleInterval
+import com.exchange.core.api.trading.application.CandleQueryUseCase
+import com.exchange.core.api.trading.application.CandleQueryWindow
+import com.exchange.core.api.trading.application.LatestSettledTradeQueryResult
+import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.PublicMarketCatalog
+import com.exchange.core.api.trading.application.PublicMarketCatalogRead
+import com.exchange.core.api.trading.application.PublicMarketCatalogSource
+import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
+import org.slf4j.LoggerFactory
+import org.springframework.dao.DataAccessException
+import org.springframework.transaction.TransactionException
+import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/** 기존 읽기 원본을 한 곳에서 확인하고 커밋된 최신값을 Redis에 교체한다. */
+internal class RedisMarketDataCacheWorker(
+    private val markets: Set<String>,
+    private val cache: RedisMarketDataCache,
+    private val orderQuery: OrderQueryUseCase,
+    private val candles: CandleQueryUseCase,
+    private val projection: PostgresCandleProjection,
+    private val catalogSource: PublicMarketCatalogSource?,
+) : AutoCloseable {
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private val books = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("redis-market-books").factory())
+    private val settled = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("redis-market-settled").factory())
+    private val windows = mutableMapOf<Pair<String, CandleInterval>, CandleQueryWindow>()
+
+    @Volatile
+    private var publishingCatalog: PublicMarketCatalog? = null
+
+    fun start() {
+        books.publishEvery(100, ::publishBooks)
+        settled.publishEvery(500, ::publishSettled)
+    }
+
+    private fun publishBooks() {
+        val catalog = publishingCatalog
+        if (catalogSource != null && catalog == null) return
+        val activeMarkets = catalog?.markets?.map { it.marketId } ?: markets
+        for (market in activeMarkets) {
+            val observedAtMillis = System.currentTimeMillis()
+            cache.writeBook(market, orderQuery.getOrderBook(market), observedAtMillis, catalog?.configurationVersion)
+        }
+    }
+
+    private fun publishSettled() {
+        val verifiedCatalog = available { catalogSource?.read() }
+        val previous = publishingCatalog
+        if (verifiedCatalog != null && (previous == null || newer(verifiedCatalog, previous))) {
+            windows.clear()
+            publishingCatalog = verifiedCatalog
+        }
+        val catalog = publishingCatalog
+        if (catalogSource != null && catalog == null) return
+        val version = catalog?.configurationVersion
+        val activeMarkets = catalog?.markets?.map { it.marketId } ?: markets
+        for (market in activeMarkets) {
+            val tradeObservedAtMillis = System.currentTimeMillis()
+            val latestTrade = available { orderQuery.getLatestSettledTrade(market) }
+            cache.writeLatestTrade(
+                market,
+                latestTrade ?: LatestSettledTradeQueryResult(OrderQueryCode.QUERY_UNAVAILABLE),
+                tradeObservedAtMillis,
+                version,
+            )
+
+            val candlesObservedAtMillis = System.currentTimeMillis()
+            val progress = available { projection.publicationProgress(market) }
+            for (interval in CandleInterval.entries) {
+                cache.writeCandles(market, interval, window(market, interval, progress), candlesObservedAtMillis, version)
+            }
+        }
+        if (verifiedCatalog != null && verifiedCatalog == catalog) publishCatalog(verifiedCatalog)
+    }
+
+    private fun publishCatalog(catalog: PublicMarketCatalog) {
+        when (val current = cache.catalog()) {
+            is PublicMarketCatalogRead.Ready -> if (!newer(catalog, current.catalog)) return
+            is PublicMarketCatalogRead.Unavailable -> if (current.code == OrderQueryCode.QUERY_UNAVAILABLE) return
+        }
+        // Postgres의 적용 상태를 다시 확인하는 잠금은 목록을 새로 공개할 때만 잡는다.
+        catalogSource?.publishIfCurrent(catalog) { cache.publishCatalog(catalog) }
+    }
+
+    private fun newer(
+        observed: PublicMarketCatalog,
+        previous: PublicMarketCatalog,
+    ): Boolean = observed.configurationVersion.toLong() > previous.configurationVersion.toLong()
+
+    private fun window(
+        market: String,
+        interval: CandleInterval,
+        progress: PostgresCandleProjection.SourceState?,
+    ): CandleQueryWindow {
+        val key = market to interval
+        if (progress == null || progress.code != OrderQueryCode.CANDLES_FOUND) {
+            windows.remove(key)
+            val code = progress?.code ?: OrderQueryCode.QUERY_UNAVAILABLE
+            val status = RedisMarketDataCache.statusWindow(interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT, code)
+            if (progress?.sourceThrough == null) return status
+            return status.copy(
+                result =
+                    status.result.copy(
+                        marketId = market,
+                        interval = interval.code,
+                        asOfSettlementResultSequence = progress.projectedThrough ?: 0L,
+                        sourceSettlementResultSequence = progress.sourceThrough,
+                    ),
+            )
+        }
+
+        val previous = windows[key]
+        val to = interval.shift(interval.start(Instant.now()), 1)
+        if (previous != null && previous.to == to &&
+            previous.result.asOfSettlementResultSequence == progress.projectedThrough &&
+            previous.result.sourceSettlementResultSequence == progress.sourceThrough
+        ) {
+            return previous
+        }
+
+        val read = available { candles.get(market, interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT) }
+        if (read != null && read.result.code == OrderQueryCode.CANDLES_FOUND) {
+            windows[key] = read
+        } else {
+            windows.remove(key)
+        }
+        return read
+            ?: RedisMarketDataCache.statusWindow(interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT, OrderQueryCode.QUERY_UNAVAILABLE)
+    }
+
+    private fun <T> available(read: () -> T): T? =
+        try {
+            read()
+        } catch (_: DataAccessException) {
+            null
+        } catch (_: TransactionException) {
+            null
+        }
+
+    private fun ScheduledExecutorService.publishEvery(
+        delayMs: Long,
+        publish: () -> Unit,
+    ) {
+        var failed = false
+        scheduleWithFixedDelay({
+            try {
+                publish()
+                failed = false
+            } catch (error: RuntimeException) {
+                if (!failed && !isShutdown) logger.warn("Redis 시세 갱신에 실패했습니다", error)
+                failed = true
+            }
+        }, 0, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    override fun close() {
+        books.shutdownNow()
+        settled.shutdownNow()
+    }
+}

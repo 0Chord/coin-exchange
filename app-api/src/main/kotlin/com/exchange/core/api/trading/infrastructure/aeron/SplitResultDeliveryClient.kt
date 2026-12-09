@@ -239,11 +239,16 @@ internal class MatchingResultDeliveryTransport(
         peer: Peer,
         reply: SplitResultDeliveryReply,
     ) {
-        require(reply.role == peer.role && reply.lineage == peer.lineage && reply.topologySha256 == configuration.resultTopologySha256) {
-            "split result peer role, lineage or topology does not match"
-        }
+        require(reply.role == peer.role && reply.lineage == peer.lineage) { "split result peer role or lineage does not match" }
         val description = peer.description
-        if (!peer.verified && description?.correlation == reply.correlationId) {
+        val describing = !peer.verified && description?.correlation == reply.correlationId
+        val predecessor = configuration.previousConfiguration
+        if (describing && peer === funds && reply.code == "DESCRIBED" && reply.topologySha256 == predecessor?.resultTopologySha256) {
+            onReconnectRequired(nanoTime(), "split result funds peer is preparing the new market configuration", peer.role)
+            return
+        }
+        require(reply.topologySha256 == configuration.resultTopologySha256) { "split result peer topology does not match" }
+        if (describing) {
             require(reply.code == "DESCRIBED") { "unexpected split result peer description: ${reply.code}" }
             if (reply.lifecycle != TradingLifecycle.RUNNING) {
                 onReconnectRequired(nanoTime(), "split result peer is not initialized: ${reply.lifecycle}", peer.role)

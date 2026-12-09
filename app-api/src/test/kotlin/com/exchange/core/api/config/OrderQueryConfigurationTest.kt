@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OrderQueryConfigurationTest {
     private lateinit var database: OrderQueryTestDatabase
-    private val expectedMigrationVersions = (1..19).map(Int::toString) + listOf("21", "22")
+    private val expectedMigrationVersions = (1..19).map(Int::toString) + listOf("21", "22", "23")
 
     @BeforeAll
     fun start() {
@@ -59,7 +59,8 @@ class OrderQueryConfigurationTest {
                 truncate order_query.balance_projection, order_query.balance_progress,
                     order_query.settlement_posting, order_query.settlement_transaction, order_query.source_receipt,
                     order_query.kafka_funds_ledger_position,
-                    order_query.funds_ledger_batch, order_query.feed_stream, order_query.feed_consumer, order_query.applied_batch,
+                    order_query.funds_ledger_batch, order_query.feed_stream, order_query.published_asset_scale,
+                    order_query.feed_consumer, order_query.applied_batch,
                     order_query.order_record, order_query.query_progress
                 """.trimIndent(),
             )
@@ -100,6 +101,7 @@ class OrderQueryConfigurationTest {
                     "order_record",
                     "applied_batch",
                     "feed_consumer",
+                    "published_asset_scale",
                     "feed_stream",
                     "source_receipt",
                     "settlement_transaction",
@@ -237,6 +239,7 @@ class OrderQueryConfigurationTest {
             context.register(
                 OrderQueryProductAutoConfigurationTestConfig::class.java,
                 OrderQueryConfig::class.java,
+                MarketDataQueryConfig::class.java,
                 OrderQueryController::class.java,
             )
             context.refresh()

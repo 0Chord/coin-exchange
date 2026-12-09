@@ -3,23 +3,32 @@ package com.exchange.core.support
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.net.ServerSocket
 import java.time.Duration
 
 /** 조회 테스트만 DB를 준비하며 제품에는 fixture 입력 경로를 추가하지 않는다. */
 internal class OrderQueryTestDatabase(
     socketTimeoutSeconds: Int? = null,
+    private val keepHostPortOnStop: Boolean = false,
 ) : AutoCloseable {
     private val database =
-        PostgreSQLContainer("postgres:16-alpine")
-            .withStartupTimeout(Duration.ofSeconds(60))
-            .apply {
-                if (socketTimeoutSeconds != null) {
-                    withUrlParam("sslmode", "disable")
-                    withUrlParam("socketTimeout", socketTimeoutSeconds.toString())
+        if (keepHostPortOnStop) {
+            object : PostgreSQLContainer("postgres:16-alpine") {
+                init {
+                    val hostPort = ServerSocket(0).use { it.localPort }
+                    addFixedExposedPort(hostPort, 5432)
                 }
             }
+        } else {
+            PostgreSQLContainer("postgres:16-alpine")
+        }
 
     init {
+        database.withStartupTimeout(Duration.ofSeconds(60))
+        if (socketTimeoutSeconds != null) {
+            database.withUrlParam("sslmode", "disable")
+            database.withUrlParam("socketTimeout", socketTimeoutSeconds.toString())
+        }
         try {
             database.start()
         } catch (error: Throwable) {
@@ -55,6 +64,28 @@ internal class OrderQueryTestDatabase(
             work()
         } finally {
             database.dockerClient.unpauseContainerCmd(id).exec()
+        }
+    }
+
+    fun whileStopped(work: () -> Unit) {
+        check(keepHostPortOnStop)
+        val id = database.containerId
+        database.dockerClient.stopContainerCmd(id).exec()
+        try {
+            check(
+                database.dockerClient
+                    .inspectContainerCmd(id)
+                    .exec()
+                    .state.running == false,
+            )
+            work()
+        } finally {
+            database.dockerClient.startContainerCmd(id).exec()
+            val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos()
+            while (database.execInContainer("pg_isready").exitCode != 0) {
+                check(System.nanoTime() - deadline < 0) { "PostgreSQL 재기동 뒤 연결을 준비하지 못했습니다" }
+                Thread.sleep(100)
+            }
         }
     }
 

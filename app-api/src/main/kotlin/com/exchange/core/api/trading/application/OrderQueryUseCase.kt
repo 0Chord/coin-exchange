@@ -39,7 +39,7 @@ data class OrderListQueryResult(
 /** 부재 확정보다 읽기 오류, 준비 상태, 최소 접수 prefix 검사를 먼저 한다. */
 open class OrderQueryUseCase(
     private val store: OrderQueryStore,
-    private val readOrderBook: () -> PublicOrderBookQueryResult = { PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY) },
+    private val readOrderBook: (String) -> PublicOrderBookQueryResult = { PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY) },
 ) {
     @Transactional(readOnly = true)
     open fun get(
@@ -153,7 +153,7 @@ open class OrderQueryUseCase(
 
     open fun getOrderBook(marketId: String): PublicOrderBookQueryResult {
         validateMarket(marketId)
-        return readOrderBook()
+        return readOrderBook(marketId)
     }
 
     internal open fun validateInput(
@@ -177,8 +177,7 @@ open class OrderQueryUseCase(
     }
 
     internal open fun validateMarket(marketId: String) {
-        requireOrderQueryText(marketId)
-        require(marketId in store.namespace.markets) { "unsupported query market" }
+        store.namespace.validateMarket(marketId)
     }
 
     private fun resolveOrder(

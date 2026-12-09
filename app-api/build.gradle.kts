@@ -53,6 +53,7 @@ dependencies {
     implementation("com.google.protobuf:protobuf-java:$protobufVersion")
     implementation("at.yawk.lz4:lz4-java:1.10.1")
     implementation("io.aeron:aeron-cluster:$aeronVersion")
+    implementation("io.lettuce:lettuce-core")
     implementation("org.rocksdb:rocksdbjni:10.1.3")
 
     implementation("org.springframework.boot:spring-boot-starter-actuator")
@@ -287,6 +288,14 @@ tasks.register<JavaExec>("runDevelopmentMarketRegistration") {
     description = "전체 마켓 설정 원문을 검사한 뒤 명시한 DB 버전에 등록하거나 같은 등록 결과를 확인한다."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketRegistrationKt")
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
+tasks.register<JavaExec>("runDevelopmentMarketActivationPlan") {
+    group = "application"
+    description = "등록한 마켓 설정과 기존 manifest를 대조해 다음 마켓 활성화 manifest를 생성한다."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketActivationPlanKt")
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
 }
 

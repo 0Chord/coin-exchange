@@ -55,6 +55,8 @@ import io.aeron.logbuffer.Header
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.AgentTerminationException
 import org.agrona.concurrent.UnsafeBuffer
+import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.nio.ByteOrder
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -63,7 +65,7 @@ import java.util.concurrent.TimeUnit
 /** 분리 실행의 확정 callback만 상태를 변경한다. 전송 작업에는 공개한 불변 매칭 결과만 공유한다. */
 internal class SplitTradingClusterAdapter(
     val role: TradingServiceRole,
-    private val configuration: SplitTradingConfiguration,
+    private val targetConfiguration: SplitTradingConfiguration,
     private val onFatal: (Throwable) -> Unit = {},
     private val resultDeliveryEnabled: Boolean = false,
     private val onArchiveApplied: ((Long) -> Unit)? = null,
@@ -75,15 +77,18 @@ internal class SplitTradingClusterAdapter(
 ) : ClusteredService,
     FundsDispatchSource,
     MatchingResultSource {
-    private val recoveryLedgerEnabled = resultDeliveryEnabled && configuration.recoveryLedgerConfigured
+    private val configurationHistory = generateSequence(targetConfiguration) { it.previousConfiguration }.toList()
+
+    @Volatile private var configuration = targetConfiguration.genesisConfiguration
+    private val recoveryLedgerEnabled = resultDeliveryEnabled && targetConfiguration.recoveryLedgerConfigured
     private val directDispatchReads =
         role == TradingServiceRole.FUNDS && resultDeliveryEnabled && configuration.directResultReads &&
             (fundsArchiveFacts == null || fixtureKeepDirectFundsDispatch)
-    private val funds: BoundedFundingState? =
+    private var funds: BoundedFundingState? =
         if (role == TradingServiceRole.FUNDS) configuration.funds(recoveryLedgerEnabled, fundsArchiveFacts, directDispatchReads) else null
     private val directResultReads =
         role == TradingServiceRole.MATCHING && resultDeliveryEnabled && configuration.directResultReads && onMatchingArchiveResult == null
-    private val matching: ReservedMatchingState? =
+    private var matching: ReservedMatchingState? =
         if (role == TradingServiceRole.MATCHING) ReservedMatchingState(configuration.matchingConfiguration, directResultReads) else null
     private val codec = SplitOrderDeliveryCodec(configuration.inputContractVersion)
     private val resultCodec =
@@ -91,28 +96,9 @@ internal class SplitTradingClusterAdapter(
     val fixtureCompactGtcResultProofEnabled: Boolean get() = resultCodec.fixtureCompactGtcResultProof
     val fixtureCompactGtcProofRows: Long get() = resultCodec.fixtureCompactGtcProofRows
     private val queryCodec = OrderQuerySourceCodec(configuration.inputContractVersion)
-    private val queryContexts =
-        (
-            if (role ==
-                TradingServiceRole.FUNDS
-            ) {
-                configuration.topology.fundsManifest.markets
-            } else {
-                configuration.matchingConfiguration.markets
-            }
-        ).associateBy { it.market.marketId.value }
-    private val queryStreams =
-        queryContexts.mapValues { (_, context) ->
-            val source = configuration.dispatchConfiguration.stream(context.market.marketId)
-            MatchingResultStream(
-                source.matchingLineage,
-                source.fundsLineage,
-                source.marketId,
-                source.ownershipEpoch,
-                source.configurationVersion,
-            )
-        }
-    private val settlementCalculator =
+    private var queryContexts = queryContexts(configuration)
+    private var queryStreams = queryStreams(configuration)
+    private var settlementCalculator =
         configuration.settlementCalculator(reuseSettlementPostings = fundsArchiveFacts?.reusesSettlementPostings == true)
     private lateinit var cluster: Cluster
     private lateinit var serviceThread: Thread
@@ -129,6 +115,11 @@ internal class SplitTradingClusterAdapter(
     @Volatile
     var tradingReady: Boolean = false
         private set
+
+    val activeConfigurationVersion: Long? get() =
+        configuration.topology.fundsManifest.configurationVersion
+            .takeIf { tradingReady }
+    val targetConfigurationReady: Boolean get() = tradingReady && configuration === targetConfiguration
 
     @Volatile
     var failure: Throwable? = null
@@ -172,7 +163,22 @@ internal class SplitTradingClusterAdapter(
             if (snapshotImage != null) {
                 snapshotInProgress = true
                 try {
-                    val input = AeronSnapshotInput(snapshotImage, cluster)
+                    val source = AeronSnapshotInput(snapshotImage, cluster)
+                    val input =
+                        if (configurationHistory.size == 1) {
+                            source
+                        } else {
+                            BufferedInputStream(source).also { buffered ->
+                                val savedConfiguration = snapshotConfiguration(buffered)
+                                if (savedConfiguration !== configuration) {
+                                    useConfiguration(
+                                        savedConfiguration,
+                                        newFunds(savedConfiguration),
+                                        newMatching(savedConfiguration),
+                                    )
+                                }
+                            }
+                        }
                     when (role) {
                         TradingServiceRole.FUNDS -> {
                             val state =
@@ -205,6 +211,90 @@ internal class SplitTradingClusterAdapter(
         } catch (error: Throwable) {
             fail(error)
         }
+    }
+
+    private fun queryContexts(configuration: SplitTradingConfiguration) =
+        when (role) {
+            TradingServiceRole.FUNDS -> configuration.topology.fundsManifest.markets
+            TradingServiceRole.MATCHING -> configuration.matchingConfiguration.markets
+            TradingServiceRole.INTEGRATED -> error("split role required")
+        }.associateBy { it.market.marketId.value }
+
+    private fun queryStreams(configuration: SplitTradingConfiguration) =
+        queryContexts(configuration).mapValues { (_, context) ->
+            val stream = configuration.dispatchConfiguration.stream(context.market.marketId)
+            MatchingResultStream(
+                stream.matchingLineage,
+                stream.fundsLineage,
+                stream.marketId,
+                stream.ownershipEpoch,
+                stream.configurationVersion,
+            )
+        }
+
+    private fun newFunds(configuration: SplitTradingConfiguration): BoundedFundingState? =
+        if (role == TradingServiceRole.FUNDS) configuration.funds(recoveryLedgerEnabled, fundsArchiveFacts, directDispatchReads) else null
+
+    private fun newMatching(configuration: SplitTradingConfiguration): ReservedMatchingState? =
+        if (role == TradingServiceRole.MATCHING) ReservedMatchingState(configuration.matchingConfiguration, directResultReads) else null
+
+    private fun snapshotConfiguration(input: BufferedInputStream): SplitTradingConfiguration {
+        val maxConfigurationBytes = 256 * 1_024
+        input.mark(maxConfigurationBytes + 20)
+        val prefix = DataInputStream(input)
+        prefix.readInt()
+        prefix.readInt()
+        prefix.readLong()
+        val length = prefix.readInt()
+        require(length in 1..maxConfigurationBytes) { "분리 스냅샷 구성 길이가 올바르지 않습니다" }
+        val configured = ByteArray(length).also(prefix::readFully)
+        input.reset()
+        return configurationHistory.singleOrNull { candidate ->
+            val expected =
+                when (role) {
+                    TradingServiceRole.FUNDS -> FundsRoleSnapshotCodec().configurationBytes(candidate.dispatchConfiguration)
+                    TradingServiceRole.MATCHING -> MatchingRoleSnapshotCodec().configurationBytes(candidate.matchingConfiguration)
+                    TradingServiceRole.INTEGRATED -> error("split role required")
+                }
+            configured.contentEquals(expected)
+        } ?: error("분리 스냅샷과 일치하는 마켓 구성 이력이 없습니다")
+    }
+
+    private fun activateMarkets(command: SplitOrderDeliveryCommand.ActivateMarkets): String {
+        val next = configurationHistory.singleOrNull { it.topologySha256 == command.nextTopologySha256 }
+        checkNotNull(next) { "확정 마켓 활성화에 필요한 구성 이력이 없습니다" }
+        val previous = checkNotNull(next.previousConfiguration) { "선행 마켓 구성이 없습니다" }
+        check(previous.topologySha256 == command.previousTopologySha256) { "마켓 활성화의 선행 증명이 다릅니다" }
+        if (next.topology.fundsManifest.configurationVersion <= configuration.topology.fundsManifest.configurationVersion) {
+            return "ALREADY_ACTIVATED"
+        }
+        check(configuration === previous && tradingReady) { "마켓 활성화가 현재 실행 구성과 이어지지 않습니다" }
+        val nextFunds = newFunds(next)
+        val nextMatching = newMatching(next)
+        if (nextFunds != null) {
+            val saved = checkNotNull(funds).fundsRecoveryState().appendMarkets(next)
+            val calculator = next.settlementCalculator(reuseSettlementPostings = fundsArchiveFacts?.reusesSettlementPostings == true)
+            nextFunds.restoreFundsRecoveryState(saved, calculator)
+        }
+        if (nextMatching != null) nextMatching.restore(checkNotNull(matching).recoveryState().appendMarkets(next))
+        invalidateGeneration("새 마켓 활성화로 전달 조회 세대가 변경됐습니다")
+        useConfiguration(next, nextFunds, nextMatching)
+        refreshReadiness()
+        refreshGeneration()
+        return "ACTIVATED"
+    }
+
+    private fun useConfiguration(
+        next: SplitTradingConfiguration,
+        nextFunds: BoundedFundingState?,
+        nextMatching: ReservedMatchingState?,
+    ) {
+        funds = nextFunds
+        matching = nextMatching
+        queryContexts = queryContexts(next)
+        queryStreams = queryStreams(next)
+        settlementCalculator = next.settlementCalculator(reuseSettlementPostings = fundsArchiveFacts?.reusesSettlementPostings == true)
+        configuration = next
     }
 
     override fun onSessionMessage(
@@ -317,7 +407,11 @@ internal class SplitTradingClusterAdapter(
             val reply =
                 when (command) {
                     SplitOrderDeliveryCommand.DescribePeer -> {
-                        response(envelope.correlationId, "DESCRIBED")
+                        val prepared =
+                            targetConfiguration.topologySha256.takeIf {
+                                tradingReady && targetConfiguration.previousConfiguration === configuration
+                            }
+                        response(envelope.correlationId, "DESCRIBED").copy(preparedActivationSha256 = prepared)
                     }
 
                     is SplitOrderDeliveryCommand.InitializeRole -> {
@@ -334,6 +428,10 @@ internal class SplitTradingClusterAdapter(
                             refreshGeneration()
                             response(envelope.correlationId, initialized.name)
                         }
+                    }
+
+                    is SplitOrderDeliveryCommand.ActivateMarkets -> {
+                        response(envelope.correlationId, activateMarkets(command))
                     }
 
                     is SplitOrderDeliveryCommand.Control -> {
@@ -1158,9 +1256,10 @@ internal class SplitTradingClusterAdapter(
     override fun expirationDeadline(generation: Long): Long? = if (activeResultGeneration() == generation) expirationDeadline else null
 
     private fun publishMatchingResults() {
-        if (generation == null || matching == null) return
-        if (directResultReads) matching.publishCommittedResults()
-        val deadline = matching.nextExpirationEpochMillis()
+        if (generation == null) return
+        val owner = matching ?: return
+        if (directResultReads) owner.publishCommittedResults()
+        val deadline = owner.nextExpirationEpochMillis()
         if (expirationDeadline != deadline) {
             expirationDeadline = deadline
             onDeliveryGeneration?.invoke()
@@ -1335,7 +1434,7 @@ internal class SplitTradingClusterAdapter(
 
     private fun refreshGeneration() {
         val sends = role == TradingServiceRole.FUNDS || (resultDeliveryEnabled && role == TradingServiceRole.MATCHING)
-        if (generation == null && sends && started && tradingReady && liveLeader && !snapshotInProgress &&
+        if (generation == null && sends && started && targetConfigurationReady && liveLeader && !snapshotInProgress &&
             failure == null
         ) {
             synchronized(reads) {

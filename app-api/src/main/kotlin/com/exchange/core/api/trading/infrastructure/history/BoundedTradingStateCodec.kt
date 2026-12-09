@@ -325,7 +325,12 @@ internal class BoundedTradingStateCodec {
         m: TradingClusterManifest,
     ) {
         out.writeInt(MANIFEST_MAGIC)
-        val manifestVersion = if (m.markets.any { it.market.marketOrderProtectionBps != null }) 2 else 1
+        val manifestVersion =
+            when {
+                m.configurationMarkets.size > 1 || m.configuredAssetScales.isNotEmpty() -> 3
+                m.markets.any { it.market.marketOrderProtectionBps != null } -> 2
+                else -> 1
+            }
         out.writeInt(manifestVersion)
         out.writeLong(m.lineage.high)
         out.writeLong(m.lineage.low)
@@ -365,12 +370,22 @@ internal class BoundedTradingStateCodec {
             out.writeLong(p.feeRates.makerFeeRate.partsPerMillion)
             out.writeLong(p.feeRates.takerFeeRate.partsPerMillion)
         }
+        if (manifestVersion >= 3) {
+            out.rows(m.configurationMarkets.entries.toList()) { (version, markets) ->
+                out.writeLong(version)
+                out.rows(markets.sortedBy(MarketId::value)) { out.text(it.value) }
+            }
+            out.rows(m.configuredAssetScales.entries.sortedBy { it.key.value }) { (asset, scale) ->
+                out.text(asset.value)
+                out.writeInt(scale)
+            }
+        }
     }
 
     private fun readManifest(input: DataInputStream): TradingClusterManifest {
         require(input.readInt() == MANIFEST_MAGIC)
         val manifestVersion = input.readInt()
-        require(manifestVersion in 1..2)
+        require(manifestVersion in 1..3)
         val lineage = ClusterLineage(input.readLong(), input.readLong())
         val algorithm = input.text()
         val artifact = input.text()
@@ -417,7 +432,15 @@ internal class BoundedTradingStateCodec {
                     )
                 TradingMarketContext(market, policy, ordinal)
             }
-        return TradingClusterManifest(lineage, algorithm, artifact, schema, version, markets, limits)
+        if (manifestVersion < 3) return TradingClusterManifest(lineage, algorithm, artifact, schema, version, markets, limits)
+        val historyRows =
+            input.rows(markets.size) {
+                val configured = input.readLong()
+                val ids = input.rows(markets.size) { MarketId(input.text()) }.toSet()
+                configured to ids
+            }
+        val assets = input.rows(limits.maxAssets) { AssetId(input.text()) to input.readInt() }
+        return TradingClusterManifest(lineage, algorithm, artifact, schema, version, markets, limits, historyRows.toMap(), assets.toMap())
     }
 
     private fun writeOrder(

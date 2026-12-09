@@ -12,6 +12,7 @@ import org.springframework.core.env.Environment
 
 /** 같은 설정으로 기동한 WAS가 자금 원장 발행을 인계한다. Kafka를 지정하지 않은 WAS에는 발행 작업이 없다. */
 @Configuration(proxyBeanMethods = false)
+@TradingWasOnly
 @ConditionalOnProperty(prefix = "exchange.ledger-publication", name = ["bootstrap-servers"])
 class KafkaLedgerPublicationConfig {
     @Bean(initMethod = "start", destroyMethod = "close")

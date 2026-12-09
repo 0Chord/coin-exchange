@@ -20,6 +20,7 @@ import com.exchange.core.api.trading.application.port.LedgerIngestionSource
 import com.exchange.core.api.trading.application.port.LedgerIngestionStoreUnavailableException
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
+import com.exchange.core.api.trading.application.port.OrderQueryMarketActivation
 import com.exchange.core.api.trading.application.port.OrderQueryOriginsPendingException
 import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryStore
@@ -1226,6 +1227,117 @@ class PostgresOrderQueryFeedStoreTest {
     }
 
     @Test
+    fun `조회 원본과 활성 마켓이 여전히 같을 때만 Redis 목록을 다시 공개할 수 있다`() {
+        val previousSource = "a".repeat(64)
+        val currentSource = "b".repeat(64)
+        val f = fixture(sourceIdentity = previousSource, settlementEnabled = true)
+        val markets = f.namespace.markets
+        val scales = mapOf("USDT" to 6)
+        var publications = 0
+        f.feed.publishCatalogIfCurrent(previousSource, markets, scales) { publications++ }
+        assertEquals(0, publications)
+
+        f.verify(0, 0)
+        f.feed.publishCatalogIfCurrent(previousSource, markets, scales) { publications++ }
+        assertEquals(1, publications)
+
+        assertEquals(
+            1,
+            jdbc.update(
+                """
+                update order_query.feed_consumer
+                set configuration_payload = jsonb_set(configuration_payload, '{sourceIdentity}', to_jsonb(cast(:source as text)))
+                where namespace = :namespace
+                """.trimIndent(),
+                f.parameters + ("source" to currentSource),
+            ),
+        )
+        f.feed.publishCatalogIfCurrent(previousSource, markets, scales) { publications++ }
+        f.feed.publishCatalogIfCurrent(currentSource, markets - f.a.market.marketId.value, scales) { publications++ }
+        assertEquals(1, publications)
+        f.feed.publishCatalogIfCurrent(currentSource, markets, scales) { publications++ }
+        assertEquals(2, publications)
+    }
+
+    @Test
+    fun `최초 공개 응답이 실패해도 기존 자릿수는 DB에 남아 다음 배치의 변경을 거절한다`() {
+        val source = "a".repeat(64)
+        val f = fixture(sourceIdentity = source, settlementEnabled = true)
+        val priorSources = setOf(source)
+        val previousAssets = setOf("USDT")
+        val scales = mapOf("USDT" to 6)
+        f.verify(0, 0)
+        assertFailsWith<OrderQueryInconsistentException> {
+            f.feed.verifyActivationAssetScales(priorSources, previousAssets, scales)
+        }
+
+        assertFailsWith<IllegalStateException> {
+            f.feed.publishCatalogIfCurrent(source, f.namespace.markets, scales) { error("Redis 공개 결과 유실") }
+        }
+        val reopened = f.reopen().feed
+        reopened.verifyActivationAssetScales(priorSources, previousAssets, scales + ("KRW" to 0))
+        assertFailsWith<OrderQueryInconsistentException> {
+            reopened.verifyActivationAssetScales(priorSources, previousAssets, mapOf("USDT" to 8))
+        }
+        assertFailsWith<OrderQueryInconsistentException> {
+            reopened.publishCatalogIfCurrent(source, f.namespace.markets, mapOf("USDT" to 8)) {
+                error("기존 자릿수를 소급 변경할 수 없습니다")
+            }
+        }
+    }
+
+    @Test
+    fun `자릿수가 틀린 배치를 거절한 뒤 원래 조회를 유지하고 수정 배치를 적용한다`() {
+        val configured = fixture()
+        val funds = ClusterLineage(identities.incrementAndGet(), 42)
+        val oldMarket = configured.a.market.marketId.value
+        val oldMarkets = setOf(oldMarket)
+        val newMarket = configured.b.market.marketId.value
+        val allMarkets = setOf(oldMarket, newMarket)
+        val streams = configured.streams.mapValues { (_, stream) -> stream.copy(fundsLineage = funds) }
+        val oldSource = "a".repeat(64)
+        val rejectedSource = "b".repeat(64)
+        val correctedSource = "c".repeat(64)
+        val oldScales = mapOf("QUOTE" to 6)
+        val previousAssets = setOf("QUOTE")
+
+        fun store(markets: Set<String>): PostgresOrderQueryFeedStore {
+            val namespace = OrderQueryNamespace(funds, markets)
+            val queryStore = PostgresOrderQueryStore(namespace, jdbc, DataSourceTransactionManager(jdbc.jdbcTemplate.dataSource!!))
+            return PostgresOrderQueryFeedStore(queryStore, jdbc)
+        }
+
+        val old = store(oldMarkets)
+        old.initialize("query-was", streams.filterKeys { it == oldMarket }, mapOf(oldMarket to configured.a), oldSource, true)
+        old.verifySources(bounds(0), mapOf(oldMarket to bounds(0)))
+        old.publishCatalogIfCurrent(oldSource, oldMarkets, oldScales) {}
+        assertFailsWith<OrderQueryInconsistentException> {
+            store(allMarkets).initialize(
+                "query-was",
+                streams,
+                configured.contexts,
+                rejectedSource,
+                true,
+                OrderQueryMarketActivation(setOf(oldSource), previousAssets, mapOf("QUOTE" to 8)),
+            )
+        }
+        assertEquals(OrderQueryLifecycle.READY, old.progress().lifecycle)
+        assertEquals(oldMarkets, old.progress().matchingThrough.keys)
+
+        val corrected = store(allMarkets)
+        corrected.initialize(
+            "query-was",
+            streams,
+            configured.contexts,
+            correctedSource,
+            true,
+            OrderQueryMarketActivation(setOf(oldSource), previousAssets, oldScales),
+        )
+        assertEquals(mapOf(oldMarket to 0L, newMarket to 0L), corrected.progress().matchingThrough)
+        corrected.verifyActivationAssetScales(setOf(correctedSource), previousAssets, oldScales)
+    }
+
+    @Test
     fun `원장 페이지 안과 저장 경계에서 같은 지급 로그 위치나 이전 위치를 거절한다`() {
         val f = fixture()
         val first = f.ledgerBatch(1)
@@ -1296,11 +1408,11 @@ class PostgresOrderQueryFeedStoreTest {
 
         val reopened = f.reopen()
         val projection = balanceProjection(reopened)
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         assertEquals(4L, reopened.feed.applyLedgerPage(listOf(second)))
         assertEquals(4L, reopened.feed.applyLedgerPage(listOf(first, second)))
-        assertTrue(projection.applyNextPage(f.a))
-        assertFalse(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
+        assertFalse(projection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(projection, firstUser.value, asset.value, 700, 300, through = 4)
         assertProjectedBalance(projection, secondUser.value, asset.value, 300, 200, through = 4)
 
@@ -1573,7 +1685,7 @@ class PostgresOrderQueryFeedStoreTest {
         assertEquals(1L, projection.read("u1", "QUOTE").ledgerThrough)
         assertEquals(0L, projection.read("u1", "QUOTE").projectedThrough)
 
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(projection, "u1", "QUOTE", 100, 0, through = 1)
         assertNull(projection.read("u1", "A").available)
         assertNull(projection.read("another-user", "QUOTE").available)
@@ -1581,7 +1693,7 @@ class PostgresOrderQueryFeedStoreTest {
         val restarted = f.reopen()
         val reopenedProjection = balanceProjection(restarted)
         assertEquals(1L, restarted.feed.applyLedgerPage(listOf(f.ledgerBatch(1))))
-        assertFalse(reopenedProjection.applyNextPage(f.a))
+        assertFalse(reopenedProjection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(reopenedProjection, "u1", "QUOTE", 100, 0, through = 1)
     }
 
@@ -1604,7 +1716,7 @@ class PostgresOrderQueryFeedStoreTest {
 
         outer.executeWithoutResult { transaction ->
             assertEquals(0L, jdbc.queryForObject(projectedThroughSql, f.parameters, Long::class.java))
-            assertTrue(projection.applyNextPage(f.a))
+            assertTrue(projection.applyNextPage(listOf(f.a)))
             assertEquals(0L, jdbc.queryForObject(projectedThroughSql, f.parameters, Long::class.java))
             assertProjectedBalance(projection, "u1", "QUOTE", 100, 0, through = 1)
             transaction.setRollbackOnly()
@@ -1633,7 +1745,7 @@ class PostgresOrderQueryFeedStoreTest {
                 batch(2, OpeningBalance("seller-base", seller, base, Amount(1)).transaction("fund-seller", Instant.EPOCH)),
             ),
         )
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         assertNull(projection.read(buyer.value, base.value).available)
         assertNull(projection.read(seller.value, quote.value).available)
 
@@ -1643,7 +1755,7 @@ class PostgresOrderQueryFeedStoreTest {
                 batch(4, balanceTransfer(buyer, quote, 300, LedgerTransactionType.RESERVE)),
             ),
         )
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(projection, buyer.value, quote.value, 700, 300, through = 4)
         assertProjectedBalance(projection, buyer.value, base.value, 0, 0, through = 4)
         assertProjectedBalance(projection, seller.value, base.value, 0, 1, through = 4)
@@ -1658,7 +1770,7 @@ class PostgresOrderQueryFeedStoreTest {
                 .single()
                 .transaction
         f.feed.applyLedgerPage(listOf(batch(5, settlement)))
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(projection, buyer.value, quote.value, 700, 200, through = 5)
         assertProjectedBalance(projection, buyer.value, base.value, 1, 0, through = 5)
         assertProjectedBalance(projection, seller.value, base.value, 0, 0, through = 5)
@@ -1666,14 +1778,14 @@ class PostgresOrderQueryFeedStoreTest {
 
         val release = batch(6, balanceTransfer(buyer, quote, 200, LedgerTransactionType.RELEASE), position = 160)
         f.feed.applyLedgerPage(listOf(release))
-        assertTrue(projection.applyNextPage(f.a))
-        assertFalse(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
+        assertFalse(projection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(projection, buyer.value, quote.value, 900, 0, through = 6)
         assertProjectedBalance(projection, buyer.value, base.value, 1, 0, through = 6)
         assertProjectedBalance(projection, seller.value, quote.value, 100, 0, through = 6)
 
         f.feed.applyLedgerPage(listOf(batch(7, balanceTransfer(buyer, quote, 100, LedgerTransactionType.RESERVE))))
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         assertProjectedBalance(projection, buyer.value, quote.value, 800, 100, through = 7)
         assertProjectedBalance(projection, buyer.value, base.value, 1, 0, through = 7)
     }
@@ -1699,7 +1811,7 @@ class PostgresOrderQueryFeedStoreTest {
             """.trimIndent(),
         )
         try {
-            assertFailsWith<OrderQueryUnavailableException> { projection.applyNextPage(f.a) }
+            assertFailsWith<OrderQueryUnavailableException> { projection.applyNextPage(listOf(f.a)) }
             val unchanged = projection.read("u1", "QUOTE")
             assertNull(unchanged.available)
             assertEquals(0L, unchanged.projectedThrough)
@@ -1716,8 +1828,8 @@ class PostgresOrderQueryFeedStoreTest {
                 pool
                     .invokeAll(
                         listOf(
-                            Callable { balanceProjection(first).applyNextPage(f.a) },
-                            Callable { balanceProjection(second).applyNextPage(f.a) },
+                            Callable { balanceProjection(first).applyNextPage(listOf(f.a)) },
+                            Callable { balanceProjection(second).applyNextPage(listOf(f.a)) },
                         ),
                     ).map { it.get(5, TimeUnit.SECONDS) }
             assertEquals(1, applied.count { it })
@@ -1741,7 +1853,7 @@ class PostgresOrderQueryFeedStoreTest {
             """.trimIndent(),
             f.parameters,
         )
-        val malformed = assertFailsWith<OrderQueryLedgerException> { projection.applyNextPage(f.a) }
+        val malformed = assertFailsWith<OrderQueryLedgerException> { projection.applyNextPage(listOf(f.a)) }
         assertEquals(OrderQueryRecoveryFailure.LEDGER_MISMATCH, malformed.reason)
         assertEquals(0L, projection.read("u1", "QUOTE").projectedThrough)
         assertNull(projection.read("u1", "QUOTE").available)
@@ -1752,7 +1864,7 @@ class PostgresOrderQueryFeedStoreTest {
         incomplete.verify(0, 0)
         incomplete.feed.applyLedgerPage(listOf(incomplete.ledgerBatch(1), incomplete.ledgerBatch(2)))
         jdbc.update("delete from order_query.funds_ledger_batch where namespace = :namespace and sequence = 1", incomplete.parameters)
-        val gap = assertFailsWith<OrderQueryLedgerException> { incompleteProjection.applyNextPage(incomplete.a) }
+        val gap = assertFailsWith<OrderQueryLedgerException> { incompleteProjection.applyNextPage(listOf(incomplete.a)) }
         assertEquals(OrderQueryRecoveryFailure.LEDGER_INCOMPLETE, gap.reason)
         assertEquals(0L, incompleteProjection.read("u2", "QUOTE").projectedThrough)
         assertEquals(OrderQueryLifecycle.READY, incomplete.feed.progress().lifecycle)
@@ -1764,12 +1876,12 @@ class PostgresOrderQueryFeedStoreTest {
         f.verify(0, 0)
         val projection = balanceProjection(f)
         f.feed.applyLedgerPage(listOf(f.ledgerBatch(1, amount = Long.MAX_VALUE)))
-        assertTrue(projection.applyNextPage(f.a))
+        assertTrue(projection.applyNextPage(listOf(f.a)))
         val extraOpening = OpeningBalance("extra", UserId("u1"), AssetId("QUOTE"), Amount(1))
         val extra = FundsLedgerBatch(f.namespace.fundsLineage, 2, 64, listOf(extraOpening.transaction("extra", Instant.EPOCH)))
         f.feed.applyLedgerPage(listOf(extra))
 
-        assertFailsWith<OrderQueryInconsistentException> { projection.applyNextPage(f.a) }
+        assertFailsWith<OrderQueryInconsistentException> { projection.applyNextPage(listOf(f.a)) }
         assertProjectedBalance(projection, "u1", "QUOTE", Long.MAX_VALUE, 0, through = 1)
         assertEquals(2L, projection.read("u1", "QUOTE").ledgerThrough)
         assertEquals(OrderQueryLifecycle.READY, f.feed.progress().lifecycle)

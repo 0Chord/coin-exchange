@@ -59,6 +59,8 @@ internal class SplitArchiveContinuityException(
     message: String,
 ) : IllegalStateException(message)
 
+internal class SplitArchiveLeaderUnavailableException : IllegalStateException("확정된 Archive 리더가 한 명이어야 합니다")
+
 internal data class SplitArchiveRead(
     val position: Long,
     val caughtUp: Boolean,
@@ -564,7 +566,7 @@ internal class AeronSplitArchiveSource(
 
     private fun selectLeader(): Leader {
         val leaders = connections.mapNotNull(::findLeader)
-        check(leaders.size == 1) { "확정된 Archive 리더가 한 명이어야 합니다" }
+        if (leaders.size != 1) throw SplitArchiveLeaderUnavailableException()
         return leaders.single()
     }
 

@@ -37,7 +37,7 @@ object ProductionBoundaryInputs {
 
     // HTTP가 변환하는 공개 입력·결과만 DATA로 분류한다.
     private val applicationHttpData =
-        setOf("Registration", "Release", "Summary", "Error", "Exception")
+        setOf("Registration", "Release", "Summary", "Error", "Exception", "ActivationStatus", "Stage")
             .map { "$MARKET_APPLICATION.MarketConfiguration$it" }
             .toSet() +
             setOf(
@@ -64,6 +64,11 @@ object ProductionBoundaryInputs {
                 "$TRADING_APPLICATION.CandleInterval",
                 "$TRADING_APPLICATION.Candle",
                 "$TRADING_APPLICATION.CandleQueryResult",
+                "$TRADING_APPLICATION.CandleQueryWindow",
+                "$TRADING_APPLICATION.PublicMarketCatalogRead",
+                "$TRADING_APPLICATION.PublicMarketCatalog",
+                "$TRADING_APPLICATION.PublicMarket",
+                "$TRADING_APPLICATION.PublicMarketAccess",
                 "$TRADING_APPLICATION.PublicOrderBookQueryResult",
                 "$TRADING_APPLICATION.PublicOrderBookLevel",
                 "$TRADING_APPLICATION.OrderFill",

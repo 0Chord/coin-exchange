@@ -21,6 +21,7 @@ data class MarketConfigurationMarketRequest(
     @field:NotBlank val baseAssetId: String,
     @field:NotBlank val quoteAssetId: String,
     @field:Min(0) @field:Max(18) val baseQuantityScale: Int,
+    @field:Min(0) @field:Max(18) @get:JsonInclude(JsonInclude.Include.NON_NULL) val quoteAssetScale: Int? = null,
     @field:Valid val feePolicy: MarketConfigurationFeePolicyRequest,
     @field:Positive @get:JsonInclude(JsonInclude.Include.NON_NULL) val priceTick: Long? = null,
     @field:Positive @get:JsonInclude(JsonInclude.Include.NON_NULL) val quantityStep: Long? = null,

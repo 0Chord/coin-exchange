@@ -96,6 +96,13 @@ internal open class PostgresCandleProjection(
         return true
     }
 
+    internal open fun publicationProgress(marketId: String): SourceState =
+        try {
+            sourceState(market(marketId))
+        } catch (_: OrderQueryInconsistentException) {
+            SourceState(OrderQueryCode.QUERY_INCONSISTENT)
+        }
+
     private fun market(marketId: String): Map<String, String> = mapOf("namespace" to query.namespaceKey, "marketId" to marketId)
 
     private fun sourceState(market: Map<String, String>): SourceState =
@@ -277,7 +284,7 @@ internal open class PostgresCandleProjection(
         return grouped
     }
 
-    private data class SourceState(
+    internal data class SourceState(
         val code: OrderQueryCode,
         val sourceThrough: Long? = null,
         val projectedThrough: Long? = null,
