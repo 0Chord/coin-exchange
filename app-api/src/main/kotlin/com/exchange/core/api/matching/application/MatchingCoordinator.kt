@@ -1,9 +1,9 @@
 package com.exchange.core.api.matching.application
 
 import com.exchange.core.api.matching.application.port.MatchingEventPublisher
-import com.exchange.core.matching.MarketCommandProcessor
-import com.exchange.core.matching.MatchingCommand
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.command.MatchingCommand
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.processor.MarketCommandProcessor
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException

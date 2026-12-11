@@ -14,7 +14,7 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

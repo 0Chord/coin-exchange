@@ -17,7 +17,7 @@ object ProductionScope {
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
             "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.Balance"),
-            "domain-matching" to setOf("com.exchange.core.matching.MatchingEngine"),
+            "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),
             "domain-trading" to setOf("com.exchange.core.trading.OrderAdmissionCalculator"),
             "app-api" to setOf("com.exchange.core.ExchangeCoreApplication"),
         )
@@ -41,19 +41,17 @@ object ProductionScope {
                 ),
             executors =
                 setOf(
-                    "com.exchange.core.matching.MarketCommandProcessor",
-                    "com.exchange.core.matching.InMemoryMarketCommandProcessor",
-                    "com.exchange.core.matching.MarketWorker",
+                    "com.exchange.core.matching.processor.MarketCommandProcessor",
+                    "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor",
+                    "com.exchange.core.matching.processor.MarketWorker",
                     // 상태 소유자는 이력 저장 확인·cold 조회를 조율한다. 계산기는 순수 역할을 유지한다.
                     "com.exchange.core.trading.OrderAdmissionState",
                     "com.exchange.core.trading.TradingState",
-                    // 이 파일의 최상위 함수는 실행기의 failedFuture 보조 함수뿐이므로 실행기 역할로 둔다.
-                    "com.exchange.core.matching.MarketCommandProcessorKt",
                 ),
             reviewedPureInterfaces =
                 setOf(
-                    "com.exchange.core.matching.MatchingCommand",
-                    "com.exchange.core.matching.MatchingEvent",
+                    "com.exchange.core.matching.command.MatchingCommand",
+                    "com.exchange.core.matching.event.MatchingEvent",
                     // 도메인은 시계나 계측 라이브러리 없이 실행 단계만 알린다.
                     "com.exchange.core.trading.TradingExecutionObserver",
                     // 자금 상태는 기록 장치에 의존하지 않고 적용한 금융 효과만 알린다.

@@ -5,10 +5,10 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.OrderCancelRejected
-import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.OrderCancelRejected
+import com.exchange.core.matching.event.OrderCancelled
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import kotlin.test.Test
 import kotlin.test.assertEquals

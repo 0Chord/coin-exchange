@@ -3,7 +3,7 @@ package com.exchange.core.trading
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.Balance
-import com.exchange.core.matching.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections
 

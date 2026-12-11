@@ -1,7 +1,7 @@
 package com.exchange.core.benchmark
 
-import com.exchange.core.matching.InMemoryMarketCommandProcessor
-import com.exchange.core.matching.MatchingCommand
+import com.exchange.core.matching.command.MatchingCommand
+import com.exchange.core.matching.processor.InMemoryMarketCommandProcessor
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Fork

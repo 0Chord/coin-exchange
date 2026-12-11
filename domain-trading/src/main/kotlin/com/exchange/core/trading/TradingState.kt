@@ -11,14 +11,14 @@ import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceResult
-import com.exchange.core.matching.MatchingCommandResult
-import com.exchange.core.matching.MatchingEngine
-import com.exchange.core.matching.MatchingResultState
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.RestingOrderSnapshot
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.SubmitOrderPlan
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.engine.MatchingEngine
+import com.exchange.core.matching.engine.RestingOrderSnapshot
+import com.exchange.core.matching.engine.SubmitOrderPlan
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.matching.result.MatchingCommandResult
+import com.exchange.core.matching.result.MatchingResultState
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
@@ -779,11 +779,7 @@ class TradingState(
     ) {
         validateBoundedStage(TradingInvariantReason.RESULT_RELATION_INVALID, TradingExecutionPhase.RESULT_VALIDATION) {
             validateBoundedJoint(live, plan, settlement, executions)
-            MatchingResultState.validateCompleteResult(
-                "EXECUTE:${live.marketAdmissionSequence}",
-                matchingCommand,
-                plan,
-            )
+            plan.validateCompleteResult("EXECUTE:${live.marketAdmissionSequence}", matchingCommand)
             owner.validateSettlementCurrent(settlement)
         }
     }
@@ -912,7 +908,7 @@ class TradingState(
 
     private fun validateRecoveryRelationship(
         financial: BoundedFundingRecoveryState,
-        matching: com.exchange.core.matching.MatchingCheckpoint,
+        matching: com.exchange.core.matching.engine.MatchingCheckpoint,
     ) {
         val markets = financial.markets.associateBy { it.marketId }
         val liveByOrder = financial.liveOrders.associateBy { it.order.marketId to it.order.orderId }

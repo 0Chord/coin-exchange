@@ -91,7 +91,12 @@ ARCH-05는 이름·어노테이션·상속·포트 구현 관계로 확인 가�
 | domain-order | `com/exchange/core/order/reservation` | 주문별 자금 예약과 반환 |
 | domain-order | `com/exchange/core/order/settlement` | 체결 정산 계산과 결과 |
 | domain-ledger | `com/exchange/core/ledger` | 잔고·원장 코어와 저장 포트 |
-| domain-matching | `com/exchange/core/matching` | 매칭 코어와 명시한 실행기 경계 |
+| domain-matching | `com/exchange/core/matching/command` | 주문·취소 명령과 주문 방식별 규칙 |
+| domain-matching | `com/exchange/core/matching/event` | 매칭 결과 이벤트 |
+| domain-matching | `com/exchange/core/matching/book` | 단일 주문과 가격별 주문장 상태 |
+| domain-matching | `com/exchange/core/matching/result` | 결과 검증과 이력 |
+| domain-matching | `com/exchange/core/matching/engine` | 매칭 후보, 적용, 복원 |
+| domain-matching | `com/exchange/core/matching/processor` | 마켓별 명령 직렬 실행 |
 
 새 폴더·생성 소스 루트가 필요하면 정책에 정확한 경로·역할·이유를 추가하고 정상/금지 폴더 사례를 대조한다. 소스 코드만 옮기거나 넓은 wildcard 예외를 추가해 우회하지 않는다. 파일 검사는 클래스 없는 파일도 확인하며, 개별 역할의 위치 검사는 별도로 적용한다.
 

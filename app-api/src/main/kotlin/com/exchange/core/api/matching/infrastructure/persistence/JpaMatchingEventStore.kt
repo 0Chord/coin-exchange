@@ -1,7 +1,7 @@
 package com.exchange.core.api.matching.infrastructure.persistence
 
 import com.exchange.core.api.matching.application.port.MatchingEventStore
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 import jakarta.transaction.Transactional
 import tools.jackson.databind.ObjectMapper
 

@@ -10,7 +10,7 @@ import com.exchange.core.api.trading.application.OrderQueryLifecycle
 import com.exchange.core.api.trading.application.OrderQueryRecord
 import com.exchange.core.api.trading.application.OrderQuerySnapshot
 import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCodec
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.trading.TradingIdentifiers
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import java.math.BigInteger

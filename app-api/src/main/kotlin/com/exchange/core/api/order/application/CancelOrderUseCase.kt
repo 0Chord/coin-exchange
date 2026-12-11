@@ -1,9 +1,9 @@
 package com.exchange.core.api.order.application
 
 import com.exchange.core.api.matching.application.MatchingCoordinator
-import com.exchange.core.matching.CancelOrderCommand
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.OrderCancelled
+import com.exchange.core.matching.command.CancelOrderCommand
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.OrderCancelled
 
 /**
  * 매칭 엔진에서 주문 취소가 성공하면 남은 거래 대금과 수수료 예약금을 반환한다.

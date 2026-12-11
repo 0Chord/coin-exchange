@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.application
 
 import com.exchange.core.common.MarketId
-import com.exchange.core.matching.MarketOrderTerminationReason
+import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

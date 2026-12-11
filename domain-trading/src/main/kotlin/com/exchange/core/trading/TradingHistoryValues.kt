@@ -4,11 +4,11 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.OpeningBalanceResult
-import com.exchange.core.matching.MatchingCommand
-import com.exchange.core.matching.MatchingCommandResult
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.command.MatchingCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.matching.result.MatchingCommandResult
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import java.time.Instant

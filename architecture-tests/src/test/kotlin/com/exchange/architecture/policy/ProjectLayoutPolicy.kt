@@ -62,8 +62,14 @@ object ProjectLayoutPolicy {
                 AllowedFolder("order-market", "domain-order", root, "$base/order/market", "마켓 거래 단위와 대금 환산"),
                 AllowedFolder("order-reservation", "domain-order", root, "$base/order/reservation", "주문별 자금 예약과 반환"),
                 AllowedFolder("order-settlement", "domain-order", root, "$base/order/settlement", "체결 정산 계산과 결과"),
+                AllowedFolder("matching-command", "domain-matching", root, "$base/matching/command", "매칭 입력과 주문 규칙"),
+                AllowedFolder("matching-event", "domain-matching", root, "$base/matching/event", "매칭 결과 이벤트"),
+                AllowedFolder("matching-book", "domain-matching", root, "$base/matching/book", "가격과 주문 순서를 유지하는 내부 주문장"),
+                AllowedFolder("matching-result", "domain-matching", root, "$base/matching/result", "매칭 결과 검증과 이력"),
+                AllowedFolder("matching-engine", "domain-matching", root, "$base/matching/engine", "매칭 계획과 주문장 상태 전이"),
+                AllowedFolder("matching-processor", "domain-matching", root, "$base/matching/processor", "마켓별 단일 스레드 실행기"),
             ) +
-                listOf("common", "fee", "order", "ledger", "matching", "trading").map {
+                listOf("common", "fee", "order", "ledger", "trading").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")
                 },
             PortPlacementPolicy.common.copy(

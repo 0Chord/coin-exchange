@@ -548,13 +548,13 @@ flowchart TD
 
 | 준비 → 실행 | 실제 확인 | 위치 |
 | --- | --- | --- |
-| 결과 순번2까지 등록 → 3~5 후보 사전 검사 | 기존 기록·순번 불변, 나중에 정상 등록 가능 | [MatchingRegistrationValidationTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingRegistrationValidationTest.kt#L17) |
-| 과거 동일 후보·다른 내용 | 최초 객체 재사용, 다른 내용 충돌 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingRegistrationValidationTest.kt#L40) |
-| 개수·누락·순서·마켓·taker·수량·다음 순번·빈 ID·중복 제출 변형 | 모든 사전 거절이 쓰기를 하지 않음 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingRegistrationValidationTest.kt#L53) |
-| 취소 성공·거절 후보 검사 | 기록하지 않음, 잘못된 이벤트 거절 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingRegistrationValidationTest.kt#L80) |
-| 차단 플래그를 reflection으로 직접 설정 → 과거 후보·순번 조회 | 차단 오류 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingRegistrationValidationTest.kt#L94) |
-| 주문장 가격/FIFO 구성 → 불변 조회 → 후속 체결 | 정확한 순서·수량, 목록 수정 거절, 과거 조회값 보존 | [MatchingReadViewTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingReadViewTest.kt#L19) |
-| 부분 체결 후보의 maker 값 조회 → 적용 | 기존 maker7필드와 목록 불변, 체결 전 잔량 보존 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingReadViewTest.kt#L49) |
+| 결과 순번2까지 등록 → 3~5 후보 사전 검사 | 기존 기록·순번 불변, 나중에 정상 등록 가능 | [MatchingRegistrationValidationTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/result/MatchingRegistrationValidationTest.kt#L17) |
+| 과거 동일 후보·다른 내용 | 최초 객체 재사용, 다른 내용 충돌 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/result/MatchingRegistrationValidationTest.kt#L40) |
+| 개수·누락·순서·마켓·taker·수량·다음 순번·빈 ID·중복 제출 변형 | 모든 사전 거절이 쓰기를 하지 않음 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/result/MatchingRegistrationValidationTest.kt#L53) |
+| 취소 성공·거절 후보 검사 | 기록하지 않음, 잘못된 이벤트 거절 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/result/MatchingRegistrationValidationTest.kt#L80) |
+| 차단 플래그를 reflection으로 직접 설정 → 과거 후보·순번 조회 | 차단 오류 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/result/MatchingRegistrationValidationTest.kt#L94) |
+| 주문장 가격/FIFO 구성 → 불변 조회 → 후속 체결 | 정확한 순서·수량, 목록 수정 거절, 과거 조회값 보존 | [MatchingReadViewTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/engine/MatchingReadViewTest.kt#L19) |
+| 부분 체결 후보의 maker 값 조회 → 적용 | 기존 maker7필드와 목록 불변, 체결 전 잔량 보존 | [같은 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/engine/MatchingReadViewTest.kt#L49) |
 | BTC 사건3·4, SUI 사건3 | 명세 고정57자 ID·반복 동일 | [SettlementTransactionIdTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/SettlementTransactionIdTest.kt#L11) |
 | UTF8·콜론 원문, Long.MAX_VALUE | 별도 표준 계산한 고정 ID·인접 순번 구분 | [같은 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/SettlementTransactionIdTest.kt#L27) |
 | 순번0·-1·Long.MIN_VALUE | ID 생성 거절 | [같은 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/SettlementTransactionIdTest.kt#L38) |

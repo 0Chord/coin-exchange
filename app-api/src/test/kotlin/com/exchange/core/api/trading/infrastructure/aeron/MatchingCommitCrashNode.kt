@@ -2,7 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingResultStream
 import com.exchange.core.trading.TradingServiceRole

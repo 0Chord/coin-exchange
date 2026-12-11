@@ -1,7 +1,7 @@
 package com.exchange.core.api.matching.infrastructure.publish
 
 import com.exchange.core.api.matching.application.port.MatchingEventPublisher
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 
 /**
  * 영속화가 비활성화된 설정에서 이벤트를 저장하지 않고 정상 완료한다.

@@ -133,10 +133,22 @@ class NamingPlacementScopeTest {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(37, p.folders.size)
+        assertEquals(42, p.folders.size)
         assertEquals("com.exchange.core.order.market", p.folders.single { it.id == "order-market" }.packageName)
         assertEquals("com.exchange.core.order.reservation", p.folders.single { it.id == "order-reservation" }.packageName)
         assertEquals("com.exchange.core.order.settlement", p.folders.single { it.id == "order-settlement" }.packageName)
+        val matchingFolders = p.folders.filter { it.module == "domain-matching" }.associate { it.id to it.packageName }
+        assertEquals(
+            mapOf(
+                "matching-command" to "com.exchange.core.matching.command",
+                "matching-event" to "com.exchange.core.matching.event",
+                "matching-book" to "com.exchange.core.matching.book",
+                "matching-result" to "com.exchange.core.matching.result",
+                "matching-engine" to "com.exchange.core.matching.engine",
+                "matching-processor" to "com.exchange.core.matching.processor",
+            ),
+            matchingFolders,
+        )
         assertEquals("com.exchange.core.ledger", p.folders.single { it.id == "domain-ledger" }.packageName)
         assertEquals("com.exchange.core.trading", p.folders.single { it.id == "domain-trading" }.packageName)
         assertEquals("com.exchange.core.api.ledger.application", p.folders.single { it.id == "ledger-application" }.packageName)

@@ -12,9 +12,9 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.SubmitOrderCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

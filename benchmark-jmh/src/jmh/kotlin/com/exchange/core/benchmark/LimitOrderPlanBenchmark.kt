@@ -5,11 +5,11 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.BoundedSubmitPreparation
-import com.exchange.core.matching.LimitOrderTerminated
-import com.exchange.core.matching.MatchingEngine
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.engine.BoundedSubmitPreparation
+import com.exchange.core.matching.engine.MatchingEngine
+import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

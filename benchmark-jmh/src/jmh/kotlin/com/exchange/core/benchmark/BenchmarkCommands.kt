@@ -5,8 +5,8 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.MatchingCommand
-import com.exchange.core.matching.SubmitOrderCommand
+import com.exchange.core.matching.command.MatchingCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

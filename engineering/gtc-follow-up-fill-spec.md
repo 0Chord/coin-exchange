@@ -37,7 +37,7 @@
 기존 `SplitFundsTradingHttpTest`에 테스트 메서드 하나를 추가했다. WAS 하나, 자금·매칭 각 1노드, 임시 PostgreSQL을 사용하는 기존 구성을 재사용한다. 초기 자산과 매도자 계정도 재사용한다. 새 사례의 수수료율만 서로 다르게 설정하고, 두 번째 매도에 같은 매도자의 새 요청 순번을 넣는다. [시험 설정과 초기 자산](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1368) · [현재 수수료 설정](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1916)
 
 - 자금 엔진의 기존 확정 상태 사본에서 해당 마켓의 결과 진행 위치와 표의 잔고·예약·수수료를 함께 검증한다. 첫 체결 뒤 결과 순번 2, 최종은 3을 확인한다. 첫 매도 대기 결과가 1번이다.
-- 같은 사본의 실제 체결 이벤트 두 건에서 가격 100과 수량 1·2, 첫 체결의 메이커/테이커가 첫 매도 ID/매수 ID, 두 번째가 매수 ID/후속 매도 ID인지 확인한다. GET의 수량과 함께 대조해 두 번째 주문이 기존 매수 잔량을 체결했는지 판별한다. [기록된 결과](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsResultSettlement.kt#L57) · [체결 이벤트의 주문 ID](../domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingEvent.kt#L46)
+- 같은 사본의 실제 체결 이벤트 두 건에서 가격 100과 수량 1·2, 첫 체결의 메이커/테이커가 첫 매도 ID/매수 ID, 두 번째가 매수 ID/후속 매도 ID인지 확인한다. GET의 수량과 함께 대조해 두 번째 주문이 기존 매수 잔량을 체결했는지 판별한다. [기록된 결과](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsResultSettlement.kt#L57) · [체결 이벤트의 주문 ID](../domain-matching/src/main/kotlin/com/exchange/core/matching/event/TradeExecuted.kt#L29)
 - 이 한 사례에서 GET·두 체결·자금 값이 모두 맞으면 이번 검증 단위를 끝낸다. 대기 시간이 지나거나 값이 어긋나면 해당 단계의 최근 GET과 자금 결과 순번·실제 값을 기록해 실패 처리한다. 테스트를 통과시키기 위해 기대값을 맞춰 바꾸거나 범위를 넓히지 않는다.
 
 Java 25와 Docker 환경에서 새 메서드 하나와 테스트 코드의 서식 검사를 실행했다.

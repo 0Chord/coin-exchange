@@ -12,7 +12,7 @@ import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerReconciliation
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.matching.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservation

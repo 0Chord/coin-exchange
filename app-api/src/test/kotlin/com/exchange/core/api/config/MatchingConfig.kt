@@ -3,8 +3,8 @@ package com.exchange.core.api.config
 import com.exchange.core.api.matching.application.MatchingCoordinator
 import com.exchange.core.api.matching.application.port.MatchingEventPublisher
 import com.exchange.core.api.matching.infrastructure.publish.NoOpMatchingEventPublisher
-import com.exchange.core.matching.InMemoryMarketCommandProcessor
-import com.exchange.core.matching.MarketCommandProcessor
+import com.exchange.core.matching.processor.InMemoryMarketCommandProcessor
+import com.exchange.core.matching.processor.MarketCommandProcessor
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean

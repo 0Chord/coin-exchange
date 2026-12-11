@@ -2,7 +2,7 @@ package com.exchange.core.api.matching.infrastructure.persistence
 
 import com.exchange.core.api.matching.application.port.MatchingEventPublisher
 import com.exchange.core.api.matching.application.port.MatchingEventStore
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 
 /**
  * MatchingEvent를 store에 저장하는 publisher.

@@ -1,6 +1,6 @@
 package com.exchange.core.api.matching.infrastructure.persistence
 
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType

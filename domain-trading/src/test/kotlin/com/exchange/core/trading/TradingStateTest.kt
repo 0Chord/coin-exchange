@@ -10,9 +10,9 @@ import com.exchange.core.ledger.LedgerPostingSide.CREDIT
 import com.exchange.core.ledger.LedgerPostingSide.DEBIT
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition

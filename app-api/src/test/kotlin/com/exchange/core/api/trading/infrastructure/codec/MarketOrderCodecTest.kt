@@ -14,8 +14,8 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminationReason
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side

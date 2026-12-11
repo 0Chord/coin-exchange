@@ -196,7 +196,7 @@ publish가 예외를 던지면 다음 줄의 afterMatching을 실행하지 않�
 
 엔진이 먼저 실행되고 eventHandler가 뒤따른다. 성공한 사전 작업 또는 엔진 변경이 있을 수 있는 실패는 마켓의 failure에 기록한다. 이 파일은 이번에 수정하지 않았다.
 
-[실제 파일](../domain-matching/src/main/kotlin/com/exchange/core/matching/MarketCommandProcessor.kt) · 218~230행 · 파일 SHA256 `db4bb3870094` · 기준 2ccd425 위의 현재 원문
+[실제 파일](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) · 218~230행 · 파일 SHA256 `db4bb3870094` · 기준 2ccd425 위의 현재 원문
 
 <details markdown="1">
 <summary>판단에 쓰는 실제 코드 펼치기</summary>
@@ -223,7 +223,7 @@ publish가 예외를 던지면 다음 줄의 afterMatching을 실행하지 않�
 
 다음 제출에서 같은 worker의 failure를 확인하고 실패한 결과를 돌려준다. 큐에서 기다리던 요청도 실행 직전에 다시 확인한다. 오류 원인을 제거해도 자동으로 failure를 지우는 복구는 없다.
 
-[실제 파일](../domain-matching/src/main/kotlin/com/exchange/core/matching/MarketCommandProcessor.kt) · 187~190행 · 파일 SHA256 `db4bb3870094` · 기준 2ccd425 위의 현재 원문
+[실제 파일](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) · 187~190행 · 파일 SHA256 `db4bb3870094` · 기준 2ccd425 위의 현재 원문
 
 <details markdown="1">
 <summary>판단에 쓰는 실제 코드 펼치기</summary>
