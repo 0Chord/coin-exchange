@@ -22,7 +22,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.time.Instant
 import kotlin.test.Test
@@ -49,7 +48,7 @@ class OrderAdmissionStateTest {
         )
     private val time = Instant.parse("2026-10-16T00:00:00Z")
     private val calculator =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+        OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     @Test
     fun `BUY 300을 반영하면 잔고와 예약 원본 정책 원장 대기 순번이 함께 남는다`() {

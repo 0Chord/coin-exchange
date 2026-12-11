@@ -18,7 +18,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.OrderAdmissionCalculator
 import com.exchange.core.trading.OrderAdmissionInput
@@ -62,7 +61,7 @@ internal fun admissionState(available: Long = 1_000_000_000): OrderAdmissionStat
     )
 
 internal fun admissionCalculator(): OrderAdmissionCalculator =
-    OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+    OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
 internal fun admit(
     state: OrderAdmissionState,

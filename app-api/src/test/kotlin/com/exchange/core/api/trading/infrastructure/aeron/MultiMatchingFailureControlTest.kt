@@ -20,7 +20,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.ClusterLineage
@@ -201,10 +200,8 @@ class MultiMatchingFailureControlTest {
                 Price(100),
                 Quantity(quantity),
             )
-        val quote =
-            OrderReservationCalculator(
-                BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()),
-            ).calculate(context.market, order.side, order.price, order.quantity, policy)
+        val reservationCalculator = OrderReservationCalculator(TradingFeeReserveCalculator())
+        val quote = reservationCalculator.calculate(context.market, order.side, order.price, order.quantity, policy)
         val reservation =
             OrderReservation.create(
                 order.marketId,

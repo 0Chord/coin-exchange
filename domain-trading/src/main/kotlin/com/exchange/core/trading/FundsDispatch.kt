@@ -138,7 +138,7 @@ class FundsDispatchConfiguration(
                     maximalInputs.add(gtd)
                     maximalInputs.add(gtd.copy(side = Side.SELL))
                 }
-                if (context.market.marketOrderProtectionBps != null) {
+                if (context.market.supportsMarketOrders()) {
                     maximalInputs.add(
                         maximal.copy(
                             orderType = OrderType.MARKET,
@@ -978,7 +978,7 @@ internal class FundsDispatchData(
         require(reservation.marketId == order.marketId && reservation.orderId == order.orderId && reservation.userId == order.userId)
         require(reservation.side == order.side && reservation.limitPrice == order.price && reservation.initialQuantity == order.quantity)
         require(reservation.feePolicySnapshot == context.feePolicySnapshot && reservation.status == OrderReservationStatus.ACTIVE)
-        require(reservation.assetId == if (order.side == Side.BUY) context.market.quoteAssetId else context.market.baseAssetId)
+        require(reservation.assetId == context.market.reservationAsset(order.side))
         require(reservation.remainingQuantity == reservation.initialQuantity && reservation.remainingAmount == reservation.reservedAmount)
         require(
             reservation.remainingFeeReserveAmount == reservation.initialFeeReserveAmount && reservation.feeRemainder == FeeRemainder.ZERO,

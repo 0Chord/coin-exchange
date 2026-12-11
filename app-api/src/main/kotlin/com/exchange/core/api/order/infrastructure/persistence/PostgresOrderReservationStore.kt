@@ -280,7 +280,7 @@ open class PostgresOrderReservationStore(
      */
     private val orderReservationRowMapper =
         RowMapper<OrderReservation> { resultSet, _ ->
-            OrderReservation(
+            OrderReservation.restore(
                 marketId = MarketId(resultSet.getString("market_id")),
                 orderId = OrderId(resultSet.getString("order_id")),
                 userId = UserId(resultSet.getString("user_id")),

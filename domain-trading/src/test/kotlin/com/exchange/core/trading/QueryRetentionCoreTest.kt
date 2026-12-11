@@ -12,7 +12,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.time.Instant
@@ -507,7 +506,7 @@ class QueryRetentionCoreTest {
         query: QueryRetentionConfiguration,
         initialize: Boolean = true,
     ): BoundedFundingState {
-        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val reserve = OrderReservationCalculator(TradingFeeReserveCalculator())
         return BoundedFundingState(
             OrderAdmissionCalculator(reserve),
             f.manifest,
@@ -587,7 +586,7 @@ class QueryRetentionCoreTest {
         val fees = TradingFeeReserveCalculator()
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees)),
+            OrderReservationCalculator(fees),
             fees,
             SettlementLedgerTransactions(),
         )

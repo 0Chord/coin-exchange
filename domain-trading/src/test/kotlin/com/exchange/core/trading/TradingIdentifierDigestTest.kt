@@ -18,7 +18,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -38,7 +37,7 @@ import kotlin.test.assertTrue
 class TradingIdentifierDigestTest {
     private val calculator =
         OrderAdmissionCalculator(
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())),
+            OrderReservationCalculator(TradingFeeReserveCalculator()),
         )
     private val policy =
         TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))

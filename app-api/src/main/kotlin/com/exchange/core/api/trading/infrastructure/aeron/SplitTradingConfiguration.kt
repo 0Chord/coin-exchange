@@ -9,7 +9,6 @@ import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCod
 import com.exchange.core.api.trading.infrastructure.history.MatchingRoleSnapshotCodec
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.BoundedFundingState
@@ -459,7 +458,7 @@ internal class SplitTradingConfiguration(
 
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun reservations() = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private fun reservations() = OrderReservationCalculator(TradingFeeReserveCalculator())
 }
 
 /** 고정 consumer를 명시할 때만 원본 보관을 활성화한다. 모든 멤버가 같은 구성 지문을 사용한다. */

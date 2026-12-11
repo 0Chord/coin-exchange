@@ -22,7 +22,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.math.BigInteger
@@ -49,7 +48,7 @@ class BoundedTradingStateTest {
 
     private fun state(): TradingState {
         val reserve = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(reserve))
+        val reservation = OrderReservationCalculator(reserve)
         return TradingState(
             OrderAdmissionCalculator(reservation),
             OrderSettlementCalculator(
@@ -210,7 +209,7 @@ class BoundedTradingStateTest {
         val reference =
             assertIs<OrderAdmissionResult.Calculated>(
                 OrderAdmissionCalculator(
-                    OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())),
+                    OrderReservationCalculator(TradingFeeReserveCalculator()),
                 ).calculate(
                     OrderAdmissionInput(
                         btcMarket.marketId,

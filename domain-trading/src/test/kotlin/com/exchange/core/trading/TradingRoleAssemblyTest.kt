@@ -22,7 +22,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.time.Instant
 import kotlin.test.Test
@@ -52,8 +51,7 @@ class TradingRoleAssemblyTest {
         )
     private val topology = TradingRoleTopology(manifest, assignments)
 
-    private fun admissionCalculator() =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+    private fun admissionCalculator() = OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     private fun declaration(
         role: TradingServiceRole = TradingServiceRole.FUNDS,

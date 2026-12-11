@@ -19,13 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class OrderReservationCalculatorTest {
-    private val calculator =
-        OrderReservationCalculator(
-            buyOrderFundingQuoteCalculator =
-                BuyOrderFundingQuoteCalculator(
-                    feeReserveCalculator = TradingFeeReserveCalculator(),
-                ),
-        )
+    private val calculator = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     private val feePolicySnapshot =
         TradingFeePolicySnapshot(
@@ -93,6 +87,53 @@ class OrderReservationCalculatorTest {
             ),
             requirement,
         )
+    }
+
+    @Test
+    fun `지정가 매수는 최소 단위 미만 수수료 예약액을 올림한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val policy = feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(500), FeeRate(1_000)))
+
+        val requirement = calculator.calculate(market, Side.BUY, Price(1_001), Quantity(1), policy)
+
+        assertEquals(Amount(2), requirement.feeReserveAmount)
+        assertEquals(Amount(1_003), requirement.totalReserveAmount)
+    }
+
+    @Test
+    fun `무료 수수료 정책의 지정가 매수는 거래 대금만 예약한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val policy = feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))
+
+        val requirement = calculator.calculate(market, Side.BUY, Price(100), Quantity(1), policy)
+
+        assertEquals(Amount.ZERO, requirement.feeReserveAmount)
+        assertEquals(Amount(100), requirement.totalReserveAmount)
+    }
+
+    @Test
+    fun `현물 지정가 매수는 선물 수수료 정책을 거부한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val policy = feePolicySnapshot.copy(productType = FeeProductType.PERPETUAL_FUTURES)
+
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculate(market, Side.BUY, Price(100), Quantity(1), policy)
+            }
+
+        assertEquals("BUY order funding requires a SPOT fee policy", error.message)
+    }
+
+    @Test
+    fun `지정가 매수의 거래 대금과 수수료 합계가 Long 범위를 넘으면 거부한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculate(market, Side.BUY, Price(Long.MAX_VALUE), Quantity(1), feePolicySnapshot)
+            }
+
+        assertEquals("BUY total required amount overflow", error.message)
     }
 
     @Test

@@ -210,7 +210,7 @@ class OrderQueryConfig {
                     quoteAssetScale = quoteScale,
                     priceTick = definition.priceTick.toString(),
                     quantityStep = definition.quantityStep.toString(),
-                    marketOrderEnabled = definition.marketOrderProtectionBps != null,
+                    marketOrderEnabled = definition.supportsMarketOrders(),
                 )
             }
         val catalog =

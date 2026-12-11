@@ -36,7 +36,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.ClusterLineage
@@ -94,7 +93,7 @@ class SplitResultDeliveryCodecTest {
         TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.VVIP, 17, MakerTakerFeeRates(FeeRate(7_000), FeeRate(15_000)))
     private val context = TradingMarketContext(MarketDefinition(MarketId("X-Q"), AssetId("X"), AssetId("Q"), 0), policy, 7)
     private val stream = MatchingResultStream(matching, funds, context.market.marketId, 13, 19)
-    private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
     private val resultFieldPresence =
         mapOf(
             SplitMatchingResult.getDescriptor() to

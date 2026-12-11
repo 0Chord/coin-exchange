@@ -21,7 +21,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.AckStatus
@@ -497,7 +496,7 @@ class CancelInboxSnapshotTest {
 
     private fun state(): TradingState {
         val fees = TradingFeeReserveCalculator()
-        val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reservations = OrderReservationCalculator(fees)
         return TradingState(
             OrderAdmissionCalculator(reservations),
             OrderSettlementCalculator(

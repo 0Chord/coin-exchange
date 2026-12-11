@@ -22,15 +22,17 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -44,7 +46,7 @@ class OrderSettlementContractTest {
     private val calculator =
         OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), TradingFeeReserveCalculator()),
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())),
+            OrderReservationCalculator(TradingFeeReserveCalculator()),
             TradingFeeReserveCalculator(),
             SettlementLedgerTransactions(),
         )
@@ -250,9 +252,11 @@ class OrderSettlementContractTest {
     @Test
     fun `이전에 taker였던 BUY가 maker가 되면 저장된 나머지와 이번 maker 요율을 쓴다`() {
         val paid = policy(5_000, 10_000)
+        val initialBuyer = reservation("old-buy", "buyer", Side.BUY, 51, 5, paid, feeReserve = 3)
+        val reservedOrder = assertIs<ReservedLimitBuy>(initialBuyer.order)
         val buyer =
-            reservation("old-buy", "buyer", Side.BUY, 51, 5, paid, feeReserve = 3).copy(
-                remainingQuantity = Quantity(4),
+            initialBuyer.copy(
+                order = reservedOrder.copy(remainingQuantity = Quantity(4)),
                 remainingAmount = Amount(207),
                 feeRemainder = FeeRemainder(510_000),
             )
@@ -478,14 +482,22 @@ class OrderSettlementContractTest {
         val f = fixture()
         assertInvalid(f.copy(reservations = f.reservations.dropLast(1)))
         val maker = f.reservations.last()
+        val reservedOrder = assertIs<ReservedLimitSell>(maker.order)
         val wrongReservations =
             listOf(
                 maker.copy(userId = UserId("not-the-maker")),
                 maker.copy(marketId = MarketId("SUI-USDT")),
                 maker.copy(orderId = OrderId("not-the-order")),
-                maker.copy(side = Side.BUY),
+                maker.copy(
+                    order =
+                        ReservedLimitBuy(
+                            limitPrice = reservedOrder.limitPrice,
+                            initialQuantity = reservedOrder.initialQuantity,
+                            remainingQuantity = reservedOrder.remainingQuantity,
+                        ),
+                ),
                 maker.copy(assetId = usdt),
-                maker.copy(limitPrice = Price(94)),
+                maker.copy(order = reservedOrder.copy(limitPrice = Price(94))),
                 maker.release(),
             )
         for (replacement in wrongReservations) {
@@ -545,9 +557,11 @@ class OrderSettlementContractTest {
         )
         // 최초 5개 주문의 수수료 예약 3은 정상이다. 현재 잔량 2개에는 2만 필요하므로
         // 최초 예약 검증이 아니라 현재 수수료 예약의 의미가 틀린 사례다.
+        val initialBuyer = reservation("buy", "buyer", Side.BUY, 51, 5, paid, feeReserve = 3)
+        val reservedOrder = assertIs<ReservedLimitBuy>(initialBuyer.order)
         val overReserved =
-            reservation("buy", "buyer", Side.BUY, 51, 5, paid, feeReserve = 3).copy(
-                remainingQuantity = Quantity(2),
+            initialBuyer.copy(
+                order = reservedOrder.copy(remainingQuantity = Quantity(2)),
                 remainingAmount = Amount(105),
             )
         assertInvalid(
@@ -615,13 +629,11 @@ class OrderSettlementContractTest {
     @Test
     fun `거래 대금이 Long 범위를 넘으면 작은 값으로 감싸지 않는다`() {
         val buyer =
-            reservation(
-                "buy",
-                "buyer",
-                Side.BUY,
-                1,
-                2,
-            ).copy(limitPrice = Price(Long.MAX_VALUE), reservedAmount = Amount(Long.MAX_VALUE), remainingAmount = Amount(Long.MAX_VALUE))
+            reservation("buy", "buyer", Side.BUY, 1, 2).copy(
+                order = ReservedLimitBuy(Price(Long.MAX_VALUE), Quantity(2)),
+                reservedAmount = Amount(Long.MAX_VALUE),
+                remainingAmount = Amount(Long.MAX_VALUE),
+            )
         val seller = reservation("sell-1", "seller", Side.SELL, Long.MAX_VALUE, 2)
         val f =
             Fixture(
@@ -759,7 +771,7 @@ class OrderSettlementContractTest {
     @Test
     fun `시장가 단일 체결의 직접 계산은 양 방향의 일반 계산과 잔고·예약·원장이 같다`() {
         val protectedMarket = market.copy(marketOrderProtectionBps = 1_000)
-        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val reserve = OrderReservationCalculator(TradingFeeReserveCalculator())
         val rates = policy(10_000, 20_000)
         for (side in Side.entries) {
             val maker =
@@ -864,14 +876,34 @@ class OrderSettlementContractTest {
     @Test
     fun `단일 체결 분개 합산이 Long을 넘으면 기존 원장의 정확한 검증을 사용한다`() {
         val ledger = SettlementLedgerTransactions()
-        val sell = reservation("sell", "seller", Side.SELL, 1, 1)
-        val buy = reservation("buy", "buyer", Side.BUY, 1, 1)
-        // 분개 생성 경계에서만 합산 범위를 재현한다. 실제 예약 계산은 이런 계획을 만들지 않는다.
-        val sellPlan = OrderFillSettlementPlan(sell, Amount(1), Amount(Long.MAX_VALUE), Amount(2), usdt, Amount(1), usdt, Amount.ZERO)
-        val buyPlan = OrderFillSettlementPlan(buy, Amount(1), Amount(1), Amount.ZERO, btc, Amount(Long.MAX_VALUE), usdt, Amount.ZERO)
+        // 개별 계획은 Long 범위 안에 두고, 두 차변이 같은 자산에 합산될 때만 범위를 넘게 한다.
+        val sell = reservation("sell", "seller", Side.SELL, 1, Long.MAX_VALUE).copy(assetId = usdt)
+        val buy = reservation("buy", "buyer", Side.BUY, 3, 1)
+        val sellPlan =
+            OrderFillSettlementPlan(
+                updatedReservation = sell,
+                reservedAmountToReduce = Amount(Long.MAX_VALUE),
+                holdAmountToConsume = Amount(Long.MAX_VALUE - 2),
+                holdAmountToRelease = Amount(2),
+                creditAssetId = usdt,
+                creditAmount = Amount.ZERO,
+                feeAssetId = usdt,
+                actualFeeAmount = Amount.ZERO,
+            )
+        val buyPlan =
+            OrderFillSettlementPlan(
+                updatedReservation = buy,
+                reservedAmountToReduce = Amount(3),
+                holdAmountToConsume = Amount(3),
+                holdAmountToRelease = Amount.ZERO,
+                creditAssetId = usdt,
+                creditAmount = Amount(Long.MAX_VALUE),
+                feeAssetId = usdt,
+                actualFeeAmount = Amount(1),
+            )
         assertNull(ledger.proveSingleFillFee(market, 1, sell, sellPlan, buy, buyPlan, "ledger-1"))
         val exact = ledger.create(market, 1, sell, sellPlan, buy, buyPlan, "ledger-1", time)
-        assertEquals(listOf(Long.MAX_VALUE, 2L, 2L, 1L, 1L, Long.MAX_VALUE), exact.postings.map { it.amount.value })
+        assertEquals(listOf(Long.MAX_VALUE - 2, 2L, 2L, 3L, Long.MAX_VALUE, 1L), exact.postings.map { it.amount.value })
     }
 
     @Test
@@ -1044,7 +1076,7 @@ class OrderSettlementContractTest {
         feeReserve: Long = 0,
     ): OrderReservation {
         val amount = if (side == Side.BUY) Math.addExact(Math.multiplyExact(price, quantity), feeReserve) else quantity
-        return OrderReservation(
+        return OrderReservation.restore(
             market.marketId,
             OrderId(id),
             UserId(user),

@@ -24,14 +24,16 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 class OrderSettlementExampleTest {
     private val btc = AssetId("BTC")
@@ -45,7 +47,7 @@ class OrderSettlementExampleTest {
     private val calculator =
         OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), TradingFeeReserveCalculator()),
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())),
+            OrderReservationCalculator(TradingFeeReserveCalculator()),
             TradingFeeReserveCalculator(),
             SettlementLedgerTransactions(),
         )
@@ -74,11 +76,22 @@ class OrderSettlementExampleTest {
             ),
             candidate.balanceChanges.map { it.next }.toSet(),
         )
+        val buyOrder = assertIs<ReservedLimitBuy>(buy.order)
+        val sellOrder1 = assertIs<ReservedLimitSell>(sell1.order)
+        val sellOrder2 = assertIs<ReservedLimitSell>(sell2.order)
         assertEquals(
             setOf(
-                buy.copy(remainingQuantity = Quantity(1), remainingAmount = Amount(100)),
-                sell1.copy(remainingQuantity = Quantity.ZERO, remainingAmount = Amount.ZERO, status = OrderReservationStatus.SETTLED),
-                sell2.copy(remainingQuantity = Quantity.ZERO, remainingAmount = Amount.ZERO, status = OrderReservationStatus.SETTLED),
+                buy.copy(order = buyOrder.copy(remainingQuantity = Quantity(1)), remainingAmount = Amount(100)),
+                sell1.copy(
+                    order = sellOrder1.copy(remainingQuantity = Quantity.ZERO),
+                    remainingAmount = Amount.ZERO,
+                    status = OrderReservationStatus.SETTLED,
+                ),
+                sell2.copy(
+                    order = sellOrder2.copy(remainingQuantity = Quantity.ZERO),
+                    remainingAmount = Amount.ZERO,
+                    status = OrderReservationStatus.SETTLED,
+                ),
             ),
             candidate.reservationChanges.map { it.next }.toSet(),
         )

@@ -16,8 +16,8 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.reservation.ReservedLimitBuy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -233,14 +233,15 @@ class CancellationCoreValidationTest {
         assertEquals(OrderReservationStatus.SETTLED, terminal.status)
         assertEquals(Amount.ZERO, terminal.remainingAmount)
         f.emptyOwner().restoreFundsRecoveryState(saved, f.calculator)
+        val reservedOrder = assertIs<ReservedLimitBuy>(terminal.order)
         val corruptions =
             listOf(
                 terminal.copy(orderId = OrderId("other-order")),
                 terminal.copy(userId = f.seller),
                 terminal.copy(assetId = f.base),
-                terminal.copy(limitPrice = Price(99)),
+                terminal.copy(order = reservedOrder.copy(limitPrice = Price(99))),
                 terminal.copy(reservedAmount = Amount(301)),
-                terminal.copy(initialQuantity = Quantity(4)),
+                terminal.copy(order = reservedOrder.copy(initialQuantity = Quantity(4))),
             )
         for (invalid in corruptions) {
             f.assertRestoreRejected(copyRecovery(saved, cancellations = listOf(protected.copy(terminalReservation = invalid))))
@@ -494,7 +495,7 @@ private class CancellationValidationFixture(
 
     fun emptyOwner() =
         BoundedFundingState(
-            OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+            OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator())),
             expectedManifest = existing.manifest,
             dispatchConfiguration = configuration,
             resultLimits = resultLimits,

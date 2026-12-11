@@ -318,7 +318,7 @@ class MatchingResultState {
                         )
                         requireResult(event.makerOrderId != command.orderId && event.quantity.value > 0, "체결 상대 또는 수량이 잘못됐습니다")
                         requireResult(
-                            if (command.side == Side.BUY) event.price <= limitPrice else event.price >= limitPrice,
+                            command.side.allowsExecutionPrice(limitPrice, event.price),
                             "체결가가 지정가 조건을 위반합니다",
                         )
                         totalQuantity = exactAdd(totalQuantity, event.quantity.value)

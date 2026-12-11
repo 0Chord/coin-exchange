@@ -18,7 +18,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.time.Instant
 import kotlin.test.Test
@@ -44,7 +43,7 @@ class OrderAdmissionSequenceIndexTest {
         )
     private val time = Instant.parse("2026-10-27T00:00:00Z")
     private val calculator =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+        OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     @Test
     fun `첫 구간의 양끝과 다음 구간의 첫 승인도 같은 원본을 돌려주며 대기 해제 뒤에도 보존한다`() {

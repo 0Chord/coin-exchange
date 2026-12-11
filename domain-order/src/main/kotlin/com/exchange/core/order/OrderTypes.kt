@@ -1,9 +1,21 @@
 package com.exchange.core.order
 
+import com.exchange.core.common.Price
+
 /** [BUY]는 quote 자산으로 base 자산을 사고, [SELL]은 base 자산을 팔아 quote 자산을 받는다. */
 enum class Side {
     BUY,
     SELL,
+    ;
+
+    fun allowsExecutionPrice(
+        limitPrice: Price,
+        executionPrice: Price,
+    ): Boolean =
+        when (this) {
+            BUY -> executionPrice <= limitPrice
+            SELL -> executionPrice >= limitPrice
+        }
 }
 
 enum class OrderType {
@@ -27,14 +39,6 @@ enum class TimeInForce {
 
     /** 만료 시각 전까지 잔량을 주문장에 남긴다. */
     GTD,
-}
-
-enum class OrderStatus {
-    ACCEPTED,
-    PARTIALLY_FILLED,
-    FILLED,
-    CANCELLED,
-    REJECTED,
 }
 
 enum class OrderReservationStatus {

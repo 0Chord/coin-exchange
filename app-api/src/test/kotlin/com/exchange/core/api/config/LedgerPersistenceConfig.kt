@@ -17,7 +17,6 @@ import com.exchange.core.ledger.BalanceStore
 import com.exchange.core.ledger.DevelopmentBalanceStore
 import com.exchange.core.ledger.LedgerReconciliationStore
 import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.SettlementLedgerTransactions
@@ -75,13 +74,7 @@ class LedgerPersistenceConfig {
         ledgerTransactionStore: LedgerTransactionStore,
     ): OrderFundingService =
         OrderFundingService(
-            calculator =
-                OrderReservationCalculator(
-                    buyOrderFundingQuoteCalculator =
-                        BuyOrderFundingQuoteCalculator(
-                            feeReserveCalculator = TradingFeeReserveCalculator(),
-                        ),
-                ),
+            calculator = OrderReservationCalculator(TradingFeeReserveCalculator()),
             balanceStore = balanceStore,
             reservationStore = orderReservationStore,
             ledgerTransactionStore = ledgerTransactionStore,

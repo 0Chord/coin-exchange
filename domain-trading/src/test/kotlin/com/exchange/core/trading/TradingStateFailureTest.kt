@@ -14,6 +14,8 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.trading.TradingStateFailureTestSupport.actualValues
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterListAdd
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterNestedSetAdd
@@ -95,7 +97,10 @@ class TradingStateFailureTest {
         state.executePending(firstFill.record.sequence, time)
         val pending = admit(state, order("next-fill", buyer, Side.BUY, 100, 1))
         assertEquals(Quantity(1), state.book(market.marketId).single().remainingQuantity)
-        changeReservation(state, "maker") { it.copy(remainingQuantity = Quantity(2)) }
+        changeReservation(state, "maker") {
+            val reservedOrder = assertIs<ReservedLimitSell>(it.order)
+            it.copy(order = reservedOrder.copy(remainingQuantity = Quantity(2)))
+        }
 
         assertPreWriteFailure(state, pending.record.sequence)
     }
@@ -104,9 +109,9 @@ class TradingStateFailureTest {
     fun `maker 현재 예약의 최초 수량 소유자 지정가 마켓 자산 정책 손상을 쓰기 전에 거절한다`() {
         val corruptions: List<Pair<String, (OrderReservation) -> OrderReservation>> =
             listOf(
-                "최초 수량" to { it.copy(initialQuantity = Quantity(2)) },
+                "최초 수량" to { it.copy(order = assertIs<ReservedLimitSell>(it.order).copy(initialQuantity = Quantity(2))) },
                 "소유자" to { it.copy(userId = UserId("wrong-owner")) },
-                "지정가" to { it.copy(limitPrice = Price(89)) },
+                "지정가" to { it.copy(order = assertIs<ReservedLimitSell>(it.order).copy(limitPrice = Price(89))) },
                 "마켓" to { it.copy(marketId = otherMarket.marketId) },
                 "자산" to { it.copy(assetId = usdt) },
                 "정책" to { it.copy(feePolicySnapshot = zeroPolicy.copy(scheduleVersion = 2)) },
@@ -142,7 +147,8 @@ class TradingStateFailureTest {
     fun `taker 최초 처리 전 현재 예약은 최초 승인 예약과 같아야 한다`() {
         val f = twoMakers()
         changeReservation(f.state, f.taker.record.candidate.order.orderId.value) {
-            it.copy(remainingQuantity = Quantity(2), remainingAmount = Amount(200))
+            val reservedOrder = assertIs<ReservedLimitBuy>(it.order)
+            it.copy(order = reservedOrder.copy(remainingQuantity = Quantity(2)), remainingAmount = Amount(200))
         }
 
         assertPreWriteFailure(f.state, f.taker.record.sequence)
@@ -163,7 +169,12 @@ class TradingStateFailureTest {
         val corruptions: List<Pair<String, (TradingState) -> Unit>> =
             listOf(
                 "예약 소유자" to { state -> changeReservation(state, "unmatched") { it.copy(userId = UserId("wrong-owner")) } },
-                "예약 지정가" to { state -> changeReservation(state, "unmatched") { it.copy(limitPrice = Price(99)) } },
+                "예약 지정가" to { state ->
+                    changeReservation(state, "unmatched") {
+                        val reservedOrder = assertIs<ReservedLimitBuy>(it.order)
+                        it.copy(order = reservedOrder.copy(limitPrice = Price(99)))
+                    }
+                },
                 "예약 누락" to
                     { state -> reservationMap(state).entries.removeIf { (it.value as OrderReservation).orderId == OrderId("unmatched") } },
                 "hold 부족" to { state ->

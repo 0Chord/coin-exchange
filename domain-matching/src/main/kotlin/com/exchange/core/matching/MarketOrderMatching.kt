@@ -16,7 +16,7 @@ internal fun validateMarketCommand(command: SubmitOrderCommand) {
     require(command.price == null) { "MARKET cannot carry a limit price" }
     val market = requireNotNull(command.marketDefinition) { "MARKET requires a market definition" }
     require(market.marketId == command.marketId) { "market definition does not match the command" }
-    require(market.marketOrderProtectionBps != null) { "market orders are not enabled" }
+    require(market.supportsMarketOrders()) { "market orders are not enabled" }
     val feeRate = requireNotNull(command.takerFeePartsPerMillion) { "MARKET requires a taker fee rate" }
     calculateMarketOrderFee(Amount.ZERO, feeRate)
     when (command.side) {

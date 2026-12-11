@@ -683,7 +683,7 @@ internal class TradingHistoryCodec(
             )
 
         fun reservation() =
-            OrderReservation(
+            OrderReservation.restore(
                 MarketId(text()),
                 OrderId(text()),
                 UserId(text()),

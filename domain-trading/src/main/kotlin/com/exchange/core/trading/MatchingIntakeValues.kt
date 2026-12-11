@@ -16,7 +16,6 @@ import com.exchange.core.matching.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections
 
 /** 매칭 전달 의무와 활성 승인 원본은 서로 다른 수명과 예산을 가진다. */
@@ -183,7 +182,7 @@ class MatchingIntakeConfiguration(
             val local = limits.marketLimits.getValue(context.market.marketId)
             require(limits.maxSingleResultBytes <= minOf(limits.maxResultBytes, local.maxResultBytes))
             for (side in Side.entries) {
-                val orderTypes = if (context.market.marketOrderProtectionBps == null) listOf(OrderType.LIMIT) else OrderType.entries
+                val orderTypes = if (context.market.supportsMarketOrders()) OrderType.entries else listOf(OrderType.LIMIT)
                 for (orderType in orderTypes) {
                     val maximal = maximumInput(context, side, orderType)
                     val rejected =
@@ -327,30 +326,19 @@ class MatchingIntakeConfiguration(
                 if (orderType == OrderType.MARKET && side == Side.BUY) Amount(1) else null,
             )
         // charge는 값의 폭만 보므로 합법 숫자 중 가장 작은 예약으로 최대 문자열 원본을 구성한다.
-        val requirement =
-            MatchingInputValidation.reservationCalculator
-                .calculate(
-                    context.market,
-                    order.side,
-                    order.price,
-                    order.quantity,
-                    context.feePolicySnapshot,
-                    order.orderType,
-                    order.quoteBudget,
-                )
         val reservation =
-            OrderReservation.create(
-                order.marketId,
-                order.orderId,
-                order.userId,
-                order.side,
-                order.price,
-                order.quantity,
-                requirement,
-                context.feePolicySnapshot,
-                orderType = order.orderType,
-                quoteBudget = order.quoteBudget,
-            )
+            MatchingInputValidation.reservationCalculator
+                .open(
+                    market = context.market,
+                    orderId = order.orderId,
+                    userId = order.userId,
+                    side = order.side,
+                    price = order.price,
+                    quantity = order.quantity,
+                    feePolicySnapshot = context.feePolicySnapshot,
+                    orderType = order.orderType,
+                    quoteBudget = order.quoteBudget,
+                )
         return FundsOrderDispatch(
             stream(order.marketId),
             Long.MAX_VALUE,

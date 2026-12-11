@@ -19,7 +19,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.AdmissionReply
@@ -423,7 +422,7 @@ class FundsRoleSnapshotCodecTest {
             it.rotateEpoch(user, 0, 0)
         }
 
-    private fun reservations() = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private fun reservations() = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     private fun settlementCalculator() =
         OrderSettlementCalculator(

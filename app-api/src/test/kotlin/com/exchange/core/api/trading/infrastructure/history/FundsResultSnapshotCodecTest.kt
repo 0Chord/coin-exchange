@@ -19,7 +19,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.AdmissionReply
@@ -403,7 +402,7 @@ class FundsResultSnapshotCodecTest {
             }
         val configuration = FundsDispatchConfiguration(topology, dispatchLimits, inputContractVersion)
         private val reserve = TradingFeeReserveCalculator()
-        private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(reserve))
+        private val reservations = OrderReservationCalculator(reserve)
         val settlement =
             OrderSettlementCalculator(
                 OrderFillSettlementCalculator(TradingFeeCalculator(), reserve),

@@ -19,7 +19,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.time.Instant
@@ -137,7 +136,7 @@ class BoundedFundingStateTest {
                     definition.markets,
                     assignments.associate { it.marketId to it.ownershipEpoch },
                 )
-            val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+            val reservation = OrderReservationCalculator(TradingFeeReserveCalculator())
             return TradingRoleAssembly.funds(topology, declaration, OrderAdmissionCalculator(reservation))
         }
 
@@ -273,13 +272,13 @@ class BoundedFundingStateTest {
     }
 
     private fun state(expected: TradingClusterManifest? = null): BoundedFundingState {
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val reservation = OrderReservationCalculator(TradingFeeReserveCalculator())
         return BoundedFundingState(OrderAdmissionCalculator(reservation), expected)
     }
 
     private fun settlementCalculator(): OrderSettlementCalculator {
         val fees = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reservation = OrderReservationCalculator(fees)
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
             reservation,

@@ -19,7 +19,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.time.Instant
@@ -436,12 +435,11 @@ class FundsDispatchAdmissionTest {
             at,
         )
 
-    private fun admission() =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+    private fun admission() = OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     private fun settlement(): OrderSettlementCalculator {
         val fees = TradingFeeReserveCalculator()
-        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reserve = OrderReservationCalculator(fees)
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
             reserve,

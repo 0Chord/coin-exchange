@@ -15,7 +15,6 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.Balance
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.OrderAdmissionCalculator
@@ -66,7 +65,7 @@ internal object TradingEngineProbeWorkload {
 
     fun calculators(): Pair<OrderAdmissionCalculator, OrderSettlementCalculator> {
         val fees = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reservation = OrderReservationCalculator(fees)
         return OrderAdmissionCalculator(reservation) to
             OrderSettlementCalculator(
                 OrderFillSettlementCalculator(TradingFeeCalculator(), fees),

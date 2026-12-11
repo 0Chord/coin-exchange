@@ -97,7 +97,7 @@ class MarketOrderCodecTest {
     fun `기존 v1 지정가 예약 기록은 시장가 필드를 주입하지 않고 읽는다`() {
         val orderId = TradingIdentifiers.order(funds, 1)
         val expected =
-            OrderReservation(
+            OrderReservation.restore(
                 market.marketId,
                 orderId,
                 UserId("user"),
@@ -164,7 +164,7 @@ class MarketOrderCodecTest {
             )
         val reserved = budget ?: Amount(3)
         val reservation =
-            OrderReservation(
+            OrderReservation.restore(
                 market.marketId,
                 order.orderId,
                 order.userId,

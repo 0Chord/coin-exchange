@@ -19,7 +19,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.AdmissionReply
@@ -405,7 +404,7 @@ class CancellationRoleSnapshotTest {
 
     private fun settlement(): OrderSettlementCalculator {
         val fees = TradingFeeReserveCalculator()
-        val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reservations = OrderReservationCalculator(fees)
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
             reservations,
@@ -416,7 +415,7 @@ class CancellationRoleSnapshotTest {
 
     private fun funds(configuration: FundsDispatchConfiguration) =
         BoundedFundingState(
-            OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+            OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator())),
             expectedManifest = manifest,
             dispatchConfiguration = configuration,
         )

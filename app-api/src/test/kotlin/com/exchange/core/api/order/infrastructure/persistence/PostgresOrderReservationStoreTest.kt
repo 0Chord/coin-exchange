@@ -17,6 +17,7 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservationRequirement
@@ -281,10 +282,9 @@ class PostgresOrderReservationStoreTest {
         store.create(reservation)
 
         val partiallyFilled =
-            reservation.applyFill(
-                filledQuantity = Quantity(2),
-                tradeReserveAmountToReduce = Amount(200),
-                feeReserveAmountToReduce = Amount.ZERO,
+            reservation.copy(
+                order = reservation.order.withRemainingQuantity(Quantity(3)),
+                remainingAmount = Amount(300),
             )
 
         store.update(partiallyFilled)
@@ -304,10 +304,10 @@ class PostgresOrderReservationStoreTest {
         store.create(reservation)
 
         val settled =
-            reservation.applyFill(
-                filledQuantity = Quantity(5),
-                tradeReserveAmountToReduce = Amount(500),
-                feeReserveAmountToReduce = Amount.ZERO,
+            reservation.copy(
+                order = reservation.order.withRemainingQuantity(Quantity.ZERO),
+                remainingAmount = Amount.ZERO,
+                status = OrderReservationStatus.SETTLED,
             )
 
         store.update(settled)
@@ -418,11 +418,10 @@ class PostgresOrderReservationStoreTest {
         store.create(reservation)
 
         val partiallyFilled =
-            reservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(51),
-                feeReserveAmountToReduce = Amount.ZERO,
-                nextFeeRemainder = FeeRemainder(510_000),
+            reservation.copy(
+                order = reservation.order.withRemainingQuantity(Quantity(4)),
+                remainingAmount = Amount(207),
+                feeRemainder = FeeRemainder(510_000),
             )
 
         // 객체에 반영한 나머지를 DB에 저장한 뒤 다시 읽어 검증한다.

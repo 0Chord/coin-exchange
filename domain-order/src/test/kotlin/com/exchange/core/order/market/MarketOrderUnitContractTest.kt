@@ -17,9 +17,10 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +28,7 @@ import kotlin.test.assertFailsWith
 
 class MarketOrderUnitContractTest {
     private val feeReserve = TradingFeeReserveCalculator()
-    private val reservationCalculator = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(feeReserve))
+    private val reservationCalculator = OrderReservationCalculator(feeReserve)
     private val settlementCalculator = OrderFillSettlementCalculator(TradingFeeCalculator(), feeReserve)
     private val policy =
         TradingFeePolicySnapshot(
@@ -151,12 +152,28 @@ class MarketOrderUnitContractTest {
 
         Side.entries.forEach { side ->
             val reservation = reservation(market, side, price = if (side == Side.BUY) 20 else 10, quantity = 15)
-            listOf(
-                reservation.copy(initialQuantity = Quantity(16)),
-                reservation.copy(remainingQuantity = Quantity(14)),
-                reservation.copy(limitPrice = Price(if (side == Side.BUY) 21 else 9)),
-            ).forEach { invalid ->
-                assertFailsWith<IllegalArgumentException> { settle(market, invalid, price = 10, quantity = 5) }
+            val invalidOrders =
+                when (side) {
+                    Side.BUY -> {
+                        val order = reservation.order as ReservedLimitBuy
+                        listOf(
+                            order.copy(initialQuantity = Quantity(16)),
+                            order.copy(remainingQuantity = Quantity(14)),
+                            order.copy(limitPrice = Price(21)),
+                        )
+                    }
+
+                    Side.SELL -> {
+                        val order = reservation.order as ReservedLimitSell
+                        listOf(
+                            order.copy(initialQuantity = Quantity(16)),
+                            order.copy(remainingQuantity = Quantity(14)),
+                            order.copy(limitPrice = Price(9)),
+                        )
+                    }
+                }
+            invalidOrders.forEach { order ->
+                assertFailsWith<IllegalArgumentException> { settle(market, reservation.copy(order = order), price = 10, quantity = 5) }
             }
         }
     }

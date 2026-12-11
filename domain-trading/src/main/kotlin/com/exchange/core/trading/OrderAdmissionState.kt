@@ -14,7 +14,6 @@ import com.exchange.core.ledger.OpeningBalanceResult
 import com.exchange.core.matching.MatchingCheckpoint
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
-import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import java.time.Instant
@@ -457,7 +456,7 @@ class OrderAdmissionState(
         // 기존 통합 실행은 시장가 종료·반환 결과를 처리하지 않으므로 예약 전에 거절한다.
         if (order.orderType == OrderType.MARKET) return Result.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
 
-        val assetId = if (order.side == Side.BUY) market.quoteAssetId else market.baseAssetId
+        val assetId = market.reservationAsset(order.side)
         val balanceKey = BalanceKey(order.userId, assetId)
         val currentBalance = balances[balanceKey] ?: Balance(order.userId, assetId, Amount.ZERO, Amount.ZERO)
         val calculation = calculator.calculate(order, market, feePolicySnapshot, currentBalance, ledgerTransactionId, occurredAt)

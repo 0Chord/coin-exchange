@@ -938,7 +938,7 @@ internal class SplitResultDeliveryCodec(
         val duration = if (price == null) TimeInForce.IOC else timeInForce
         val order = OrderAdmissionInput(stream.marketId, orderId, userId, side, orderType, duration, price, quantity, quoteBudget)
         val reservation =
-            OrderReservation(
+            OrderReservation.restore(
                 marketId = stream.marketId,
                 orderId = orderId,
                 userId = userId,

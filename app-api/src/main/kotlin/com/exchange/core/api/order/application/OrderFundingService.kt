@@ -69,26 +69,14 @@ open class OrderFundingService(
         quantity: Quantity,
         feePolicySnapshot: TradingFeePolicySnapshot,
     ): OrderReservation {
-        // requirement는 side에 따른 hold 자산과 거래·수수료 예약액을 함께 표현한다.
-        val requirement =
-            calculator.calculate(
-                market = market,
-                side = side,
-                price = limitPrice,
-                quantity = quantity,
-                feePolicySnapshot = feePolicySnapshot,
-            )
-
-        // reservation은 전체 Balance hold 중 이 주문이 책임지는 몫을 별도로 추적한다.
         val reservation =
-            OrderReservation.create(
-                marketId = market.marketId,
+            calculator.open(
+                market = market,
                 orderId = orderId,
                 userId = userId,
                 side = side,
-                limitPrice = limitPrice,
+                price = limitPrice,
                 quantity = quantity,
-                requirement = requirement,
                 feePolicySnapshot = feePolicySnapshot,
             )
 
@@ -99,8 +87,8 @@ open class OrderFundingService(
         // 같은 트랜잭션에서 rollback된다.
         balanceStore.reserve(
             userId = userId,
-            assetId = requirement.assetId,
-            amount = requirement.totalReserveAmount,
+            assetId = reservation.assetId,
+            amount = reservation.reservedAmount,
         )
 
         ledgerTransactionStore.append(reserveTransaction)

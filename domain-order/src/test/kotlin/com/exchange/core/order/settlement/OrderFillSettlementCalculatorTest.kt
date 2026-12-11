@@ -21,10 +21,10 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.market.calculateMarketOrderFee
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedLimitSell
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -118,6 +118,17 @@ class OrderFillSettlementCalculatorTest {
             OrderReservationStatus.ACTIVE,
             plan.updatedReservation.status,
         )
+    }
+
+    @Test
+    fun `정산 계획은 예약 감소액이 소비와 반환의 합과 다르면 생성되지 않는다`() {
+        val plan = calculator.calculate(market, buyReservation(), Price(90), Quantity(2), LiquidityRole.MAKER)
+
+        assertFailsWith<IllegalArgumentException> { plan.copy(holdAmountToRelease = Amount(19)) }
+        assertFailsWith<IllegalArgumentException> { plan.copy(holdAmountToRelease = Amount(21)) }
+        assertFailsWith<IllegalArgumentException> {
+            plan.copy(reservedAmountToReduce = Amount(Long.MAX_VALUE), holdAmountToConsume = Amount(Long.MAX_VALUE))
+        }
     }
 
     @Test
@@ -451,9 +462,10 @@ class OrderFillSettlementCalculatorTest {
 
     @Test
     fun `SELL 부분 체결은 이전 수수료 나머지를 합산해 순지급액을 계산한다`() {
+        val initial = sellReservation()
         val reservation =
-            sellReservation().copy(
-                limitPrice = Price(51),
+            initial.copy(
+                order = (initial.order as ReservedLimitSell).copy(limitPrice = Price(51)),
                 feePolicySnapshot =
                     feeFreePolicySnapshot.copy(
                         feeRates =
@@ -975,7 +987,7 @@ class OrderFillSettlementCalculatorTest {
                 feeRates = MakerTakerFeeRates(FeeRate.ZERO, FeeRate(feePartsPerMillion)),
             )
         val reservationCalculator =
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+            OrderReservationCalculator(TradingFeeReserveCalculator())
         val requirement =
             reservationCalculator.calculate(
                 market = marketWithProtection,

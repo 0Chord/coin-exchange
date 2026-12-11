@@ -17,7 +17,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.ClusterLineage
@@ -63,7 +62,7 @@ class MatchingRoleSnapshotCodecTest {
     private val contexts = listOf(TradingMarketContext(a, fees, 0), TradingMarketContext(b, fees, 1))
     private val manifest = definition(contexts)
     private val configuration = configuration()
-    private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     @Test
     fun `공통 결과 codec으로 바꿔도 기존 매칭 v1의 여러 체결 바이트는 그대로다`() {

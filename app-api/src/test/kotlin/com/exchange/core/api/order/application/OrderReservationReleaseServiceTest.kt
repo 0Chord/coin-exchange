@@ -437,8 +437,13 @@ class OrderReservationReleaseServiceTest {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `전량 체결된 예약은 반환할 수 없고 반환 기록과 동시 존재하면 모순이다`(ledgerExists: Boolean) {
+        val active = reservation()
         reservationStore.update(
-            reservation().copy(remainingAmount = Amount.ZERO, remainingQuantity = Quantity.ZERO, status = OrderReservationStatus.SETTLED),
+            active.copy(
+                order = active.order.withRemainingQuantity(Quantity.ZERO),
+                remainingAmount = Amount.ZERO,
+                status = OrderReservationStatus.SETTLED,
+            ),
         )
         if (ledgerExists) ledgerStore.append(existingLedger(DEFAULT_SOURCE_ID, 500))
         val before = databaseState()

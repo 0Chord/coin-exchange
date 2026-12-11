@@ -764,7 +764,7 @@ class TradeSettlementServiceTest {
         // 잔량 4개를 남겨 두 번째 수량 1개도 계산할 수 있어야 source event 중복까지 도달한다.
         assertEquals(
             buyerBeforeSettlement.copy(
-                remainingQuantity = Quantity(4),
+                order = buyerBeforeSettlement.order.withRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(207),
                 feeRemainder = FeeRemainder(510_000),
             ),
@@ -776,7 +776,7 @@ class TradeSettlementServiceTest {
         assertEquals(OrderReservationStatus.ACTIVE, buyerAfterSuccess.status)
         assertEquals(
             sellerBeforeSettlement.copy(
-                remainingQuantity = Quantity(4),
+                order = sellerBeforeSettlement.order.withRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(4),
                 feeRemainder = FeeRemainder(255_000),
             ),

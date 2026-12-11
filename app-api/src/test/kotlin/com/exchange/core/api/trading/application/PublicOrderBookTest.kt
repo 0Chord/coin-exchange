@@ -16,7 +16,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.ClusterLineage
@@ -224,7 +223,7 @@ class PublicOrderBookTest {
                 inputContractVersion = 2,
                 archiveQueryEnabled = true,
             )
-        private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        private val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
         val stream = configuration.resultStream(market.marketId)
         val owner = ReservedMatchingState(configuration).apply { initialize() }
 

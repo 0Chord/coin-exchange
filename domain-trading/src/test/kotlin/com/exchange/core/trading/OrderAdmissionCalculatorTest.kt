@@ -23,7 +23,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.OrderAdmissionResult.Reason
@@ -64,9 +63,7 @@ class OrderAdmissionCalculatorTest {
     private val time = Instant.parse("2026-10-15T00:00:00Z")
     private val calculator =
         OrderAdmissionCalculator(
-            OrderReservationCalculator(
-                BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()),
-            ),
+            OrderReservationCalculator(TradingFeeReserveCalculator()),
         )
 
     @Test
@@ -818,7 +815,7 @@ class OrderAdmissionCalculatorTest {
         assertEquals(previous, candidate.previousBalance)
         assertEquals(next, candidate.nextBalance)
         assertEquals(
-            OrderReservation(
+            OrderReservation.restore(
                 marketId = expectedOrder.marketId,
                 orderId = expectedOrder.orderId,
                 userId = expectedOrder.userId,

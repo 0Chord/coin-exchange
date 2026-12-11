@@ -5,6 +5,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
+import com.exchange.core.order.Side
 
 /**
  * @property baseAssetScale base 자산 수량을 최소 단위로 표현할 때 사용하는 소수 자릿수. BTC는 8이다.
@@ -40,6 +41,20 @@ data class MarketDefinition(
             "priceTick and quantityStep must produce an exact quote amount"
         }
     }
+
+    fun supportsMarketOrders(): Boolean = marketOrderProtectionBps != null
+
+    fun reservationAsset(side: Side): AssetId =
+        when (side) {
+            Side.BUY -> quoteAssetId
+            Side.SELL -> baseAssetId
+        }
+
+    fun settlementCreditAsset(side: Side): AssetId =
+        when (side) {
+            Side.BUY -> baseAssetId
+            Side.SELL -> quoteAssetId
+        }
 
     /** 가격과 수량의 간격을 검사한다. 남은 수량이 0인 경우도 허용한다. */
     fun requireOrderUnits(

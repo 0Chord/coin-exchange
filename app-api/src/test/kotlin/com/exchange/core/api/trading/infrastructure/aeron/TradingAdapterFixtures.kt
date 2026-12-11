@@ -3,7 +3,6 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.admissionCalculator
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.OrderSettlementCalculator
@@ -16,7 +15,7 @@ import org.agrona.concurrent.UnsafeBuffer
 
 internal fun tradingState(): TradingState {
     val fees = TradingFeeReserveCalculator()
-    val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+    val reservations = OrderReservationCalculator(fees)
     return TradingState(
         admissionCalculator(),
         OrderSettlementCalculator(

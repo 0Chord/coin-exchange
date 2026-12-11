@@ -15,7 +15,6 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.order.reservation.BuyOrderFundingQuoteCalculator
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 
@@ -45,7 +44,7 @@ internal class MatchingIntakeTestFixture(
     val topology = TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, matching, 1) })
     val declaration =
         TradingRoleDeclaration(TradingServiceRole.MATCHING, matching, 7, contexts, contexts.associate { it.market.marketId to 1L })
-    private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     fun configuration(limits: MatchingIntakeLimits = MatchingIntakeLimits.defaults(topology, declaration)) =
         MatchingIntakeConfiguration(topology, declaration, limits)

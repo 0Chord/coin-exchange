@@ -181,7 +181,7 @@ class OrderSettlementCalculator(
             require(order.price != null && order.quoteBudget == null)
             require(requireNotNull(order.quantity).value > 0)
         } else {
-            require(order.timeInForce == TimeInForce.IOC && order.price == null && market.marketOrderProtectionBps != null)
+            require(order.timeInForce == TimeInForce.IOC && order.price == null && market.supportsMarketOrders())
             if (order.side == Side.BUY) {
                 require(order.quantity == null && requireNotNull(order.quoteBudget).value > 0)
             } else {
@@ -224,10 +224,10 @@ class OrderSettlementCalculator(
         validateSingleReservations(order, market, maker, taker)
 
         val makerHold = checkedBalance(maker.userId, maker.assetId, balanceFor)
-        val makerCreditAsset = if (maker.side == Side.BUY) market.baseAssetId else market.quoteAssetId
+        val makerCreditAsset = market.settlementCreditAsset(maker.side)
         val makerCredit = checkedBalance(maker.userId, makerCreditAsset, balanceFor)
         val takerHold = checkedBalance(taker.userId, taker.assetId, balanceFor)
-        val takerCreditAsset = if (taker.side == Side.BUY) market.baseAssetId else market.quoteAssetId
+        val takerCreditAsset = market.settlementCreditAsset(taker.side)
         val takerCredit = checkedBalance(taker.userId, takerCreditAsset, balanceFor)
         val makerUnrelatedHold = unrelatedHoldAt(makerHold, maker.remainingAmount.value)
         val takerUnrelatedHold = unrelatedHoldAt(takerHold, taker.remainingAmount.value)
@@ -475,9 +475,8 @@ class OrderSettlementCalculator(
         val next = plan.updatedReservation
         validateReservation(market, next)
         require(next.remainingAmount.value == Math.subtractExact(reservation.remainingAmount.value, plan.reservedAmountToReduce.value))
-        require(plan.reservedAmountToReduce.value == Math.addExact(plan.holdAmountToConsume.value, plan.holdAmountToRelease.value))
         require(plan.feeAssetId == market.quoteAssetId)
-        require(plan.creditAssetId == if (reservation.side == Side.BUY) market.baseAssetId else market.quoteAssetId)
+        require(plan.creditAssetId == market.settlementCreditAsset(reservation.side))
         return next
     }
 

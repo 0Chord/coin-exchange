@@ -16,4 +16,10 @@ data class OrderFillSettlementPlan(
     val creditAmount: Amount,
     val feeAssetId: AssetId,
     val actualFeeAmount: Amount,
-)
+) {
+    init {
+        require(reservedAmountToReduce.value - holdAmountToConsume.value == holdAmountToRelease.value) {
+            "reserved amount reduction must equal hold consumption plus release"
+        }
+    }
+}

@@ -75,14 +75,10 @@ internal fun validateAdmissionTransition(
         require(order.timeInForce == TimeInForce.GTC || order.timeInForce == allowedImmediateLimit)
         market.requireOrderUnits(requireNotNull(order.price), requireNotNull(order.quantity))
     } else {
-        require(order.timeInForce == TimeInForce.IOC && market.marketOrderProtectionBps != null)
+        require(order.timeInForce == TimeInForce.IOC && market.supportsMarketOrders())
         order.quantity?.let(market::requireQuantityUnits)
     }
-    val expectedAssetId =
-        when (order.side) {
-            Side.BUY -> market.quoteAssetId
-            Side.SELL -> market.baseAssetId
-        }
+    val expectedAssetId = market.reservationAsset(order.side)
     require(order.marketId == market.marketId && reservation.marketId == order.marketId)
     require(reservation.orderId == order.orderId && reservation.userId == order.userId && reservation.side == order.side)
     require(balanceUserId == order.userId)
