@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -65,6 +66,35 @@ class MatchingStateOwnershipTest {
         assertSame(order, book.bestAskLevel()!!.firstOrder())
         order.fill(Quantity(4))
         assertEquals(Quantity(6), book.find(order.orderId)!!.remainingQuantity)
+    }
+
+    @Test fun `최우선 매수 가격 레벨 조회는 최고가 FIFO 가변 주문을 반환하고 빈 레벨은 건너뛴다`() {
+        val book = OrderBook()
+        assertNull(book.bestBidLevel())
+
+        val lowBid = BookOrder(OrderId("b1"), UserId("buyer1"), Side.BUY, Price(100), Quantity(10), Quantity(10))
+        val highBidFirst = BookOrder(OrderId("b2"), UserId("buyer2"), Side.BUY, Price(105), Quantity(10), Quantity(10))
+        val highBidSecond = BookOrder(OrderId("b3"), UserId("buyer3"), Side.BUY, Price(105), Quantity(5), Quantity(5))
+        book.addRestingOrder(lowBid)
+        book.addRestingOrder(highBidFirst)
+        book.addRestingOrder(highBidSecond)
+
+        val bestLevel = book.bestBidLevel()
+        assertEquals(Price(105), bestLevel?.price)
+        assertSame(highBidFirst, bestLevel?.firstOrder())
+
+        book.fillMaker(highBidFirst.orderId, Quantity(4))
+        assertEquals(Quantity(6), book.bestBidLevel()?.firstOrder()?.remainingQuantity)
+
+        book.fillMaker(highBidFirst.orderId, Quantity(6))
+        assertSame(highBidSecond, book.bestBidLevel()?.firstOrder())
+
+        book.cancel(highBidSecond.orderId)
+        assertEquals(Price(100), book.bestBidLevel()?.price)
+        assertSame(lowBid, book.bestBidLevel()?.firstOrder())
+
+        book.cancel(lowBid.orderId)
+        assertNull(book.bestBidLevel())
     }
 
     @Test fun `후속 체결과 취소는 이미 반환한 이벤트의 수량을 바꾸지 않는다`() {

@@ -9,9 +9,6 @@ import java.util.TreeMap
 /**
  * 한 마켓의 가격별 주문장. 매수는 높은 가격, 매도는 낮은 가격이 우선이며
  * 같은 가격의 FIFO 순서는 [PriceLevel]이 유지한다.
- *
- * 자료구조 예시와 상태 소유는 저장소 `engineering/flow-and-scope-contract.md`의
- * ‘내부 주문장의 구조와 공유 참조’에서 설명한다.
  */
 internal class OrderBook {
     /** 매수는 높은 가격을 우선하도록 내림차순으로 관리한다. */
@@ -45,19 +42,8 @@ internal class OrderBook {
     }
 
     fun cancel(orderId: OrderId): BookOrder? {
-        // 인덱스를 먼저 제거해 이후 조회가 취소된 주문을 반환하지 않도록 한다.
         val orderRef = orderIndex.remove(orderId) ?: return null
-        val bookSide = bookSide(orderRef.side)
-        val priceLevel = bookSide[orderRef.price] ?: return null
-
-        val removedOrder = priceLevel.remove(orderId)
-
-        // 마지막 주문까지 제거된 빈 가격 레벨은 best bid/ask 탐색에서 제외한다.
-        if (priceLevel.isEmpty()) {
-            bookSide.remove(orderRef.price)
-        }
-
-        return removedOrder
+        return removeFromPriceLevel(orderRef.side, orderRef.price, orderId)
     }
 
     fun bestBid(): Price? = bids.firstEntry()?.key
@@ -89,10 +75,7 @@ internal class OrderBook {
     fun restingOrdersInPriorityOrder(): Sequence<BookOrder> =
         (bids.values.asSequence() + asks.values.asSequence()).flatMap { level -> level.ordersInOrder() }
 
-    /**
-     * maker 잔량을 줄이고 전량 체결되면 가격 레벨과 인덱스에서 제거한다.
-     * 빈 가격 레벨도 제거해 최우선 호가 탐색에서 제외한다.
-     */
+    /** maker 잔량을 줄이고 전량 체결되면 가격 레벨과 인덱스에서 제거한다. */
     fun fillMaker(
         orderId: OrderId,
         quantity: Quantity,
@@ -101,14 +84,23 @@ internal class OrderBook {
         maker.fill(quantity)
         if (!maker.isFilled()) return
 
-        val bookSide = bookSide(maker.side)
-        val priceLevel = bookSide[maker.price] ?: return
-        priceLevel.remove(orderId)
         orderIndex.remove(orderId)
+        removeFromPriceLevel(maker.side, maker.price, orderId)
+    }
 
+    /** 빈 가격 레벨을 남겨 두면 bestBid/bestAsk가 빈 호가를 반환하므로 함께 제거한다. */
+    private fun removeFromPriceLevel(
+        side: Side,
+        price: Price,
+        orderId: OrderId,
+    ): BookOrder? {
+        val bookSide = bookSide(side)
+        val priceLevel = bookSide[price] ?: return null
+        val removedOrder = priceLevel.remove(orderId)
         if (priceLevel.isEmpty()) {
-            bookSide.remove(maker.price)
+            bookSide.remove(price)
         }
+        return removedOrder
     }
 
     private fun bookSide(side: Side): TreeMap<Price, PriceLevel> =

@@ -8,12 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * JVM 메모리에서 마켓별 단일 스레드 worker를 관리한다.
- *
- * 실행 방식·용량·종료의 현재 한계는 저장소 `engineering/flow-and-scope-contract.md`의
- * ‘실행기의 종료와 현재 한계’에서 설명한다.
- */
+/** JVM 메모리에서 마켓별 단일 스레드 worker를 관리한다. */
 class InMemoryMarketCommandProcessor : MarketCommandProcessor {
     /** 동시에 첫 요청이 들어와도 마켓마다 worker 하나를 공유한다. */
     private val workers = ConcurrentHashMap<MarketId, MarketWorker>()
