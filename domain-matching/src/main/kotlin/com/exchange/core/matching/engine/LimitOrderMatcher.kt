@@ -3,8 +3,8 @@ package com.exchange.core.matching.engine
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.book.OrderBook
-import com.exchange.core.matching.command.LimitOrderSpec
 import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.command.ValidatedLimitOrder
 import com.exchange.core.matching.event.LimitFokTerminated
 import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.LimitOrderTerminated
@@ -15,7 +15,7 @@ import com.exchange.core.matching.event.TradeExecuted
 internal class LimitOrderMatcher {
     fun prepare(
         command: SubmitOrderCommand,
-        limitOrder: LimitOrderSpec,
+        limitOrder: ValidatedLimitOrder,
         book: OrderBook?,
         baseSequence: Long,
         maxEvents: Int,
@@ -80,7 +80,7 @@ internal class LimitOrderMatcher {
 
     fun validate(
         plan: SubmitOrderPlan,
-        limitOrder: LimitOrderSpec,
+        limitOrder: ValidatedLimitOrder,
         book: OrderBook?,
     ) {
         val command = plan.command

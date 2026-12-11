@@ -6,20 +6,20 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.book.BookOrder
 import com.exchange.core.matching.book.OrderBook
-import com.exchange.core.matching.command.MarketBuySpec
-import com.exchange.core.matching.command.MarketOrderSpec
-import com.exchange.core.matching.command.MarketSellSpec
 import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.command.ValidatedMarketBuyOrder
+import com.exchange.core.matching.command.ValidatedMarketOrder
+import com.exchange.core.matching.command.ValidatedMarketSellOrder
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.matching.result.MatchingEventValidator
+import com.exchange.core.matching.result.MatchingResultValidator
 
 /** 가격 보호 폭과 매수 예산·매도 수량으로 체결 후보를 만들고 적용 전에 종료 경계를 검증한다. */
 internal class MarketOrderMatcher {
     fun prepare(
         command: SubmitOrderCommand,
-        marketOrder: MarketOrderSpec,
+        marketOrder: ValidatedMarketOrder,
         book: OrderBook?,
         baseSequence: Long,
         maxEvents: Int,
@@ -37,14 +37,14 @@ internal class MarketOrderMatcher {
         val reason: MarketOrderTerminationReason
         while (true) {
             when (marketOrder) {
-                is MarketBuySpec -> {
+                is ValidatedMarketBuyOrder -> {
                     if (marketOrder.unusedBudget(executedQuote, actualFee).isZero()) {
                         reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
                         break
                     }
                 }
 
-                is MarketSellSpec -> {
+                is ValidatedMarketSellOrder -> {
                     if (executedQuantity == marketOrder.quantity.value) {
                         reason = MarketOrderTerminationReason.QUANTITY_FILLED
                         break
@@ -64,8 +64,8 @@ internal class MarketOrderMatcher {
             }
             val quantity =
                 when (marketOrder) {
-                    is MarketBuySpec -> marketOrder.affordableQuantity(maker.price, maker.remainingQuantity, executedQuote)
-                    is MarketSellSpec -> minOf(Quantity(marketOrder.quantity.value - executedQuantity), maker.remainingQuantity)
+                    is ValidatedMarketBuyOrder -> marketOrder.affordableQuantity(maker.price, maker.remainingQuantity, executedQuote)
+                    is ValidatedMarketSellOrder -> minOf(Quantity(marketOrder.quantity.value - executedQuantity), maker.remainingQuantity)
                 }
             if (quantity.isZero()) {
                 reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
@@ -77,7 +77,7 @@ internal class MarketOrderMatcher {
             executedQuote = Math.addExact(executedQuote, quoteAmount.value)
             executedQuantity = Math.addExact(executedQuantity, quantity.value)
             actualFee = marketOrder.cumulativeFee(executedQuote)
-            if (quantity < maker.remainingQuantity && marketOrder is MarketBuySpec) {
+            if (quantity < maker.remainingQuantity && marketOrder is ValidatedMarketBuyOrder) {
                 reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
                 break
             }
@@ -94,8 +94,8 @@ internal class MarketOrderMatcher {
                     executedQuantity = Quantity(executedQuantity),
                     executedQuoteAmount = Amount(executedQuote),
                     actualFee = Amount(actualFee),
-                    remainingQuantity = (marketOrder as? MarketSellSpec)?.let { Quantity(it.quantity.value - executedQuantity) },
-                    unusedQuoteBudget = (marketOrder as? MarketBuySpec)?.unusedBudget(executedQuote, actualFee),
+                    remainingQuantity = (marketOrder as? ValidatedMarketSellOrder)?.let { Quantity(it.quantity.value - executedQuantity) },
+                    unusedQuoteBudget = (marketOrder as? ValidatedMarketBuyOrder)?.unusedBudget(executedQuote, actualFee),
                     referencePrice = referencePrice,
                 )
             }
@@ -106,12 +106,12 @@ internal class MarketOrderMatcher {
     /** 준비한 체결·합계는 직접 대조하고, 마지막 경계에서만 추가 체결 가능성을 확인한다. */
     fun validate(
         plan: SubmitOrderPlan,
-        marketOrder: MarketOrderSpec,
+        marketOrder: ValidatedMarketOrder,
         book: OrderBook?,
     ) {
         val command = plan.command
         check(plan.restingQuantity.isZero() && plan.events.size == plan.fills.size + 1) { "invalid market matching event count" }
-        MatchingEventValidator.validateMarketEvents(
+        MatchingResultValidator.validateMarketEvents(
             command,
             marketOrder,
             plan.events.size,
@@ -130,7 +130,7 @@ internal class MarketOrderMatcher {
             check(fill.side != command.side && fill.filledQuantity.value > 0 && fill.filledQuantity <= fill.remainingQuantity) {
                 "invalid market matching fill"
             }
-            if (marketOrder is MarketSellSpec) {
+            if (marketOrder is ValidatedMarketSellOrder) {
                 val remaining = marketOrder.quantity.value - filledQuantity
                 check(fill.filledQuantity.value == minOf(remaining, fill.remainingQuantity.value)) { "invalid market sell quantity" }
             }
@@ -165,7 +165,7 @@ internal class MarketOrderMatcher {
             check(ended.reason == MarketOrderTerminationReason.PRICE_PROTECTION) { "market matching protection boundary changed" }
             return
         }
-        check(marketOrder is MarketBuySpec && ended.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
+        check(marketOrder is ValidatedMarketBuyOrder && ended.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
             "market matching plan leaves an executable maker"
         }
         // 최대 수량을 다시 탐색하지 않는다. 한 step도 추가할 수 없으면 준비한 수량이 최대다.

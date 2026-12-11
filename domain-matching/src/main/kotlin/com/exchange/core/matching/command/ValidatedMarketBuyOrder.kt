@@ -7,12 +7,12 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 
 /** 체결 대금과 누적 수수료를 합쳐 예산 안에서 매수할 수 있는 수량을 구한다. */
-internal class MarketBuySpec(
+internal class ValidatedMarketBuyOrder(
     market: MarketDefinition,
     val quoteBudget: Amount,
     protectionBasisPoints: Int,
     takerFeePartsPerMillion: Long,
-) : MarketOrderSpec(market, Side.BUY, protectionBasisPoints, takerFeePartsPerMillion) {
+) : ValidatedMarketOrder(market, Side.BUY, protectionBasisPoints, takerFeePartsPerMillion) {
     /** 수량 step의 개수를 이진 탐색한다. */
     fun affordableQuantity(
         makerPrice: Price,

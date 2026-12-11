@@ -8,8 +8,8 @@ import com.exchange.core.common.UserId
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.matching.result.MatchingEventValidator
 import com.exchange.core.matching.result.MatchingResultException
+import com.exchange.core.matching.result.MatchingResultValidator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -98,9 +98,9 @@ class LimitIocMatchingTest {
         val events = engine.process(command)
         val end = assertIs<LimitIocTerminated>(events.last())
 
-        MatchingEventValidator.validateCompleteEvents(command, 2, 2L, 3L, events)
+        MatchingResultValidator.validateCompleteEvents(command, 2, 2L, 3L, events)
         assertFailsWith<MatchingResultException> {
-            MatchingEventValidator.validateCompleteEvents(
+            MatchingResultValidator.validateCompleteEvents(
                 command,
                 2,
                 2L,
@@ -110,10 +110,10 @@ class LimitIocMatchingTest {
         }
         val wrongCancelledQuantity = listOf(events.first(), end.copy(cancelledQuantity = Quantity(1)))
         assertFailsWith<MatchingResultException> {
-            MatchingEventValidator.validateCompleteEvents(command, 2, 2L, 3L, wrongCancelledQuantity)
+            MatchingResultValidator.validateCompleteEvents(command, 2, 2L, 3L, wrongCancelledQuantity)
         }
         assertFailsWith<MatchingResultException> {
-            MatchingEventValidator.validateCompleteEvents(command.copy(timeInForce = TimeInForce.GTC), 2, 2L, 3L, events)
+            MatchingResultValidator.validateCompleteEvents(command.copy(timeInForce = TimeInForce.GTC), 2, 2L, 3L, events)
         }
     }
 

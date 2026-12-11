@@ -9,8 +9,8 @@ import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.LimitFokTerminated
 import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.matching.result.MatchingEventValidator
 import com.exchange.core.matching.result.MatchingResultException
+import com.exchange.core.matching.result.MatchingResultValidator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -93,17 +93,17 @@ class LimitFokMatchingTest {
         val command = fok("taker", Side.BUY)
         val events = engine.process(command)
         val end = assertIs<LimitFokTerminated>(events.single())
-        MatchingEventValidator.validateCompleteEvents(command, 1, 2L, 2L, events)
+        MatchingResultValidator.validateCompleteEvents(command, 1, 2L, 2L, events)
 
         val trade = assertIs<TradeExecuted>(engine.process(command.copy(orderId = OrderId("other"), timeInForce = TimeInForce.IOC)).first())
         val partialTrade = trade.copy(engineSequence = 2L, takerOrderId = command.orderId)
         val partialEnd = end.copy(engineSequence = 3L, filledQuantity = Quantity(1), cancelledQuantity = Quantity(2))
         assertFailsWith<MatchingResultException> {
-            MatchingEventValidator.validateCompleteEvents(command, 2, 2L, 3L, listOf(partialTrade, partialEnd))
+            MatchingResultValidator.validateCompleteEvents(command, 2, 2L, 3L, listOf(partialTrade, partialEnd))
         }
         val wrongCondition = LimitIocTerminated(market, 2L, command.orderId, Quantity.ZERO, Quantity(3))
         assertFailsWith<MatchingResultException> {
-            MatchingEventValidator.validateCompleteEvents(command, 1, 2L, 2L, listOf(wrongCondition))
+            MatchingResultValidator.validateCompleteEvents(command, 1, 2L, 2L, listOf(wrongCondition))
         }
     }
 

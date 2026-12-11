@@ -34,7 +34,7 @@ class MatchingCommandResult internal constructor(
             events: List<MatchingEvent>,
         ): MatchingCommandResult {
             val result = MatchingCommandResult(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
-            MatchingEventValidator.validateCompleteResult(result)
+            MatchingResultValidator.validateCompleteResult(result)
             return result
         }
     }

@@ -5,8 +5,8 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.MatchingEvent
-import com.exchange.core.matching.result.MatchingEventValidator.exactAdd
-import com.exchange.core.matching.result.MatchingEventValidator.requireResult
+import com.exchange.core.matching.result.MatchingResultValidator.exactAdd
+import com.exchange.core.matching.result.MatchingResultValidator.requireResult
 import java.util.Collections
 
 /** 한 실행자가 소유하는 결과 등록 이력. 매칭 실행·자금 반영·I/O는 수행하지 않는다. */
@@ -41,7 +41,7 @@ class MatchingResultState {
         val orders = hashSetOf<OrderKey>()
         val ranges = hashMapOf<MarketId, MutableList<MatchingCommandResult>>()
         for (result in results) {
-            MatchingEventValidator.validateCompleteResult(result)
+            MatchingResultValidator.validateCompleteResult(result)
             val command = result.command
             require(result.lastEngineSequence <= (lastEngineSequences[command.marketId] ?: 0L)) {
                 "checkpoint result exceeds market sequence"
@@ -108,7 +108,7 @@ class MatchingResultState {
             return previous
         }
 
-        MatchingEventValidator.validateCompleteEvents(
+        MatchingResultValidator.validateCompleteEvents(
             command,
             expectedEventCount,
             firstEngineSequence,

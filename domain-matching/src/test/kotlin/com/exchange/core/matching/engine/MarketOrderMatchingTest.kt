@@ -7,16 +7,16 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.command.MarketBuySpec
-import com.exchange.core.matching.command.MarketOrderSpec
 import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.command.ValidatedMarketBuyOrder
+import com.exchange.core.matching.command.ValidatedMarketOrder
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.matching.result.MatchingEventValidator
 import com.exchange.core.matching.result.MatchingResultException
+import com.exchange.core.matching.result.MatchingResultValidator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -49,7 +49,7 @@ class MarketOrderMatchingTest {
                     for (maker in prices) {
                         val compare = BigInteger.valueOf(maker).multiply(BigInteger.valueOf(10_000L)).compareTo(boundary)
                         val expected = if (side == Side.BUY) compare <= 0 else compare >= 0
-                        assertEquals(expected, MarketOrderSpec.from(command).isPriceProtected(Price(reference), Price(maker)))
+                        assertEquals(expected, ValidatedMarketOrder.from(command).isPriceProtected(Price(reference), Price(maker)))
                     }
                 }
             }
@@ -300,8 +300,8 @@ class MarketOrderMatchingTest {
 
                                 assertEquals(
                                     Quantity(expectedSteps * definition.quantityStep),
-                                    assertIs<MarketBuySpec>(
-                                        MarketOrderSpec.from(command),
+                                    assertIs<ValidatedMarketBuyOrder>(
+                                        ValidatedMarketOrder.from(command),
                                     ).affordableQuantity(price, makerQuantity, previousQuote),
                                     "scale=${definition.baseAssetScale}, step=${definition.quantityStep}, price=$price, " +
                                         "makerSteps=$makerSteps, fee=$feeRate, previous=$previousQuote, budget=$budget",
@@ -336,15 +336,15 @@ class MarketOrderMatchingTest {
         for ((previousQuote, expectedQuantity) in listOf(0L to maximum / 2, maximum / 2 to 0L, maximum / 2 - 1 to 1L)) {
             assertEquals(
                 Quantity(expectedQuantity),
-                assertIs<MarketBuySpec>(
-                    MarketOrderSpec.from(fullFeeCommand),
+                assertIs<ValidatedMarketBuyOrder>(
+                    ValidatedMarketOrder.from(fullFeeCommand),
                 ).affordableQuantity(Price(1), Quantity(maximum), previousQuote),
             )
         }
         val zeroFeeCommand = marketOrder(Side.BUY, budget = maximum)
         assertEquals(
             Quantity(1),
-            assertIs<MarketBuySpec>(MarketOrderSpec.from(zeroFeeCommand)).affordableQuantity(
+            assertIs<ValidatedMarketBuyOrder>(ValidatedMarketOrder.from(zeroFeeCommand)).affordableQuantity(
                 Price(1),
                 Quantity(maximum),
                 maximum - 1,
@@ -357,8 +357,8 @@ class MarketOrderMatchingTest {
             )
         assertEquals(
             Quantity(maximum),
-            assertIs<MarketBuySpec>(
-                MarketOrderSpec.from(scaledCommand),
+            assertIs<ValidatedMarketBuyOrder>(
+                ValidatedMarketOrder.from(scaledCommand),
             ).affordableQuantity(Price(1_000_000_000_000_000_000), Quantity(maximum), 0),
         )
     }
@@ -419,7 +419,7 @@ class MarketOrderMatchingTest {
         events: List<MatchingEvent>,
         command: SubmitOrderCommand,
     ) {
-        MatchingEventValidator.validateCompleteEvents(
+        MatchingResultValidator.validateCompleteEvents(
             command,
             events.size,
             events.first().engineSequence,

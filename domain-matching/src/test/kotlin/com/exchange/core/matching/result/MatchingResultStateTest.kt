@@ -89,7 +89,7 @@ class MatchingResultStateTest : MatchingResultTestFixture() {
             val plan = SubmitOrderPlan(Any(), 2L, buy(), emptyList(), Quantity.ZERO, events)
             val copied =
                 assertFailsWith<MatchingResultException> {
-                    MatchingEventValidator.validateCompleteResult(
+                    MatchingResultValidator.validateCompleteResult(
                         "C3",
                         command,
                         events.size,

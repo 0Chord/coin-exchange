@@ -5,10 +5,10 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.matching.book.BookOrder
 import com.exchange.core.matching.book.OrderBook
 import com.exchange.core.matching.command.CancelOrderCommand
-import com.exchange.core.matching.command.LimitOrderSpec
-import com.exchange.core.matching.command.MarketOrderSpec
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.command.ValidatedLimitOrder
+import com.exchange.core.matching.command.ValidatedMarketOrder
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderCancelRejected
 import com.exchange.core.matching.event.OrderCancelled
@@ -168,7 +168,7 @@ class MatchingEngine {
         val book = orderBooks[command.marketId]
         return when (command.orderType) {
             OrderType.LIMIT -> {
-                val limitOrder = LimitOrderSpec.from(command)
+                val limitOrder = ValidatedLimitOrder.from(command)
                 limitOrderMatcher.prepare(
                     command,
                     limitOrder,
@@ -180,7 +180,7 @@ class MatchingEngine {
             }
 
             OrderType.MARKET -> {
-                val marketOrder = MarketOrderSpec.from(command)
+                val marketOrder = ValidatedMarketOrder.from(command)
                 marketOrderMatcher.prepare(
                     command,
                     marketOrder,
@@ -206,13 +206,13 @@ class MatchingEngine {
         val book = orderBooks[command.marketId]
         when (command.orderType) {
             OrderType.LIMIT -> {
-                val limitOrder = LimitOrderSpec.from(command)
+                val limitOrder = ValidatedLimitOrder.from(command)
                 validateSubmitResultHeader(plan)
                 limitOrderMatcher.validate(plan, limitOrder, book)
             }
 
             OrderType.MARKET -> {
-                val marketOrder = MarketOrderSpec.from(command)
+                val marketOrder = ValidatedMarketOrder.from(command)
                 validateSubmitResultHeader(plan)
                 marketOrderMatcher.validate(plan, marketOrder, book)
             }

@@ -6,7 +6,7 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 
 /** 지정가의 가격·수량을 확인하고 체결가 허용 범위와 GTC·IOC·FOK 잔량 처리 조건을 판단한다. */
-internal class LimitOrderSpec private constructor(
+internal class ValidatedLimitOrder private constructor(
     val price: Price,
     val quantity: Quantity,
     private val side: Side,
@@ -22,12 +22,12 @@ internal class LimitOrderSpec private constructor(
             command: SubmitOrderCommand,
             onMissingPriceOrQuantity: () -> Nothing = { throw IllegalArgumentException("LIMIT requires price and quantity") },
             onUnexpectedBudget: () -> Nothing = { throw IllegalArgumentException("LIMIT cannot carry a market budget") },
-        ): LimitOrderSpec {
+        ): ValidatedLimitOrder {
             val price = command.price
             val quantity = command.quantity
             if (price == null || quantity == null) onMissingPriceOrQuantity()
             if (command.quoteBudget != null) onUnexpectedBudget()
-            return LimitOrderSpec(price, quantity, command.side, command.timeInForce)
+            return ValidatedLimitOrder(price, quantity, command.side, command.timeInForce)
         }
     }
 }

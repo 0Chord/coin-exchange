@@ -9,7 +9,7 @@ import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 
 /** 시장가 매수와 매도가 공유하는 가격 보호와 누적 수수료 규칙. */
-internal sealed class MarketOrderSpec(
+internal sealed class ValidatedMarketOrder(
     val market: MarketDefinition,
     val side: Side,
     protectionBasisPoints: Int,
@@ -39,7 +39,7 @@ internal sealed class MarketOrderSpec(
     companion object {
         private const val BASIS_POINT_DENOMINATOR = 10_000L
 
-        fun from(command: SubmitOrderCommand): MarketOrderSpec {
+        fun from(command: SubmitOrderCommand): ValidatedMarketOrder {
             require(command.timeInForce == TimeInForce.IOC) { "MARKET requires IOC" }
             require(command.price == null) { "MARKET cannot carry a limit price" }
             val market = requireNotNull(command.marketDefinition) { "MARKET requires a market definition" }
@@ -54,7 +54,7 @@ internal sealed class MarketOrderSpec(
                     require(quantity == null && budget != null && budget.value > 0) {
                         "MARKET BUY requires only a positive quote budget"
                     }
-                    MarketBuySpec(market, budget, basisPoints, feeRate)
+                    ValidatedMarketBuyOrder(market, budget, basisPoints, feeRate)
                 }
 
                 Side.SELL -> {
@@ -62,7 +62,7 @@ internal sealed class MarketOrderSpec(
                         "MARKET SELL requires only a positive quantity"
                     }
                     market.requireQuantityUnits(quantity)
-                    MarketSellSpec(market, quantity, basisPoints, feeRate)
+                    ValidatedMarketSellOrder(market, quantity, basisPoints, feeRate)
                 }
             }
         }

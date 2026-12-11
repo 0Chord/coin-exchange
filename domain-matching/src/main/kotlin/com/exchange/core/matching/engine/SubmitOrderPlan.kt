@@ -4,7 +4,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.MatchingEvent
-import com.exchange.core.matching.result.MatchingEventValidator
+import com.exchange.core.matching.result.MatchingResultValidator
 import java.util.Collections
 
 /**
@@ -34,5 +34,5 @@ class SubmitOrderPlan internal constructor(
     fun validateCompleteResult(
         commandId: String,
         command: MatchingCommand,
-    ) = MatchingEventValidator.validatePlanResult(commandId, command, events)
+    ) = MatchingResultValidator.validatePlanResult(commandId, command, events)
 }

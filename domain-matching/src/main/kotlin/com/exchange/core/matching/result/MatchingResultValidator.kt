@@ -4,12 +4,12 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.command.CancelOrderCommand
-import com.exchange.core.matching.command.LimitOrderSpec
-import com.exchange.core.matching.command.MarketBuySpec
-import com.exchange.core.matching.command.MarketOrderSpec
-import com.exchange.core.matching.command.MarketSellSpec
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.command.ValidatedLimitOrder
+import com.exchange.core.matching.command.ValidatedMarketBuyOrder
+import com.exchange.core.matching.command.ValidatedMarketOrder
+import com.exchange.core.matching.command.ValidatedMarketSellOrder
 import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
@@ -22,7 +22,7 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 
 /** 명령과 이벤트만으로 순번의 연속성, 수량·예산 보존과 체결 가격을 검증한다. */
-object MatchingEventValidator {
+object MatchingResultValidator {
     /** 모듈 내부 전용 결과 생성자를 공개하지 않고 임시 결과를 검사한다. */
     fun validateCompleteResult(
         commandId: String,
@@ -88,7 +88,7 @@ object MatchingEventValidator {
 
     internal fun validateMarketEvents(
         command: SubmitOrderCommand,
-        marketOrder: MarketOrderSpec,
+        marketOrder: ValidatedMarketOrder,
         expectedEventCount: Int,
         firstEngineSequence: Long,
         lastEngineSequence: Long,
@@ -122,7 +122,7 @@ object MatchingEventValidator {
         events: List<MatchingEvent>,
     ) {
         val limitOrder =
-            LimitOrderSpec.from(
+            ValidatedLimitOrder.from(
                 command,
                 onMissingPriceOrQuantity = { invalidResult("지정가 주문의 가격·수량이 잘못됐습니다") },
                 onUnexpectedBudget = { invalidResult("지정가에 시장가 예산이 포함됐습니다") },
@@ -178,11 +178,11 @@ object MatchingEventValidator {
     private fun validateMarketSubmit(
         command: SubmitOrderCommand,
         events: List<MatchingEvent>,
-        marketOrder: MarketOrderSpec? = null,
+        marketOrder: ValidatedMarketOrder? = null,
     ) {
         try {
-            val spec = marketOrder ?: MarketOrderSpec.from(command)
-            validateMarketTradeEvents(command, spec, events)
+            val validatedOrder = marketOrder ?: ValidatedMarketOrder.from(command)
+            validateMarketTradeEvents(command, validatedOrder, events)
         } catch (error: MatchingResultException) {
             throw error
         } catch (_: IllegalArgumentException) {
@@ -192,10 +192,10 @@ object MatchingEventValidator {
 
     private fun validateMarketTradeEvents(
         command: SubmitOrderCommand,
-        spec: MarketOrderSpec,
+        validatedOrder: ValidatedMarketOrder,
         events: List<MatchingEvent>,
     ) {
-        val market = spec.market
+        val market = validatedOrder.market
         val ended = events.last() as? MarketOrderTerminated ?: invalidResult("시장가 결과는 종료 이벤트로 끝나야 합니다")
         requireResult(
             ended.orderId == command.orderId && ended.userId == command.userId && ended.side == command.side,
@@ -216,7 +216,7 @@ object MatchingEventValidator {
             )
             market.requireOrderUnits(trade.price, trade.quantity)
             val reference = ended.referencePrice
-            requireResult(reference != null && spec.isPriceProtected(reference, trade.price), "시장가 체결이 가격 보호를 벗어났습니다")
+            requireResult(reference != null && validatedOrder.isPriceProtected(reference, trade.price), "시장가 체결이 가격 보호를 벗어났습니다")
             if (previousPrice == null) {
                 requireResult(trade.price == reference, "시장가 기준은 최초 체결의 최우선 호가여야 합니다")
             } else {
@@ -229,33 +229,33 @@ object MatchingEventValidator {
             totalQuantity = exactAdd(totalQuantity, trade.quantity.value)
             totalQuote = exactAdd(totalQuote, market.quoteAmount(trade.price, trade.quantity).value)
         }
-        val actualFee = Amount(spec.cumulativeFee(totalQuote))
+        val actualFee = Amount(validatedOrder.cumulativeFee(totalQuote))
         requireResult(
             ended.executedQuantity.value == totalQuantity && ended.executedQuoteAmount.value == totalQuote &&
                 ended.actualFee == actualFee,
             "시장가 종료 합계가 체결 목록 또는 누적 수수료와 다릅니다",
         )
-        when (spec) {
-            is MarketBuySpec -> {
+        when (validatedOrder) {
+            is ValidatedMarketBuyOrder -> {
                 val unused = ended.unusedQuoteBudget
                 if (ended.remainingQuantity != null || unused == null) {
                     invalidResult("예산형 매수에 수량 잔량이 있거나 반환 예산이 없습니다")
                 }
                 requireResult(
-                    exactAdd(exactAdd(totalQuote, actualFee.value), unused.value) == spec.quoteBudget.value,
+                    exactAdd(exactAdd(totalQuote, actualFee.value), unused.value) == validatedOrder.quoteBudget.value,
                     "시장가 매수 예산이 보존되지 않습니다",
                 )
                 requireResult(ended.reason != MarketOrderTerminationReason.QUANTITY_FILLED, "예산형 매수를 수량 전량 체결로 표시할 수 없습니다")
             }
 
-            is MarketSellSpec -> {
+            is ValidatedMarketSellOrder -> {
                 val remaining = ended.remainingQuantity
                 if (ended.unusedQuoteBudget != null || remaining == null) {
                     invalidResult("수량형 매도에 예산 잔량이 있거나 수량 잔량이 없습니다")
                 }
                 market.requireQuantityUnits(remaining)
                 requireResult(
-                    exactAdd(totalQuantity, remaining.value) == spec.quantity.value,
+                    exactAdd(totalQuantity, remaining.value) == validatedOrder.quantity.value,
                     "시장가 매도 수량이 보존되지 않습니다",
                 )
                 requireResult(

@@ -14,7 +14,7 @@ import com.exchange.core.matching.event.OrderCancelRejected
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.matching.result.MatchingEventValidator
+import com.exchange.core.matching.result.MatchingResultValidator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -263,7 +263,7 @@ internal object MatchingInputValidation {
             MatchingOutcome.MATCHED -> {
                 require(result.reason == null && result.eventCount > 0)
                 require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, result.eventCount.toLong()))
-                MatchingEventValidator.validateCompleteEvents(
+                MatchingResultValidator.validateCompleteEvents(
                     command(result.input),
                     result.eventCount,
                     Math.addExact(result.engineSequenceBefore, 1),
@@ -394,7 +394,7 @@ internal object MatchingInputValidation {
                 result.eventCount == 1 && result.effects.size == 1,
         )
         require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, 1))
-        MatchingEventValidator.validateCompleteEvents(
+        MatchingResultValidator.validateCompleteEvents(
             expirationCommand(result.input),
             1,
             result.engineSequenceAfter,
@@ -447,7 +447,7 @@ internal object MatchingInputValidation {
     ) {
         require(result.reason == null && result.eventCount == 1)
         require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, 1))
-        MatchingEventValidator.validateCompleteEvents(
+        MatchingResultValidator.validateCompleteEvents(
             cancelCommand(result.input),
             1,
             result.engineSequenceAfter,
