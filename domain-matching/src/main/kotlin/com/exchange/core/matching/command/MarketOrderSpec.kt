@@ -8,6 +8,7 @@ import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 
+/** 시장가 매수와 매도가 공유하는 가격 보호와 누적 수수료 규칙. */
 internal sealed class MarketOrderSpec(
     val market: MarketDefinition,
     val side: Side,

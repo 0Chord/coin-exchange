@@ -15,6 +15,7 @@ import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.matching.result.MatchingEventValidator
 
+/** 가격 보호 폭과 매수 예산·매도 수량으로 체결 후보를 만들고 적용 전에 종료 경계를 검증한다. */
 internal class MarketOrderMatcher {
     fun prepare(
         command: SubmitOrderCommand,

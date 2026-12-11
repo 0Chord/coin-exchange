@@ -12,21 +12,10 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 
 /**
- * 새 주문을 넣는 command.
- *
- * 지정가 GTC는 잔량을 book에 넣고, IOC는 체결 가능한 수량만 실행한다.
- * 지정가 FOK는 즉시 전량을 채울 수 있을 때만 체결한다.
- * 시장가 BUY는 수수료를 포함한 예산으로, SELL은 수량으로 입력한다.
- *
- * @property marketId 주문을 처리할 독립 마켓
- * @property orderId 새 주문 식별자. 같은 마켓에서 재사용할 수 없다
- * @property userId 주문 소유자
- * @property side BUY 또는 SELL
- * @property orderType 지정가 또는 시장가 주문 방식
- * @property timeInForce 미체결 잔량 처리 방식
- * @property price base 자산 1단위의 quote 자산 지정가
- * @property quantity 주문할 base 자산의 최소 단위 수량
- * @throws IllegalArgumentException [quantity]가 0인 경우
+ * 매칭 시 주문 유형에 맞는 입력 조합을 검증한다.
+ * 지정가는 기준 자산 1단위당 결제 자산 가격인 [price]와 기준 자산 최소 단위의 [quantity]를 받는다.
+ * 시장가는 [price]를 null로 두고 IOC를 지정한다. [marketDefinition]과 백만분율 수수료율인 [takerFeePartsPerMillion]이 필요하다.
+ * 시장가 매수는 결제 자산 최소 단위의 수수료 포함 [quoteBudget]만, 시장가 매도는 [quantity]만 받는다.
  */
 data class SubmitOrderCommand(
     override val marketId: MarketId,

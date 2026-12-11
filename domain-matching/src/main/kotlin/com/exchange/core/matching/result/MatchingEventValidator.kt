@@ -21,6 +21,7 @@ import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 
+/** 명령과 이벤트만으로 순번의 연속성, 수량·예산 보존과 체결 가격을 검증한다. */
 object MatchingEventValidator {
     /** 모듈 내부 전용 결과 생성자를 공개하지 않고 임시 결과를 검사한다. */
     fun validateCompleteResult(

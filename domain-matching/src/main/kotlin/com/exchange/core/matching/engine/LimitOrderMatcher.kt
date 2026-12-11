@@ -11,6 +11,7 @@ import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 
+/** 주문장을 읽어 GTC·IOC·FOK 지정가 후보를 만들고 적용 직전에 가격·FIFO 순서와 잔량을 대조한다. */
 internal class LimitOrderMatcher {
     fun prepare(
         command: SubmitOrderCommand,

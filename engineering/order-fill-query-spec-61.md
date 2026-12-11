@@ -18,7 +18,7 @@
 | 작은 조회 경로는 어디에 둘까? | **구현 제안.** 기존 WAS 주문 조회 아래에 `GET /api/trading/v3/markets/{marketId}/orders/{orderId}/fills` 한 경로를 추가한다. 기존 주문 응답과 공용 DB를 재사용한다. |
 | 어떤 시각을 응답할까? | **구현 제안.** 첫 응답은 체결 순서만 제공한다. 보관 중인 매칭 이벤트에는 체결 시각 필드가 없고, V12의 시각은 자금 정산 시각이다. |
 
-[기존 정산 ID 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRequest.kt#L149) · [매칭 이벤트의 체결 필드](../domain-matching/src/main/kotlin/com/exchange/core/matching/event/TradeExecuted.kt#L26) · [V12 정산 거래](../app-api/src/main/resources/db/migration/V12__create_order_query_settlement_ledger.sql#L5)
+[기존 정산 ID 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRequest.kt#L149) · [매칭 이벤트의 체결 필드](../domain-matching/src/main/kotlin/com/exchange/core/matching/event/TradeExecuted.kt#L11) · [V12 정산 거래](../app-api/src/main/resources/db/migration/V12__create_order_query_settlement_ledger.sql#L5)
 
 ## GET의 응답과 완료 기준
 

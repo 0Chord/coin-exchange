@@ -6,6 +6,7 @@ import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.TradeExecuted
 
+/** 이벤트를 만들기 전에 개수 한도와 순번 소진을 검사하며 한 주문의 후보를 모은다. */
 internal class SubmitOrderPlanBuilder(
     private val command: SubmitOrderCommand,
     private val baseSequence: Long,

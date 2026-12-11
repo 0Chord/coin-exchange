@@ -5,6 +5,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 
+/** 지정가의 가격·수량을 확인하고 체결가 허용 범위와 GTC·IOC·FOK 잔량 처리 조건을 판단한다. */
 internal class LimitOrderSpec private constructor(
     val price: Price,
     val quantity: Quantity,
