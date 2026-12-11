@@ -1,6 +1,8 @@
-package com.exchange.core.order
+package com.exchange.core.order.market
 
 import com.exchange.core.common.Amount
+import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import java.math.BigInteger
@@ -12,12 +14,12 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-class QuoteAmountCalculatorTest {
+class MarketQuoteAmountTest {
     @Test
     fun `일반 대금과 Long 경계 및 0 잔량을 정확히 계산한다`() {
-        assertEquals(Amount(10_000), calculateQuoteAmount(Price(10_000), Quantity(100_000_000), 8))
-        assertEquals(Amount(Long.MAX_VALUE), calculateQuoteAmount(Price(Long.MAX_VALUE), Quantity(1), 0))
-        assertEquals(Amount.ZERO, calculateQuoteAmount(Price(Long.MAX_VALUE), Quantity.ZERO, 18))
+        assertEquals(Amount(10_000), calculate(Input(10_000, 100_000_000, 8)))
+        assertEquals(Amount(Long.MAX_VALUE), calculate(Input(Long.MAX_VALUE, 1, 0)))
+        assertEquals(Amount.ZERO, calculate(Input(Long.MAX_VALUE, 0, 18)))
     }
 
     @Test
@@ -82,15 +84,10 @@ class QuoteAmountCalculatorTest {
     }
 
     @Test
-    fun `Long 곱셈 경계의 양쪽과 표 밖 scale도 기존 계산과 같다`() {
+    fun `Long 곱셈 경계의 양쪽에서 정확한 대금을 계산하거나 범위 초과를 거절한다`() {
         listOf(
             Input(Long.MAX_VALUE / 3, 3, 0),
             Input(Long.MAX_VALUE / 3 + 1, 3, 0),
-            Input(1_000_000_000_000_000_000L, 10, 19),
-            Input(1_000_000_000_000_000_000L, 100, 20),
-            Input(Long.MAX_VALUE, 0, 19),
-            Input(1, 1, -1),
-            Input(1, 0, -1),
         ).forEach(::assertMatchesOracle)
     }
 
@@ -110,7 +107,10 @@ class QuoteAmountCalculatorTest {
         val scale: Int,
     )
 
-    private fun calculate(input: Input): Amount = calculateQuoteAmount(Price(input.price), Quantity(input.quantity), input.scale)
+    private fun calculate(input: Input): Amount {
+        val market = MarketDefinition(MarketId("B-Q"), AssetId("B"), AssetId("Q"), input.scale)
+        return market.quoteAmount(Price(input.price), Quantity(input.quantity))
+    }
 
     private fun assertMatchesOracle(input: Input) {
         val expected = runCatching { oracle(input) }

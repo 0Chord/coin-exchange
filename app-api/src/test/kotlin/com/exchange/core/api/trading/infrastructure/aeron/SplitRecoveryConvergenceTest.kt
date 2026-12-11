@@ -15,10 +15,10 @@ import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.matching.OrderCancelled
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.AdmissionCode
 import com.exchange.core.trading.AdmissionReply
 import com.exchange.core.trading.CancelCode

@@ -7,12 +7,11 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -284,7 +283,7 @@ class MarketOrderMatchingTest {
                                 var expectedSteps = 0L
                                 for (steps in 1..makerSteps) {
                                     val quantity = Quantity(steps * definition.quantityStep)
-                                    val totalQuote = previousQuote + calculateQuoteAmount(price, quantity, definition.baseAssetScale).value
+                                    val totalQuote = previousQuote + definition.quoteAmount(price, quantity).value
                                     val totalFee = calculateMarketOrderFee(Amount(totalQuote), feeRate).value
                                     if (totalQuote + totalFee <= budget) expectedSteps = steps
                                 }

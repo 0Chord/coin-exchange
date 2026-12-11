@@ -17,10 +17,10 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.matching.MatchingEngine
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.OrderAdmissionInput
 import com.exchange.core.trading.TradingState
 import io.aeron.Publication

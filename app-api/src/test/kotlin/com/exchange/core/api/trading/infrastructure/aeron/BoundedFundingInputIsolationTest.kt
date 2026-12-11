@@ -10,9 +10,8 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.OrderAdmissionCalculator
 import com.exchange.core.trading.OrderSettlementCalculator
 import com.exchange.core.trading.SettlementLedgerTransactions
@@ -147,7 +146,7 @@ class BoundedFundingInputIsolationTest {
                 limits,
             )
         val fees = TradingFeeReserveCalculator()
-        val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reservations = OrderReservationCalculator(fees)
         val state =
             spy(
                 TradingState(

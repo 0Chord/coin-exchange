@@ -6,11 +6,10 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -55,7 +54,7 @@ class MarketOrderRecoveryBoundaryTest {
             )
         assertFailsWith<IllegalArgumentException> { FundsDispatchConfiguration(f.topology, queryRetention = query(limitBytes)) }
         val configuration = FundsDispatchConfiguration(f.topology, queryRetention = query(marketBytes))
-        val calculator = OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+        val calculator = OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
         val funds = BoundedFundingState(calculator, f.manifest, configuration)
         funds.initialize(f.manifest)
         val user = UserId("😀".repeat(64))

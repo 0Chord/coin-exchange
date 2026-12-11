@@ -9,6 +9,7 @@ import com.exchange.core.api.ledger.infrastructure.persistence.PostgresLedgerTra
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.application.OrderReservationReleaseService
 import com.exchange.core.api.order.application.TradeSettlementService
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.api.order.infrastructure.persistence.PostgresOrderReservationStore
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
@@ -16,10 +17,8 @@ import com.exchange.core.ledger.BalanceStore
 import com.exchange.core.ledger.DevelopmentBalanceStore
 import com.exchange.core.ledger.LedgerReconciliationStore
 import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
-import com.exchange.core.order.OrderReservationStore
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.SettlementLedgerTransactions
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.test.context.TestConfiguration
@@ -75,13 +74,7 @@ class LedgerPersistenceConfig {
         ledgerTransactionStore: LedgerTransactionStore,
     ): OrderFundingService =
         OrderFundingService(
-            calculator =
-                OrderReservationCalculator(
-                    buyOrderFundingQuoteCalculator =
-                        BuyOrderFundingQuoteCalculator(
-                            feeReserveCalculator = TradingFeeReserveCalculator(),
-                        ),
-                ),
+            calculator = OrderReservationCalculator(TradingFeeReserveCalculator()),
             balanceStore = balanceStore,
             reservationStore = orderReservationStore,
             ledgerTransactionStore = ledgerTransactionStore,

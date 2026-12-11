@@ -17,7 +17,7 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.ClusterLineage

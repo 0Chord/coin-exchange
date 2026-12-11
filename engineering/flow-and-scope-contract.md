@@ -70,7 +70,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 <details markdown="1">
 <summary>예약 감소·hold 소비·반환·지급을 구분해서 읽기</summary>
 
-[OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt)는 입력 예약을 변경하지 않고 한 주문의 정산 계획을 반환한다. DB 조회·저장·잔고 반영은 호출부의 책임이다. 아래 대금은 `가격 × 최소 단위 수량 ÷ 10^baseAssetScale`로 환산한다. [대금 계산](../domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt)은 중간 곱셈에 BigInteger를 쓰며, 최소 단위로 정확히 나눠지지 않거나 최종 Long 범위를 넘으면 거절한다.
+[OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt)는 입력 예약을 변경하지 않고 한 주문의 정산 계획을 반환한다. DB 조회·저장·잔고 반영은 호출부의 책임이다. [MarketDefinition.quoteAmount](../domain-order/src/main/kotlin/com/exchange/core/order/market/MarketDefinition.kt)는 `가격 × 최소 단위 수량 ÷ 10^baseAssetScale`로 대금을 구한다. 중간 연산을 `Long`으로 표현하기 어려우면 `BigInteger`를 사용하며, 최종 대금이 최소 단위로 정확히 표현되지 않거나 `Long` 범위를 넘으면 거절한다.
 
 | 계산 | BUY | SELL |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 두 방향 모두 새 소수 나머지를 예약에 보관해 다음 체결 계산으로 넘긴다. [TradingFeeCalculator](../domain-fee/src/main/kotlin/com/exchange/core/fee/TradingFeeCalculator.kt)는 `(이번 금액 × ppm + 이전 나머지 분자) ÷ 1,000,000`의 몫을 청구액으로, 나머지를 다음 분자로 반환한다. 이전 나머지에는 당시 요율이 이미 반영되어 있으므로 요율을 다시 곱하지 않는다. 최소 단위가 1원이면 분자 510,000은 0.51원이며 예약액·청구액이 아니다.
 
-[OrderFillSettlementPlan](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt)의 예약 감소·hold 소비·반환은 서로 다른 금액이다. 실제 수수료는 BUY 소비액 또는 SELL 지급액에 이미 반영되므로 호출부가 다시 차감하면 안 된다. [계산 테스트](../domain-order/src/test/kotlin/com/exchange/core/order/OrderFillSettlementCalculatorTest.kt)는 BUY/SELL·분할 체결·올림 경계·원본 예약 보존을 확인한다.
+[OrderFillSettlementPlan](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementPlan.kt)의 예약 감소·hold 소비·반환은 서로 다른 금액이다. 실제 수수료는 BUY 소비액 또는 SELL 지급액에 이미 반영되므로 호출부가 다시 차감하면 안 된다. [계산 테스트](../domain-order/src/test/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculatorTest.kt)는 BUY/SELL·분할 체결·올림 경계·원본 예약 보존을 확인한다.
 
 </details>
 
@@ -147,7 +147,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 ## 저장과 상태 판단의 경계
 
-[Balance](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt)와 [OrderReservation](../domain-order/src/main/kotlin/com/exchange/core/order/OrderReservation.kt)의 도메인 전이는 불변식을 확인하고 새 상태를 반환한다. 도메인 객체의 불변성과 DB에서의 동시 갱신은 같은 검증이 아니다.
+[Balance](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt)와 [OrderReservation](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt)의 도메인 전이는 불변식을 확인하고 새 상태를 반환한다. 도메인 객체의 불변성과 DB에서의 동시 갱신은 같은 검증이 아니다.
 
 [PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt)는 잔고 조건을 만족한 행만 변경하고 PostgreSQL `RETURNING`으로 변경 후 값을 받는다. [PostgresOrderReservationStore](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt)는 예약 잠금·생성·갱신을 수행한다. 이 저장 계약은 #21~22에서 보존·검증한다.
 
@@ -190,7 +190,7 @@ asks: 102 → order-d
 | 검증 수준 | 확인하는 것 | 이것만으로 확인하지 못하는 것 | 근거 |
 | --- | --- | --- | --- |
 | 구조 | 기술·직접 의존·포트 타입·테스트 역의존·Bean 선언 | 금액, 호출 순서, DB 원자성, 실제 DI 성공 | [운영 구조 검사](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt), [현재 적용표](architecture-check-spec.md) |
-| 순수 도메인 | 값·계산·불변 상태 전이·원본 유지 | SQL 경쟁·Spring 프록시 | [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/BalanceTest.kt), [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/OrderReservationTest.kt) |
+| 순수 도메인 | 값·계산·불변 상태 전이·원본 유지 | SQL 경쟁·Spring 프록시 | [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/BalanceTest.kt), [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/reservation/OrderReservationTest.kt) |
 | DB 통합 | 실제 SQL/JPA·잠금·트랜잭션 안의 원자성 | HTTP 전체 연결·요청 전체 롤백 | 아래 예약·정산·해제 테스트 |
 | 실행기·콜백 | 순서·호출/미호출·실패 후 진행 | 재시작 복구 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/MarketCommandProcessorTest.kt), 저장 실패 테스트 |
 | API 연결 | HTTP→실제 Bean→도메인→DB의 대표 흐름 | 모든 금액·실패 조합 | [OrderLifecycleE2ETest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt) |

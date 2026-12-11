@@ -1,4 +1,4 @@
-package com.exchange.core.order
+package com.exchange.core.order.reservation
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -11,20 +11,15 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotSame
-import kotlin.test.assertSame
 
 class OrderReservationCalculatorTest {
-    private val calculator =
-        OrderReservationCalculator(
-            buyOrderFundingQuoteCalculator =
-                BuyOrderFundingQuoteCalculator(
-                    feeReserveCalculator = TradingFeeReserveCalculator(),
-                ),
-        )
+    private val calculator = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     private val feePolicySnapshot =
         TradingFeePolicySnapshot(
@@ -39,71 +34,30 @@ class OrderReservationCalculatorTest {
         )
 
     @Test
-    fun `같은 지정가 요구액은 매수와 매도 각각 최근 계산을 재사용한다`() {
-        val quoteCalculator = BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())
-        val baseline = OrderReservationCalculator(quoteCalculator, fixtureReuseLimitRequirements = false)
-        val candidate = OrderReservationCalculator(quoteCalculator, fixtureReuseLimitRequirements = true)
+    fun `지정가 매수의 수수료 예약액은 전달한 수수료 정책으로 계산한다`() {
         val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
-        val buy = candidate.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot)
-        val sell = candidate.calculate(market, Side.SELL, Price(100), Quantity(25), feePolicySnapshot)
-        assertEquals(baseline.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot), buy)
-        assertEquals(baseline.calculate(market, Side.SELL, Price(100), Quantity(25), feePolicySnapshot), sell)
-        assertSame(buy, candidate.calculate(market.copy(), Side.BUY, Price(100), Quantity(5), feePolicySnapshot.copy()))
-        assertSame(sell, candidate.calculate(market, Side.SELL, Price(100), Quantity(25), feePolicySnapshot))
-
         val newPolicy =
             feePolicySnapshot.copy(
                 scheduleVersion = 2,
                 feeRates = MakerTakerFeeRates(FeeRate(20_000), FeeRate(30_000)),
             )
-        val newMarket = market.copy(quoteAssetId = AssetId("USDT"))
-        val changed =
-            listOf(
-                candidate.calculate(market, Side.BUY, Price(110), Quantity(5), feePolicySnapshot),
-                candidate.calculate(market, Side.BUY, Price(100), Quantity(10), feePolicySnapshot),
-                candidate.calculate(market, Side.BUY, Price(100), Quantity(5), newPolicy),
-                candidate.calculate(newMarket, Side.BUY, Price(100), Quantity(5), newPolicy),
-            )
-        assertEquals(
-            listOf(
-                baseline.calculate(market, Side.BUY, Price(110), Quantity(5), feePolicySnapshot),
-                baseline.calculate(market, Side.BUY, Price(100), Quantity(10), feePolicySnapshot),
-                baseline.calculate(market, Side.BUY, Price(100), Quantity(5), newPolicy),
-                baseline.calculate(newMarket, Side.BUY, Price(100), Quantity(5), newPolicy),
-            ),
-            changed,
-        )
-        assertNotSame(buy, candidate.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot))
-        assertSame(sell, candidate.calculate(market, Side.SELL, Price(100), Quantity(25), feePolicySnapshot))
+
+        val originalRequirement = calculator.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot)
+        val updatedRequirement = calculator.calculate(market, Side.BUY, Price(100), Quantity(5), newPolicy)
+
+        assertEquals(Amount(5), originalRequirement.feeReserveAmount)
+        assertEquals(Amount(15), updatedRequirement.feeReserveAmount)
     }
 
     @Test
-    fun `조회한 적 있는 값으로도 다른 호가 단위와 시장가 입력을 제한한다`() {
-        val cache = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()), true)
-        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0, marketOrderProtectionBps = 100)
-        val valid = cache.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot)
-        assertFailsWith<IllegalArgumentException> {
-            cache.calculate(market.copy(priceTick = 3), Side.BUY, Price(100), Quantity(5), feePolicySnapshot)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            cache.calculate(market.copy(quantityStep = 2), Side.BUY, Price(100), Quantity(5), feePolicySnapshot)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            cache.calculate(market, Side.BUY, Price(100), Quantity(0), feePolicySnapshot)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            cache.calculate(market, Side.BUY, Price(100), Quantity(Long.MAX_VALUE), feePolicySnapshot)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            cache.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot, quoteBudget = Amount(500))
-        }
-        val marketOrder = cache.calculate(market, Side.BUY, null, null, feePolicySnapshot, OrderType.MARKET, Amount(500))
-        assertEquals(
-            calculator.calculate(market, Side.BUY, null, null, feePolicySnapshot, OrderType.MARKET, Amount(500)),
-            marketOrder,
-        )
-        assertNotSame(marketOrder, cache.calculate(market, Side.BUY, null, null, feePolicySnapshot, OrderType.MARKET, Amount(500)))
-        assertSame(valid, cache.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot))
+    fun `지정가 주문에는 시장가 매수 예산을 함께 전달할 수 없다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculate(market, Side.BUY, Price(100), Quantity(5), feePolicySnapshot, quoteBudget = Amount(500))
+            }
+
+        assertEquals("LIMIT orders cannot carry a quote budget", error.message)
     }
 
     @Test
@@ -133,6 +87,53 @@ class OrderReservationCalculatorTest {
             ),
             requirement,
         )
+    }
+
+    @Test
+    fun `지정가 매수는 최소 단위 미만 수수료 예약액을 올림한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val policy = feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(500), FeeRate(1_000)))
+
+        val requirement = calculator.calculate(market, Side.BUY, Price(1_001), Quantity(1), policy)
+
+        assertEquals(Amount(2), requirement.feeReserveAmount)
+        assertEquals(Amount(1_003), requirement.totalReserveAmount)
+    }
+
+    @Test
+    fun `무료 수수료 정책의 지정가 매수는 거래 대금만 예약한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val policy = feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))
+
+        val requirement = calculator.calculate(market, Side.BUY, Price(100), Quantity(1), policy)
+
+        assertEquals(Amount.ZERO, requirement.feeReserveAmount)
+        assertEquals(Amount(100), requirement.totalReserveAmount)
+    }
+
+    @Test
+    fun `현물 지정가 매수는 선물 수수료 정책을 거부한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+        val policy = feePolicySnapshot.copy(productType = FeeProductType.PERPETUAL_FUTURES)
+
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculate(market, Side.BUY, Price(100), Quantity(1), policy)
+            }
+
+        assertEquals("BUY order funding requires a SPOT fee policy", error.message)
+    }
+
+    @Test
+    fun `지정가 매수의 거래 대금과 수수료 합계가 Long 범위를 넘으면 거부한다`() {
+        val market = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 0)
+
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                calculator.calculate(market, Side.BUY, Price(Long.MAX_VALUE), Quantity(1), feePolicySnapshot)
+            }
+
+        assertEquals("BUY total required amount overflow", error.message)
     }
 
     @Test

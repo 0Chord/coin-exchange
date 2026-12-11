@@ -22,12 +22,11 @@ import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceConflictException
 import com.exchange.core.ledger.OpeningBalanceRequestConflictException
 import com.exchange.core.ledger.OpeningBalanceResult
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,7 +45,7 @@ class OrderAdmissionFundingTest {
     private val policy = TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))
     private val time = Instant.parse("2026-10-17T00:00:00.123456789Z")
     private val calculator =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+        OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     @Test
     fun `빈 상태에 1000 USDT를 준비하면 잔고와 OPENING만 남는다`() {

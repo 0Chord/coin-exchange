@@ -8,7 +8,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.order.market.MarketDefinition
 import java.util.Collections
 
 /** 노드 시작 전에 고정하는 개발 마켓의 자산·수량 단위·정책. 자금 상태는 담지 않는다. */

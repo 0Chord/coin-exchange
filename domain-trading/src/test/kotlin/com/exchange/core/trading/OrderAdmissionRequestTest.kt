@@ -17,13 +17,12 @@ import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,7 +47,7 @@ class OrderAdmissionRequestTest {
         )
     private val time = Instant.parse("2026-10-16T00:00:00Z")
     private val calculator =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+        OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     @Test
     fun `R01 같은 BUY 요청 재전송은 최초 승인과 한 번의 예약 원장 순번만 남긴다`() {

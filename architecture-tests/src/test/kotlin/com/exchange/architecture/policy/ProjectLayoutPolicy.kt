@@ -30,6 +30,7 @@ object ProjectLayoutPolicy {
                 app("http-errors", "$base/api/common", "공통 HTTP 오류"),
                 app("order-http", "$base/api/order/api", "주문 HTTP 변환"),
                 app("order-application", "$base/api/order/application", "주문 실행과 내부 작업"),
+                app("order-ports", "$base/api/order/application/port", "주문 예약 저장 계약"),
                 app("order-persistence", "$base/api/order/infrastructure/persistence", "주문 예약 저장"),
                 app("market-http", "$base/api/market/api", "관리자 마켓 설정 HTTP 변환"),
                 app("market-application", "$base/api/market/application", "마켓 설정 등록·조회 실행"),
@@ -58,6 +59,9 @@ object ProjectLayoutPolicy {
                     "$base/api/trading/infrastructure/codec/generated",
                     "접수 Protobuf 스키마가 생성한 Java 변환 코드",
                 ),
+                AllowedFolder("order-market", "domain-order", root, "$base/order/market", "마켓 거래 단위와 대금 환산"),
+                AllowedFolder("order-reservation", "domain-order", root, "$base/order/reservation", "주문별 자금 예약과 반환"),
+                AllowedFolder("order-settlement", "domain-order", root, "$base/order/settlement", "체결 정산 계산과 결과"),
             ) +
                 listOf("common", "fee", "order", "ledger", "matching", "trading").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")
@@ -65,7 +69,7 @@ object ProjectLayoutPolicy {
             PortPlacementPolicy.common.copy(
                 storeTargets =
                     mapOf(
-                        "domain-order" to "order-persistence",
+                        "order-ports" to "order-persistence",
                         "domain-ledger" to "ledger-persistence",
                         "domain-trading" to "trading-history",
                         "matching-ports" to "matching-persistence",

@@ -9,12 +9,12 @@ import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.OrderAdmissionResult.Reason
 import java.time.Instant
 import java.util.HexFormat
@@ -94,12 +94,7 @@ class OrderAdmissionCalculator(
     ) {
         require(order.marketId == market.marketId) { "주문과 마켓 정의가 다릅니다" }
         require(order.userId == balance.userId) { "주문과 잔고 소유자가 다릅니다" }
-        val expectedAssetId =
-            when (order.side) {
-                Side.BUY -> market.quoteAssetId
-                Side.SELL -> market.baseAssetId
-            }
-        require(expectedAssetId == balance.assetId) { "주문 방향에 맞는 예약 자산의 잔고가 아닙니다" }
+        require(market.reservationAsset(order.side) == balance.assetId) { "주문 방향에 맞는 예약 자산의 잔고가 아닙니다" }
         require(validIdentifier(market.baseAssetId.value, accountPart = true)) { "base 자산 식별자가 잘못됐습니다" }
         require(validIdentifier(market.quoteAssetId.value, accountPart = true)) { "quote 자산 식별자가 잘못됐습니다" }
         require(feePolicySnapshot.productType == FeeProductType.SPOT) { "현물 수수료 정책이 필요합니다" }
@@ -112,21 +107,23 @@ class OrderAdmissionCalculator(
         balance: Balance,
         allowedImmediateLimit: TimeInForce? = null,
     ): AdmissionTransitionResult {
-        if (order.orderType == OrderType.MARKET && market.marketOrderProtectionBps == null) {
+        if (order.orderType == OrderType.MARKET && !market.supportsMarketOrders()) {
             return AdmissionTransitionResult.Rejected(Reason.UNSUPPORTED_ORDER_CONDITION)
         }
         // 수량·정책 문맥을 먼저 확인했으므로 이 단계의 알려진 실패는 금액 표현 거절이다.
-        // 뒤의 잔고·예약·원장 오류까지 같은 거절로 바꾸지 않는다.
-        val requirement =
+        // 잔고 예약과 원장 계산은 이 거절 변환 이후에 수행한다.
+        val reservation =
             try {
-                reservationCalculator.calculate(
-                    market,
-                    order.side,
-                    order.price,
-                    order.quantity,
-                    feePolicySnapshot,
-                    order.orderType,
-                    order.quoteBudget,
+                reservationCalculator.open(
+                    market = market,
+                    orderId = order.orderId,
+                    userId = order.userId,
+                    side = order.side,
+                    price = order.price,
+                    quantity = order.quantity,
+                    feePolicySnapshot = feePolicySnapshot,
+                    orderType = order.orderType,
+                    quoteBudget = order.quoteBudget,
                 )
             } catch (_: IllegalArgumentException) {
                 return AdmissionTransitionResult.Rejected(Reason.UNREPRESENTABLE_RESERVATION)
@@ -134,7 +131,7 @@ class OrderAdmissionCalculator(
 
         val nextBalance =
             try {
-                balance.reserve(requirement.totalReserveAmount)
+                balance.reserve(reservation.reservedAmount)
             } catch (error: InsufficientBalanceException) {
                 return AdmissionTransitionResult.Rejected(
                     Reason.INSUFFICIENT_BALANCE,
@@ -146,19 +143,6 @@ class OrderAdmissionCalculator(
                     ),
                 )
             }
-        val reservation =
-            OrderReservation.create(
-                marketId = order.marketId,
-                orderId = order.orderId,
-                userId = order.userId,
-                side = order.side,
-                limitPrice = order.price,
-                quantity = order.quantity,
-                requirement = requirement,
-                feePolicySnapshot = feePolicySnapshot,
-                orderType = order.orderType,
-                quoteBudget = order.quoteBudget,
-            )
         return AdmissionTransitionResult.Calculated(
             order,
             market,

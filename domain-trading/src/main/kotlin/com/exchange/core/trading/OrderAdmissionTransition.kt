@@ -6,12 +6,12 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.Balance
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
 
 /** callback 안에서만 쓰는 예약 결과다. 예약 원장이나 과거 잔고 객체 그래프는 소유하지 않는다. */
 internal sealed class AdmissionTransitionResult {
@@ -75,14 +75,10 @@ internal fun validateAdmissionTransition(
         require(order.timeInForce == TimeInForce.GTC || order.timeInForce == allowedImmediateLimit)
         market.requireOrderUnits(requireNotNull(order.price), requireNotNull(order.quantity))
     } else {
-        require(order.timeInForce == TimeInForce.IOC && market.marketOrderProtectionBps != null)
+        require(order.timeInForce == TimeInForce.IOC && market.supportsMarketOrders())
         order.quantity?.let(market::requireQuantityUnits)
     }
-    val expectedAssetId =
-        when (order.side) {
-            Side.BUY -> market.quoteAssetId
-            Side.SELL -> market.baseAssetId
-        }
+    val expectedAssetId = market.reservationAsset(order.side)
     require(order.marketId == market.marketId && reservation.marketId == order.marketId)
     require(reservation.orderId == order.orderId && reservation.userId == order.userId && reservation.side == order.side)
     require(balanceUserId == order.userId)

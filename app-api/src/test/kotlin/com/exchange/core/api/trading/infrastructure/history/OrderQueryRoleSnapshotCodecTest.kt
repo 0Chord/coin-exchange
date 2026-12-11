@@ -15,13 +15,12 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.AdmissionReply
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.ClusterLineage
@@ -379,7 +378,7 @@ class OrderQueryRoleSnapshotCodecTest {
         return owner.readQueryAdmissions(sequence, 1, 65_536).entries.single()
     }
 
-    private fun reservations() = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private fun reservations() = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     private fun settlement() =
         OrderSettlementCalculator(

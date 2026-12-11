@@ -1,6 +1,8 @@
 package com.exchange.core.api.order.application
 
 import com.exchange.core.api.config.LedgerPersistenceConfig
+import com.exchange.core.api.order.application.port.OrderReservationAlreadyExistsException
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -20,12 +22,10 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionStore
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationAlreadyExistsException
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.junit.jupiter.api.BeforeEach

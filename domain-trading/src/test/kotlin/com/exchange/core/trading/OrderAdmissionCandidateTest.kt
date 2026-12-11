@@ -18,17 +18,20 @@ import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 
 /** 잔고·예약·원장을 독립적으로 준비하여 SELL 후보의 조합 검증을 직접 확인한다. */
@@ -58,7 +61,7 @@ class OrderAdmissionCandidateTest {
     private val previous = Balance(user, btc, Amount(300_000_000), Amount.ZERO)
     private val next = Balance(user, btc, Amount(100_000_000), Amount(200_000_000))
     private val reservation =
-        OrderReservation(
+        OrderReservation.restore(
             marketId = market.marketId,
             orderId = order.orderId,
             userId = user,
@@ -150,21 +153,33 @@ class OrderAdmissionCandidateTest {
 
     @Test
     fun `새 SELL의 주문 예약 정책 상태 잔량 나머지가 다르면 거절한다`() {
+        val reservedOrder = assertIs<ReservedLimitSell>(reservation.order)
         val invalidReservations =
             listOf(
                 reservation.copy(marketId = MarketId("OTHER-USDT")),
                 reservation.copy(orderId = OrderId("other-order")),
                 reservation.copy(userId = UserId("other-user")),
-                reservation.copy(side = Side.BUY),
-                reservation.copy(limitPrice = Price(200_000_000)),
-                reservation.copy(initialQuantity = Quantity(300_000_000)),
-                reservation.copy(remainingQuantity = Quantity(100_000_000)),
+                reservation.copy(
+                    order =
+                        ReservedLimitBuy(
+                            limitPrice = reservedOrder.limitPrice,
+                            initialQuantity = reservedOrder.initialQuantity,
+                            remainingQuantity = reservedOrder.remainingQuantity,
+                        ),
+                ),
+                reservation.copy(order = reservedOrder.copy(limitPrice = Price(200_000_000))),
+                reservation.copy(order = reservedOrder.copy(initialQuantity = Quantity(300_000_000))),
+                reservation.copy(order = reservedOrder.copy(remainingQuantity = Quantity(100_000_000))),
                 reservation.copy(remainingAmount = Amount(100_000_000)),
                 reservation.copy(feePolicySnapshot = policy.copy(scheduleVersion = 8)),
                 reservation.copy(initialFeeReserveAmount = Amount(1)),
                 reservation.copy(feeRemainder = FeeRemainder(1)),
                 reservation.release(),
-                reservation.copy(remainingQuantity = Quantity.ZERO, remainingAmount = Amount.ZERO, status = OrderReservationStatus.SETTLED),
+                reservation.copy(
+                    order = reservedOrder.copy(remainingQuantity = Quantity.ZERO),
+                    remainingAmount = Amount.ZERO,
+                    status = OrderReservationStatus.SETTLED,
+                ),
             )
 
         invalidReservations.forEach { wrong ->

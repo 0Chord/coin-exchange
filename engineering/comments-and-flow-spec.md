@@ -349,7 +349,7 @@ JDK 25가 필요하며 위 작업은 주석 변경의 컴파일 확인이다. DB
 
 이전 수수료 나머지 510,000은 최소 단위가 1원일 때 0.51원이다 → 이번 금액×ppm에 더한다 → 1,000,000으로 나눈 몫을 청구하고 나머지를 넘긴다. 이미 요율이 반영된 나머지에 요율을 다시 곱하지 않는다. BUY의 남은 수수료 예약은 올림하고 전량 체결이면 0이다. 실제 수수료를 BUY 소비액·SELL 지급액 외에 다시 차감하지 않는다.
 
-수정: FeeRemainder의 값 객체 반복, QuoteAmountCalculator의 중복 인라인, OrderFillSettlementCalculator의 긴 클래스 설명. 유지: TradingFeeCalculator와 LedgerTransaction의 계산·목록 격리 이유, 함수 가까이의 반올림·정확한 나눗셈·overflow 계약. [BUY/SELL 비교](flow-and-scope-contract.md#buy와-sell-정산-계산)와 [기존 계산 테스트](../domain-order/src/test/kotlin/com/exchange/core/order/OrderFillSettlementCalculatorTest.kt)를 연결한다.
+수정: FeeRemainder의 값 객체 반복, QuoteAmountCalculator의 중복 인라인, OrderFillSettlementCalculator의 긴 클래스 설명. 유지: TradingFeeCalculator와 LedgerTransaction의 계산·목록 격리 이유, 함수 가까이의 반올림·정확한 나눗셈·overflow 계약. [BUY/SELL 비교](flow-and-scope-contract.md#buy와-sell-정산-계산)와 [기존 계산 테스트](../domain-order/src/test/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculatorTest.kt)를 연결한다.
 
 ### 3. 내부에서 바꾼다는 것과 외부에 열었다는 것은 다르다
 
@@ -383,8 +383,8 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 | 제품 파일의 주석만 수정 | [MatchingCommand](../domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingCommand.kt) | 1·3 |
 | 제품 파일의 주석만 수정 | [OrderBook](../domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt) | 1·3 |
 | 제품 파일의 주석만 수정 | [PriceLevel](../domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt) | 3 |
-| 제품 파일의 주석만 수정 | [OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt) | 2 |
-| 제품 파일의 주석만 수정 | [QuoteAmountCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt) | 2 |
+| 제품 파일의 주석만 수정 | [OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt) | 2 |
+| 제품 파일의 주석만 수정 | [당시 QuoteAmountCalculator](https://github.com/0Chord/coin-exchange/blob/9be693631c158eac630f3017f5b0a05c813bd067/domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt) | 2 |
 | 문서 | [흐름](flow-and-scope-contract.md)·[공통 컨벤션](conventions-design.md)·[README](../README.md)·이 명세 | 전체 설명·기록 |
 
 테스트·검사 도구·빌드 설정 변경은 없다. 전체 클래스에 새 주석을 붙이거나 유지한 파일을 수정 성과로 세지 않는다.

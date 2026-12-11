@@ -5,8 +5,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
+import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 
 private const val BASIS_POINT_DENOMINATOR = 10_000L
@@ -17,7 +16,7 @@ internal fun validateMarketCommand(command: SubmitOrderCommand) {
     require(command.price == null) { "MARKET cannot carry a limit price" }
     val market = requireNotNull(command.marketDefinition) { "MARKET requires a market definition" }
     require(market.marketId == command.marketId) { "market definition does not match the command" }
-    require(market.marketOrderProtectionBps != null) { "market orders are not enabled" }
+    require(market.supportsMarketOrders()) { "market orders are not enabled" }
     val feeRate = requireNotNull(command.takerFeePartsPerMillion) { "MARKET requires a taker fee rate" }
     calculateMarketOrderFee(Amount.ZERO, feeRate)
     when (command.side) {
@@ -67,7 +66,7 @@ internal fun affordableMarketQuantity(
     val feeRate = requireNotNull(command.takerFeePartsPerMillion)
     val quotePerStep =
         try {
-            calculateQuoteAmount(makerPrice, Quantity(market.quantityStep), market.baseAssetScale).value
+            market.quoteAmount(makerPrice, Quantity(market.quantityStep)).value
         } catch (_: IllegalArgumentException) {
             // 한 step부터 Long 대금을 넘으면 현재 예산으로는 어떤 양수 수량도 살 수 없다.
             return Quantity.ZERO

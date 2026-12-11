@@ -8,12 +8,12 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -506,7 +506,7 @@ class QueryRetentionCoreTest {
         query: QueryRetentionConfiguration,
         initialize: Boolean = true,
     ): BoundedFundingState {
-        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val reserve = OrderReservationCalculator(TradingFeeReserveCalculator())
         return BoundedFundingState(
             OrderAdmissionCalculator(reserve),
             f.manifest,
@@ -546,7 +546,7 @@ class QueryRetentionCoreTest {
         sequence: Long,
         side: Side = Side.BUY,
         quantity: Long = 1,
-        market: com.exchange.core.order.MarketDefinition = f.a,
+        market: MarketDefinition = f.a,
         user: UserId = buyer,
     ): AdmissionReply =
         funds.admit(
@@ -560,7 +560,7 @@ class QueryRetentionCoreTest {
         sequence: Long,
         side: Side = Side.BUY,
         quantity: Long = 1,
-        market: com.exchange.core.order.MarketDefinition = f.a,
+        market: MarketDefinition = f.a,
         user: UserId = buyer,
     ): AdmissionReply.Recorded =
         assertIs<AdmissionReply.Recorded>(submit(funds, sequence, side, quantity, market, user)).also {
@@ -586,7 +586,7 @@ class QueryRetentionCoreTest {
         val fees = TradingFeeReserveCalculator()
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees)),
+            OrderReservationCalculator(fees),
             fees,
             SettlementLedgerTransactions(),
         )

@@ -23,13 +23,12 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.OrderEnteredBook
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsDispatchStream
 import com.exchange.core.trading.FundsOrderDispatch
@@ -60,7 +59,7 @@ internal object SplitResultDeliveryBoundaryFixture {
         TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))
     private val context = TradingMarketContext(MarketDefinition(MarketId("boundary-X-Q"), AssetId("X"), AssetId("Q"), 0), fees, 0)
     private val stream = MatchingResultStream(matching, funds, context.market.marketId, 1, 1)
-    private val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
     private val fieldsByVersion = mapOf(1 to SplitOrderDeliveryCodec(), 2 to SplitOrderDeliveryCodec(inputContractVersion = 2))
 
     fun frame(

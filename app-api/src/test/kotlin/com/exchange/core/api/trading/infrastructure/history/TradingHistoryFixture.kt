@@ -15,13 +15,12 @@ import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.OrderAdmissionCalculator
 import com.exchange.core.trading.OrderAdmissionInput
 import com.exchange.core.trading.OrderAdmissionState
@@ -39,7 +38,7 @@ internal class TradingHistoryFixture(
     val policy = TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate(1_000), FeeRate(2_000)))
     val time: Instant = Instant.parse("2026-10-29T01:02:03.123456789Z")
     private val fees = TradingFeeReserveCalculator()
-    private val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+    private val reservation = OrderReservationCalculator(fees)
     val state =
         TradingState(
             OrderAdmissionCalculator(reservation),

@@ -6,10 +6,9 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.FundsOrderDispatch
 import com.exchange.core.trading.MatchingOrderDisposition
 import com.exchange.core.trading.MatchingOrderEffect
@@ -457,7 +456,7 @@ private fun largestNormalMakerCount(first: MatchingResultEnvelope): Int {
     val origin = first.input
     val buyer = UserId("😀".repeat(64))
 
-    val reservations = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     fun originAt(
         sequence: Long,

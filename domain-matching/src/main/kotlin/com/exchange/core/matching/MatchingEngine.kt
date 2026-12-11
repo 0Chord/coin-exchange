@@ -8,8 +8,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
+import com.exchange.core.order.market.calculateMarketOrderFee
 import java.util.Collections
 
 /**
@@ -182,7 +181,7 @@ class MatchingEngine {
         // 없는 마켓을 읽을 때 getOrPut으로 빈 주문장을 만들지 않는다.
         val makers = orderBooks[command.marketId]?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
-            if (!priceCrosses(command.side, limitPrice, maker.price)) break
+            if (!command.side.allowsExecutionPrice(limitPrice, maker.price)) break
             val quantity = minOf(remaining, maker.remainingQuantity)
             remaining -= quantity
             val failure = fillLimitFailure ?: cannotAppend()
@@ -308,7 +307,7 @@ class MatchingEngine {
             }
             val failure = appendFailure()
             if (failure != null) return failure
-            val quoteAmount = calculateQuoteAmount(maker.price, quantity, market.baseAssetScale)
+            val quoteAmount = market.quoteAmount(maker.price, quantity)
             executedQuote = Math.addExact(executedQuote, quoteAmount.value)
             executedQuantity = Math.addExact(executedQuantity, quantity.value)
             actualFee = calculateMarketOrderFee(Amount(executedQuote), feeRate).value
@@ -394,7 +393,7 @@ class MatchingEngine {
             check(book?.find(fill.orderId) === maker) { "matching plan maker index changed" }
             check((makers == null || makers.add(fill.orderId)) && fill.orderId != command.orderId) { "invalid matching plan maker" }
             check(
-                fill.side != command.side && priceCrosses(command.side, limitPrice, fill.price),
+                fill.side != command.side && command.side.allowsExecutionPrice(limitPrice, fill.price),
             ) { "invalid matching plan price or side" }
             val available = minOf(initialQuantity.value - filled, maker.remainingQuantity.value)
             check(available > 0 && fill.filledQuantity.value == available) { "invalid matching plan fill quantity" }
@@ -414,7 +413,7 @@ class MatchingEngine {
                 // 종료만 하는 계획은 maker 체결 내역이 없으므로 현재 호가로 전량 불가를 대조한다.
                 var uncovered = remaining.value
                 for (maker in makerCursor) {
-                    if (!priceCrosses(command.side, limitPrice, maker.price)) break
+                    if (!command.side.allowsExecutionPrice(limitPrice, maker.price)) break
                     check(book?.find(maker.orderId) === maker) { "matching plan maker index changed" }
                     uncovered -= minOf(uncovered, maker.remainingQuantity.value)
                     check(uncovered > 0) { "FOK matching plan discards a full fill" }
@@ -423,7 +422,7 @@ class MatchingEngine {
                 check(remaining.isZero()) { "FOK matching plan has a partial fill" }
             }
         } else if (!remaining.isZero() && makerCursor.hasNext()) {
-            check(!priceCrosses(command.side, limitPrice, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
+            check(!command.side.allowsExecutionPrice(limitPrice, makerCursor.next().price)) { "matching plan leaves a matchable maker" }
         }
         if (immediate) {
             val ended = plan.events.last()
@@ -517,7 +516,7 @@ class MatchingEngine {
         // 최대 수량을 다시 탐색하지 않는다. 한 step도 추가할 수 없으면 준비한 수량이 최대다.
         val nextQuote =
             try {
-                calculateQuoteAmount(boundaryMaker.price, Quantity(market.quantityStep), market.baseAssetScale).value
+                market.quoteAmount(boundaryMaker.price, Quantity(market.quantityStep)).value
             } catch (_: IllegalArgumentException) {
                 return // 한 step의 대금부터 Long 범위를 넘으면 현재 예산으로 살 수 없다.
             }
@@ -607,16 +606,6 @@ class MatchingEngine {
     private fun validateNewOrderId(command: SubmitOrderCommand) {
         require(command.orderId !in seenOrderIds.getOrDefault(command.marketId, emptySet())) { "order already exists" }
     }
-
-    private fun priceCrosses(
-        side: Side,
-        limit: Price,
-        maker: Price,
-    ): Boolean =
-        when (side) {
-            Side.BUY -> maker <= limit
-            Side.SELL -> maker >= limit
-        }
 
     private fun orderBook(marketId: MarketId): OrderBook = orderBooks.getOrPut(marketId) { OrderBook() }
 

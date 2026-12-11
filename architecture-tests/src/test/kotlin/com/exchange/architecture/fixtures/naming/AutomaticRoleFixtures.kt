@@ -1,6 +1,7 @@
 package com.exchange.architecture.fixtures.naming
 
 import com.exchange.architecture.fixtures.naming.ports.EventPublisher
+import com.exchange.architecture.fixtures.naming.ports.ReservationStore
 import jakarta.persistence.Entity
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.context.annotation.Configuration
@@ -60,8 +61,6 @@ sealed interface CoreEvent
 interface WalletStore
 
 interface AuditStore
-
-interface ReservationStore
 
 class PostgresWalletStore : WalletStore
 

@@ -1,5 +1,8 @@
 package com.exchange.core.api.order.infrastructure.persistence
 
+import com.exchange.core.api.order.application.port.OrderReservationAlreadyExistsException
+import com.exchange.core.api.order.application.port.OrderReservationNotFoundException
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -13,13 +16,10 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationAlreadyExistsException
-import com.exchange.core.order.OrderReservationNotFoundException
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -280,7 +280,7 @@ open class PostgresOrderReservationStore(
      */
     private val orderReservationRowMapper =
         RowMapper<OrderReservation> { resultSet, _ ->
-            OrderReservation(
+            OrderReservation.restore(
                 marketId = MarketId(resultSet.getString("market_id")),
                 orderId = OrderId(resultSet.getString("order_id")),
                 userId = UserId(resultSet.getString("user_id")),

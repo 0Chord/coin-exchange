@@ -3,11 +3,11 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeRemainder
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicReferenceArray
 
@@ -138,7 +138,7 @@ class FundsDispatchConfiguration(
                     maximalInputs.add(gtd)
                     maximalInputs.add(gtd.copy(side = Side.SELL))
                 }
-                if (context.market.marketOrderProtectionBps != null) {
+                if (context.market.supportsMarketOrders()) {
                     maximalInputs.add(
                         maximal.copy(
                             orderType = OrderType.MARKET,
@@ -978,7 +978,7 @@ internal class FundsDispatchData(
         require(reservation.marketId == order.marketId && reservation.orderId == order.orderId && reservation.userId == order.userId)
         require(reservation.side == order.side && reservation.limitPrice == order.price && reservation.initialQuantity == order.quantity)
         require(reservation.feePolicySnapshot == context.feePolicySnapshot && reservation.status == OrderReservationStatus.ACTIVE)
-        require(reservation.assetId == if (order.side == Side.BUY) context.market.quoteAssetId else context.market.baseAssetId)
+        require(reservation.assetId == context.market.reservationAsset(order.side))
         require(reservation.remainingQuantity == reservation.initialQuantity && reservation.remainingAmount == reservation.reservedAmount)
         require(
             reservation.remainingFeeReserveAmount == reservation.initialFeeReserveAmount && reservation.feeRemainder == FeeRemainder.ZERO,

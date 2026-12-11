@@ -1,5 +1,6 @@
 package com.exchange.core.api.order.application
 
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
@@ -11,11 +12,10 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionStore
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
-import com.exchange.core.order.OrderReservationStore
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import org.springframework.transaction.annotation.Transactional
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -54,7 +54,7 @@ open class OrderFundingService(
      * @param quantity base 자산 최소 단위 기준 주문 수량
      * @param feePolicySnapshot 주문 접수 시점에 확정한 maker/taker 수수료 정책
      * @return 예약·잔고·원장 저장을 마친 ACTIVE 예약. 외부 트랜잭션이면 아직 커밋 전일 수 있다
-     * @throws com.exchange.core.order.OrderReservationAlreadyExistsException 동일 주문 예약이
+     * @throws com.exchange.core.api.order.application.port.OrderReservationAlreadyExistsException 동일 주문 예약이
      * 이미 존재하는 경우
      * @throws com.exchange.core.ledger.BalanceNotFoundException 사용자·자산 잔고가 없는 경우
      * @throws com.exchange.core.ledger.InsufficientBalanceException available이 부족한 경우
@@ -69,26 +69,14 @@ open class OrderFundingService(
         quantity: Quantity,
         feePolicySnapshot: TradingFeePolicySnapshot,
     ): OrderReservation {
-        // requirement는 side에 따른 hold 자산과 거래·수수료 예약액을 함께 표현한다.
-        val requirement =
-            calculator.calculate(
-                market = market,
-                side = side,
-                price = limitPrice,
-                quantity = quantity,
-                feePolicySnapshot = feePolicySnapshot,
-            )
-
-        // reservation은 전체 Balance hold 중 이 주문이 책임지는 몫을 별도로 추적한다.
         val reservation =
-            OrderReservation.create(
-                marketId = market.marketId,
+            calculator.open(
+                market = market,
                 orderId = orderId,
                 userId = userId,
                 side = side,
-                limitPrice = limitPrice,
+                price = limitPrice,
                 quantity = quantity,
-                requirement = requirement,
                 feePolicySnapshot = feePolicySnapshot,
             )
 
@@ -99,8 +87,8 @@ open class OrderFundingService(
         // 같은 트랜잭션에서 rollback된다.
         balanceStore.reserve(
             userId = userId,
-            assetId = requirement.assetId,
-            amount = requirement.totalReserveAmount,
+            assetId = reservation.assetId,
+            amount = reservation.reservedAmount,
         )
 
         ledgerTransactionStore.append(reserveTransaction)

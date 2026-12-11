@@ -1,6 +1,6 @@
 package com.exchange.core.trading
 
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.reservation.OrderReservation
 
 /** 최초 접수 응답과 업무 완료는 별개다. */
 sealed class CancelReply {

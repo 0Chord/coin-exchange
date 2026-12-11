@@ -1,6 +1,7 @@
 package com.exchange.core.api.order.application
 
 import com.exchange.core.api.config.LedgerPersistenceConfig
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -17,12 +18,12 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.BalanceNotFoundException
 import com.exchange.core.ledger.InsufficientHoldException
 import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.OrderReservationStore
-import com.exchange.core.order.ReservationRequirement
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedQuantityOrder
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.junit.jupiter.api.BeforeEach
@@ -764,7 +765,7 @@ class TradeSettlementServiceTest {
         // 잔량 4개를 남겨 두 번째 수량 1개도 계산할 수 있어야 source event 중복까지 도달한다.
         assertEquals(
             buyerBeforeSettlement.copy(
-                remainingQuantity = Quantity(4),
+                order = (buyerBeforeSettlement.order as ReservedQuantityOrder).withRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(207),
                 feeRemainder = FeeRemainder(510_000),
             ),
@@ -776,7 +777,7 @@ class TradeSettlementServiceTest {
         assertEquals(OrderReservationStatus.ACTIVE, buyerAfterSuccess.status)
         assertEquals(
             sellerBeforeSettlement.copy(
-                remainingQuantity = Quantity(4),
+                order = (sellerBeforeSettlement.order as ReservedQuantityOrder).withRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(4),
                 feeRemainder = FeeRemainder(255_000),
             ),

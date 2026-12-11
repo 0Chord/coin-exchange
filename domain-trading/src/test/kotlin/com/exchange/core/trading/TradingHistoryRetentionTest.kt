@@ -7,8 +7,8 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.balance
 import com.exchange.core.trading.TradingStateFixtures.btc

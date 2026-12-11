@@ -15,13 +15,12 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -103,7 +102,7 @@ internal class FundsResultTestFixture(
             val feeReserve = TradingFeeReserveCalculator()
             return OrderSettlementCalculator(
                 OrderFillSettlementCalculator(TradingFeeCalculator(), feeReserve),
-                OrderReservationCalculator(BuyOrderFundingQuoteCalculator(feeReserve)),
+                OrderReservationCalculator(feeReserve),
                 feeReserve,
                 SettlementLedgerTransactions(),
             )
@@ -114,7 +113,7 @@ internal class FundsResultTestFixture(
             .funds(
                 topology,
                 fundsDeclaration,
-                OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+                OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator())),
                 dispatchLimits = dispatchLimits,
                 resultLimits = resultLimits,
                 inputContractVersion = inputContractVersion,

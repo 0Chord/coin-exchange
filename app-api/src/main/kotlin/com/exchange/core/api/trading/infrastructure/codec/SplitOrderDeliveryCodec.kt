@@ -36,13 +36,16 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
-import com.exchange.core.order.ReservationRequirement
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedLimitOrder
+import com.exchange.core.order.reservation.ReservedMarketBuy
+import com.exchange.core.order.reservation.ReservedMarketSell
 import com.exchange.core.trading.AdmissionCode
 import com.exchange.core.trading.AdmissionReceipt
 import com.exchange.core.trading.CancelCode
@@ -1138,6 +1141,12 @@ internal class SplitOrderDeliveryCodec(
                 }
             val budget = amount.takeIf { market && isBuy }
             val id = TradingIdentifiers.order(anchor.stream.fundsLineage, admissionSequence)
+            val reservationOrder =
+                when (val order = anchor.reservation.order) {
+                    is ReservedLimitOrder -> order
+                    is ReservedMarketBuy -> ReservedMarketBuy(amount)
+                    is ReservedMarketSell -> ReservedMarketSell(requireNotNull(quantity))
+                }
             entries.add(
                 anchor.copy(
                     dispatchSequence = dispatchSequence,
@@ -1148,11 +1157,9 @@ internal class SplitOrderDeliveryCodec(
                         anchor.reservation.copy(
                             orderId = id,
                             userId = user,
-                            initialQuantity = quantity,
-                            remainingQuantity = quantity,
+                            order = reservationOrder,
                             reservedAmount = amount,
                             remainingAmount = amount,
-                            quoteBudget = budget,
                         ),
                 ),
             )
@@ -1501,7 +1508,7 @@ internal class SplitOrderDeliveryCodec(
                 wire.hasReservedAmount() && wire.hasRemainingAmount() && wire.hasFeePolicy() && wire.hasInitialFeeReserveAmount() &&
                 wire.hasRemainingFeeReserveAmount() && wire.hasStatus() && wire.hasFeeRemainder(),
         ) { "missing split SplitReservation field" }
-        return OrderReservation(
+        return OrderReservation.restore(
             MarketId(text(wire.marketId)),
             OrderId(text(wire.orderId)),
             UserId(text(wire.userId)),

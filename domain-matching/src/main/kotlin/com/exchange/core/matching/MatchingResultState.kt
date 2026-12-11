@@ -8,8 +8,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.calculateMarketOrderFee
-import com.exchange.core.order.calculateQuoteAmount
+import com.exchange.core.order.market.calculateMarketOrderFee
 import java.util.Collections
 
 /** 한 실행자가 소유하는 결과 등록 이력. 매칭 실행·자금 반영·I/O는 수행하지 않는다. */
@@ -319,7 +318,7 @@ class MatchingResultState {
                         )
                         requireResult(event.makerOrderId != command.orderId && event.quantity.value > 0, "체결 상대 또는 수량이 잘못됐습니다")
                         requireResult(
-                            if (command.side == Side.BUY) event.price <= limitPrice else event.price >= limitPrice,
+                            command.side.allowsExecutionPrice(limitPrice, event.price),
                             "체결가가 지정가 조건을 위반합니다",
                         )
                         totalQuantity = exactAdd(totalQuantity, event.quantity.value)
@@ -396,7 +395,7 @@ class MatchingResultState {
                 }
                 previousPrice = trade.price
                 totalQuantity = exactAdd(totalQuantity, trade.quantity.value)
-                totalQuote = exactAdd(totalQuote, calculateQuoteAmount(trade.price, trade.quantity, market.baseAssetScale).value)
+                totalQuote = exactAdd(totalQuote, market.quoteAmount(trade.price, trade.quantity).value)
             }
             val actualFee = calculateMarketOrderFee(Amount(totalQuote), feeRate)
             requireResult(

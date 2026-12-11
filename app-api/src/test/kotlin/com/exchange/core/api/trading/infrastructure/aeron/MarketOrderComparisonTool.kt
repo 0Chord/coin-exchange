@@ -18,10 +18,10 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.AdmissionReceipt
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.ClusterLineage
@@ -326,8 +326,6 @@ private fun comparisonNode() {
                             "compactGtcResultProof" to node.fixtureCompactGtcResultProofEnabled,
                             "reuseSettlementPostings" to (capture?.facts?.reusesSettlementPostings == true),
                             "resultIdSizeWithoutString" to java.lang.Boolean.getBoolean("exchange.benchmark.result-id-size-without-string"),
-                            "reuseLimitReservationRequirements" to
-                                java.lang.Boolean.getBoolean("exchange.benchmark.reuse-limit-reservation-requirements"),
                             "jdk" to System.getProperty("java.version"),
                             "members" to settings.transport.members,
                             "artifactSha256" to BoundedExecutionIdentity.artifactSha256,

@@ -12,12 +12,11 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.BoundedFundingRecoveryState
 import com.exchange.core.trading.BoundedFundingState
 import com.exchange.core.trading.FundsCancellationSnapshot
@@ -513,7 +512,7 @@ internal class FundsRoleSnapshotCodec {
         resultLimits: FundsResultLimits = state.results?.limits ?: FundsResultLimits(),
     ): FundsRoleRecoveryState {
         val reserve = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(reserve))
+        val reservation = OrderReservationCalculator(reserve)
         val owner =
             BoundedFundingState(
                 OrderAdmissionCalculator(reservation),

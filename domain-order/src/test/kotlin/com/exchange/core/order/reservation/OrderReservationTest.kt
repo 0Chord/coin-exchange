@@ -1,4 +1,4 @@
-package com.exchange.core.order
+package com.exchange.core.order.reservation
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -11,8 +11,15 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
+import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.MakerTakerFeeRates
+import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -21,6 +28,15 @@ import kotlin.test.assertFailsWith
  * 주문 예약의 생성·체결·해제 규칙과 수수료 예약액·소수 나머지의 상태 갱신을 검증한다.
  */
 class OrderReservationTest {
+    private val market =
+        MarketDefinition(
+            marketId = MarketId("BTC-KRW"),
+            baseAssetId = AssetId("BTC"),
+            quoteAssetId = AssetId("KRW"),
+            baseAssetScale = 0,
+        )
+    private val settlementCalculator = OrderFillSettlementCalculator(TradingFeeCalculator(), TradingFeeReserveCalculator())
+
     private val feeFreePolicySnapshot =
         TradingFeePolicySnapshot(
             productType = FeeProductType.SPOT,
@@ -65,17 +81,18 @@ class OrderReservationTest {
                 requirement = requirement,
                 feePolicySnapshot = policy,
             )
+        val order = expected.order as ReservedLimitBuy
         val cases =
             mapOf(
                 "same" to expected.copy(),
                 "market" to expected.copy(marketId = MarketId("ETH-KRW")),
                 "order" to expected.copy(orderId = OrderId("order-2")),
                 "user" to expected.copy(userId = UserId("user-2")),
-                "side" to expected.copy(side = Side.SELL),
+                "side" to expected.copy(order = ReservedLimitSell(order.limitPrice, order.initialQuantity, order.remainingQuantity)),
                 "asset" to expected.copy(assetId = AssetId("BTC")),
-                "price" to expected.copy(limitPrice = Price(101)),
-                "initial quantity" to expected.copy(initialQuantity = Quantity(6)),
-                "remaining quantity" to expected.copy(remainingQuantity = Quantity(4)),
+                "price" to expected.copy(order = order.copy(limitPrice = Price(101))),
+                "initial quantity" to expected.copy(order = order.copy(initialQuantity = Quantity(6))),
+                "remaining quantity" to expected.copy(order = order.copy(remainingQuantity = Quantity(4))),
                 "initial amount" to expected.copy(reservedAmount = Amount(511)),
                 "remaining amount" to expected.copy(remainingAmount = Amount(509)),
                 "policy" to expected.copy(feePolicySnapshot = policy.copy(scheduleVersion = 2)),
@@ -83,7 +100,7 @@ class OrderReservationTest {
                 "remaining fee" to expected.copy(remainingFeeReserveAmount = Amount(9)),
                 "fee remainder" to expected.copy(feeRemainder = FeeRemainder(1)),
                 "released" to expected.release(),
-                "settled" to expected.applyFill(Quantity(5), Amount(500), Amount(10)),
+                "settled" to settle(expected, Quantity(5)),
             )
         for ((field, candidate) in cases) {
             assertEquals(
@@ -101,6 +118,14 @@ class OrderReservationTest {
                 field,
             )
         }
+    }
+
+    @Test
+    fun `예약 주문은 잔고 예약 전에도 유효한 수량 또는 예산이 필요하다`() {
+        assertFailsWith<IllegalArgumentException> { ReservedLimitBuy(Price(100), Quantity.ZERO) }
+        assertFailsWith<IllegalArgumentException> { ReservedLimitSell(Price(100), Quantity(1), Quantity(2)) }
+        assertFailsWith<IllegalArgumentException> { ReservedMarketSell(Quantity.ZERO) }
+        assertFailsWith<IllegalArgumentException> { ReservedMarketBuy(Amount.ZERO) }
     }
 
     @Test
@@ -129,7 +154,7 @@ class OrderReservationTest {
 
         assertFailsWith<IllegalArgumentException> {
             reservation.copy(
-                remainingQuantity = Quantity(6),
+                order = reservation.orderWithRemainingQuantity(Quantity(6)),
             )
         }
     }
@@ -151,7 +176,7 @@ class OrderReservationTest {
 
         assertFailsWith<IllegalArgumentException> {
             reservation.copy(
-                remainingQuantity = Quantity.ZERO,
+                order = reservation.orderWithRemainingQuantity(Quantity.ZERO),
             )
         }
 
@@ -168,7 +193,7 @@ class OrderReservationTest {
 
         val settled =
             reservation.copy(
-                remainingQuantity = Quantity.ZERO,
+                order = reservation.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -231,7 +256,7 @@ class OrderReservationTest {
         assertFailsWith<IllegalArgumentException> { released.copy(releasedAmount = Amount.ZERO) }
         assertFailsWith<IllegalArgumentException> { released.copy(releasedAmount = Amount(active.reservedAmount.value + 1)) }
         assertFailsWith<IllegalArgumentException> {
-            released.copy(status = OrderReservationStatus.SETTLED, remainingQuantity = Quantity.ZERO)
+            released.copy(status = OrderReservationStatus.SETTLED, order = released.orderWithRemainingQuantity(Quantity.ZERO))
         }
         // 과거 RELEASED의 null은 읽을 수 있지만 성공한 해제의 근거는 아니다.
         assertEquals(null, released.copy(releasedAmount = null).releasedAmount)
@@ -243,7 +268,7 @@ class OrderReservationTest {
 
         val settled =
             active.copy(
-                remainingQuantity = Quantity.ZERO,
+                order = active.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -271,16 +296,11 @@ class OrderReservationTest {
     }
 
     @Test
-    fun `applyFill은 부분 체결 수량과 예약 금액을 차감한다`() {
+    fun `부분 체결을 정산하면 잔량과 예약 금액을 차감한다`() {
         val reservation = activeReservation()
         val original = reservation.copy()
 
-        val partiallyFilled =
-            reservation.applyFill(
-                filledQuantity = Quantity(2),
-                tradeReserveAmountToReduce = Amount(200),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+        val partiallyFilled = settle(reservation, Quantity(2))
 
         assertEquals(Quantity(3), partiallyFilled.remainingQuantity)
         assertEquals(Amount(300), partiallyFilled.remainingAmount)
@@ -291,7 +311,7 @@ class OrderReservationTest {
 
         assertEquals(
             original.copy(
-                remainingQuantity = Quantity(3),
+                order = original.orderWithRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(300),
             ),
             partiallyFilled,
@@ -300,16 +320,25 @@ class OrderReservationTest {
     }
 
     @Test
-    fun `applyFill은 전량 체결되면 reservation을 SETTLED로 만든다`() {
+    fun `부분 체결 뒤 남은 수량을 초과하는 후속 체결을 거절한다`() {
+        val partial = settle(activeReservation(), Quantity(2))
+        val original = partial.copy()
+
+        assertFailsWith<IllegalArgumentException> {
+            settle(partial, Quantity(4))
+        }
+
+        assertEquals(Quantity(3), partial.remainingQuantity)
+        assertEquals(Amount(300), partial.remainingAmount)
+        assertEquals(original, partial)
+    }
+
+    @Test
+    fun `전량 체결을 정산하면 예약이 SETTLED가 된다`() {
         val reservation = activeReservation()
         val original = reservation.copy()
 
-        val settled =
-            reservation.applyFill(
-                filledQuantity = Quantity(5),
-                tradeReserveAmountToReduce = Amount(500),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+        val settled = settle(reservation, Quantity(5))
 
         assertEquals(Quantity.ZERO, settled.remainingQuantity)
         assertEquals(Amount.ZERO, settled.remainingAmount)
@@ -319,7 +348,7 @@ class OrderReservationTest {
         )
         assertEquals(
             original.copy(
-                remainingQuantity = Quantity.ZERO,
+                order = original.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             ),
@@ -334,11 +363,7 @@ class OrderReservationTest {
         val original = reservation.copy()
 
         assertFailsWith<IllegalArgumentException> {
-            reservation.applyFill(
-                filledQuantity = Quantity.ZERO,
-                tradeReserveAmountToReduce = Amount(100),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+            settle(reservation, Quantity.ZERO)
         }
         assertEquals(original, reservation)
     }
@@ -349,41 +374,7 @@ class OrderReservationTest {
         val original = reservation.copy()
 
         assertFailsWith<IllegalArgumentException> {
-            reservation.applyFill(
-                filledQuantity = Quantity(6),
-                tradeReserveAmountToReduce = Amount(500),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
-        }
-        assertEquals(original, reservation)
-    }
-
-    @Test
-    fun `차감할 예약 금액은 0보다 커야 한다`() {
-        val reservation = activeReservation()
-        val original = reservation.copy()
-
-        assertFailsWith<IllegalArgumentException> {
-            reservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount.ZERO,
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
-        }
-        assertEquals(original, reservation)
-    }
-
-    @Test
-    fun `남은 예약 금액보다 많이 차감할 수 없다`() {
-        val reservation = activeReservation()
-        val original = reservation.copy()
-
-        assertFailsWith<IllegalArgumentException> {
-            reservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(501),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+            settle(reservation, Quantity(6))
         }
         assertEquals(original, reservation)
     }
@@ -394,7 +385,7 @@ class OrderReservationTest {
 
         val settled =
             active.copy(
-                remainingQuantity = Quantity.ZERO,
+                order = active.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -409,19 +400,11 @@ class OrderReservationTest {
         val originalReleased = released.copy()
 
         assertFailsWith<IllegalStateException> {
-            settled.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(100),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+            settle(settled, Quantity(1))
         }
 
         assertFailsWith<IllegalStateException> {
-            released.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(100),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+            settle(released, Quantity(1))
         }
 
         assertEquals(originalActive, active)
@@ -541,7 +524,7 @@ class OrderReservationTest {
     }
 
     @Test
-    fun `applyFill은 거래 예약액과 수수료 예약액을 함께 감소시킨다`() {
+    fun `체결 정산은 거래 예약액과 수수료 예약액을 함께 감소시킨다`() {
         val feePolicySnapshot =
             TradingFeePolicySnapshot(
                 productType = FeeProductType.SPOT,
@@ -572,12 +555,7 @@ class OrderReservationTest {
             )
         val original = reservation.copy()
 
-        val updated =
-            reservation.applyFill(
-                filledQuantity = Quantity(2),
-                tradeReserveAmountToReduce = Amount(200),
-                feeReserveAmountToReduce = Amount(2),
-            )
+        val updated = settle(reservation, Quantity(2))
 
         assertEquals(
             Quantity(3),
@@ -597,7 +575,7 @@ class OrderReservationTest {
         )
         assertEquals(
             original.copy(
-                remainingQuantity = Quantity(3),
+                order = original.orderWithRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(303),
                 remainingFeeReserveAmount = Amount(3),
             ),
@@ -611,26 +589,14 @@ class OrderReservationTest {
         val reservation =
             activeReservation().copy(
                 reservedAmount = Amount(505),
-                remainingAmount = Amount(505),
+                remainingAmount = Amount(104),
                 initialFeeReserveAmount = Amount(5),
                 remainingFeeReserveAmount = Amount(5),
-                feePolicySnapshot =
-                    feeFreePolicySnapshot.copy(
-                        feeRates =
-                            MakerTakerFeeRates(
-                                makerFeeRate = FeeRate(5_000),
-                                takerFeeRate = FeeRate(10_000),
-                            ),
-                    ),
             )
         val original = reservation.copy()
 
         assertFailsWith<IllegalArgumentException> {
-            reservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(501),
-                feeReserveAmountToReduce = Amount.ZERO,
-            )
+            settle(reservation, Quantity(1))
         }
 
         assertEquals(original, reservation)
@@ -641,9 +607,9 @@ class OrderReservationTest {
         val reservation =
             activeReservation().copy(
                 reservedAmount = Amount(505),
-                remainingAmount = Amount(505),
+                remainingAmount = Amount(504),
                 initialFeeReserveAmount = Amount(5),
-                remainingFeeReserveAmount = Amount(5),
+                remainingFeeReserveAmount = Amount(4),
                 feePolicySnapshot =
                     feeFreePolicySnapshot.copy(
                         feeRates =
@@ -656,11 +622,7 @@ class OrderReservationTest {
         val original = reservation.copy()
 
         assertFailsWith<IllegalArgumentException> {
-            reservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(100),
-                feeReserveAmountToReduce = Amount(6),
-            )
+            settle(reservation, Quantity(5))
         }
 
         assertEquals(original, reservation)
@@ -677,7 +639,7 @@ class OrderReservationTest {
     }
 
     @Test
-    fun `applyFill은 체결 후 수수료 소수 나머지를 새 값으로 갱신한다`() {
+    fun `체결 정산은 다음 수수료 계산에 소수 나머지를 넘긴다`() {
         val feePolicySnapshot =
             TradingFeePolicySnapshot(
                 productType = FeeProductType.SPOT,
@@ -708,23 +670,10 @@ class OrderReservationTest {
             )
         val original = reservation.copy()
 
-        // 수수료 계산 결과를 직접 전달해 주문 객체의 나머지 갱신만 검증한다.
-        val firstFilledReservation =
-            reservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(51),
-                feeReserveAmountToReduce = Amount.ZERO,
-                nextFeeRemainder = FeeRemainder(510_000),
-            )
+        val firstFilledReservation = settle(reservation, Quantity(1))
         val originalFirstFilledReservation = firstFilledReservation.copy()
 
-        val secondFilledReservation =
-            firstFilledReservation.applyFill(
-                filledQuantity = Quantity(1),
-                tradeReserveAmountToReduce = Amount(51),
-                feeReserveAmountToReduce = Amount(1),
-                nextFeeRemainder = FeeRemainder(20_000),
-            )
+        val secondFilledReservation = settle(firstFilledReservation, Quantity(1))
 
         assertEquals(
             FeeRemainder(510_000),
@@ -737,7 +686,7 @@ class OrderReservationTest {
 
         assertEquals(
             original.copy(
-                remainingQuantity = Quantity(4),
+                order = original.orderWithRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(207),
                 feeRemainder = FeeRemainder(510_000),
             ),
@@ -745,7 +694,7 @@ class OrderReservationTest {
         )
         assertEquals(
             original.copy(
-                remainingQuantity = Quantity(3),
+                order = original.orderWithRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(155),
                 remainingFeeReserveAmount = Amount(2),
                 feeRemainder = FeeRemainder(20_000),
@@ -755,6 +704,22 @@ class OrderReservationTest {
         assertEquals(original, reservation)
         assertEquals(originalFirstFilledReservation, firstFilledReservation)
     }
+
+    private fun OrderReservation.orderWithRemainingQuantity(quantity: Quantity): ReservedQuantityOrder =
+        (order as ReservedQuantityOrder).withRemainingQuantity(quantity)
+
+    private fun settle(
+        reservation: OrderReservation,
+        filledQuantity: Quantity,
+    ): OrderReservation =
+        settlementCalculator
+            .calculate(
+                market = market,
+                reservation = reservation,
+                executionPrice = requireNotNull(reservation.limitPrice),
+                filledQuantity = filledQuantity,
+                liquidityRole = LiquidityRole.TAKER,
+            ).updatedReservation
 
     private fun activeReservation(): OrderReservation =
         OrderReservation.create(

@@ -1,5 +1,6 @@
-package com.exchange.core.order
+package com.exchange.core.order.market
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
@@ -22,7 +23,7 @@ class MarketDefinitionTest {
 
     @Test
     fun `scale 범위는 수량 단위 생략과 명시 모두에서 검증한다`() {
-        listOf(-1, 19).forEach { scale ->
+        listOf(-1, 19, 20).forEach { scale ->
             assertFailsWith<IllegalArgumentException> {
                 MarketDefinition(MarketId("B-Q"), AssetId("B"), AssetId("Q"), scale)
             }
@@ -75,6 +76,17 @@ class MarketDefinitionTest {
         val market = market(tick = 10, step = 1)
 
         market.requireOrderUnits(Price(20), Quantity(1))
+    }
+
+    @Test
+    fun `같은 가격과 최소 단위 수량도 마켓의 scale에 따라 다른 대금이 된다`() {
+        val tenthsMarket = market(scale = 1, tick = 100, step = 1)
+        val hundredthsMarket = market(scale = 2, tick = 100, step = 1)
+        val price = Price(100)
+        val quantity = Quantity(5)
+
+        assertEquals(Amount(50), tenthsMarket.quoteAmount(price, quantity))
+        assertEquals(Amount(5), hundredthsMarket.quoteAmount(price, quantity))
     }
 
     @Test

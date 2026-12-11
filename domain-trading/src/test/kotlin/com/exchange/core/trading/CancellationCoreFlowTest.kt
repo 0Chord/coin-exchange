@@ -11,12 +11,11 @@ import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.matching.OrderCancelRejected
 import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservationCalculator
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -642,7 +641,7 @@ private class CancellationFixture(
     val matchingConfiguration = MatchingIntakeConfiguration(existing.topology, declaration, matchingLimits, inputContractVersion = 2)
     val funds =
         BoundedFundingState(
-            OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+            OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator())),
             expectedManifest = existing.manifest,
             dispatchConfiguration = configuration,
             resultLimits = resultLimits,

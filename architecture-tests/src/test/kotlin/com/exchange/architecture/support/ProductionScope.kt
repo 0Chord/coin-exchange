@@ -15,7 +15,7 @@ object ProductionScope {
         mapOf(
             "domain-common" to setOf("com.exchange.core.common.Amount"),
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
-            "domain-order" to setOf("com.exchange.core.order.OrderReservation"),
+            "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.MatchingEngine"),
             "domain-trading" to setOf("com.exchange.core.trading.OrderAdmissionCalculator"),
@@ -26,7 +26,7 @@ object ProductionScope {
             domainModules = requiredTypes.keys - "app-api",
             externalPorts =
                 setOf(
-                    "com.exchange.core.order.OrderReservationStore",
+                    "com.exchange.core.api.order.application.port.OrderReservationStore",
                     "com.exchange.core.ledger.BalanceStore",
                     "com.exchange.core.ledger.DevelopmentBalanceStore",
                     "com.exchange.core.ledger.LedgerTransactionStore",

@@ -20,13 +20,16 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.reservation.ReservedMarketBuy
+import com.exchange.core.order.reservation.ReservedMarketSell
+import com.exchange.core.order.reservation.ReservedQuantityOrder
 import com.exchange.core.trading.CancelCode
 import com.exchange.core.trading.CancelIntent
 import com.exchange.core.trading.CancelReceipt
@@ -69,7 +72,7 @@ class SplitOrderDeliveryCodecTest {
         TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.VVIP, 17, MakerTakerFeeRates(FeeRate(7_000), FeeRate(15_000)))
     private val context =
         TradingMarketContext(MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 0, 2, 3), policy, 7)
-    private val calculator = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val calculator = OrderReservationCalculator(TradingFeeReserveCalculator())
 
     @Test
     fun `묶음은 주문과 취소의 연속 순번을 보존하고 wire 한도에서는 단건으로 나눈다`() {
@@ -704,9 +707,24 @@ class SplitOrderDeliveryCodecTest {
     @Test
     fun `reservation optional released amount and nonzero remainder are preserved without snapshots`() {
         val input = dispatch()
-        val partial = input.reservation.applyFill(Quantity(3), Amount(300), Amount(5), FeeRemainder(123_456))
+        val initial = input.reservation
+        val order = initial.order as ReservedQuantityOrder
+        val partial =
+            initial.copy(
+                order = order.withRemainingQuantity(Quantity(3)),
+                remainingAmount = Amount(304),
+                remainingFeeReserveAmount = Amount(4),
+                feeRemainder = FeeRemainder(123_456),
+            )
         val released = partial.release()
-        val settled = input.reservation.applyFill(Quantity(6), Amount(600), Amount(9), FeeRemainder(999_999))
+        val settled =
+            initial.copy(
+                order = order.withRemainingQuantity(Quantity.ZERO),
+                remainingAmount = Amount.ZERO,
+                remainingFeeReserveAmount = Amount.ZERO,
+                status = OrderReservationStatus.SETTLED,
+                feeRemainder = FeeRemainder(999_999),
+            )
         for (reservation in listOf(input.reservation, partial, released, settled)) {
             val original = input.copy(reservation = reservation)
             val bytes = codec.encode(1, SplitOrderDeliveryCommand.Apply(original))
@@ -1375,11 +1393,14 @@ class SplitOrderDeliveryCodecTest {
                     anchor.reservation.copy(
                         orderId = id,
                         userId = user,
-                        initialQuantity = quantity,
-                        remainingQuantity = quantity,
+                        order =
+                            if (side == Side.BUY) {
+                                ReservedMarketBuy(amount)
+                            } else {
+                                ReservedMarketSell(requireNotNull(quantity))
+                            },
                         reservedAmount = amount,
                         remainingAmount = amount,
-                        quoteBudget = budget,
                     ),
             )
         }

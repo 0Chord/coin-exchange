@@ -4,7 +4,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.Balance
 import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections
 
 data class TradingBalanceKey(

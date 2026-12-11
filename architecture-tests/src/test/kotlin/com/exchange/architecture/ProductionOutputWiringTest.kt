@@ -41,7 +41,7 @@ class ProductionOutputWiringTest {
             mapOf(
                 "domain-common" to "com.exchange.core.common.Amount",
                 "domain-fee" to "com.exchange.core.fee.TradingFeeCalculator",
-                "domain-order" to "com.exchange.core.order.OrderReservation",
+                "domain-order" to "com.exchange.core.order.reservation.OrderReservation",
                 "domain-ledger" to "com.exchange.core.ledger.Balance",
                 "domain-matching" to "com.exchange.core.matching.MatchingEngine",
                 "domain-trading" to "com.exchange.core.trading.OrderAdmissionCalculator",

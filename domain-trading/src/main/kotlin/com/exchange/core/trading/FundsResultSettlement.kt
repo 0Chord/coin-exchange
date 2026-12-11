@@ -10,7 +10,7 @@ import com.exchange.core.matching.LimitIocTerminated
 import com.exchange.core.matching.LimitOrderTerminated
 import com.exchange.core.matching.MarketOrderTerminated
 import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.order.reservation.OrderReservation
 import java.time.Instant
 import java.util.Collections
 

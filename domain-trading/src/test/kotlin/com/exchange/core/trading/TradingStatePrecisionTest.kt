@@ -1,7 +1,7 @@
 package com.exchange.core.trading
 
-import com.exchange.core.order.MarketDefinition
 import com.exchange.core.order.Side
+import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.balance
 import com.exchange.core.trading.TradingStateFixtures.btc

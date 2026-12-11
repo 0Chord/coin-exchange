@@ -14,6 +14,7 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.ReservedLimitBuy
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -108,16 +109,17 @@ class ReservedMatchingStateTest {
     fun `초기 예약의 금액 상태 식별자와 수량을 검증한다`() {
         val owner = f.owner()
         val input = f.input(1)
+        val reservedOrder = assertIs<ReservedLimitBuy>(input.reservation.order)
         val invalid =
             listOf(
                 input.copy(reservation = input.reservation.copy(reservedAmount = Amount(299), remainingAmount = Amount(299))),
                 input.copy(reservation = input.reservation.copy(remainingAmount = Amount(299))),
-                input.copy(reservation = input.reservation.copy(remainingQuantity = Quantity(2))),
+                input.copy(reservation = input.reservation.copy(order = reservedOrder.copy(remainingQuantity = Quantity(2)))),
                 input.copy(
                     reservation =
                         input.reservation.copy(
                             status = OrderReservationStatus.SETTLED,
-                            remainingQuantity = Quantity.ZERO,
+                            order = reservedOrder.copy(remainingQuantity = Quantity.ZERO),
                             remainingAmount = Amount.ZERO,
                         ),
                 ),

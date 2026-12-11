@@ -10,9 +10,8 @@ import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCod
 import com.exchange.core.api.trading.infrastructure.history.MatchingRoleSnapshotCodec
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.OrderAdmissionCalculator
 import com.exchange.core.trading.OrderSettlementCalculator
 import com.exchange.core.trading.SettlementLedgerTransactions
@@ -418,7 +417,7 @@ internal class ArchiveRecoveryProof private constructor(
 
         private fun validationOwner(): TradingState {
             val fee = TradingFeeReserveCalculator()
-            val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fee))
+            val reserve = OrderReservationCalculator(fee)
             return TradingState(
                 OrderAdmissionCalculator(reserve),
                 OrderSettlementCalculator(
