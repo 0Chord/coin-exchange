@@ -846,10 +846,9 @@ class MatchingPlanContractTest {
                         asks = levels(book, "asks"),
                         orderIndex =
                             readField<Map<OrderId, Any>>(book, "orderIndex").mapValues { (_, index) ->
-                                IndexSnapshot(
-                                    readField(index, "side"),
-                                    readField(index, "price"),
-                                )
+                                val order = readField<BookOrder>(index, "order")
+                                val priceLevel = readField<PriceLevel>(index, "priceLevel")
+                                IndexSnapshot(order.side, priceLevel.price.value)
                             },
                     )
                 },

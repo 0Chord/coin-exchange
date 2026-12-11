@@ -27,7 +27,4 @@ internal class PriceLevel(
     fun ordersInOrder(): Iterable<BookOrder> = orders.values
 
     fun isEmpty(): Boolean = orders.isEmpty()
-
-    /** 취소 소유자 확인과 체결 대조에 쓰는 같은 가변 주문 참조를 반환한다. */
-    fun get(orderId: OrderId): BookOrder? = orders[orderId]
 }

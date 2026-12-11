@@ -97,6 +97,30 @@ class MatchingStateOwnershipTest {
         assertNull(book.bestBidLevel())
     }
 
+    @Test fun `가격 레벨이 비었다가 다시 생겨도 제거된 주문은 조회되지 않는다`() {
+        val book = OrderBook()
+        val filled = order()
+        book.addRestingOrder(filled)
+
+        book.fillMaker(filled.orderId, Quantity(4))
+        assertSame(filled, book.find(filled.orderId))
+        assertEquals(Quantity(6), book.find(filled.orderId)?.remainingQuantity)
+
+        book.fillMaker(filled.orderId, Quantity(6))
+        assertNull(book.find(filled.orderId))
+        assertNull(book.bestAskLevel())
+
+        val replacement = BookOrder(OrderId("s2"), filled.userId, filled.side, filled.price, Quantity(7), Quantity(7))
+        book.addRestingOrder(replacement)
+        assertNull(book.cancel(filled.orderId))
+        assertSame(replacement, book.bestAskLevel()?.firstOrder())
+        assertSame(replacement, book.find(replacement.orderId))
+
+        assertSame(replacement, book.cancel(replacement.orderId))
+        assertNull(book.find(replacement.orderId))
+        assertNull(book.bestAskLevel())
+    }
+
     @Test fun `후속 체결과 취소는 이미 반환한 이벤트의 수량을 바꾸지 않는다`() {
         val engine = MatchingEngine()
         val original =

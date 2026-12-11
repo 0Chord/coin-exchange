@@ -17,12 +17,11 @@ internal class OrderBook {
     /** 매도는 낮은 가격을 우선하도록 오름차순으로 관리한다. */
     private val asks = TreeMap<Price, PriceLevel>()
 
-    /** orderId로 대기 주문의 side와 price를 찾는 취소·조회용 인덱스. */
     private val orderIndex = HashMap<OrderId, OrderRef>()
 
-    private data class OrderRef(
-        val side: Side,
-        val price: Price,
+    private class OrderRef(
+        val order: BookOrder,
+        val priceLevel: PriceLevel,
     )
 
     /** 가격 레벨에 남은 주문을 넣고 취소 조회용 인덱스에 위치를 기록한다. */
@@ -34,16 +33,12 @@ internal class OrderBook {
             }
 
         priceLevel.add(order)
-        orderIndex[order.orderId] =
-            OrderRef(
-                side = order.side,
-                price = order.price,
-            )
+        orderIndex[order.orderId] = OrderRef(order, priceLevel)
     }
 
     fun cancel(orderId: OrderId): BookOrder? {
         val orderRef = orderIndex.remove(orderId) ?: return null
-        return removeFromPriceLevel(orderRef.side, orderRef.price, orderId)
+        return removeFromPriceLevel(orderRef)
     }
 
     fun bestBid(): Price? = bids.firstEntry()?.key
@@ -51,12 +46,7 @@ internal class OrderBook {
     fun bestAsk(): Price? = asks.firstEntry()?.key
 
     /** 가격 레벨에 들어 있는 같은 가변 주문 참조를 반환한다. */
-    fun find(orderId: OrderId): BookOrder? {
-        val orderRef = orderIndex[orderId] ?: return null
-        val priceLevel = bookSide(orderRef.side)[orderRef.price] ?: return null
-
-        return priceLevel.get(orderId)
-    }
+    fun find(orderId: OrderId): BookOrder? = orderIndex[orderId]?.order
 
     /** 최우선 매수 가격 레벨의 내부 참조를 반환한다. */
     fun bestBidLevel(): PriceLevel? = bids.firstEntry()?.value
@@ -80,25 +70,22 @@ internal class OrderBook {
         orderId: OrderId,
         quantity: Quantity,
     ) {
-        val maker = checkNotNull(find(orderId))
+        val orderRef = checkNotNull(orderIndex[orderId])
+        val maker = orderRef.order
         maker.fill(quantity)
         if (!maker.isFilled()) return
 
         orderIndex.remove(orderId)
-        removeFromPriceLevel(maker.side, maker.price, orderId)
+        removeFromPriceLevel(orderRef)
     }
 
     /** 빈 가격 레벨을 남겨 두면 bestBid/bestAsk가 빈 호가를 반환하므로 함께 제거한다. */
-    private fun removeFromPriceLevel(
-        side: Side,
-        price: Price,
-        orderId: OrderId,
-    ): BookOrder? {
-        val bookSide = bookSide(side)
-        val priceLevel = bookSide[price] ?: return null
-        val removedOrder = priceLevel.remove(orderId)
+    private fun removeFromPriceLevel(orderRef: OrderRef): BookOrder? {
+        val order = orderRef.order
+        val priceLevel = orderRef.priceLevel
+        val removedOrder = priceLevel.remove(order.orderId)
         if (priceLevel.isEmpty()) {
-            bookSide.remove(price)
+            bookSide(order.side).remove(priceLevel.price)
         }
         return removedOrder
     }
