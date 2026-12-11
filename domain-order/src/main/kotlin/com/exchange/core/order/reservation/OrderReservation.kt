@@ -135,14 +135,24 @@ data class OrderReservation(
         orderType: OrderType = OrderType.LIMIT,
         quoteBudget: Amount? = null,
     ): Boolean =
-        this.marketId == marketId && this.orderId == orderId && this.userId == userId &&
-            this.side == side && assetId == requirement.assetId && this.limitPrice == limitPrice &&
-            initialQuantity == quantity && remainingQuantity == quantity &&
-            reservedAmount == requirement.totalReserveAmount && remainingAmount == requirement.totalReserveAmount &&
-            this.feePolicySnapshot == feePolicySnapshot && initialFeeReserveAmount == requirement.feeReserveAmount &&
-            remainingFeeReserveAmount == requirement.feeReserveAmount && status == OrderReservationStatus.ACTIVE &&
-            feeRemainder == FeeRemainder.ZERO && releasedAmount == null &&
-            this.orderType == orderType && this.quoteBudget == quoteBudget
+        this.marketId == marketId &&
+            this.orderId == orderId &&
+            this.userId == userId &&
+            this.side == side &&
+            assetId == requirement.assetId &&
+            this.limitPrice == limitPrice &&
+            initialQuantity == quantity &&
+            remainingQuantity == quantity &&
+            reservedAmount == requirement.totalReserveAmount &&
+            remainingAmount == requirement.totalReserveAmount &&
+            this.feePolicySnapshot == feePolicySnapshot &&
+            initialFeeReserveAmount == requirement.feeReserveAmount &&
+            remainingFeeReserveAmount == requirement.feeReserveAmount &&
+            status == OrderReservationStatus.ACTIVE &&
+            feeRemainder == FeeRemainder.ZERO &&
+            releasedAmount == null &&
+            this.orderType == orderType &&
+            this.quoteBudget == quoteBudget
 
     /** 취소 시 반환액을 기록한 새 예약을 반환한다. 남은 수량은 취소된 수량으로 보존한다. */
     fun release(): OrderReservation {
