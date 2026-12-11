@@ -154,7 +154,7 @@ class OrderReservationTest {
 
         assertFailsWith<IllegalArgumentException> {
             reservation.copy(
-                order = reservation.order.withRemainingQuantity(Quantity(6)),
+                order = reservation.orderWithRemainingQuantity(Quantity(6)),
             )
         }
     }
@@ -176,7 +176,7 @@ class OrderReservationTest {
 
         assertFailsWith<IllegalArgumentException> {
             reservation.copy(
-                order = reservation.order.withRemainingQuantity(Quantity.ZERO),
+                order = reservation.orderWithRemainingQuantity(Quantity.ZERO),
             )
         }
 
@@ -193,7 +193,7 @@ class OrderReservationTest {
 
         val settled =
             reservation.copy(
-                order = reservation.order.withRemainingQuantity(Quantity.ZERO),
+                order = reservation.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -256,7 +256,7 @@ class OrderReservationTest {
         assertFailsWith<IllegalArgumentException> { released.copy(releasedAmount = Amount.ZERO) }
         assertFailsWith<IllegalArgumentException> { released.copy(releasedAmount = Amount(active.reservedAmount.value + 1)) }
         assertFailsWith<IllegalArgumentException> {
-            released.copy(status = OrderReservationStatus.SETTLED, order = released.order.withRemainingQuantity(Quantity.ZERO))
+            released.copy(status = OrderReservationStatus.SETTLED, order = released.orderWithRemainingQuantity(Quantity.ZERO))
         }
         // 과거 RELEASED의 null은 읽을 수 있지만 성공한 해제의 근거는 아니다.
         assertEquals(null, released.copy(releasedAmount = null).releasedAmount)
@@ -268,7 +268,7 @@ class OrderReservationTest {
 
         val settled =
             active.copy(
-                order = active.order.withRemainingQuantity(Quantity.ZERO),
+                order = active.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -311,7 +311,7 @@ class OrderReservationTest {
 
         assertEquals(
             original.copy(
-                order = original.order.withRemainingQuantity(Quantity(3)),
+                order = original.orderWithRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(300),
             ),
             partiallyFilled,
@@ -348,7 +348,7 @@ class OrderReservationTest {
         )
         assertEquals(
             original.copy(
-                order = original.order.withRemainingQuantity(Quantity.ZERO),
+                order = original.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             ),
@@ -385,7 +385,7 @@ class OrderReservationTest {
 
         val settled =
             active.copy(
-                order = active.order.withRemainingQuantity(Quantity.ZERO),
+                order = active.orderWithRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -575,7 +575,7 @@ class OrderReservationTest {
         )
         assertEquals(
             original.copy(
-                order = original.order.withRemainingQuantity(Quantity(3)),
+                order = original.orderWithRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(303),
                 remainingFeeReserveAmount = Amount(3),
             ),
@@ -686,7 +686,7 @@ class OrderReservationTest {
 
         assertEquals(
             original.copy(
-                order = original.order.withRemainingQuantity(Quantity(4)),
+                order = original.orderWithRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(207),
                 feeRemainder = FeeRemainder(510_000),
             ),
@@ -694,7 +694,7 @@ class OrderReservationTest {
         )
         assertEquals(
             original.copy(
-                order = original.order.withRemainingQuantity(Quantity(3)),
+                order = original.orderWithRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(155),
                 remainingFeeReserveAmount = Amount(2),
                 feeRemainder = FeeRemainder(20_000),
@@ -704,6 +704,9 @@ class OrderReservationTest {
         assertEquals(original, reservation)
         assertEquals(originalFirstFilledReservation, firstFilledReservation)
     }
+
+    private fun OrderReservation.orderWithRemainingQuantity(quantity: Quantity): ReservedQuantityOrder =
+        (order as ReservedQuantityOrder).withRemainingQuantity(quantity)
 
     private fun settle(
         reservation: OrderReservation,

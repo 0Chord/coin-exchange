@@ -3,6 +3,7 @@ package com.exchange.core.order.reservation
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
+import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.OrderType
@@ -23,6 +24,13 @@ data class ReservedMarketBuy(
     ): Boolean = limitPrice == null && quantity == null && quoteBudget != null && this.quoteBudget == quoteBudget
 
     override fun validateMarketUnits(market: MarketDefinition) = Unit
+
+    override fun validateExecution(
+        executionPrice: Price,
+        liquidityRole: LiquidityRole,
+    ) {
+        require(liquidityRole == LiquidityRole.TAKER) { "market orders cannot be makers" }
+    }
 
     override fun calculateRequirement(
         market: MarketDefinition,

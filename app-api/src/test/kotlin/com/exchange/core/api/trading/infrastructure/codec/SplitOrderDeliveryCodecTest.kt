@@ -29,6 +29,7 @@ import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.reservation.ReservedMarketBuy
 import com.exchange.core.order.reservation.ReservedMarketSell
+import com.exchange.core.order.reservation.ReservedQuantityOrder
 import com.exchange.core.trading.CancelCode
 import com.exchange.core.trading.CancelIntent
 import com.exchange.core.trading.CancelReceipt
@@ -707,7 +708,7 @@ class SplitOrderDeliveryCodecTest {
     fun `reservation optional released amount and nonzero remainder are preserved without snapshots`() {
         val input = dispatch()
         val initial = input.reservation
-        val order = initial.order
+        val order = initial.order as ReservedQuantityOrder
         val partial =
             initial.copy(
                 order = order.withRemainingQuantity(Quantity(3)),

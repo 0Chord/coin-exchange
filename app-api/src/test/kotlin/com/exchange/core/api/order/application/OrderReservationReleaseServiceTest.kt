@@ -27,6 +27,7 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedQuantityOrder
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.junit.jupiter.api.BeforeEach
@@ -440,7 +441,7 @@ class OrderReservationReleaseServiceTest {
         val active = reservation()
         reservationStore.update(
             active.copy(
-                order = active.order.withRemainingQuantity(Quantity.ZERO),
+                order = (active.order as ReservedQuantityOrder).withRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             ),

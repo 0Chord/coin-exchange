@@ -43,8 +43,7 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservationRequirement
-import com.exchange.core.order.reservation.ReservedLimitBuy
-import com.exchange.core.order.reservation.ReservedLimitSell
+import com.exchange.core.order.reservation.ReservedLimitOrder
 import com.exchange.core.order.reservation.ReservedMarketBuy
 import com.exchange.core.order.reservation.ReservedMarketSell
 import com.exchange.core.trading.AdmissionCode
@@ -1144,7 +1143,7 @@ internal class SplitOrderDeliveryCodec(
             val id = TradingIdentifiers.order(anchor.stream.fundsLineage, admissionSequence)
             val reservationOrder =
                 when (val order = anchor.reservation.order) {
-                    is ReservedLimitBuy, is ReservedLimitSell -> order
+                    is ReservedLimitOrder -> order
                     is ReservedMarketBuy -> ReservedMarketBuy(amount)
                     is ReservedMarketSell -> ReservedMarketSell(requireNotNull(quantity))
                 }

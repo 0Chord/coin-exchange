@@ -3,6 +3,7 @@ package com.exchange.core.order.reservation
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
+import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.OrderType
@@ -12,11 +13,7 @@ import com.exchange.core.order.market.MarketDefinition
 data class ReservedMarketSell(
     override val initialQuantity: Quantity,
     override val remainingQuantity: Quantity = initialQuantity,
-) : ReservedOrder(OrderType.MARKET, Side.SELL) {
-    init {
-        requireValidOrderQuantities(initialQuantity, remainingQuantity)
-    }
-
+) : ReservedQuantityOrder(OrderType.MARKET, Side.SELL, initialQuantity, remainingQuantity) {
     override fun matchesInitial(
         limitPrice: Price?,
         quantity: Quantity?,
@@ -32,6 +29,13 @@ data class ReservedMarketSell(
         if (remainingQuantity != initialQuantity) {
             market.requireQuantityUnits(remainingQuantity)
         }
+    }
+
+    override fun validateExecution(
+        executionPrice: Price,
+        liquidityRole: LiquidityRole,
+    ) {
+        require(liquidityRole == LiquidityRole.TAKER) { "market orders cannot be makers" }
     }
 
     override fun calculateRequirement(

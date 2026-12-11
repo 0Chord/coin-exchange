@@ -25,9 +25,6 @@ sealed class ReservedOrder(
         quoteBudget: Amount?,
     ): Boolean
 
-    open fun withRemainingQuantity(remainingQuantity: Quantity): ReservedOrder =
-        throw IllegalArgumentException("quantity fill requires a quantity order")
-
     internal abstract fun calculateRequirement(
         market: MarketDefinition,
         feePolicySnapshot: TradingFeePolicySnapshot,
@@ -36,12 +33,10 @@ sealed class ReservedOrder(
 
     internal abstract fun validateMarketUnits(market: MarketDefinition)
 
-    internal open fun validateExecution(
+    internal abstract fun validateExecution(
         executionPrice: Price,
         liquidityRole: LiquidityRole,
-    ) {
-        require(liquidityRole == LiquidityRole.TAKER) { "market orders cannot be makers" }
-    }
+    )
 
     companion object {
         internal fun fromRecord(
@@ -82,24 +77,5 @@ sealed class ReservedOrder(
                 Side.SELL -> ReservedLimitSell(price, initial, remaining)
             }
         }
-    }
-}
-
-internal fun requireValidOrderQuantities(
-    initialQuantity: Quantity,
-    remainingQuantity: Quantity,
-) {
-    require(initialQuantity.value > 0) { "initialQuantity must be positive" }
-    require(remainingQuantity <= initialQuantity) { "remaining quantity must not exceed initial quantity" }
-}
-
-internal fun MarketDefinition.requireLimitOrderUnits(
-    price: Price,
-    initialQuantity: Quantity,
-    remainingQuantity: Quantity,
-) {
-    requireOrderUnits(price, initialQuantity)
-    if (remainingQuantity != initialQuantity) {
-        requireQuantityUnits(remainingQuantity)
     }
 }

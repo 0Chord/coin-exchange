@@ -21,6 +21,7 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedQuantityOrder
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.flywaydb.core.Flyway
@@ -283,7 +284,7 @@ class PostgresOrderReservationStoreTest {
 
         val partiallyFilled =
             reservation.copy(
-                order = reservation.order.withRemainingQuantity(Quantity(3)),
+                order = (reservation.order as ReservedQuantityOrder).withRemainingQuantity(Quantity(3)),
                 remainingAmount = Amount(300),
             )
 
@@ -305,7 +306,7 @@ class PostgresOrderReservationStoreTest {
 
         val settled =
             reservation.copy(
-                order = reservation.order.withRemainingQuantity(Quantity.ZERO),
+                order = (reservation.order as ReservedQuantityOrder).withRemainingQuantity(Quantity.ZERO),
                 remainingAmount = Amount.ZERO,
                 status = OrderReservationStatus.SETTLED,
             )
@@ -419,7 +420,7 @@ class PostgresOrderReservationStoreTest {
 
         val partiallyFilled =
             reservation.copy(
-                order = reservation.order.withRemainingQuantity(Quantity(4)),
+                order = (reservation.order as ReservedQuantityOrder).withRemainingQuantity(Quantity(4)),
                 remainingAmount = Amount(207),
                 feeRemainder = FeeRemainder(510_000),
             )

@@ -6,7 +6,6 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 
@@ -14,24 +13,8 @@ data class ReservedLimitSell(
     override val limitPrice: Price,
     override val initialQuantity: Quantity,
     override val remainingQuantity: Quantity = initialQuantity,
-) : ReservedOrder(OrderType.LIMIT, Side.SELL) {
-    init {
-        requireValidOrderQuantities(initialQuantity, remainingQuantity)
-    }
-
-    override fun matchesInitial(
-        limitPrice: Price?,
-        quantity: Quantity?,
-        quoteBudget: Amount?,
-    ): Boolean =
-        limitPrice != null && this.limitPrice == limitPrice && quoteBudget == null &&
-            quantity != null && initialQuantity == quantity && remainingQuantity == quantity
-
+) : ReservedLimitOrder(Side.SELL, initialQuantity, remainingQuantity) {
     override fun withRemainingQuantity(remainingQuantity: Quantity): ReservedLimitSell = copy(remainingQuantity = remainingQuantity)
-
-    override fun validateMarketUnits(market: MarketDefinition) {
-        market.requireLimitOrderUnits(limitPrice, initialQuantity, remainingQuantity)
-    }
 
     override fun validateExecution(
         executionPrice: Price,

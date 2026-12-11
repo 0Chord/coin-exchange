@@ -159,6 +159,19 @@ data class OrderReservation(
         feeReserveAmountToReduce: Amount,
         nextFeeRemainder: FeeRemainder,
     ): OrderReservation {
+        check(status == OrderReservationStatus.ACTIVE) { "only active reservation can be filled" }
+        val nextOrder =
+            if (nextRemainingQuantity == null) {
+                require(order is ReservedMarketBuy) { "quantity fill requires a remaining quantity" }
+                order
+            } else {
+                val quantityOrder =
+                    requireNotNull(order as? ReservedQuantityOrder) { "quantity fill requires a quantity order" }
+                require(nextRemainingQuantity < quantityOrder.remainingQuantity) {
+                    "fill must decrease remaining quantity"
+                }
+                quantityOrder.withRemainingQuantity(nextRemainingQuantity)
+            }
         val tradeReserveAmountToReduce = reservedAmountToReduce.value - feeReserveAmountToReduce.value
         require(tradeReserveAmountToReduce > 0) { "trade reserve amount to reduce must be positive" }
         require(tradeReserveAmountToReduce <= remainingTradeReserveAmount.value) {
@@ -173,7 +186,7 @@ data class OrderReservation(
         val settled = nextRemainingQuantity?.isZero() ?: nextRemainingAmount.isZero()
 
         return copy(
-            order = nextRemainingQuantity?.let { order.withRemainingQuantity(it) } ?: order,
+            order = nextOrder,
             remainingAmount = nextRemainingAmount,
             remainingFeeReserveAmount = nextFeeReserve,
             status = if (settled) OrderReservationStatus.SETTLED else OrderReservationStatus.ACTIVE,
