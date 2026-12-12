@@ -74,6 +74,40 @@ class LimitFokMatchingTest {
     }
 
     @Test
+    fun `체결 이벤트 한도를 넘긴 뒤에도 다음 주문으로 전량이 채워지면 FOK를 미체결로 종료하지 않는다`() {
+        val engine = MatchingEngine()
+        repeat(3) { engine.process(submit("maker-$it", Side.SELL, 900, 1)) }
+        val before = engine.restingOrders(market)
+        val command = fok("taker", Side.BUY)
+
+        assertEquals(BoundedSubmitPreparation.TooLarge, engine.prepareSubmitBounded(command, 1))
+        assertEquals(before, engine.restingOrders(market))
+        assertEquals(3L, engine.lastEngineSequence(market))
+
+        val retry = assertIs<BoundedSubmitPreparation.Prepared>(engine.prepareSubmitBounded(command, 4))
+        assertEquals(LimitFokTerminated(market, 7L, command.orderId, Quantity(3), Quantity.ZERO), engine.apply(retry.plan).last())
+        assertEquals(emptyList(), engine.restingOrders(market))
+    }
+
+    @Test
+    fun `순번이 하나 남았을 때 FOK 전량 체결은 거절하고 수량 부족은 마지막 순번으로 종료한다`() {
+        val engine = MatchingEngine()
+        val makers =
+            List(2) { MatchingCheckpoint.Order(OrderId("maker-$it"), UserId("seller"), Side.SELL, Price(900), Quantity(1), Quantity(1)) }
+        engine.restoreActiveCheckpoint(MatchingCheckpoint(listOf(MatchingCheckpoint.Market(market, Long.MAX_VALUE - 1, makers))))
+        val before = engine.restingOrders(market)
+        val command = fok("taker", Side.BUY)
+
+        assertEquals(BoundedSubmitPreparation.SequenceExhausted, engine.prepareSubmitBounded(command.copy(quantity = Quantity(2)), 1))
+        assertEquals(Long.MAX_VALUE - 1, engine.lastEngineSequence(market))
+
+        val result = assertIs<BoundedSubmitPreparation.Prepared>(engine.prepareSubmitBounded(command, 1))
+        val expected = LimitFokTerminated(market, Long.MAX_VALUE, command.orderId, Quantity.ZERO, Quantity(3))
+        assertEquals(listOf(expected), engine.apply(result.plan))
+        assertEquals(before, engine.restingOrders(market))
+    }
+
+    @Test
     fun `수량 부족으로 폐기할 후보가 많아도 종료 이벤트만 결과 한도에 들어간다`() {
         val engine = MatchingEngine()
         engine.process(submit("maker-0", Side.SELL, 900, 1))

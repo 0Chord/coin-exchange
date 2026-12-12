@@ -391,6 +391,21 @@ class MatchingPlanContractTest {
     }
 
     @Test
+    fun `FOK 미체결 후보를 만든 뒤 같은 순번에서 전량 체결이 가능해지면 적용을 거절한다`() {
+        val engine = MatchingEngine()
+        engine.process(submit("S1", Side.SELL, 90, 2))
+        val command = submit("B1", Side.BUY, 100, 3).copy(timeInForce = TimeInForce.FOK)
+        val plan = engine.prepareSubmit(command)
+        engine.validate(plan)
+
+        engineBooks(engine).getValue(market).addRestingOrder(
+            BookOrder(OrderId("S2"), UserId("user-S2"), Side.SELL, Price(100), Quantity(1), Quantity(1)),
+        )
+
+        assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+    }
+
+    @Test
     fun `후보와 적용 반환 목록은 변경할 수 없고 후속 체결도 과거 이벤트 값을 바꾸지 않는다`() {
         val engine = MatchingEngine()
         engine.process(submit("S1", Side.SELL, 100, 1))

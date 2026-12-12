@@ -2,12 +2,14 @@ package com.exchange.core.matching.engine
 
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
+import com.exchange.core.matching.book.BookOrder
 import com.exchange.core.matching.book.OrderBook
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.command.ValidatedLimitOrder
 import com.exchange.core.matching.event.LimitFokTerminated
 import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 
@@ -23,56 +25,64 @@ internal class LimitOrderMatcher {
     ): BoundedSubmitPreparation {
         if (baseSequence == Long.MAX_VALUE) return BoundedSubmitPreparation.SequenceExhausted
         val draft = SubmitOrderPlanBuilder(command, baseSequence, maxEvents, planToken)
-        val initialQuantity = limitOrder.quantity
+        val makers = book?.oppositeOrders(command.side) ?: emptySequence()
+        var remaining = matchOppositeOrders(limitOrder, makers, draft) { failure -> return failure }
+
+        if (limitOrder.isFillOrKill && !remaining.isZero()) {
+            draft.discardTrades()
+            remaining = limitOrder.quantity
+        }
+        if (limitOrder.isImmediate || !remaining.isZero()) {
+            val failure = draft.appendEvent { sequence -> terminalOrRestingEvent(command, limitOrder, remaining, sequence) }
+            if (failure != null) return failure
+        }
+        return draft.build(if (limitOrder.isImmediate) Quantity.ZERO else remaining)
+    }
+
+    private inline fun matchOppositeOrders(
+        limitOrder: ValidatedLimitOrder,
+        makers: Sequence<BookOrder>,
+        draft: SubmitOrderPlanBuilder,
+        onFailure: (BoundedSubmitPreparation) -> Nothing,
+    ): Quantity {
         val fillOrKill = limitOrder.isFillOrKill
-        var remaining = initialQuantity
+        var remaining = limitOrder.quantity
         var fillLimitFailure: BoundedSubmitPreparation? = null
 
-        val makers = book?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
             if (!limitOrder.allowsExecutionPrice(maker.price)) break
             val quantity = minOf(remaining, maker.remainingQuantity)
             remaining -= quantity
-            val failure = fillLimitFailure ?: draft.appendTrade(maker, quantity)
-            if (failure != null) {
-                if (!fillOrKill || remaining.isZero()) return failure
-                fillLimitFailure = failure
-                continue
-            }
+            fillLimitFailure = fillLimitFailure ?: draft.appendTrade(maker, quantity)
+            if (fillLimitFailure != null && (!fillOrKill || remaining.isZero())) onFailure(fillLimitFailure)
             if (remaining.isZero()) break
         }
-        if (fillOrKill && !remaining.isZero()) {
-            draft.discardTrades()
-            remaining = initialQuantity
+        return remaining
+    }
+
+    private fun terminalOrRestingEvent(
+        command: SubmitOrderCommand,
+        limitOrder: ValidatedLimitOrder,
+        remaining: Quantity,
+        sequence: Long,
+    ): MatchingEvent {
+        if (!limitOrder.isImmediate) {
+            return OrderEnteredBook(
+                command.marketId,
+                sequence,
+                command.orderId,
+                command.userId,
+                command.side,
+                limitOrder.price,
+                remaining,
+            )
         }
-        val immediate = limitOrder.isImmediate
-        if (immediate) {
-            val filled = initialQuantity - remaining
-            val failure =
-                draft.appendEvent { sequence ->
-                    if (fillOrKill) {
-                        LimitFokTerminated(command.marketId, sequence, command.orderId, filled, remaining)
-                    } else {
-                        LimitIocTerminated(command.marketId, sequence, command.orderId, filled, remaining)
-                    }
-                }
-            if (failure != null) return failure
-        } else if (!remaining.isZero()) {
-            val failure =
-                draft.appendEvent { sequence ->
-                    OrderEnteredBook(
-                        command.marketId,
-                        sequence,
-                        command.orderId,
-                        command.userId,
-                        command.side,
-                        limitOrder.price,
-                        remaining,
-                    )
-                }
-            if (failure != null) return failure
+        val filled = limitOrder.quantity - remaining
+        return if (limitOrder.isFillOrKill) {
+            LimitFokTerminated(command.marketId, sequence, command.orderId, filled, remaining)
+        } else {
+            LimitIocTerminated(command.marketId, sequence, command.orderId, filled, remaining)
         }
-        return draft.build(if (immediate) Quantity.ZERO else remaining)
     }
 
     fun validate(
@@ -80,22 +90,30 @@ internal class LimitOrderMatcher {
         limitOrder: ValidatedLimitOrder,
         book: OrderBook?,
     ) {
-        val command = plan.command
-        val initialQuantity = limitOrder.quantity
-        val immediate = limitOrder.isImmediate
-        val fillOrKill = limitOrder.isFillOrKill
-        val hasResting = !plan.restingQuantity.isZero()
-        val hasEndEvent = immediate || hasResting
+        val hasEndEvent = limitOrder.isImmediate || !plan.restingQuantity.isZero()
         check(plan.events.size == plan.fills.size + if (hasEndEvent) 1 else 0) { "invalid matching plan event count" }
-        val makerCursor = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
+        val makerCursor = (book?.oppositeOrders(plan.command.side) ?: emptySequence()).iterator()
+        val filled = validateFills(plan, limitOrder, book, makerCursor)
+        val remaining = limitOrder.quantity - filled
+        validateRemainingBoundary(limitOrder, book, makerCursor, remaining)
+        validateEndEvent(plan, limitOrder, filled, remaining)
+    }
+
+    private fun validateFills(
+        plan: SubmitOrderPlan,
+        limitOrder: ValidatedLimitOrder,
+        book: OrderBook?,
+        makerCursor: Iterator<BookOrder>,
+    ): Quantity {
+        val command = plan.command
         var filled = 0L
-        val makers = if (plan.fills.size > 1) hashSetOf<OrderId>() else null
+        val seenMakers = if (plan.fills.size > 1) hashSetOf<OrderId>() else null
         plan.fills.forEachIndexed { index, fill ->
-            val maker = fill.currentMaker(book, makerCursor, makers, command.orderId)
+            val maker = fill.currentMaker(book, makerCursor, seenMakers, command.orderId)
             check(
                 fill.side != command.side && limitOrder.allowsExecutionPrice(fill.price),
             ) { "invalid matching plan price or side" }
-            val available = minOf(initialQuantity.value - filled, maker.remainingQuantity.value)
+            val available = minOf(limitOrder.quantity.value - filled, maker.remainingQuantity.value)
             check(available > 0 && fill.filledQuantity.value == available) { "invalid matching plan fill quantity" }
             filled += available
             val event = plan.events[index]
@@ -106,33 +124,51 @@ internal class LimitOrderMatcher {
                     event.side == command.side && fill.matchesTrade(event),
             ) { "matching plan event does not match maker change" }
         }
-        val remaining = Quantity(initialQuantity.value - filled)
-        if (fillOrKill) {
-            if (filled == 0L) {
-                var uncovered = remaining.value
-                for (maker in makerCursor) {
-                    if (!limitOrder.allowsExecutionPrice(maker.price)) break
-                    check(book?.find(maker.orderId) === maker) { "matching plan maker index changed" }
-                    uncovered -= minOf(uncovered, maker.remainingQuantity.value)
-                    check(uncovered > 0) { "FOK matching plan discards a full fill" }
-                }
-            } else {
-                check(remaining.isZero()) { "FOK matching plan has a partial fill" }
+        return Quantity(filled)
+    }
+
+    private fun validateRemainingBoundary(
+        limitOrder: ValidatedLimitOrder,
+        book: OrderBook?,
+        makerCursor: Iterator<BookOrder>,
+        remaining: Quantity,
+    ) {
+        if (remaining.isZero()) return
+        if (!limitOrder.isFillOrKill) {
+            if (makerCursor.hasNext()) {
+                check(!limitOrder.allowsExecutionPrice(makerCursor.next().price)) { "matching plan leaves a matchable maker" }
             }
-        } else if (!remaining.isZero() && makerCursor.hasNext()) {
-            check(!limitOrder.allowsExecutionPrice(makerCursor.next().price)) { "matching plan leaves a matchable maker" }
+            return
         }
-        if (immediate) {
+
+        check(remaining == limitOrder.quantity) { "FOK matching plan has a partial fill" }
+        var uncovered = remaining.value
+        for (maker in makerCursor) {
+            if (!limitOrder.allowsExecutionPrice(maker.price)) break
+            check(book?.find(maker.orderId) === maker) { "matching plan maker index changed" }
+            uncovered -= minOf(uncovered, maker.remainingQuantity.value)
+            check(uncovered > 0) { "FOK matching plan discards a full fill" }
+        }
+    }
+
+    private fun validateEndEvent(
+        plan: SubmitOrderPlan,
+        limitOrder: ValidatedLimitOrder,
+        filled: Quantity,
+        remaining: Quantity,
+    ) {
+        val command = plan.command
+        if (limitOrder.isImmediate) {
             val ended = plan.events.last()
             check(
-                !hasResting && ended is LimitOrderTerminated && ended.timeInForce == limitOrder.timeInForce &&
+                plan.restingQuantity.isZero() && ended is LimitOrderTerminated && ended.timeInForce == limitOrder.timeInForce &&
                     ended.marketId == command.marketId && ended.engineSequence == plan.lastEngineSequence &&
-                    ended.orderId == command.orderId && ended.filledQuantity.value == filled && ended.cancelledQuantity == remaining,
+                    ended.orderId == command.orderId && ended.filledQuantity == filled && ended.cancelledQuantity == remaining,
             ) { "invalid limit order matching termination" }
             return
         }
         check(plan.restingQuantity == remaining) { "matching plan quantity is not conserved" }
-        if (hasResting) {
+        if (!remaining.isZero()) {
             val event = plan.events.last()
             check(
                 event is OrderEnteredBook && event.marketId == command.marketId &&
