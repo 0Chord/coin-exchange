@@ -85,7 +85,6 @@ class MatchingEngine {
         orderBooks.putAll(restoredBooks)
         lastEngineSequences.putAll(restoredSequences)
         seenOrderIds.putAll(restoredIdentities)
-        // 빈 체크포인트여도 복원 이전에 준비한 후보는 무효화한다.
         planToken = Any()
         checkpointRestored = true
     }
@@ -253,7 +252,6 @@ class MatchingEngine {
     }
 
     fun prepareCancel(command: CancelOrderCommand): CancelOrderPlan {
-        // 순번이 부족하면 빈 book 생성이나 주문 삭제보다 먼저 실패한다.
         val before = lastSequence(command.marketId)
         val sequence = Math.addExact(before, 1L)
         val existing = orderBooks[command.marketId]?.find(command.orderId)

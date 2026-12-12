@@ -28,7 +28,6 @@ internal class LimitOrderMatcher {
         var remaining = initialQuantity
         var fillLimitFailure: BoundedSubmitPreparation? = null
 
-        // 없는 마켓을 읽을 때 getOrPut으로 빈 주문장을 만들지 않는다.
         val makers = book?.oppositeOrders(command.side) ?: emptySequence()
         for (maker in makers) {
             if (!limitOrder.allowsExecutionPrice(maker.price)) break
@@ -37,14 +36,12 @@ internal class LimitOrderMatcher {
             val failure = fillLimitFailure ?: draft.appendTrade(maker, quantity)
             if (failure != null) {
                 if (!fillOrKill || remaining.isZero()) return failure
-                // 전량 가능 여부를 끝까지 보되 이벤트 한도를 넘은 후보는 만들지 않는다.
                 fillLimitFailure = failure
                 continue
             }
             if (remaining.isZero()) break
         }
         if (fillOrKill && !remaining.isZero()) {
-            // 수량 부족의 결과에는 체결 후보를 포함하지 않으므로 종료 한 건만 필요하다.
             draft.discardTrades()
             remaining = initialQuantity
         }
@@ -112,7 +109,6 @@ internal class LimitOrderMatcher {
         val remaining = Quantity(initialQuantity.value - filled)
         if (fillOrKill) {
             if (filled == 0L) {
-                // 종료만 하는 계획은 maker 체결 내역이 없으므로 현재 호가로 전량 불가를 대조한다.
                 var uncovered = remaining.value
                 for (maker in makerCursor) {
                     if (!limitOrder.allowsExecutionPrice(maker.price)) break

@@ -30,7 +30,6 @@ class InMemoryMarketCommandProcessor : MarketCommandProcessor {
                 MarketWorker(marketId)
             }
 
-        // worker를 얻는 동안 종료가 시작됐다면 이 worker도 닫는다.
         if (closed.get()) {
             worker.close()
             return CompletableFuture.failedFuture(RejectedExecutionException("market command processor is closed"))

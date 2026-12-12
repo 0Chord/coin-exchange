@@ -149,7 +149,6 @@ internal class MarketOrderMatcher {
             return
         }
 
-        // 부분 매수의 다음 한 단위는 다음 주문이 아니라 같은 maker에 남아 있다.
         val boundaryMaker = partialMaker ?: if (makerCursor.hasNext()) makerCursor.next() else null
         if (boundaryMaker == null) {
             check(ended.reason == MarketOrderTerminationReason.NO_LIQUIDITY && ended.referencePrice == referencePrice) {
@@ -168,7 +167,6 @@ internal class MarketOrderMatcher {
         check(marketOrder is ValidatedMarketBuyOrder && ended.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
             "market matching plan leaves an executable maker"
         }
-        // 최대 수량을 다시 탐색하지 않는다. 한 step도 추가할 수 없으면 준비한 수량이 최대다.
         check(!marketOrder.canAffordAdditionalStep(boundaryMaker.price, ended.executedQuoteAmount.value)) {
             "market matching plan leaves an affordable quantity step"
         }

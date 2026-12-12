@@ -178,7 +178,6 @@ class MatchingResultState {
         val command = candidate.command
         val orderKey = (command as? SubmitOrderCommand)?.let { OrderKey(it.marketId, it.orderId) }
 
-        // SQL 롤백 대신, 어느 쓰기에서든 실패하면 차단 상태를 남긴다.
         isBlocked = true
         records[key] = candidate
         lastSequences[command.marketId] = candidate.lastEngineSequence

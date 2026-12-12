@@ -56,7 +56,6 @@ internal class MarketWorker(
 
         try {
             executor.execute {
-                // 대기 중에 앞선 명령이 마켓을 중단했을 수 있다.
                 val previousFailure = failure.get()
 
                 if (previousFailure != null) {
