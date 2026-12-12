@@ -122,11 +122,14 @@ object MatchingResultValidator {
         events: List<MatchingEvent>,
     ) {
         val limitOrder =
-            ValidatedLimitOrder.from(
-                command,
-                onMissingPriceOrQuantity = { invalidResult("지정가 주문의 가격·수량이 잘못됐습니다") },
-                onUnexpectedBudget = { invalidResult("지정가에 시장가 예산이 포함됐습니다") },
-            )
+            try {
+                ValidatedLimitOrder.from(command)
+            } catch (_: IllegalArgumentException) {
+                if (command.price == null || command.quantity == null) {
+                    invalidResult("지정가 주문의 가격·수량이 잘못됐습니다")
+                }
+                invalidResult("지정가에 시장가 예산이 포함됐습니다")
+            }
         requireResult(!limitOrder.isImmediate || events.last() is LimitOrderTerminated, "지정가 즉시 주문 결과에 종료 이벤트가 없습니다")
         var totalQuantity = 0L
         events.forEachIndexed { index, event ->
@@ -186,7 +189,7 @@ object MatchingResultValidator {
         } catch (error: MatchingResultException) {
             throw error
         } catch (_: IllegalArgumentException) {
-            throw MatchingResultException(MatchingResultException.Reason.INVALID_RESULT, "시장가 결과의 단위 또는 정책이 잘못됐습니다")
+            invalidResult("시장가 결과의 단위 또는 정책이 잘못됐습니다")
         }
     }
 
@@ -322,6 +325,6 @@ object MatchingResultValidator {
         try {
             Math.addExact(left, right)
         } catch (_: ArithmeticException) {
-            throw MatchingResultException(MatchingResultException.Reason.INVALID_RESULT, "수량 또는 순번의 정수 범위를 넘었습니다")
+            invalidResult("수량 또는 순번의 정수 범위를 넘었습니다")
         }
 }

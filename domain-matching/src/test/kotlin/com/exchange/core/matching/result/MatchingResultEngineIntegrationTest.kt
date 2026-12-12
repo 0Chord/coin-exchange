@@ -1,5 +1,6 @@
 package com.exchange.core.matching.result
 
+import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
@@ -9,9 +10,39 @@ import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.Side
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
 class MatchingResultEngineIntegrationTest : MatchingResultTestFixture() {
+    @Test
+    fun `잘못된 지정가는 엔진과 결과 등록에서 각각 거절되고 같은 주문 ID와 순번을 다시 쓸 수 있다`() {
+        val engine = MatchingEngine()
+        val state = MatchingResultState()
+        val order = buy()
+        val events = listOf(entered(1, "B1", "U-B1", Side.BUY, 100, 3))
+        val invalidOrders =
+            listOf(
+                order.copy(price = null),
+                order.copy(quantity = null),
+                order.copy(quoteBudget = Amount(300)),
+                order.copy(price = null, quantity = null, quoteBudget = Amount(300)),
+            )
+
+        for (invalid in invalidOrders) {
+            val error = assertFailsWith<IllegalArgumentException> { engine.process(invalid) }
+            assertEquals(IllegalArgumentException::class, error::class)
+            assertEquals(emptyList(), engine.restingOrders(market))
+            assertEquals(0L, engine.lastEngineSequence(market))
+            assertRejectedWithoutChanges(state) {
+                state.register("C1", invalid, 1, 1, 1, events)
+            }
+        }
+
+        val accepted = engine.process(order)
+        assertEquals(events, accepted)
+        assertEquals(events, state.register("C1", order, 1, 1, 1, accepted).events)
+    }
+
     @Test
     fun `실제 엔진의 S1 S2 B1 결과를 고정 oracle과 대조해 한 묶음씩 등록한다`() {
         val engine = MatchingEngine()

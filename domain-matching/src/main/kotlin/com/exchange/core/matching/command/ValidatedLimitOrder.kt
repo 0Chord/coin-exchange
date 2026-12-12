@@ -18,15 +18,11 @@ internal class ValidatedLimitOrder private constructor(
     fun allowsExecutionPrice(makerPrice: Price): Boolean = side.allowsExecutionPrice(price, makerPrice)
 
     companion object {
-        inline fun from(
-            command: SubmitOrderCommand,
-            onMissingPriceOrQuantity: () -> Nothing = { throw IllegalArgumentException("LIMIT requires price and quantity") },
-            onUnexpectedBudget: () -> Nothing = { throw IllegalArgumentException("LIMIT cannot carry a market budget") },
-        ): ValidatedLimitOrder {
+        fun from(command: SubmitOrderCommand): ValidatedLimitOrder {
             val price = command.price
             val quantity = command.quantity
-            if (price == null || quantity == null) onMissingPriceOrQuantity()
-            if (command.quoteBudget != null) onUnexpectedBudget()
+            require(price != null && quantity != null) { "LIMIT requires price and quantity" }
+            require(command.quoteBudget == null) { "LIMIT cannot carry a market budget" }
             return ValidatedLimitOrder(price, quantity, command.side, command.timeInForce)
         }
     }
