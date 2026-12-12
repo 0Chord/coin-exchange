@@ -31,7 +31,7 @@ internal class MarketWorker(
      * 사전 작업, 매칭, 후속 처리까지 성공하면 future를 완료한다.
      * 사전 작업 자체가 실패하거나 사전 작업 없이 매칭이 실패하면 해당 명령만 실패한다.
      * 사전 작업 성공 뒤 매칭이 실패하거나 후속 처리가 실패하면 같은 마켓의 대기·신규 명령도 거절한다.
-     * 중단 조건은 `beforeMatching != null || matchingCompleted`이며, 이미 반영한 예약·주문장·저장 결과는 남을 수 있다.
+     * 중단 전에 반영된 예약, 주문장 변경과 저장 결과는 남을 수 있다.
      *
      * @throws IllegalArgumentException 명령의 마켓이 worker와 다른 경우
      */
@@ -53,46 +53,46 @@ internal class MarketWorker(
         }
 
         val future = CompletableFuture<List<MatchingEvent>>()
-
         try {
-            executor.execute {
-                val previousFailure = failure.get()
-
-                if (previousFailure != null) {
-                    future.completeExceptionally(
-                        marketUnavailable(previousFailure),
-                    )
-                    return@execute
-                }
-
-                try {
-                    beforeMatching?.invoke()
-                } catch (error: Throwable) {
-                    future.completeExceptionally(error)
-                    return@execute
-                }
-
-                var matchingCompleted = false
-
-                try {
-                    val events = engine.process(command)
-                    matchingCompleted = true
-
-                    eventHandler(events)
-                    future.complete(events)
-                } catch (error: Throwable) {
-                    if (beforeMatching != null || matchingCompleted) {
-                        failure.compareAndSet(null, error)
-                    }
-
-                    future.completeExceptionally(error)
-                }
-            }
+            executor.execute { processQueuedCommand(command, beforeMatching, eventHandler, future) }
         } catch (error: RejectedExecutionException) {
             future.completeExceptionally(error)
         }
-
         return future
+    }
+
+    private fun processQueuedCommand(
+        command: MatchingCommand,
+        beforeMatching: (() -> Unit)?,
+        eventHandler: (List<MatchingEvent>) -> Unit,
+        future: CompletableFuture<List<MatchingEvent>>,
+    ) {
+        failure.get()?.let { cause ->
+            future.completeExceptionally(marketUnavailable(cause))
+            return
+        }
+        try {
+            beforeMatching?.invoke()
+        } catch (error: Throwable) {
+            future.completeExceptionally(error)
+            return
+        }
+
+        val events =
+            try {
+                engine.process(command)
+            } catch (error: Throwable) {
+                if (beforeMatching != null) failure.compareAndSet(null, error)
+                future.completeExceptionally(error)
+                return
+            }
+        try {
+            eventHandler(events)
+            future.complete(events)
+        } catch (error: Throwable) {
+            failure.compareAndSet(null, error)
+            future.completeExceptionally(error)
+        }
     }
 
     private fun marketUnavailable(cause: Throwable): RejectedExecutionException =

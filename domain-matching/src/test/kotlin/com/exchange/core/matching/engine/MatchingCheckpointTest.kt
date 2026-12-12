@@ -62,11 +62,18 @@ class MatchingCheckpointTest {
     }
 
     @Test
-    fun `invalid checkpoint book is rejected before the empty engine is changed`() {
+    fun `invalid second market leaves the engine empty and allows a checkpoint retry`() {
         val buy = MatchingCheckpoint.Order(OrderId("B"), UserId("buyer"), Side.BUY, Price(100), Quantity(1), Quantity(1))
         val sell = MatchingCheckpoint.Order(OrderId("S"), UserId("seller"), Side.SELL, Price(100), Quantity(1), Quantity(1))
+        val higherBid = buy.copy(orderId = OrderId("B2"), price = Price(101))
+        val lowerAsk = sell.copy(orderId = OrderId("S2"), price = Price(99))
+        val first = MatchingCheckpoint.Market(MarketId("first-market"), 1, listOf(buy))
         val invalid =
             listOf(
+                first,
+                MatchingCheckpoint.Market(market, 2, listOf(buy, higherBid)),
+                MatchingCheckpoint.Market(market, 2, listOf(sell, lowerAsk)),
+                MatchingCheckpoint.Market(market, 2, listOf(sell, buy.copy(price = Price(99)))),
                 MatchingCheckpoint.Market(market, 2, listOf(buy, sell)),
                 MatchingCheckpoint.Market(market, 2, listOf(buy, buy)),
                 MatchingCheckpoint.Market(market, 0, listOf(buy)),
@@ -74,9 +81,17 @@ class MatchingCheckpointTest {
             )
         for (entry in invalid) {
             val engine = MatchingEngine()
-            assertFailsWith<IllegalArgumentException> { engine.restoreActiveCheckpoint(MatchingCheckpoint(listOf(entry))) }
+            val pending = engine.prepareSubmit(order("B", Side.BUY, 100, 1).copy(marketId = first.marketId))
+
+            assertFailsWith<IllegalArgumentException> { engine.restoreActiveCheckpoint(MatchingCheckpoint(listOf(first, entry))) }
+            assertEquals(0L, engine.lastEngineSequence(first.marketId))
+            assertEquals(emptyList(), engine.restingOrders(first.marketId))
             assertEquals(0L, engine.lastEngineSequence(market))
             assertEquals(emptyList(), engine.restingOrders(market))
+            engine.validate(pending)
+
+            engine.restoreActiveCheckpoint(MatchingCheckpoint(listOf(first)))
+            assertEquals(buy.orderId, engine.restingOrders(first.marketId).single().orderId)
         }
     }
 

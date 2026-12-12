@@ -98,6 +98,36 @@ class MarketOrderMatchingTest {
     }
 
     @Test
+    fun `시장가 매도 수수료는 각 체결에서 버림하지 않고 가격이 다른 체결 대금을 합산해 계산한다`() {
+        val engine = engineWithBids(101L to 1L, 99L to 1L, 98L to 1L)
+        val command = marketOrder(Side.SELL, quantity = 3, feeRate = 10_000)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(Amount(298), ended.executedQuoteAmount)
+        assertEquals(Amount(2), ended.actualFee)
+        assertEquals(Quantity.ZERO, ended.remainingQuantity)
+        assertEquals(MarketOrderTerminationReason.QUANTITY_FILLED, ended.reason)
+        validate(events, command)
+    }
+
+    @Test
+    fun `수수료까지 예산을 모두 쓰면 다음 호가가 보호 범위 밖이어도 예산 소진으로 종료한다`() {
+        val engine = engineWithAsks(100L to 1L, 111L to 1L)
+        val command = marketOrder(Side.BUY, budget = 101, feeRate = 10_000)
+
+        val events = engine.process(command)
+
+        val ended = assertIs<MarketOrderTerminated>(events.last())
+        assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, ended.reason)
+        assertEquals(Amount.ZERO, ended.unusedQuoteBudget)
+        assertEquals(Amount(1), ended.actualFee)
+        assertEquals(OrderId("maker-1"), engine.restingOrders(marketId).single().orderId)
+        validate(events, command)
+    }
+
+    @Test
     fun `대금만 예산에 맞아도 수수료를 낼 수 없으면 maker를 보존한다`() {
         val engine = engineWithAsks(100L to 1L)
         val before = engine.restingOrders(marketId)

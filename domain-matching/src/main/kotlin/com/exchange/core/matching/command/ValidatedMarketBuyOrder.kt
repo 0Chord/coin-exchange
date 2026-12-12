@@ -13,26 +13,35 @@ internal class ValidatedMarketBuyOrder(
     protectionBasisPoints: Int,
     takerFeePartsPerMillion: Long,
 ) : ValidatedMarketOrder(market, Side.BUY, protectionBasisPoints, takerFeePartsPerMillion) {
-    /** 수량 step의 개수를 이진 탐색한다. */
+    /** 대금 기준 최대 수량이 수수료까지 포함해 예산을 넘을 때만 이진 탐색한다. */
     fun affordableQuantity(
         makerPrice: Price,
         makerQuantity: Quantity,
         previousQuote: Long,
     ): Quantity {
-        val budget = quoteBudget.value
         val quotePerStep =
             try {
                 quotePerStep(makerPrice)
             } catch (_: IllegalArgumentException) {
                 return Quantity.ZERO
             }
+        val maxSteps = minOf(makerQuantity.value / market.quantityStep, (quoteBudget.value - previousQuote) / quotePerStep)
+        if (maxSteps <= 0) return Quantity.ZERO
+        if (canAfford(previousQuote + maxSteps * quotePerStep)) return Quantity(maxSteps * market.quantityStep)
+        return searchAffordableQuantity(previousQuote, quotePerStep, maxSteps - 1)
+    }
+
+    private fun searchAffordableQuantity(
+        previousQuote: Long,
+        quotePerStep: Long,
+        maxSteps: Long,
+    ): Quantity {
         var lowerSteps = 0L
-        var upperSteps = minOf(makerQuantity.value / market.quantityStep, (budget - previousQuote) / quotePerStep)
+        var upperSteps = maxSteps
         while (lowerSteps < upperSteps) {
             val distance = upperSteps - lowerSteps
             val candidateSteps = lowerSteps + distance / 2 + distance % 2
-            val candidateQuote = previousQuote + candidateSteps * quotePerStep
-            if (cumulativeFee(candidateQuote) <= budget - candidateQuote) {
+            if (canAfford(previousQuote + candidateSteps * quotePerStep)) {
                 lowerSteps = candidateSteps
             } else {
                 upperSteps = candidateSteps - 1
@@ -51,16 +60,16 @@ internal class ValidatedMarketBuyOrder(
             } catch (_: IllegalArgumentException) {
                 return false
             }
-        val budget = quoteBudget.value
-        if (nextQuote > budget - executedQuote) return false
-        val candidateQuote = executedQuote + nextQuote
-        return cumulativeFee(candidateQuote) <= budget - candidateQuote
+        if (nextQuote > quoteBudget.value - executedQuote) return false
+        return canAfford(executedQuote + nextQuote)
     }
 
     fun unusedBudget(
         executedQuote: Long,
         actualFee: Long,
     ): Amount = Amount(quoteBudget.value - executedQuote - actualFee)
+
+    private fun canAfford(totalQuote: Long): Boolean = cumulativeFee(totalQuote) <= quoteBudget.value - totalQuote
 
     private fun quotePerStep(makerPrice: Price): Long = market.quoteAmount(makerPrice, Quantity(market.quantityStep)).value
 }

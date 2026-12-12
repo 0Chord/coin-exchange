@@ -47,7 +47,7 @@ flowchart LR
 | [OrderController](../app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 요청을 값·명령으로 바꾸고 응답으로 변환 | 입력 오류와 업무 거절·시스템 실패의 구분 |
 | [SubmitOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [CancelOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt) | 제출·취소 조율 | 예약·정산·해제 콜백을 언제 넘기는지 |
 | [MatchingCoordinator.process](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 실행기에 명령을 넘기고 발행·후속 작업과 응답 대기를 연결 | 발행 성공 전에는 후속 작업을 실행하지 않음 |
-| [MarketWorker.submit](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) | 같은 마켓의 큐·스레드·작업 순서와 실패 전달 | 사전 작업 실패와 엔진/후속 실패의 다른 처리 |
+| [MarketWorker.submit](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketWorker.kt) | 같은 마켓의 큐·스레드·작업 순서와 실패 전달 | 사전 작업 실패와 엔진/후속 실패의 다른 처리 |
 | [MatchingEngine](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt) | 가격·수량·상대·취소 가능 여부와 메모리 주문장 판단 | 수수료·DB 저장은 직접 수행하지 않음 |
 | [자금 예약](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt), [정산](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt), [예약 해제](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 도메인 계산과 포트 호출·트랜잭션을 연결 | 트랜잭션 안에서 함께 변경하는 DB 상태 |
 
@@ -128,7 +128,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 | 예약 해제 실패 | 정상 완료 응답 | 해제 DB 작업은 롤백하지만 앞선 주문장 제거·이벤트 저장은 남을 수 있음 | #22, #23 |
 | HTTP 결과 대기 3초 초과 | 호출자의 결과 대기 | worker를 취소하거나 DB를 롤백하지 않음. 계속 진행할 수 있어 결과 미확정 | #20, #23 |
 
-마켓 실패 전환의 코드 조건은 `beforeMatching != null || matchingCompleted`다. 사전 작업 실패는 별도 catch에서 요청만 실패시킨다. 사전 작업 없이 엔진이 거절한 경우까지 무조건 마켓을 중단한다고 일반화하지 않는다. 실패한 마켓의 후속 큐 작업도 거부하지만 다른 마켓은 독립적으로 처리한다.
+`MarketWorker.processQueuedCommand`는 사전 작업이 실패하거나 사전 작업 없이 엔진이 명령을 거절하면 그 요청만 실패시킨다. 사전 작업 성공 뒤 엔진이 실패하거나 매칭 후 이벤트 처리가 실패하면 해당 마켓의 대기 중인 명령과 신규 명령을 거절한다. 다른 마켓은 계속 처리한다.
 
 현재 자동 보상·재처리·재시작 복구를 제공한다는 근거는 없다. 필요한 보장 변경은 별도 범위로 정하며 이 문서 정리에서 추가하지 않는다.
 

@@ -1,19 +1,60 @@
 package com.exchange.core.matching.result
 
 import com.exchange.core.common.Amount
+import com.exchange.core.common.AssetId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.engine.MatchingEngine
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.OrderCancelled
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.market.MarketDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 
 class MatchingResultEngineIntegrationTest : MatchingResultTestFixture() {
+    @Test
+    fun `시장가 매도 합계가 같아도 가격 우선순위나 잔량과 종료 사유가 틀리면 등록하지 않는다`() {
+        val engine = MatchingEngine()
+        val state = MatchingResultState()
+        val firstBid = submit("B1", "U-B1", Side.BUY, 100, 1)
+        val secondBid = submit("B2", "U-B2", Side.BUY, 95, 1)
+        state.register("C1", firstBid, 1, 1, 1, engine.process(firstBid))
+        state.register("C2", secondBid, 1, 2, 2, engine.process(secondBid))
+        val sell =
+            submit("S1", "U-S1", Side.SELL, 100, 3).copy(
+                orderType = OrderType.MARKET,
+                timeInForce = TimeInForce.IOC,
+                price = null,
+                marketDefinition = MarketDefinition(market, AssetId("BTC"), AssetId("USDT"), 0, marketOrderProtectionBps = 1_000),
+                takerFeePartsPerMillion = 0,
+            )
+        val events = engine.process(sell)
+        val first = assertIs<TradeExecuted>(events[0])
+        val second = assertIs<TradeExecuted>(events[1])
+        val end = assertIs<MarketOrderTerminated>(events.last())
+
+        val reversed = listOf(second.copy(engineSequence = 3), first.copy(engineSequence = 4), end.copy(referencePrice = second.price))
+        assertRejectedWithoutChanges(state) { state.register("C3", sell, 3, 3, 5, reversed) }
+        for (invalid in listOf(
+            end.copy(referencePrice = second.price),
+            end.copy(remainingQuantity = Quantity(2)),
+            end.copy(reason = MarketOrderTerminationReason.QUANTITY_FILLED),
+        )) {
+            assertRejectedWithoutChanges(state) { state.register("C3", sell, 3, 3, 5, listOf(first, second, invalid)) }
+        }
+        assertEquals(events, state.register("C3", sell, 3, 3, 5, events).events)
+    }
+
     @Test
     fun `잘못된 지정가는 엔진과 결과 등록에서 각각 거절되고 같은 주문 ID와 순번을 다시 쓸 수 있다`() {
         val engine = MatchingEngine()

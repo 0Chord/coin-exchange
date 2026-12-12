@@ -17,7 +17,7 @@
 | --- | --- |
 | domain-trading · [ReservedMatchingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L14) | 입력 검사, 중복·순서, 전체 결과·활성 원본·진행·용량의 단일 소유자. private MatchingEngine 하나를 동기 호출 |
 | domain-trading · [설정과 불변 값](../domain-trading/src/main/kotlin/com/exchange/core/trading/MatchingIntakeValues.kt#L76), [입력·결과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/MatchingInputValidation.kt#L20) | 전체 배치·정책·한도 고정, 최초 예약 재계산 대조. 잔고·DB를 조회하지 않음 |
-| domain-matching · [제한 매칭 후보](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt#L147) | 가격·FIFO로 제한 후보 계산, 유효 후보의 실제 주문장 반영 |
+| domain-matching · [제한 매칭 후보](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt#L163) | 가격·FIFO로 제한 후보 계산, 유효 후보의 실제 주문장 반영 |
 | app-api/history · [MatchingRoleSnapshotCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodec.kt#L36) | 매칭 전용 v1 복구 bytes의 쓰기·읽기와 관계 검사. 매 주문 처리의 자동 저장 호출이 아님 |
 
 ```mermaid
@@ -37,7 +37,7 @@ flowchart TD
 수량 단위1·수수료0의 예다. S1 SELL1@90을 입력1로, S2 SELL1@95를 입력2로 적용하면 엔진 사건1·2가 생긴다. 새 입력3은 B BUY3@100이다.
 
 1. [apply](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L61)가 owner와 고정 stream을 확인한다. 이미 적용한 입력은 보존 원문 비교 또는 PRUNED로 끝내고, 앞 입력이 빠지면 GAP이다. 다음 신규 입력만 고정 context·파생 ID·순수 예약 계산·source 증가를 검사한다.
-2. [제한 매칭 후보](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt#L147)가 S1→S2를 읽어 fills와 events를 만든다. 실제 maker 잔량·book·seen ID·엔진 순번은 아직 그대로다. 후보는 Trade90×1(event3), Trade95×1(event4), BUY잔량1 대기(event5)다. 엔진 token·기준 순번과 값 목록을 가진 로컬 후보이며 wire/snapshot 형식이 아니다.
+2. [제한 매칭 후보](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt#L163)가 S1→S2를 읽어 fills와 events를 만든다. 실제 maker 잔량·book·seen ID·엔진 순번은 아직 그대로다. 후보는 Trade90×1(event3), Trade95×1(event4), BUY잔량1 대기(event5)다. 엔진 token·기준 순번과 값 목록을 가진 로컬 후보이며 wire/snapshot 형식이 아니다.
 3. [matched / effects](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L618)가 각 maker의 자기 승인 원본과 전후 수량을 붙인다. B는3→1 RESTING, S1/S2는각1→0 TERMINAL이다. 결과는 resultSequence3, engineBefore2/After5, eventCount3이다.
 4. 적용 후 활성 수는 현재2−종료maker2+새대기1=1이다. 단일 결과와 현재 누적 보존 예산도 검사한다. 여기까지 실제 상태는 그대로다.
 5. [실제 반영 블록](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L155)에서 engine.apply(plan)을 호출한다. 엔진은 발급자·현재 기준·maker/FIFO/index·수량·사건을 검사한 뒤 S1/S2를 차감·제거하고 B잔량1을 넣어 engine5를 기록한다.

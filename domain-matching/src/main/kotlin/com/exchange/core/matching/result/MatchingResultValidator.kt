@@ -121,61 +121,80 @@ object MatchingResultValidator {
         command: SubmitOrderCommand,
         events: List<MatchingEvent>,
     ) {
-        val limitOrder =
-            try {
-                ValidatedLimitOrder.from(command)
-            } catch (_: IllegalArgumentException) {
-                if (command.price == null || command.quantity == null) {
-                    invalidResult("지정가 주문의 가격·수량이 잘못됐습니다")
-                }
-                invalidResult("지정가에 시장가 예산이 포함됐습니다")
-            }
+        val limitOrder = validatedLimitOrder(command)
         requireResult(!limitOrder.isImmediate || events.last() is LimitOrderTerminated, "지정가 즉시 주문 결과에 종료 이벤트가 없습니다")
+
+        val lastIndex = events.lastIndex
         var totalQuantity = 0L
         events.forEachIndexed { index, event ->
-            when (event) {
-                is TradeExecuted -> {
-                    requireResult(
-                        event.takerOrderId == command.orderId && event.takerUserId == command.userId && event.side == command.side,
-                        "체결의 taker 정보가 원본 제출과 다릅니다",
-                    )
-                    requireResult(event.makerOrderId != command.orderId && event.quantity.value > 0, "체결 상대 또는 수량이 잘못됐습니다")
-                    requireResult(
-                        limitOrder.allowsExecutionPrice(event.price),
-                        "체결가가 지정가 조건을 위반합니다",
-                    )
-                    totalQuantity = exactAdd(totalQuantity, event.quantity.value)
+            val quantity =
+                when (event) {
+                    is TradeExecuted -> validatedLimitFillQuantity(command, limitOrder, event)
+                    is OrderEnteredBook -> validatedRestingQuantity(command, limitOrder, event, index == lastIndex)
+                    is LimitOrderTerminated -> validatedCancelledQuantity(command, limitOrder, event, index == lastIndex, totalQuantity)
+                    else -> invalidResult("제출 결과에 취소 이벤트가 포함됐습니다")
                 }
-
-                is OrderEnteredBook -> {
-                    requireResult(!limitOrder.isImmediate && index == events.lastIndex, "잔량 대기는 GTC 결과의 마지막 이벤트여야 합니다")
-                    requireResult(
-                        event.orderId == command.orderId && event.userId == command.userId && event.side == command.side &&
-                            event.price == limitOrder.price && event.remainingQuantity.value > 0,
-                        "잔량 대기 정보가 원본 제출과 다릅니다",
-                    )
-                    totalQuantity = exactAdd(totalQuantity, event.remainingQuantity.value)
-                }
-
-                is LimitOrderTerminated -> {
-                    requireResult(
-                        limitOrder.isImmediate && event.timeInForce == limitOrder.timeInForce && index == events.lastIndex &&
-                            event.orderId == command.orderId && event.filledQuantity.value == totalQuantity,
-                        "지정가 즉시 주문 종료가 원본 제출·체결과 다릅니다",
-                    )
-                    requireResult(
-                        !limitOrder.isFillOrKill || event.filledQuantity.isZero() || event.cancelledQuantity.isZero(),
-                        "지정가 FOK는 일부만 체결할 수 없습니다",
-                    )
-                    totalQuantity = exactAdd(totalQuantity, event.cancelledQuantity.value)
-                }
-
-                else -> {
-                    requireResult(false, "제출 결과에 취소 이벤트가 포함됐습니다")
-                }
-            }
+            totalQuantity = exactAdd(totalQuantity, quantity.value)
         }
         requireResult(totalQuantity == limitOrder.quantity.value, "체결 수량과 잔량의 합이 원수량과 다릅니다")
+    }
+
+    private fun validatedLimitOrder(command: SubmitOrderCommand): ValidatedLimitOrder =
+        try {
+            ValidatedLimitOrder.from(command)
+        } catch (_: IllegalArgumentException) {
+            if (command.price == null || command.quantity == null) {
+                invalidResult("지정가 주문의 가격·수량이 잘못됐습니다")
+            }
+            invalidResult("지정가에 시장가 예산이 포함됐습니다")
+        }
+
+    private fun validatedLimitFillQuantity(
+        command: SubmitOrderCommand,
+        limitOrder: ValidatedLimitOrder,
+        trade: TradeExecuted,
+    ): Quantity {
+        requireResult(
+            trade.takerOrderId == command.orderId && trade.takerUserId == command.userId && trade.side == command.side,
+            "체결의 taker 정보가 원본 제출과 다릅니다",
+        )
+        requireResult(trade.makerOrderId != command.orderId && trade.quantity.value > 0, "체결 상대 또는 수량이 잘못됐습니다")
+        requireResult(limitOrder.allowsExecutionPrice(trade.price), "체결가가 지정가 조건을 위반합니다")
+        return trade.quantity
+    }
+
+    private fun validatedRestingQuantity(
+        command: SubmitOrderCommand,
+        limitOrder: ValidatedLimitOrder,
+        event: OrderEnteredBook,
+        isLast: Boolean,
+    ): Quantity {
+        requireResult(!limitOrder.isImmediate && isLast, "잔량 대기는 GTC 결과의 마지막 이벤트여야 합니다")
+        requireResult(
+            event.orderId == command.orderId && event.userId == command.userId && event.side == command.side &&
+                event.price == limitOrder.price && event.remainingQuantity.value > 0,
+            "잔량 대기 정보가 원본 제출과 다릅니다",
+        )
+        return event.remainingQuantity
+    }
+
+    private fun validatedCancelledQuantity(
+        command: SubmitOrderCommand,
+        limitOrder: ValidatedLimitOrder,
+        ended: LimitOrderTerminated,
+        isLast: Boolean,
+        filledQuantity: Long,
+    ): Quantity {
+        requireResult(
+            limitOrder.isImmediate && ended.timeInForce == limitOrder.timeInForce && isLast &&
+                ended.orderId == command.orderId && ended.filledQuantity.value == filledQuantity,
+            "지정가 즉시 주문 종료가 원본 제출·체결과 다릅니다",
+        )
+        requireResult(
+            !limitOrder.isFillOrKill || ended.filledQuantity.isZero() || ended.cancelledQuantity.isZero(),
+            "지정가 FOK는 일부만 체결할 수 없습니다",
+        )
+        return ended.cancelledQuantity
     }
 
     private fun validateMarketSubmit(
@@ -205,33 +224,18 @@ object MatchingResultValidator {
             "시장가 종료 대상이 원본 제출과 다릅니다",
         )
         ended.referencePrice?.let { reference -> market.requireOrderUnits(reference, Quantity.ZERO) }
+
         var totalQuantity = 0L
         var totalQuote = 0L
-        var previousPrice: Price? = null
+        var previousTrade: TradeExecuted? = null
         for (index in 0 until events.lastIndex) {
-            val event = events[index]
-            requireResult(event is TradeExecuted, "시장가 결과에 체결 이외의 중간 이벤트가 있습니다")
-            val trade = event as TradeExecuted
-            requireResult(
-                trade.takerOrderId == command.orderId && trade.takerUserId == command.userId && trade.side == command.side &&
-                    trade.makerOrderId != command.orderId && trade.quantity.value > 0,
-                "시장가 체결의 주문 정보 또는 수량이 잘못됐습니다",
-            )
-            market.requireOrderUnits(trade.price, trade.quantity)
-            val reference = ended.referencePrice
-            requireResult(reference != null && validatedOrder.isPriceProtected(reference, trade.price), "시장가 체결이 가격 보호를 벗어났습니다")
-            if (previousPrice == null) {
-                requireResult(trade.price == reference, "시장가 기준은 최초 체결의 최우선 호가여야 합니다")
-            } else {
-                requireResult(
-                    if (command.side == Side.BUY) trade.price >= previousPrice else trade.price <= previousPrice,
-                    "시장가 체결 가격 우선순위가 잘못됐습니다",
-                )
-            }
-            previousPrice = trade.price
+            val trade = events[index] as? TradeExecuted ?: invalidResult("시장가 결과에 체결 이외의 중간 이벤트가 있습니다")
+            validateMarketTrade(command, validatedOrder, trade, ended.referencePrice, previousTrade)
+            previousTrade = trade
             totalQuantity = exactAdd(totalQuantity, trade.quantity.value)
             totalQuote = exactAdd(totalQuote, market.quoteAmount(trade.price, trade.quantity).value)
         }
+
         val actualFee = Amount(validatedOrder.cumulativeFee(totalQuote))
         requireResult(
             ended.executedQuantity.value == totalQuantity && ended.executedQuoteAmount.value == totalQuote &&
@@ -239,35 +243,68 @@ object MatchingResultValidator {
             "시장가 종료 합계가 체결 목록 또는 누적 수수료와 다릅니다",
         )
         when (validatedOrder) {
-            is ValidatedMarketBuyOrder -> {
-                val unused = ended.unusedQuoteBudget
-                if (ended.remainingQuantity != null || unused == null) {
-                    invalidResult("예산형 매수에 수량 잔량이 있거나 반환 예산이 없습니다")
-                }
-                requireResult(
-                    exactAdd(exactAdd(totalQuote, actualFee.value), unused.value) == validatedOrder.quoteBudget.value,
-                    "시장가 매수 예산이 보존되지 않습니다",
-                )
-                requireResult(ended.reason != MarketOrderTerminationReason.QUANTITY_FILLED, "예산형 매수를 수량 전량 체결로 표시할 수 없습니다")
-            }
-
-            is ValidatedMarketSellOrder -> {
-                val remaining = ended.remainingQuantity
-                if (ended.unusedQuoteBudget != null || remaining == null) {
-                    invalidResult("수량형 매도에 예산 잔량이 있거나 수량 잔량이 없습니다")
-                }
-                market.requireQuantityUnits(remaining)
-                requireResult(
-                    exactAdd(totalQuantity, remaining.value) == validatedOrder.quantity.value,
-                    "시장가 매도 수량이 보존되지 않습니다",
-                )
-                requireResult(
-                    (ended.reason == MarketOrderTerminationReason.QUANTITY_FILLED) == remaining.isZero() &&
-                        ended.reason != MarketOrderTerminationReason.BUDGET_EXHAUSTED,
-                    "수량형 매도의 종료 이유와 잔량이 다릅니다",
-                )
-            }
+            is ValidatedMarketBuyOrder -> validateMarketBuyBudget(validatedOrder, ended)
+            is ValidatedMarketSellOrder -> validateMarketSellQuantity(validatedOrder, ended)
         }
+        validateMarketTerminationReason(ended)
+    }
+
+    private fun validateMarketTrade(
+        command: SubmitOrderCommand,
+        order: ValidatedMarketOrder,
+        trade: TradeExecuted,
+        reference: Price?,
+        previousTrade: TradeExecuted?,
+    ) {
+        requireResult(
+            trade.takerOrderId == command.orderId && trade.takerUserId == command.userId && trade.side == command.side &&
+                trade.makerOrderId != command.orderId && trade.quantity.value > 0,
+            "시장가 체결의 주문 정보 또는 수량이 잘못됐습니다",
+        )
+        order.market.requireOrderUnits(trade.price, trade.quantity)
+        requireResult(reference != null && order.isPriceProtected(reference, trade.price), "시장가 체결이 가격 보호를 벗어났습니다")
+        if (previousTrade == null) {
+            requireResult(trade.price == reference, "시장가 기준은 최초 체결의 최우선 호가여야 합니다")
+            return
+        }
+        requireResult(
+            if (command.side == Side.BUY) trade.price >= previousTrade.price else trade.price <= previousTrade.price,
+            "시장가 체결 가격 우선순위가 잘못됐습니다",
+        )
+    }
+
+    private fun validateMarketBuyBudget(
+        order: ValidatedMarketBuyOrder,
+        ended: MarketOrderTerminated,
+    ) {
+        val unused = ended.unusedQuoteBudget
+        if (ended.remainingQuantity != null || unused == null) {
+            invalidResult("예산형 매수에 수량 잔량이 있거나 반환 예산이 없습니다")
+        }
+        val spent = exactAdd(ended.executedQuoteAmount.value, ended.actualFee.value)
+        requireResult(exactAdd(spent, unused.value) == order.quoteBudget.value, "시장가 매수 예산이 보존되지 않습니다")
+        requireResult(ended.reason != MarketOrderTerminationReason.QUANTITY_FILLED, "예산형 매수를 수량 전량 체결로 표시할 수 없습니다")
+    }
+
+    private fun validateMarketSellQuantity(
+        order: ValidatedMarketSellOrder,
+        ended: MarketOrderTerminated,
+    ) {
+        val remaining = ended.remainingQuantity
+        if (ended.unusedQuoteBudget != null || remaining == null) {
+            invalidResult("수량형 매도에 예산 잔량이 있거나 수량 잔량이 없습니다")
+        }
+        order.market.requireQuantityUnits(remaining)
+        requireResult(exactAdd(ended.executedQuantity.value, remaining.value) == order.quantity.value, "시장가 매도 수량이 보존되지 않습니다")
+        requireResult(
+            (ended.reason == MarketOrderTerminationReason.QUANTITY_FILLED) == remaining.isZero() &&
+                ended.reason != MarketOrderTerminationReason.BUDGET_EXHAUSTED,
+            "수량형 매도의 종료 이유와 잔량이 다릅니다",
+        )
+    }
+
+    private fun validateMarketTerminationReason(ended: MarketOrderTerminated) {
+        val totalQuantity = ended.executedQuantity.value
         requireResult(
             ended.referencePrice != null || (totalQuantity == 0L && ended.reason == MarketOrderTerminationReason.NO_LIQUIDITY),
             "기준 호가가 없는 시장가의 종료 상태가 잘못됐습니다",

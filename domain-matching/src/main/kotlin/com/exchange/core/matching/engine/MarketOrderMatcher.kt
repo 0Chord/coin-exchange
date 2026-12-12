@@ -27,61 +27,37 @@ internal class MarketOrderMatcher {
     ): BoundedSubmitPreparation {
         if (baseSequence == Long.MAX_VALUE) return BoundedSubmitPreparation.SequenceExhausted
         val market = marketOrder.market
+        val buy = marketOrder as? ValidatedMarketBuyOrder
+        val sell = marketOrder as? ValidatedMarketSellOrder
         val draft = SubmitOrderPlanBuilder(command, baseSequence, maxEvents, planToken)
         var executedQuantity = 0L
         var executedQuote = 0L
-        var actualFee = 0L
+        var buyFee = 0L
         var referencePrice: Price? = null
+        var reason: MarketOrderTerminationReason? = null
         val makers = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
 
-        val reason: MarketOrderTerminationReason
-        while (true) {
-            when (marketOrder) {
-                is ValidatedMarketBuyOrder -> {
-                    if (marketOrder.unusedBudget(executedQuote, actualFee).isZero()) {
-                        reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
-                        break
-                    }
-                }
-
-                is ValidatedMarketSellOrder -> {
-                    if (executedQuantity == marketOrder.quantity.value) {
-                        reason = MarketOrderTerminationReason.QUANTITY_FILLED
-                        break
-                    }
-                }
-            }
-            if (!makers.hasNext()) {
-                reason = MarketOrderTerminationReason.NO_LIQUIDITY
-                break
-            }
+        while (reason == null && makers.hasNext()) {
             val maker = makers.next()
             market.requireOrderUnits(maker.price, maker.remainingQuantity)
-            if (referencePrice == null) referencePrice = maker.price
+            referencePrice = referencePrice ?: maker.price
             if (!marketOrder.isPriceProtected(referencePrice, maker.price)) {
                 reason = MarketOrderTerminationReason.PRICE_PROTECTION
                 break
             }
-            val quantity =
-                when (marketOrder) {
-                    is ValidatedMarketBuyOrder -> marketOrder.affordableQuantity(maker.price, maker.remainingQuantity, executedQuote)
-                    is ValidatedMarketSellOrder -> minOf(Quantity(marketOrder.quantity.value - executedQuantity), maker.remainingQuantity)
-                }
+            val quantity = executableQuantity(marketOrder, maker, executedQuantity, executedQuote)
             if (quantity.isZero()) {
                 reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
                 break
             }
-            val failure = draft.appendTrade(maker, quantity)
-            if (failure != null) return failure
+            draft.appendTrade(maker, quantity)?.let { return it }
             val quoteAmount = market.quoteAmount(maker.price, quantity)
             executedQuote = Math.addExact(executedQuote, quoteAmount.value)
             executedQuantity = Math.addExact(executedQuantity, quantity.value)
-            actualFee = marketOrder.cumulativeFee(executedQuote)
-            if (quantity < maker.remainingQuantity && marketOrder is ValidatedMarketBuyOrder) {
-                reason = MarketOrderTerminationReason.BUDGET_EXHAUSTED
-                break
-            }
+            buyFee = buy?.cumulativeFee(executedQuote) ?: 0L
+            reason = completionAfterFill(marketOrder, executedQuantity, executedQuote, buyFee, quantity < maker.remainingQuantity)
         }
+
         val failure =
             draft.appendEvent { sequence ->
                 MarketOrderTerminated(
@@ -90,18 +66,49 @@ internal class MarketOrderMatcher {
                     orderId = command.orderId,
                     userId = command.userId,
                     side = command.side,
-                    reason = reason,
+                    reason = reason ?: MarketOrderTerminationReason.NO_LIQUIDITY,
                     executedQuantity = Quantity(executedQuantity),
                     executedQuoteAmount = Amount(executedQuote),
-                    actualFee = Amount(actualFee),
-                    remainingQuantity = (marketOrder as? ValidatedMarketSellOrder)?.let { Quantity(it.quantity.value - executedQuantity) },
-                    unusedQuoteBudget = (marketOrder as? ValidatedMarketBuyOrder)?.unusedBudget(executedQuote, actualFee),
+                    actualFee = Amount(sell?.cumulativeFee(executedQuote) ?: buyFee),
+                    remainingQuantity = sell?.let { Quantity(it.quantity.value - executedQuantity) },
+                    unusedQuoteBudget = buy?.unusedBudget(executedQuote, buyFee),
                     referencePrice = referencePrice,
                 )
             }
-        if (failure != null) return failure
-        return draft.build(Quantity.ZERO)
+        return failure ?: draft.build(Quantity.ZERO)
     }
+
+    private fun executableQuantity(
+        order: ValidatedMarketOrder,
+        maker: BookOrder,
+        executedQuantity: Long,
+        executedQuote: Long,
+    ): Quantity =
+        when (order) {
+            is ValidatedMarketBuyOrder -> order.affordableQuantity(maker.price, maker.remainingQuantity, executedQuote)
+            is ValidatedMarketSellOrder -> minOf(Quantity(order.quantity.value - executedQuantity), maker.remainingQuantity)
+        }
+
+    private fun completionAfterFill(
+        order: ValidatedMarketOrder,
+        executedQuantity: Long,
+        executedQuote: Long,
+        buyFee: Long,
+        partialMaker: Boolean,
+    ): MarketOrderTerminationReason? =
+        when (order) {
+            is ValidatedMarketBuyOrder -> {
+                if (partialMaker || order.unusedBudget(executedQuote, buyFee).isZero()) {
+                    MarketOrderTerminationReason.BUDGET_EXHAUSTED
+                } else {
+                    null
+                }
+            }
+
+            is ValidatedMarketSellOrder -> {
+                if (executedQuantity == order.quantity.value) MarketOrderTerminationReason.QUANTITY_FILLED else null
+            }
+        }
 
     /** 준비한 체결·합계는 직접 대조하고, 마지막 경계에서만 추가 체결 가능성을 확인한다. */
     fun validate(
@@ -121,28 +128,7 @@ internal class MarketOrderMatcher {
         )
         val ended = plan.events.last() as MarketOrderTerminated
         val makerCursor = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
-        val makers = if (plan.fills.size > 1) hashSetOf<OrderId>() else null
-        var filledQuantity = 0L
-        var referencePrice: Price? = null
-        var partialMaker: BookOrder? = null
-        for ((index, fill) in plan.fills.withIndex()) {
-            val maker = fill.currentMaker(book, makerCursor, makers, command.orderId)
-            check(fill.side != command.side && fill.filledQuantity.value > 0 && fill.filledQuantity <= fill.remainingQuantity) {
-                "invalid market matching fill"
-            }
-            if (marketOrder is ValidatedMarketSellOrder) {
-                val remaining = marketOrder.quantity.value - filledQuantity
-                check(fill.filledQuantity.value == minOf(remaining, fill.remainingQuantity.value)) { "invalid market sell quantity" }
-            }
-            if (fill.filledQuantity < fill.remainingQuantity) {
-                check(index == plan.fills.lastIndex) { "matching plan skips a partially filled maker" }
-                partialMaker = maker
-            }
-            if (referencePrice == null) referencePrice = maker.price
-            filledQuantity = Math.addExact(filledQuantity, fill.filledQuantity.value)
-            val event = plan.events[index] as TradeExecuted
-            check(fill.matchesTrade(event)) { "matching plan event does not match maker change" }
-        }
+        val partialMaker = validateFills(plan, marketOrder, book, makerCursor)
         if (ended.remainingQuantity?.isZero() == true) return
         if (ended.unusedQuoteBudget?.isZero() == true) {
             check(ended.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) { "invalid exhausted market budget reason" }
@@ -150,15 +136,62 @@ internal class MarketOrderMatcher {
         }
 
         val boundaryMaker = partialMaker ?: if (makerCursor.hasNext()) makerCursor.next() else null
+        validateBoundary(marketOrder, ended, plan.fills.firstOrNull()?.price, boundaryMaker)
+    }
+
+    private fun validateFills(
+        plan: SubmitOrderPlan,
+        marketOrder: ValidatedMarketOrder,
+        book: OrderBook?,
+        makerCursor: Iterator<BookOrder>,
+    ): BookOrder? {
+        val command = plan.command
+        val seenMakers = if (plan.fills.size > 1) HashSet.newHashSet<OrderId>(plan.fills.size) else null
+        var filledQuantity = 0L
+        var partialMaker: BookOrder? = null
+        for ((index, fill) in plan.fills.withIndex()) {
+            val maker = fill.currentMaker(book, makerCursor, seenMakers, command.orderId)
+            validateFillQuantity(marketOrder, fill, filledQuantity)
+            if (fill.filledQuantity < fill.remainingQuantity) {
+                check(index == plan.fills.lastIndex) { "matching plan skips a partially filled maker" }
+                partialMaker = maker
+            }
+            filledQuantity = Math.addExact(filledQuantity, fill.filledQuantity.value)
+            val event = plan.events[index] as TradeExecuted
+            check(fill.matchesTrade(event)) { "matching plan event does not match maker change" }
+        }
+        return partialMaker
+    }
+
+    private fun validateFillQuantity(
+        order: ValidatedMarketOrder,
+        fill: MakerFill,
+        filledQuantity: Long,
+    ) {
+        check(fill.side != order.side && fill.filledQuantity.value > 0 && fill.filledQuantity <= fill.remainingQuantity) {
+            "invalid market matching fill"
+        }
+        if (order is ValidatedMarketSellOrder) {
+            val remaining = order.quantity.value - filledQuantity
+            check(fill.filledQuantity.value == minOf(remaining, fill.remainingQuantity.value)) { "invalid market sell quantity" }
+        }
+    }
+
+    private fun validateBoundary(
+        marketOrder: ValidatedMarketOrder,
+        ended: MarketOrderTerminated,
+        firstFillPrice: Price?,
+        boundaryMaker: BookOrder?,
+    ) {
         if (boundaryMaker == null) {
-            check(ended.reason == MarketOrderTerminationReason.NO_LIQUIDITY && ended.referencePrice == referencePrice) {
+            check(ended.reason == MarketOrderTerminationReason.NO_LIQUIDITY && ended.referencePrice == firstFillPrice) {
                 "market matching liquidity boundary changed"
             }
             return
         }
         val market = marketOrder.market
         market.requireOrderUnits(boundaryMaker.price, boundaryMaker.remainingQuantity)
-        if (referencePrice == null) referencePrice = boundaryMaker.price
+        val referencePrice = firstFillPrice ?: boundaryMaker.price
         check(ended.referencePrice == referencePrice) { "market matching reference price changed" }
         if (!marketOrder.isPriceProtected(referencePrice, boundaryMaker.price)) {
             check(ended.reason == MarketOrderTerminationReason.PRICE_PROTECTION) { "market matching protection boundary changed" }

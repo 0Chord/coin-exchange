@@ -58,35 +58,51 @@ class MatchingEngine {
         for (market in checkpoint.markets) {
             require(market.lastEngineSequence > 0) { "checkpoint market sequence must be positive" }
             require(restoredSequences.put(market.marketId, market.lastEngineSequence) == null) { "duplicate checkpoint market" }
-            val book = OrderBook()
-            val identities = hashSetOf<OrderId>()
-            var previous: MatchingCheckpoint.Order? = null
-            for (order in market.orders) {
-                require(identities.add(order.orderId)) { "duplicate checkpoint resting order" }
-                previous?.let {
-                    require(it.side != Side.SELL || order.side == Side.SELL) { "checkpoint bids must precede asks" }
-                    if (it.side == order.side) {
-                        require(if (order.side == Side.BUY) it.price >= order.price else it.price <= order.price) {
-                            "checkpoint price priority is invalid"
-                        }
-                    }
-                }
-                book.addRestingOrder(
-                    BookOrder(order.orderId, order.userId, order.side, order.price, order.originalQuantity, order.remainingQuantity),
-                )
-                previous = order
-            }
-            val bid = book.bestBid()
-            val ask = book.bestAsk()
-            require(bid == null || ask == null || bid < ask) { "checkpoint contains crossed books" }
-            restoredBooks[market.marketId] = book
-            if (identities.isNotEmpty()) restoredIdentities[market.marketId] = identities
+            val orderIds = HashSet.newHashSet<OrderId>(market.orders.size)
+            restoredBooks[market.marketId] = restoreOrderBook(market.orders, orderIds)
+            if (orderIds.isNotEmpty()) restoredIdentities[market.marketId] = orderIds
         }
         orderBooks.putAll(restoredBooks)
         lastEngineSequences.putAll(restoredSequences)
         seenOrderIds.putAll(restoredIdentities)
         planToken = Any()
         checkpointRestored = true
+    }
+
+    private fun restoreOrderBook(
+        orders: List<MatchingCheckpoint.Order>,
+        orderIds: MutableSet<OrderId>,
+    ): OrderBook {
+        val book = OrderBook()
+        var previous: MatchingCheckpoint.Order? = null
+        for (order in orders) {
+            require(orderIds.add(order.orderId)) { "duplicate checkpoint resting order" }
+            if (previous != null) requireCheckpointPriority(previous, order)
+            book.addRestingOrder(
+                BookOrder(order.orderId, order.userId, order.side, order.price, order.originalQuantity, order.remainingQuantity),
+            )
+            previous = order
+        }
+        val bid = book.bestBid()
+        val ask = book.bestAsk()
+        require(bid == null || ask == null || bid < ask) { "checkpoint contains crossed books" }
+        return book
+    }
+
+    private fun requireCheckpointPriority(
+        previous: MatchingCheckpoint.Order,
+        order: MatchingCheckpoint.Order,
+    ) {
+        if (previous.side != order.side) {
+            require(previous.side == Side.BUY && order.side == Side.SELL) { "checkpoint bids must precede asks" }
+            return
+        }
+        val inPriceOrder =
+            when (order.side) {
+                Side.BUY -> previous.price >= order.price
+                Side.SELL -> previous.price <= order.price
+            }
+        require(inPriceOrder) { "checkpoint price priority is invalid" }
     }
 
     fun process(command: MatchingCommand): List<MatchingEvent> =
