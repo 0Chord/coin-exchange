@@ -128,6 +128,32 @@ class MarketOrderMatchingTest {
     }
 
     @Test
+    fun `최대 대금을 체결해도 예산이 남으면 다음 호가와 maker 잔량으로 종료 이유를 구분한다`() {
+        val command = marketOrder(Side.BUY, budget = 5, feeRate = 1_000_000)
+        val cases =
+            listOf(
+                engineWithAsks(1L to 2L) to MarketOrderTerminationReason.NO_LIQUIDITY,
+                engineWithAsks(1L to 2L, 2L to 1L) to MarketOrderTerminationReason.PRICE_PROTECTION,
+                engineWithAsks(1L to 2L, 1L to 1L) to MarketOrderTerminationReason.BUDGET_EXHAUSTED,
+                engineWithAsks(1L to 3L) to MarketOrderTerminationReason.BUDGET_EXHAUSTED,
+            )
+        for ((engine, expectedReason) in cases) {
+            val before = engine.restingOrders(marketId)
+            val events = engine.process(command)
+
+            val ended = assertIs<MarketOrderTerminated>(events.last())
+            assertEquals(expectedReason, ended.reason)
+            assertEquals(Quantity(2), ended.executedQuantity)
+            assertEquals(Amount(2), ended.executedQuoteAmount)
+            assertEquals(Amount(2), ended.actualFee)
+            assertEquals(Amount(1), ended.unusedQuoteBudget)
+            val remaining = engine.restingOrders(marketId).sumOf { it.remainingQuantity.value }
+            assertEquals(before.sumOf { it.remainingQuantity.value } - 2, remaining)
+            validate(events, command)
+        }
+    }
+
+    @Test
     fun `대금만 예산에 맞아도 수수료를 낼 수 없으면 maker를 보존한다`() {
         val engine = engineWithAsks(100L to 1L)
         val before = engine.restingOrders(marketId)
@@ -300,7 +326,7 @@ class MarketOrderMatchingTest {
     }
 
     @Test
-    fun `예산으로 좁힌 탐색은 scale과 step과 누적 수수료에 관계없이 완전 탐색과 같다`() {
+    fun `시장에서 살 수 있는 최대 수량은 scale과 step과 누적 수수료에 관계없이 완전 탐색과 같다`() {
         val markets =
             listOf(
                 market,
@@ -357,6 +383,24 @@ class MarketOrderMatchingTest {
         assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, ended.reason)
         assertEquals(Quantity(2), engine.restingOrders(marketId).single().remainingQuantity)
         validate(events, command)
+    }
+
+    @Test
+    fun `역산한 최대 대금은 Long 최대 예산에서도 수수료를 더하면 예산 이내이고 한 단위만 늘려도 초과한다`() {
+        val denominator = BigInteger.valueOf(1_000_000L)
+        val budgets = listOf(1L, 2L, 5L, 99L, 100L, 101L, 999_999L, 1_000_000L, 1_000_001L, Long.MAX_VALUE - 1, Long.MAX_VALUE)
+        for (rate in listOf(0L, 1L, 9_999L, 10_000L, 333_333L, 500_000L, 999_999L, 1_000_000L)) {
+            fun totalSpend(quote: BigInteger): BigInteger = quote + quote * BigInteger.valueOf(rate) / denominator
+            for (budget in budgets) {
+                val command = marketOrder(Side.BUY, budget = budget, feeRate = rate)
+                val buy = assertIs<ValidatedMarketBuyOrder>(ValidatedMarketOrder.from(command))
+                val maximum = BigInteger.valueOf(buy.maximumQuote)
+                val message = "budget=$budget, feeRate=$rate, maximum=$maximum"
+
+                assertTrue(totalSpend(maximum) <= BigInteger.valueOf(budget), message)
+                assertTrue(totalSpend(maximum + BigInteger.ONE) > BigInteger.valueOf(budget), message)
+            }
+        }
     }
 
     @Test

@@ -107,7 +107,7 @@ internal class LimitOrderMatcher {
     ): Quantity {
         val command = plan.command
         var filled = 0L
-        val seenMakers = if (plan.fills.size > 1) hashSetOf<OrderId>() else null
+        val seenMakers = if (plan.fills.size > 1) HashSet.newHashSet<OrderId>(plan.fills.size) else null
         plan.fills.forEachIndexed { index, fill ->
             val maker = fill.currentMaker(book, makerCursor, seenMakers, command.orderId)
             check(

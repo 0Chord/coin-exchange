@@ -32,7 +32,7 @@ internal class MarketOrderMatcher {
         val draft = SubmitOrderPlanBuilder(command, baseSequence, maxEvents, planToken)
         var executedQuantity = 0L
         var executedQuote = 0L
-        var buyFee = 0L
+        var feeAtQuoteLimit = 0L
         var referencePrice: Price? = null
         var reason: MarketOrderTerminationReason? = null
         val makers = (book?.oppositeOrders(command.side) ?: emptySequence()).iterator()
@@ -54,10 +54,18 @@ internal class MarketOrderMatcher {
             val quoteAmount = market.quoteAmount(maker.price, quantity)
             executedQuote = Math.addExact(executedQuote, quoteAmount.value)
             executedQuantity = Math.addExact(executedQuantity, quantity.value)
-            buyFee = buy?.cumulativeFee(executedQuote) ?: 0L
-            reason = completionAfterFill(marketOrder, executedQuantity, executedQuote, buyFee, quantity < maker.remainingQuantity)
+            val atLimit = buy != null && executedQuote == buy.maximumQuote
+            if (atLimit) feeAtQuoteLimit = buy.cumulativeFee(executedQuote)
+            reason =
+                completionAfterFill(
+                    marketOrder,
+                    executedQuantity,
+                    partialMaker = quantity < maker.remainingQuantity,
+                    budgetSpent = atLimit && buy.unusedBudget(executedQuote, feeAtQuoteLimit).isZero(),
+                )
         }
 
+        val actualFee = if (buy != null && executedQuote == buy.maximumQuote) feeAtQuoteLimit else marketOrder.cumulativeFee(executedQuote)
         val failure =
             draft.appendEvent { sequence ->
                 MarketOrderTerminated(
@@ -69,9 +77,9 @@ internal class MarketOrderMatcher {
                     reason = reason ?: MarketOrderTerminationReason.NO_LIQUIDITY,
                     executedQuantity = Quantity(executedQuantity),
                     executedQuoteAmount = Amount(executedQuote),
-                    actualFee = Amount(sell?.cumulativeFee(executedQuote) ?: buyFee),
+                    actualFee = Amount(actualFee),
                     remainingQuantity = sell?.let { Quantity(it.quantity.value - executedQuantity) },
-                    unusedQuoteBudget = buy?.unusedBudget(executedQuote, buyFee),
+                    unusedQuoteBudget = buy?.unusedBudget(executedQuote, actualFee),
                     referencePrice = referencePrice,
                 )
             }
@@ -92,13 +100,12 @@ internal class MarketOrderMatcher {
     private fun completionAfterFill(
         order: ValidatedMarketOrder,
         executedQuantity: Long,
-        executedQuote: Long,
-        buyFee: Long,
         partialMaker: Boolean,
+        budgetSpent: Boolean,
     ): MarketOrderTerminationReason? =
         when (order) {
             is ValidatedMarketBuyOrder -> {
-                if (partialMaker || order.unusedBudget(executedQuote, buyFee).isZero()) {
+                if (partialMaker || budgetSpent) {
                     MarketOrderTerminationReason.BUDGET_EXHAUSTED
                 } else {
                     null

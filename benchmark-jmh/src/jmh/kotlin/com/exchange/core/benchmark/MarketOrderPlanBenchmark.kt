@@ -48,6 +48,9 @@ open class MarketOrderPlanBenchmark {
     @Param("0", "100")
     var lastMakerRemainder: Long = 0
 
+    @Param("false")
+    var samePrice: Boolean = false
+
     private lateinit var engine: MatchingEngine
     private lateinit var command: SubmitOrderCommand
     private lateinit var plan: SubmitOrderPlan
@@ -59,7 +62,8 @@ open class MarketOrderPlanBenchmark {
         val makerSide = if (side == Side.BUY) Side.SELL else Side.BUY
         var quote = 0L
         repeat(makerCount) { index ->
-            val price = if (side == Side.BUY) 100L + index else 100L - index
+            val offset = if (samePrice) 0 else index
+            val price = if (side == Side.BUY) 100L + offset else 100L - offset
             val restingQuantity = if (index == makerCount - 1) quantityPerMaker + lastMakerRemainder else quantityPerMaker
             quote += price * quantityPerMaker
             engine.process(

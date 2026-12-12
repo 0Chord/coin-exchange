@@ -2,8 +2,6 @@ package com.exchange.core.matching.engine
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
-import com.exchange.core.matching.book.BookOrder
-import com.exchange.core.matching.book.OrderBook
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
@@ -13,7 +11,6 @@ import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderCancelRejected
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.OrderType
-import com.exchange.core.order.Side
 import java.util.Collections
 
 /**
@@ -25,9 +22,7 @@ import java.util.Collections
 class MatchingEngine {
     private val limitOrderMatcher = LimitOrderMatcher()
     private val marketOrderMatcher = MarketOrderMatcher()
-    private val orderBooks = HashMap<MarketId, OrderBook>()
-    private val lastEngineSequences = HashMap<MarketId, Long>()
-    private val seenOrderIds = HashMap<MarketId, MutableSet<OrderId>>()
+    private var markets = HashMap<MarketId, MarketState>()
 
     // 로컬 계획의 발급자 확인에만 쓰며 거래 ID·복제 결과에는 넣지 않는다.
     private var planToken = Any()
@@ -36,73 +31,23 @@ class MatchingEngine {
     /** 영속 이력으로 중복을 정확히 검출하는 공통 소유자만 이 활성 상태를 복원할 수 있다. */
     fun activeCheckpoint(): MatchingCheckpoint =
         MatchingCheckpoint(
-            lastEngineSequences.keys.sortedBy { it.value }.map { marketId ->
-                MatchingCheckpoint.Market(
-                    marketId,
-                    lastEngineSequence(marketId),
-                    restingOrders(marketId).map {
-                        MatchingCheckpoint.Order(it.orderId, it.userId, it.side, it.price, it.originalQuantity, it.remainingQuantity)
-                    },
-                )
+            markets.entries.sortedBy { it.key.value }.map { (marketId, state) ->
+                state.activeCheckpoint(marketId)
             },
         )
 
     /** 주문 실행이나 매칭 이벤트 발행 없이 빈 엔진을 재구성한다. */
     fun restoreActiveCheckpoint(checkpoint: MatchingCheckpoint) {
-        check(!checkpointRestored && orderBooks.isEmpty() && lastEngineSequences.isEmpty() && seenOrderIds.isEmpty()) {
-            "matching checkpoint requires an empty engine"
-        }
-        val restoredBooks = HashMap<MarketId, OrderBook>()
-        val restoredSequences = HashMap<MarketId, Long>()
-        val restoredIdentities = HashMap<MarketId, MutableSet<OrderId>>()
+        check(!checkpointRestored && markets.isEmpty()) { "matching checkpoint requires an empty engine" }
+        val restored = HashMap.newHashMap<MarketId, MarketState>(checkpoint.markets.size)
         for (market in checkpoint.markets) {
             require(market.lastEngineSequence > 0) { "checkpoint market sequence must be positive" }
-            require(restoredSequences.put(market.marketId, market.lastEngineSequence) == null) { "duplicate checkpoint market" }
-            val orderIds = HashSet.newHashSet<OrderId>(market.orders.size)
-            restoredBooks[market.marketId] = restoreOrderBook(market.orders, orderIds)
-            if (orderIds.isNotEmpty()) restoredIdentities[market.marketId] = orderIds
+            require(market.marketId !in restored) { "duplicate checkpoint market" }
+            restored[market.marketId] = MarketState.restore(market)
         }
-        orderBooks.putAll(restoredBooks)
-        lastEngineSequences.putAll(restoredSequences)
-        seenOrderIds.putAll(restoredIdentities)
+        markets = restored
         planToken = Any()
         checkpointRestored = true
-    }
-
-    private fun restoreOrderBook(
-        orders: List<MatchingCheckpoint.Order>,
-        orderIds: MutableSet<OrderId>,
-    ): OrderBook {
-        val book = OrderBook()
-        var previous: MatchingCheckpoint.Order? = null
-        for (order in orders) {
-            require(orderIds.add(order.orderId)) { "duplicate checkpoint resting order" }
-            if (previous != null) requireCheckpointPriority(previous, order)
-            book.addRestingOrder(
-                BookOrder(order.orderId, order.userId, order.side, order.price, order.originalQuantity, order.remainingQuantity),
-            )
-            previous = order
-        }
-        val bid = book.bestBid()
-        val ask = book.bestAsk()
-        require(bid == null || ask == null || bid < ask) { "checkpoint contains crossed books" }
-        return book
-    }
-
-    private fun requireCheckpointPriority(
-        previous: MatchingCheckpoint.Order,
-        order: MatchingCheckpoint.Order,
-    ) {
-        if (previous.side != order.side) {
-            require(previous.side == Side.BUY && order.side == Side.SELL) { "checkpoint bids must precede asks" }
-            return
-        }
-        val inPriceOrder =
-            when (order.side) {
-                Side.BUY -> previous.price >= order.price
-                Side.SELL -> previous.price <= order.price
-            }
-        require(inPriceOrder) { "checkpoint price priority is invalid" }
     }
 
     fun process(command: MatchingCommand): List<MatchingEvent> =
@@ -118,7 +63,7 @@ class MatchingEngine {
         limit: Int = Int.MAX_VALUE,
     ): List<RestingOrderSnapshot> {
         require(offset >= 0 && limit >= 0)
-        val book = orderBooks[marketId]
+        val book = markets[marketId]?.book
         val orders =
             if (book == null) {
                 emptyList()
@@ -149,15 +94,11 @@ class MatchingEngine {
         marketId: MarketId,
         orderId: OrderId,
     ) {
-        check(orderBooks[marketId]?.find(orderId) == null) { "cannot release a resting order identity" }
-        seenOrderIds[marketId]?.let { seen ->
-            seen.remove(orderId)
-            if (seen.isEmpty()) seenOrderIds.remove(marketId)
-        }
+        markets[marketId]?.releaseTerminalOrderIdentity(orderId)
     }
 
     /** 조회만으로 없는 마켓의 주문장이나 순번을 만들지 않는다. */
-    fun lastEngineSequence(marketId: MarketId): Long = lastSequence(marketId)
+    fun lastEngineSequence(marketId: MarketId): Long = markets[marketId]?.lastEngineSequence ?: 0L
 
     /** 완결 결과가 한도보다 크면 일부 후보도 발급하지 않는다. */
     fun prepareSubmitBounded(
@@ -180,15 +121,15 @@ class MatchingEngine {
         command: SubmitOrderCommand,
         maxEvents: Int,
     ): BoundedSubmitPreparation {
-        val book = orderBooks[command.marketId]
+        val state = markets[command.marketId]
         return when (command.orderType) {
             OrderType.LIMIT -> {
                 val limitOrder = ValidatedLimitOrder.from(command)
                 limitOrderMatcher.prepare(
                     command,
                     limitOrder,
-                    book,
-                    baseSequence = submitBaseSequence(command),
+                    state?.book,
+                    baseSequence = state?.submitBaseSequence(command.orderId) ?: 0L,
                     maxEvents = maxEvents,
                     planToken = planToken,
                 )
@@ -199,8 +140,8 @@ class MatchingEngine {
                 marketOrderMatcher.prepare(
                     command,
                     marketOrder,
-                    book,
-                    baseSequence = submitBaseSequence(command),
+                    state?.book,
+                    baseSequence = state?.submitBaseSequence(command.orderId) ?: 0L,
                     maxEvents = maxEvents,
                     planToken = planToken,
                 )
@@ -208,69 +149,55 @@ class MatchingEngine {
         }
     }
 
-    private fun submitBaseSequence(command: SubmitOrderCommand): Long {
-        validateNewOrderId(command)
-        return lastSequence(command.marketId)
-    }
-
     /** 후보 생성이 아닌 같은 마켓의 실제 처리가 기준 상태를 전진시킨다. */
     fun validate(plan: SubmitOrderPlan) {
+        validatedMarket(plan)
+    }
+
+    private fun validatedMarket(plan: SubmitOrderPlan): MarketState? {
         require(plan.belongsTo(planToken)) { "matching plan belongs to another engine" }
         val command = plan.command
-        check(lastSequence(command.marketId) == plan.baseSequence) { "matching plan is stale or already applied" }
-        val book = orderBooks[command.marketId]
+        val state = markets[command.marketId]
+        check((state?.lastEngineSequence ?: 0L) == plan.baseSequence) { "matching plan is stale or already applied" }
         when (command.orderType) {
             OrderType.LIMIT -> {
                 val limitOrder = ValidatedLimitOrder.from(command)
-                validateSubmitResultHeader(plan)
-                limitOrderMatcher.validate(plan, limitOrder, book)
+                validateSubmitResultHeader(plan, state)
+                limitOrderMatcher.validate(plan, limitOrder, state?.book)
             }
 
             OrderType.MARKET -> {
                 val marketOrder = ValidatedMarketOrder.from(command)
-                validateSubmitResultHeader(plan)
-                marketOrderMatcher.validate(plan, marketOrder, book)
+                validateSubmitResultHeader(plan, state)
+                marketOrderMatcher.validate(plan, marketOrder, state?.book)
             }
         }
+        return state
     }
 
-    private fun validateSubmitResultHeader(plan: SubmitOrderPlan) {
-        validateNewOrderId(plan.command)
+    private fun validateSubmitResultHeader(
+        plan: SubmitOrderPlan,
+        state: MarketState?,
+    ) {
+        state?.requireNewOrderId(plan.command.orderId)
         check(plan.events.isNotEmpty()) { "matching plan must contain an event" }
         check(plan.lastEngineSequence == Math.addExact(plan.baseSequence, plan.events.size.toLong())) { "invalid plan sequence range" }
     }
 
     /** 전체 검증 뒤에만 쓴다. 예상 밖 JVM 오류의 SQL식 원상복구를 제공하지 않는다. */
     fun apply(plan: SubmitOrderPlan): List<MatchingEvent> {
-        validate(plan)
-        val command = plan.command
-        val restingOrder =
-            if (plan.restingQuantity.isZero()) {
-                null
-            } else {
-                BookOrder(
-                    command.orderId,
-                    command.userId,
-                    command.side,
-                    requireNotNull(command.price),
-                    requireNotNull(command.quantity),
-                    plan.restingQuantity,
-                )
-            }
-        val book = orderBook(command.marketId)
-        seenOrderIds.getOrPut(command.marketId) { HashSet() }.add(command.orderId)
-        for (fill in plan.fills) {
-            book.fillMaker(fill.orderId, fill.filledQuantity)
-        }
-        if (restingOrder != null) book.addRestingOrder(restingOrder)
-        lastEngineSequences[command.marketId] = plan.lastEngineSequence
+        val current = validatedMarket(plan)
+        val state = current ?: MarketState()
+        state.apply(plan)
+        if (current == null) markets[plan.command.marketId] = state
         return plan.events
     }
 
     fun prepareCancel(command: CancelOrderCommand): CancelOrderPlan {
-        val before = lastSequence(command.marketId)
+        val state = markets[command.marketId]
+        val before = state?.lastEngineSequence ?: 0L
         val sequence = Math.addExact(before, 1L)
-        val existing = orderBooks[command.marketId]?.find(command.orderId)
+        val existing = state?.book?.find(command.orderId)
         val event =
             when {
                 existing == null -> {
@@ -290,24 +217,21 @@ class MatchingEngine {
 
     /** 준비 뒤 같은 마켓이 전진했거나 다른 엔진에서 발급한 후보는 적용하지 않는다. */
     fun validate(plan: CancelOrderPlan) {
+        validatedMarket(plan)
+    }
+
+    private fun validatedMarket(plan: CancelOrderPlan): MarketState? {
         require(plan.belongsTo(planToken)) { "matching plan belongs to another engine" }
-        check(lastSequence(plan.command.marketId) == plan.baseSequence) { "matching plan is stale or already applied" }
+        val state = markets[plan.command.marketId]
+        check((state?.lastEngineSequence ?: 0L) == plan.baseSequence) { "matching plan is stale or already applied" }
+        return state
     }
 
     fun apply(plan: CancelOrderPlan): List<MatchingEvent> {
-        validate(plan)
-        if (plan.event is OrderCancelled) {
-            checkNotNull(orderBooks[plan.command.marketId]?.cancel(plan.command.orderId)) { "order disappeared while cancelling" }
-        }
-        lastEngineSequences[plan.command.marketId] = plan.lastEngineSequence
+        val current = validatedMarket(plan)
+        val state = current ?: MarketState()
+        state.apply(plan)
+        if (current == null) markets[plan.command.marketId] = state
         return plan.events
     }
-
-    private fun validateNewOrderId(command: SubmitOrderCommand) {
-        require(command.orderId !in seenOrderIds.getOrDefault(command.marketId, emptySet())) { "order already exists" }
-    }
-
-    private fun orderBook(marketId: MarketId): OrderBook = orderBooks.getOrPut(marketId) { OrderBook() }
-
-    private fun lastSequence(marketId: MarketId): Long = lastEngineSequences[marketId] ?: 0L
 }

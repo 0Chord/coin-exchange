@@ -13,41 +13,34 @@ internal class ValidatedMarketBuyOrder(
     protectionBasisPoints: Int,
     takerFeePartsPerMillion: Long,
 ) : ValidatedMarketOrder(market, Side.BUY, protectionBasisPoints, takerFeePartsPerMillion) {
-    /** 대금 기준 최대 수량이 수수료까지 포함해 예산을 넘을 때만 이진 탐색한다. */
+    val maximumQuote: Long = calculateMaximumQuote(takerFeePartsPerMillion)
+
+    /**
+     * 수수료를 버림하므로 대금 x와 예산 B의 조건은 x × (D + 요율) < (B + 1) × D다.
+     * D는 백만이며, B를 먼저 몫과 나머지로 나눠 Long 최대 예산에서도 곱셈이 넘치지 않게 한다.
+     */
+    private fun calculateMaximumQuote(feeRate: Long): Long {
+        val grossRate = PARTS_PER_MILLION + feeRate
+        val blocks = quoteBudget.value / grossRate
+        val remainder = quoteBudget.value % grossRate
+        val lastBlock = ((remainder + 1) * PARTS_PER_MILLION - 1) / grossRate
+        return blocks * PARTS_PER_MILLION + lastBlock
+    }
+
     fun affordableQuantity(
         makerPrice: Price,
         makerQuantity: Quantity,
         previousQuote: Long,
     ): Quantity {
+        if (previousQuote >= maximumQuote) return Quantity.ZERO
         val quotePerStep =
             try {
                 quotePerStep(makerPrice)
             } catch (_: IllegalArgumentException) {
                 return Quantity.ZERO
             }
-        val maxSteps = minOf(makerQuantity.value / market.quantityStep, (quoteBudget.value - previousQuote) / quotePerStep)
-        if (maxSteps <= 0) return Quantity.ZERO
-        if (canAfford(previousQuote + maxSteps * quotePerStep)) return Quantity(maxSteps * market.quantityStep)
-        return searchAffordableQuantity(previousQuote, quotePerStep, maxSteps - 1)
-    }
-
-    private fun searchAffordableQuantity(
-        previousQuote: Long,
-        quotePerStep: Long,
-        maxSteps: Long,
-    ): Quantity {
-        var lowerSteps = 0L
-        var upperSteps = maxSteps
-        while (lowerSteps < upperSteps) {
-            val distance = upperSteps - lowerSteps
-            val candidateSteps = lowerSteps + distance / 2 + distance % 2
-            if (canAfford(previousQuote + candidateSteps * quotePerStep)) {
-                lowerSteps = candidateSteps
-            } else {
-                upperSteps = candidateSteps - 1
-            }
-        }
-        return Quantity(lowerSteps * market.quantityStep)
+        val steps = minOf(makerQuantity.value / market.quantityStep, (maximumQuote - previousQuote) / quotePerStep)
+        return Quantity(steps * market.quantityStep)
     }
 
     fun canAffordAdditionalStep(
@@ -61,7 +54,8 @@ internal class ValidatedMarketBuyOrder(
                 return false
             }
         if (nextQuote > quoteBudget.value - executedQuote) return false
-        return canAfford(executedQuote + nextQuote)
+        val totalQuote = executedQuote + nextQuote
+        return cumulativeFee(totalQuote) <= quoteBudget.value - totalQuote
     }
 
     fun unusedBudget(
@@ -69,7 +63,9 @@ internal class ValidatedMarketBuyOrder(
         actualFee: Long,
     ): Amount = Amount(quoteBudget.value - executedQuote - actualFee)
 
-    private fun canAfford(totalQuote: Long): Boolean = cumulativeFee(totalQuote) <= quoteBudget.value - totalQuote
-
     private fun quotePerStep(makerPrice: Price): Long = market.quoteAmount(makerPrice, Quantity(market.quantityStep)).value
+
+    private companion object {
+        const val PARTS_PER_MILLION = 1_000_000L
+    }
 }

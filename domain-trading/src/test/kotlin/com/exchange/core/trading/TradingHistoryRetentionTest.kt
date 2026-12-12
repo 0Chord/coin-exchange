@@ -403,7 +403,8 @@ class TradingHistoryRetentionTest {
         assertEquals(0, stats.pendingOrders)
         assertEquals(0, stats.activeOrders)
         assertTrue(store.flushCount > 1)
-        assertEquals(0, retainedMapSize(state, "engine", "seenOrderIds"))
+        val engine = TradingStateFailureTestSupport.read(state, "engine")
+        assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
         assertEquals(0, retainedMapSize(state, "resultState", "records"))
         assertEquals(0, retainedCollectionSize(state, "resultState", "submittedOrders"))
 

@@ -7,6 +7,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.engine.MatchingEngine
+import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.OrderCancelled
@@ -16,6 +17,7 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -53,6 +55,38 @@ class MatchingResultEngineIntegrationTest : MatchingResultTestFixture() {
             assertRejectedWithoutChanges(state) { state.register("C3", sell, 3, 3, 5, listOf(first, second, invalid)) }
         }
         assertEquals(events, state.register("C3", sell, 3, 3, 5, events).events)
+    }
+
+    @Test
+    fun `GTC로 변환하지 않은 GTD는 후보 생성 전에 거절하고 주문장과 주문 ID와 순번을 보존한다`() {
+        val engine = MatchingEngine()
+        engine.process(submit("S1", "U-S1", Side.SELL, 90, 1))
+        val before = engine.restingOrders(market)
+        val gtd = buy().copy(timeInForce = TimeInForce.GTD)
+
+        assertFailsWith<IllegalArgumentException> { engine.prepareSubmit(gtd) }
+        assertFailsWith<IllegalArgumentException> { engine.prepareSubmitBounded(gtd, 1) }
+        assertFailsWith<IllegalArgumentException> { engine.process(gtd) }
+        assertEquals(before, engine.restingOrders(market))
+        assertEquals(1L, engine.lastEngineSequence(market))
+
+        val events = engine.process(gtd.copy(timeInForce = TimeInForce.GTC))
+        assertEquals(firstTrade().copy(engineSequence = 2), events.first())
+        assertEquals(entered(3, "B1", "U-B1", Side.BUY, 100, 2), events.last())
+    }
+
+    @Test
+    fun `직접 받은 GTD의 IOC 종료 기록은 주문 조건 오류로 거절하고 같은 명령 ID의 정상 기록을 허용한다`() {
+        val state = MatchingResultState()
+        val gtd = buy().copy(timeInForce = TimeInForce.GTD)
+        val events = listOf(LimitIocTerminated(market, 1, gtd.orderId, Quantity.ZERO, Quantity(3)))
+
+        val error = assertFailsWith<MatchingResultException> { state.register("C1", gtd, 1, 1, 1, events) }
+
+        assertEquals(MatchingResultException.Reason.INVALID_RESULT, error.reason)
+        assertContains(error.message.orEmpty(), "GTD")
+        val ioc = gtd.copy(timeInForce = TimeInForce.IOC)
+        assertEquals(events, state.register("C1", ioc, 1, 1, 1, events).events)
     }
 
     @Test

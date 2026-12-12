@@ -413,13 +413,9 @@ class FundsResultMarketOrderValidationTest {
         assertEquals(0, matching.recoveryState().activeOrders)
         assertEquals(0, matching.recoveryState().resultEntries)
         assertTrue(matching.restingOrders(f.a.marketId).isEmpty())
-        val dataField = matching.javaClass.getDeclaredField("data").also { it.isAccessible = true }
-        val data = dataField.get(matching)
-        val engineField = data.javaClass.getDeclaredField("engine").also { it.isAccessible = true }
-        val engine = engineField.get(data)
-        val identitiesField = engine.javaClass.getDeclaredField("seenOrderIds").also { it.isAccessible = true }
-        val identities = identitiesField.get(engine) as Map<*, *>
-        assertTrue(identities.values.all { (it as Set<*>).isEmpty() })
+        val data = TradingStateFailureTestSupport.read(matching, "data")
+        val engine = TradingStateFailureTestSupport.read(data, "engine")
+        assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
         f.assertConserved(funds)
     }
 

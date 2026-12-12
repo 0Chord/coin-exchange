@@ -17,6 +17,7 @@ object MatchingStateBoundary {
     private val coreTypes =
         setOf(
             "com.exchange.core.matching.engine.MatchingEngine",
+            "com.exchange.core.matching.engine.MarketState",
             "com.exchange.core.matching.book.BookOrder",
             "com.exchange.core.matching.book.PriceLevel",
             "com.exchange.core.matching.book.OrderBook",

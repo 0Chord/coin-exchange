@@ -6,6 +6,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -67,6 +68,29 @@ class MatchingReadViewTest {
 
         assertEquals(Quantity(4), fill.remainingQuantity)
         assertEquals(Quantity(3), engine.restingOrders(market).single().remainingQuantity)
+    }
+
+    @Test
+    fun `후보의 maker와 이벤트는 원본 목록을 비워도 보존되고 외부에서 수정할 수 없다`() {
+        for (makerCount in 0..3) {
+            val engine = MatchingEngine()
+            repeat(makerCount) { engine.process(submit("S$it", Side.SELL, 100, 1)) }
+            val command = submit("B", Side.BUY, 100, makerCount + 1L)
+            val original = engine.prepareSubmit(command)
+            val fills = original.fills.toMutableList()
+            val events = original.events.toMutableList()
+            val snapshot = SubmitOrderPlan(Any(), original.baseSequence, command, fills, original.restingQuantity, events)
+
+            fills.clear()
+            events.clear()
+
+            assertEquals(makerCount, snapshot.fills.size)
+            assertEquals(makerCount + 1, snapshot.events.size)
+            assertEquals(original.fills, snapshot.fills)
+            assertEquals(original.events, snapshot.events)
+            assertFailsWith<UnsupportedOperationException> { (snapshot.fills as MutableList<MakerFill>).clear() }
+            assertFailsWith<UnsupportedOperationException> { (snapshot.events as MutableList<MatchingEvent>).clear() }
+        }
     }
 
     private fun submit(

@@ -23,6 +23,7 @@ internal class ValidatedLimitOrder private constructor(
             val quantity = command.quantity
             require(price != null && quantity != null) { "LIMIT requires price and quantity" }
             require(command.quoteBudget == null) { "LIMIT cannot carry a market budget" }
+            require(command.timeInForce != TimeInForce.GTD) { "GTD requires an expiration check and conversion to GTC before matching" }
             return ValidatedLimitOrder(price, quantity, command.side, command.timeInForce)
         }
     }

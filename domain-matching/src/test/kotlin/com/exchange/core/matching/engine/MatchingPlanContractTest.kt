@@ -538,9 +538,26 @@ class MatchingPlanContractTest {
     }
 
     @Test
+    fun `첫 취소가 거절되면 주문장과 주문 ID 없이 순번만 복원한다`() {
+        val engine = MatchingEngine()
+        val rejected = engine.prepareCancel(cancel("missing"))
+        engine.validate(rejected)
+        assertEquals(EngineSnapshot(emptyMap(), emptyMap(), emptyMap()), snapshot(engine))
+
+        engine.apply(rejected)
+        val expected = EngineSnapshot(emptyMap(), emptyMap(), mapOf(market to 1L))
+        assertEquals(expected, snapshot(engine))
+
+        val restored = MatchingEngine()
+        restored.restoreActiveCheckpoint(engine.activeCheckpoint())
+        assertEquals(expected, snapshot(restored))
+        assertEquals(listOf(entered(2, "B1", Side.BUY, 100, 1)), restored.process(submit("B1", Side.BUY, 100, 1)))
+    }
+
+    @Test
     fun `순번이 소진된 빈 마켓의 cancel은 새 주문장 map을 만들지 않는다`() {
         val engine = MatchingEngine()
-        setLastSequence(engine, Long.MAX_VALUE)
+        engine.restoreActiveCheckpoint(MatchingCheckpoint(listOf(MatchingCheckpoint.Market(market, Long.MAX_VALUE, emptyList()))))
         val before = EngineSnapshot(emptyMap(), emptyMap(), mapOf(market to Long.MAX_VALUE))
         assertEquals(before, snapshot(engine))
 
@@ -868,8 +885,11 @@ class MatchingPlanContractTest {
                     )
                 },
             seenOrderIds =
-                readField<Map<MarketId, Set<OrderId>>>(engine, "seenOrderIds").mapValues { (_, ids) -> ids.toSet() },
-            lastEngineSequences = readField<Map<MarketId, Long>>(engine, "lastEngineSequences").toMap(),
+                marketStates(engine)
+                    .mapNotNull { (id, state) ->
+                        readField<Set<OrderId>?>(state, "seenOrderIds")?.let { id to it.toSet() }
+                    }.toMap(),
+            lastEngineSequences = marketStates(engine).mapValues { (_, state) -> state.lastEngineSequence },
         )
 
     private fun levels(
@@ -893,13 +913,20 @@ class MatchingPlanContractTest {
             )
         }
 
-    private fun engineBooks(engine: MatchingEngine): Map<MarketId, OrderBook> = readField(engine, "orderBooks")
+    private fun marketStates(engine: MatchingEngine): Map<MarketId, MarketState> = readField(engine, "markets")
+
+    private fun engineBooks(engine: MatchingEngine): Map<MarketId, OrderBook> =
+        marketStates(engine).mapNotNull { (id, state) -> state.book?.let { id to it } }.toMap()
 
     private fun setLastSequence(
         engine: MatchingEngine,
         sequence: Long,
     ) {
-        readField<MutableMap<MarketId, Long>>(engine, "lastEngineSequences")[market] = sequence
+        val state = marketStates(engine).getValue(market)
+        state.javaClass
+            .getDeclaredField("lastEngineSequence")
+            .also { it.isAccessible = true }
+            .setLong(state, sequence)
     }
 
     @Suppress("UNCHECKED_CAST")

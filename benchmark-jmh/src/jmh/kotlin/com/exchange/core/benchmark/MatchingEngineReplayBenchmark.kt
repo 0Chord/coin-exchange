@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
 open class MatchingEngineReplayBenchmark {
     private lateinit var singleMarketCommands: List<MatchingCommand>
     private lateinit var multiMarketCommands: List<MatchingCommand>
+    private lateinit var source: MatchingEngine
     private lateinit var checkpoint: MatchingCheckpoint
 
     @Setup(Level.Trial)
@@ -35,12 +36,15 @@ open class MatchingEngineReplayBenchmark {
         singleMarketCommands = BenchmarkCommands.singleMarketReplayCommands()
         multiMarketCommands = BenchmarkCommands.multiMarketReplayCommands()
 
-        val source = MatchingEngine()
+        source = MatchingEngine()
         for (command in multiMarketCommands) {
             if (command is SubmitOrderCommand && command.side == Side.SELL) source.process(command)
         }
         checkpoint = source.activeCheckpoint()
     }
+
+    @Benchmark
+    open fun createMultiMarketCheckpoint(): MatchingCheckpoint = source.activeCheckpoint()
 
     @Benchmark
     open fun restoreMultiMarketCheckpoint(): MatchingEngine = MatchingEngine().apply { restoreActiveCheckpoint(checkpoint) }

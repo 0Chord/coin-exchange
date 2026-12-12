@@ -146,7 +146,8 @@ object MatchingResultValidator {
             if (command.price == null || command.quantity == null) {
                 invalidResult("지정가 주문의 가격·수량이 잘못됐습니다")
             }
-            invalidResult("지정가에 시장가 예산이 포함됐습니다")
+            if (command.quoteBudget != null) invalidResult("지정가에 시장가 예산이 포함됐습니다")
+            invalidResult("GTD 지정가는 만료 여부를 확인한 뒤 GTC로 변환해야 합니다")
         }
 
     private fun validatedLimitFillQuantity(

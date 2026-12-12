@@ -21,8 +21,8 @@ class SubmitOrderPlan internal constructor(
     internal val restingQuantity: Quantity,
     events: List<MatchingEvent>,
 ) {
-    val fills: List<MakerFill> = Collections.unmodifiableList(fills.toList())
-    val events: List<MatchingEvent> = Collections.unmodifiableList(events.toList())
+    val fills: List<MakerFill> = immutableSnapshot(fills)
+    val events: List<MatchingEvent> = immutableSnapshot(events)
     val firstEngineSequence: Long get() = events.first().engineSequence
     val lastEngineSequence: Long get() = events.last().engineSequence
 
@@ -36,3 +36,11 @@ class SubmitOrderPlan internal constructor(
         command: MatchingCommand,
     ) = MatchingResultValidator.validatePlanResult(commandId, command, events)
 }
+
+private fun <T : Any> immutableSnapshot(items: List<T>): List<T> =
+    when (items.size) {
+        0 -> java.util.List.of()
+        1 -> java.util.List.of(items[0])
+        2 -> java.util.List.of(items[0], items[1])
+        else -> Collections.unmodifiableList(ArrayList(items))
+    }
