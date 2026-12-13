@@ -134,16 +134,11 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 ### 실행기의 종료와 현재 한계
 
-[MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt)는 같은 마켓의 사전 작업 → 엔진 → 후속 작업을 하나의 worker에서 직렬 처리한다. 사전 작업의 실제 금전 부작용을 관측하는 것이 아니라, 사전 콜백의 존재·정상 반환과 매칭 완료 여부로 중단을 판단한다. 빈 사전 콜백도 존재하면 사전 작업 없는 호출과 다른 실패 분기를 탄다. 실패한 마켓의 대기·신규 명령은 콜백 실행 전에 거절하며 원인을 이어 전달한다.
+[MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt)의 JVM 실행기는 마켓마다 사전 작업 → 매칭 → 후속 작업을 한 스레드에서 처리한다. [MarketCommandStage](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandStage.kt)가 실패 시 중단 범위를 정한다. 사전 작업이 실패하거나 사전 작업 없이 매칭에 실패하면 그 명령만 실패한다. 빈 콜백도 정상 반환하면 사전 작업을 마친 것으로 본다. 그 뒤 매칭이 실패하거나 후속 작업이 실패하면 같은 마켓의 대기 중인 명령과 신규 명령을 거절하고 최초 오류를 원인으로 전달한다.
 
-호출자의 timeout이나 interrupt는 worker 취소가 아니다. interrupt에서는 호출자 스레드의 interrupt flag를 복구한다. `close()`는 신규 접수를 막고 executor의 `shutdown()`을 호출하며, 이미 접수한 작업은 계속 처리한다. 종료 완료를 기다리지는 않는다.
+호출자의 대기 시간이 끝나거나 호출자 스레드가 인터럽트돼도 작업은 계속된다. 인터럽트 시 호출자 스레드의 인터럽트 플래그를 복구한다. `close()`는 신규 접수를 막고 종료를 시작한 뒤 바로 반환한다. 종료를 기다리는 호출자는 이어서 `awaitTermination(timeout, unit)`을 사용한다. 전체 마켓이 한 번의 제한 시간을 공유하며, 시간이 지나면 작업을 취소하지 않고 `false`를 반환한다. 다시 호출해 종료를 확인할 수 있다.
 
-<details markdown="1">
-<summary>아직 구현하지 않은 실행 방식·용량·종료 개선</summary>
-
-현재 구현은 JVM 메모리의 마켓별 worker다. 큐 크기와 역압력(backpressure), worker 수 제한, 종료 완료 대기 시간, 큐 깊이 지표는 제공하지 않는다. Kafka partition·coroutine channel·bounded queue는 향후 검토할 대안이며 현재 사용 중인 기술이 아니다. 이 문서로 새 개선 작업의 착수나 특정 대안 채택을 결정하지 않는다.
-
-</details>
+`metrics(marketId)`는 작업자가 없는 마켓에는 `null`을 반환한다. 실행 중인 명령은 대기 건수에서 제외한다. 후속 작업까지 성공한 명령, 처리 도중 실패한 명령, 실행 전에 거절한 명령을 따로 센다. 마켓 상태는 실행 중(`RUNNING`), 실패로 중단(`HALTED`), 종료 처리 중(`DRAINING`), 종료 완료(`TERMINATED`)로 구분한다. 현재 큐와 작업자 수에는 별도 상한을 두지 않아 `queueCapacity`는 `null`이다. 이 지표는 단일 JVM 실행기에만 적용된다.
 
 ## 저장과 상태 판단의 경계
 

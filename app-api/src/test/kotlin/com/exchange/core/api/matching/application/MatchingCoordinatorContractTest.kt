@@ -326,8 +326,9 @@ class MatchingCoordinatorContractTest {
         }
 
     /** submit의 실제 future만 기록하며 완료, 취소와 대기 동작은 바꾸지 않는다. */
-    private class ObservedProcessor : MarketCommandProcessor {
-        private val delegate = InMemoryMarketCommandProcessor()
+    private class ObservedProcessor(
+        private val delegate: MarketCommandProcessor = InMemoryMarketCommandProcessor(),
+    ) : MarketCommandProcessor by delegate {
         private val futures = ConcurrentHashMap<MatchingCommand, CompletableFuture<List<MatchingEvent>>>()
         private val submissions = ConcurrentHashMap<MatchingCommand, CountDownLatch>()
 
@@ -354,8 +355,6 @@ class MatchingCoordinatorContractTest {
             val completions = futures.values.map { future -> future.handle { _, _ -> Unit } }
             CompletableFuture.allOf(*completions.toTypedArray()).get(5, TimeUnit.SECONDS)
         }
-
-        override fun close() = delegate.close()
     }
 
     private fun assertEntered(

@@ -29,6 +29,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -455,6 +456,47 @@ class MarketCommandProcessorTest {
     }
 
     @Test
+    fun `같은 매칭 실패도 사전 작업을 마친 마켓만 중단한다`() {
+        val otherMarket = MarketId("ETH-KRW")
+        val invalid = submit(orderId = "m1", side = Side.BUY, price = 100, quantity = 1, orderType = OrderType.MARKET)
+        val processor: MarketCommandProcessor = InMemoryMarketCommandProcessor()
+        processor.use {
+            assertNull(processor.metrics(marketId))
+            assertIs<IllegalArgumentException>(processor.submit(invalid).awaitFailure())
+            val cause = processor.submit(invalid.copy(marketId = otherMarket), beforeMatching = {}).awaitFailure()
+            assertIs<IllegalArgumentException>(cause)
+
+            val next = submit(orderId = "b1", side = Side.BUY, price = 100, quantity = 1)
+            val accepted = processor.submit(next).await().single()
+            assertEquals(1L, accepted.engineSequence)
+            val rejected = processor.submit(next.copy(marketId = otherMarket)).awaitFailure()
+            assertSame(cause, assertIs<RejectedExecutionException>(rejected).cause)
+            assertEquals(
+                MarketWorkerMetrics(
+                    status = MarketWorkerStatus.RUNNING,
+                    queueDepth = 0,
+                    queueCapacity = null,
+                    completedCount = 1,
+                    failedCount = 1,
+                    rejectedCount = 0,
+                ),
+                processor.metrics(marketId),
+            )
+            assertEquals(
+                MarketWorkerMetrics(
+                    status = MarketWorkerStatus.HALTED,
+                    queueDepth = 0,
+                    queueCapacity = null,
+                    completedCount = 0,
+                    failedCount = 1,
+                    rejectedCount = 1,
+                ),
+                processor.metrics(otherMarket),
+            )
+        }
+    }
+
+    @Test
     fun `before 실패는 engine을 실행하지 않고 같은 주문의 다음 접수를 막지 않는다`() {
         val processor = InMemoryMarketCommandProcessor()
         val expectedFailure = IllegalStateException("funding failed")
@@ -472,6 +514,7 @@ class MarketCommandProcessorTest {
 
             assertSame(expectedFailure, failure)
             assertEquals(0, handlerCalls.get())
+            assertEquals(1L, processor.metrics(marketId)?.failedCount)
             assertEquals(
                 listOf(entered(seq = 1, orderId = "b1", side = Side.BUY, price = 100, quantity = 1)),
                 processor.submit(command).await(),
@@ -602,6 +645,55 @@ class MarketCommandProcessorTest {
     }
 
     @Test
+    fun `종료 대기는 모든 마켓을 대상으로 하고 시간 초과 뒤에도 대기 주문을 처리한다`() {
+        val processor: MarketCommandProcessor = InMemoryMarketCommandProcessor()
+        val started = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val otherMarket = MarketId("ETH-KRW")
+        val sell = submit(orderId = "s1", side = Side.SELL, price = 100, quantity = 1)
+        try {
+            val first =
+                processor.submit(sell) {
+                    started.countDown()
+                    resume.awaitSignal("release handler")
+                }
+            started.awaitSignal("handler started")
+            val queued = processor.submit(submit(orderId = "b1", side = Side.BUY, price = 100, quantity = 1))
+            processor.submit(sell.copy(marketId = otherMarket)).await()
+            assertEquals(1, processor.metrics(marketId)?.queueDepth)
+            assertEquals(0L, processor.metrics(marketId)?.completedCount)
+            assertEquals(1L, processor.metrics(otherMarket)?.completedCount)
+
+            processor.close()
+            assertFalse(processor.awaitTermination(1, TimeUnit.MILLISECONDS))
+            assertEquals(MarketWorkerStatus.DRAINING, processor.metrics(marketId)?.status)
+            assertIs<RejectedExecutionException>(processor.submit(sell).awaitFailure())
+            assertFalse(queued.isDone)
+
+            resume.countDown()
+            assertTrue(processor.awaitTermination(5, TimeUnit.SECONDS))
+            assertEquals(1L, first.await().single().engineSequence)
+            assertIs<TradeExecuted>(queued.await().single())
+            assertEquals(
+                MarketWorkerMetrics(
+                    status = MarketWorkerStatus.TERMINATED,
+                    queueDepth = 0,
+                    queueCapacity = null,
+                    completedCount = 2,
+                    failedCount = 0,
+                    rejectedCount = 1,
+                ),
+                processor.metrics(marketId),
+            )
+            assertEquals(MarketWorkerStatus.TERMINATED, processor.metrics(otherMarket)?.status)
+            assertTrue(processor.awaitTermination(0, TimeUnit.NANOSECONDS))
+        } finally {
+            resume.countDown()
+            processor.close()
+        }
+    }
+
+    @Test
     fun `close 전에 접수된 command는 close 이후에도 처리 완료된다`() {
         val processor = InMemoryMarketCommandProcessor()
         val commandCount = 30
@@ -698,7 +790,9 @@ class MarketCommandProcessorTest {
     fun `close 이전에 worker가 없었으면 close 이후 submit은 실패한 future를 반환한다`() {
         val processor = InMemoryMarketCommandProcessor()
 
+        assertFalse(processor.awaitTermination(0, TimeUnit.SECONDS))
         processor.close()
+        assertTrue(processor.awaitTermination(0, TimeUnit.SECONDS))
 
         val failure =
             processor
@@ -708,6 +802,7 @@ class MarketCommandProcessorTest {
 
         assertIs<RejectedExecutionException>(failure)
         assertEquals("market command processor is closed", failure.message)
+        assertNull(processor.metrics(marketId))
     }
 
     @Test
@@ -792,6 +887,12 @@ class MarketCommandProcessorTest {
 
             assertEquals(submitCount, successfulEvents.size + failures.size)
             assertTrue(failures.all { it is RejectedExecutionException })
+            assertTrue(processor.awaitTermination(5, TimeUnit.SECONDS))
+            processor.metrics(marketId)?.let { metrics ->
+                assertEquals(MarketWorkerStatus.TERMINATED, metrics.status)
+                assertEquals(successfulEvents.size.toLong(), metrics.completedCount)
+                assertEquals(0, metrics.queueDepth)
+            }
             assertEquals(
                 (1L..successfulEvents.size.toLong()).toList(),
                 successfulEvents.map { it.engineSequence }.sorted(),
@@ -868,6 +969,11 @@ class MarketCommandProcessorTest {
                 secondFailure.cause?.message,
             )
             assertSame(firstFailure, secondFailure.cause)
+            val metrics = requireNotNull(processor.metrics(marketId))
+            assertEquals(MarketWorkerStatus.HALTED, metrics.status)
+            assertEquals(1L, metrics.failedCount)
+            assertEquals(1L, metrics.rejectedCount)
+            assertEquals(0L, metrics.completedCount)
             assertEquals(0, secondBeforeCalls.get())
             assertEquals(0, secondHandlerCalls.get())
         } finally {

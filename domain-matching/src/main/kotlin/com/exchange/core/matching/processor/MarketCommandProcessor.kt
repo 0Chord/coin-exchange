@@ -1,9 +1,11 @@
 package com.exchange.core.matching.processor
 
+import com.exchange.core.common.MarketId
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.matching.event.MatchingEvent
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * 가변 주문장을 가진 [MatchingEngine]을 같은 마켓에서 동시에 호출하지 않도록
@@ -28,4 +30,14 @@ interface MarketCommandProcessor : AutoCloseable {
         beforeMatching: (() -> Unit)? = null,
         eventHandler: (List<MatchingEvent>) -> Unit = {},
     ): CompletableFuture<List<MatchingEvent>>
+
+    /** 아직 명령을 받은 적이 없는 마켓은 작업자를 만들지 않고 null을 반환한다. */
+    fun metrics(marketId: MarketId): MarketWorkerMetrics?
+
+    /** [close] 뒤 모든 마켓의 종료를 한 번의 제한 시간 안에 기다린다. 종료 시작 전이나 시간 초과 시 false를 반환한다. */
+    @Throws(InterruptedException::class)
+    fun awaitTermination(
+        timeout: Long,
+        unit: TimeUnit,
+    ): Boolean
 }
