@@ -27,6 +27,10 @@ class MatchingResultState {
     private var planToken = Any()
     private var checkpointRestored = false
 
+    /** 쓰기 도중 실패하면 일부만 바뀐 이력의 조회와 재전송을 차단한다. */
+    var isBlocked: Boolean = false
+        private set
+
     /** 과거 이력의 빈 구간을 채우지 않고 활성 최초 결과와 모든 시장의 최대 순번을 복원한다. */
     fun restoreActiveCheckpoint(
         lastEngineSequences: Map<MarketId, Long>,
@@ -47,10 +51,6 @@ class MatchingResultState {
         checkpointRestored = true
         isBlocked = false
     }
-
-    /** 반영 중 오류 뒤에는 같은 결과의 재전송과 정상 조회도 차단한다. */
-    var isBlocked: Boolean = false
-        private set
 
     /** 실제 쓰기 전의 전체 조건을 검사한다. 동일 결과의 재전송은 최초 등록 값을 반환한다. */
     fun validateRegistration(
@@ -179,8 +179,12 @@ class MatchingResultState {
         val result = records[key] ?: return
         val command = result.command as? SubmitOrderCommand
         require(command?.orderId == terminalOrderId) { "history release does not match the submitted order" }
+        val orderKey = OrderKey(marketId, terminalOrderId)
+
+        isBlocked = true
         records.remove(key)
-        submittedOrders.remove(OrderKey(marketId, terminalOrderId))
+        submittedOrders.remove(orderKey)
+        isBlocked = false
     }
 
     fun snapshot(): MatchingResultSnapshot {
