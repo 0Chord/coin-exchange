@@ -36,33 +36,13 @@ class MatchingResultState {
         check(!checkpointRestored && records.isEmpty() && lastSequences.isEmpty() && submittedOrders.isEmpty()) {
             "matching result checkpoint requires an empty state"
         }
-        require(lastEngineSequences.values.all { it > 0 }) { "checkpoint result sequences must be positive" }
-        val restored = linkedMapOf<CommandKey, MatchingCommandResult>()
-        val orders = hashSetOf<OrderKey>()
-        val ranges = hashMapOf<MarketId, MutableList<MatchingCommandResult>>()
-        for (result in results) {
-            MatchingResultValidator.validateCompleteResult(result)
-            val command = result.command
-            require(result.lastEngineSequence <= (lastEngineSequences[command.marketId] ?: 0L)) {
-                "checkpoint result exceeds market sequence"
-            }
-            require(restored.put(CommandKey(command.marketId, result.commandId), result) == null) { "duplicate checkpoint result" }
-            require(command is SubmitOrderCommand && orders.add(OrderKey(command.marketId, command.orderId))) {
-                "checkpoint must contain distinct active submit results"
-            }
-            ranges.getOrPut(command.marketId) { mutableListOf() }.add(result)
-        }
-        for (marketResults in ranges.values) {
-            var last = 0L
-            for (result in marketResults.sortedBy { it.firstEngineSequence }) {
-                require(result.firstEngineSequence > last) { "checkpoint result sequence ranges overlap" }
-                last = result.lastEngineSequence
-            }
-        }
+        val checkpoint = MatchingResultCheckpoint(lastEngineSequences, results)
+
         isBlocked = true
-        records.putAll(restored)
-        lastSequences.putAll(lastEngineSequences)
-        submittedOrders.addAll(orders)
+        for (result in checkpoint.results) {
+            indexResult(CommandKey(result.command.marketId, result.commandId), result)
+        }
+        lastSequences.putAll(checkpoint.lastEngineSequences)
         planToken = Any()
         checkpointRestored = true
         isBlocked = false
@@ -160,15 +140,20 @@ class MatchingResultState {
         candidate: MatchingCommandResult,
         key: CommandKey,
     ): MatchingCommandResult {
-        val command = candidate.command
-        val orderKey = (command as? SubmitOrderCommand)?.let { OrderKey(it.marketId, it.orderId) }
-
         isBlocked = true
-        records[key] = candidate
-        lastSequences[command.marketId] = candidate.lastEngineSequence
-        if (orderKey != null) submittedOrders.add(orderKey)
+        indexResult(key, candidate)
+        lastSequences[candidate.command.marketId] = candidate.lastEngineSequence
         isBlocked = false
         return candidate
+    }
+
+    private fun indexResult(
+        key: CommandKey,
+        result: MatchingCommandResult,
+    ) {
+        records[key] = result
+        val command = result.command
+        if (command is SubmitOrderCommand) submittedOrders.add(OrderKey(command.marketId, command.orderId))
     }
 
     fun find(
