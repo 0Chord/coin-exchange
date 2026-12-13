@@ -4,7 +4,9 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.account.LedgerAccounts
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.ExactAssetBalance
 import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 
 /** 원장으로 복구할 때는 손상된 첫 기록에서 중단하고, 대사할 때는 차이의 근거를 모은다. */
@@ -69,15 +71,32 @@ class LedgerReconciliation {
         onInvalid: (LedgerTransaction, LedgerPosting) -> Unit,
     ): MutableMap<AccountKey, AccountTotals> {
         val totals = linkedMapOf<AccountKey, AccountTotals>()
+        val balancesByAccountId = HashMap<String, ExactAssetBalance>()
+
+        fun balanceFor(
+            transaction: LedgerTransaction,
+            posting: LedgerPosting,
+        ): ExactAssetBalance? {
+            val cached = balancesByAccountId[posting.accountId]
+            if (cached != null && cached.assetId == posting.assetId) return cached
+
+            val account = LedgerAccounts.parseUserAccount(posting.accountId, posting.assetId)
+            if (account == null) {
+                if (!LedgerAccounts.isSystemAccount(posting.accountId, posting.assetId)) onInvalid(transaction, posting)
+                return null
+            }
+            if (assets != null && posting.assetId !in assets) return null
+
+            val balance = totals.accountFor(account.userId, posting.assetId).ledgerBalance(account.type)
+            balancesByAccountId[posting.accountId] = balance
+            return balance
+        }
+
         for (transaction in transactions) {
             for (posting in transaction.postings) {
-                val account = LedgerAccounts.parseUserAccount(posting.accountId, posting.assetId)
-                if (account == null) {
-                    if (!LedgerAccounts.isSystemAccount(posting.accountId, posting.assetId)) onInvalid(transaction, posting)
-                    continue
-                }
-                if (assets != null && posting.assetId !in assets) continue
-                totals.accountFor(account.userId, posting.assetId).post(account.type, posting)
+                val balance = balanceFor(transaction, posting) ?: continue
+                val amount = posting.amount.value
+                balance.add(if (posting.side == LedgerPostingSide.CREDIT) amount else -amount)
             }
         }
         return totals

@@ -51,6 +51,50 @@ class LedgerReconciliationTest {
     }
 
     @Test
+    fun `예약으로 가용액과 보류액이 서로 반대 방향으로 Long을 넘어도 역분개로 복원한다`() {
+        val ledger = LedgerReconciliation()
+        val reserve = reservedSnapshot(700).transactions.last()
+        val postings = reserve.postings.map { it.copy(amount = Amount(Long.MAX_VALUE)) }
+        val first = LedgerTransaction("first", "first", LedgerTransactionType.RESERVE, Instant.EPOCH, postings)
+        val second = LedgerTransaction("second", "second", LedgerTransactionType.RESERVE, Instant.EPOCH, postings)
+        val zero = Balance(buyer, krw, Amount.ZERO, Amount.ZERO)
+        val report = ledger.compare(scope, sequenceOf(first, second), listOf(zero), emptyList())
+        val total = BigInteger.valueOf(Long.MAX_VALUE) * BigInteger.TWO
+
+        assertEquals(-total, report.accounts.single().ledgerAvailable)
+        assertEquals(total, report.accounts.single().ledgerHold)
+        assertEquals(listOf(zero), ledger.reconstructBalances(sequenceOf(first, second, reverse(first), reverse(second))))
+    }
+
+    @Test
+    fun `이미 읽은 계정도 분개 자산이 달라지면 범위 밖의 손상까지 거래별로 보고한다`() {
+        val ledger = LedgerReconciliation()
+        val opening = OpeningBalance("valid", buyer, krw, Amount(5)).transaction("valid", Instant.EPOCH)
+        val invalid =
+            listOf(scope.baseAssetId, AssetId("USDT")).map { asset ->
+                LedgerTransaction(
+                    asset.value,
+                    asset.value,
+                    LedgerTransactionType.OPENING,
+                    Instant.EPOCH,
+                    listOf(
+                        LedgerPosting("SYSTEM:${asset.value}:DEVELOPMENT_FUNDING", asset, LedgerPostingSide.DEBIT, Amount(5)),
+                        opening.postings.last().copy(assetId = asset),
+                    ),
+                )
+            }
+        val history = listOf(opening) + invalid
+        val balance = Balance(buyer, krw, Amount(5), Amount.ZERO)
+        val report = ledger.compare(scope, history.asSequence().constrainOnce(), listOf(balance), emptyList())
+
+        assertEquals(ReconciliationStatus.MISMATCHED, report.status)
+        assertEquals(listOf("BTC", "USDT"), report.differences.map { it.source })
+        assertTrue(report.differences.all { it.item == ReconciliationItem.INVALID_RECORD })
+        assertNull(report.accounts.single().ledgerAvailable)
+        assertFailsWith<IllegalArgumentException> { ledger.reconstructBalances(history.asSequence()) }
+    }
+
+    @Test
     fun `손상된 원장 계정과 표현 불가능한 최종 잔고와 읽기 실패는 복구 값으로 바꾸지 않는다`() {
         val calculator = LedgerReconciliation()
         val opening = OpeningBalance("invalid", buyer, krw, Amount(Long.MAX_VALUE)).transaction("invalid", Instant.EPOCH)
