@@ -49,6 +49,21 @@ class MatchingHistoryReleaseTest : MatchingResultTestFixture() {
     }
 
     @Test
+    fun `이력을 해제한 뒤 예전 등록 후보를 다시 보내도 삭제한 결과가 되살아나지 않는다`() {
+        val state = prepared()
+        val pending = state.prepareRegistration("C3", buy(), 3, 3, 5, buyEvents())
+        state.register(pending)
+        val duplicate = state.prepareRegistration("C3", buy(), 3, 3, 5, buyEvents())
+
+        state.releaseHistory(market, "C3", OrderId("B1"))
+
+        assertRejectedWithoutChanges(state) { state.register(pending) }
+        assertRejectedWithoutChanges(state) { state.register(duplicate) }
+        assertNull(state.find(market, "C3"))
+        assertEquals(5L, state.lastEngineSequence(market))
+    }
+
+    @Test
     fun `결과를 지운 직후 실패하면 일부만 해제된 이력의 조회와 재사용을 차단한다`() {
         val state = prepared()
         val original = state.find(market, "C1")!!

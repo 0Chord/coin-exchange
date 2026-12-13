@@ -82,6 +82,20 @@ class MatchingResultCheckpointTest : MatchingResultTestFixture() {
     }
 
     @Test
+    fun `복원으로 마켓 순번이 바뀌지 않아도 복원 전에 준비한 결과는 등록할 수 없다`() {
+        val state = MatchingResultState()
+        val first = resting("C1", "S1", 1)
+        val old = state.prepareRegistration("C1", first.command, 1, 1, 1, first.events)
+
+        state.restoreActiveCheckpoint(mapOf(otherMarket to 2L), emptyList())
+
+        assertFailsWith<IllegalArgumentException> { state.register(old) }
+        assertEquals(emptyList(), state.snapshot().results)
+        val fresh = state.prepareRegistration("C1", first.command, 1, 1, 1, first.events)
+        assertEquals(first, state.register(fresh))
+    }
+
+    @Test
     fun `순번이 없거나 양수가 아니거나 결과 범위보다 작으면 복원하지 않는다`() {
         val state = MatchingResultState()
         val before = state.snapshot()

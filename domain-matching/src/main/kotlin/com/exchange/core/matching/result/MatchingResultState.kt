@@ -19,9 +19,9 @@ class MatchingResultState {
         val orderId: OrderId,
     )
 
-    private val records: MutableMap<CommandKey, MatchingCommandResult> = linkedMapOf()
+    private var records: MutableMap<CommandKey, MatchingCommandResult> = linkedMapOf()
     private val lastSequences: MutableMap<MarketId, Long> = linkedMapOf()
-    private val submittedOrders = mutableSetOf<OrderKey>()
+    private var submittedOrders = hashSetOf<OrderKey>()
     private var planToken = Any()
     private var checkpointRestored = false
 
@@ -38,12 +38,22 @@ class MatchingResultState {
         check(!checkpointRestored && records.isEmpty() && lastSequences.isEmpty() && submittedOrders.isEmpty()) {
             "matching result checkpoint requires an empty state"
         }
-        val checkpoint = MatchingResultCheckpoint(lastEngineSequences, results)
+        val checkpoint = MatchingResultCheckpoint(lastEngineSequences)
+        val restored = LinkedHashMap.newLinkedHashMap<CommandKey, MatchingCommandResult>(results.size)
+        val orders = HashSet.newHashSet<OrderKey>(results.size)
+        for (result in results) {
+            checkpoint.add(result)
+            val command = result.command
+            require(restored.put(CommandKey(command.marketId, result.commandId), result) == null) { "duplicate checkpoint result" }
+            require(command is SubmitOrderCommand && orders.add(OrderKey(command.marketId, command.orderId))) {
+                "checkpoint must contain distinct active submit results"
+            }
+        }
+        checkpoint.validateRanges()
 
         isBlocked = true
-        for (result in checkpoint.results) {
-            indexResult(CommandKey(result.command.marketId, result.commandId), result)
-        }
+        records = restored
+        submittedOrders = orders
         lastSequences.putAll(checkpoint.lastEngineSequences)
         planToken = Any()
         checkpointRestored = true
@@ -58,27 +68,8 @@ class MatchingResultState {
         firstEngineSequence: Long,
         lastEngineSequence: Long,
         events: List<MatchingEvent>,
-    ): MatchingCommandResult {
-        checkUsable()
-        requireCommandId(commandId)
-        val candidate = MatchingCommandResult(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
-        findIdenticalResult(CommandKey(command.marketId, commandId), candidate)?.let { return it }
-
-        MatchingResultValidator.validateCompleteEvents(
-            command,
-            expectedEventCount,
-            firstEngineSequence,
-            lastEngineSequence,
-            candidate.events,
-        )
-        val expectedFirst = exactAdd(lastSequences[command.marketId] ?: 0L, 1)
-        requireResult(firstEngineSequence == expectedFirst, "마켓의 다음 이벤트 순번과 다릅니다")
-        val orderKey = (command as? SubmitOrderCommand)?.let { OrderKey(it.marketId, it.orderId) }
-        if (orderKey != null && orderKey in submittedOrders) {
-            throw MatchingResultException(MatchingResultException.Reason.DUPLICATE_SUBMIT, "이미 결과를 등록한 제출 주문입니다")
-        }
-        return candidate
-    }
+    ): MatchingCommandResult =
+        processRegistration(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events, commitIfNew = false)
 
     /** 결과를 한 번 복사·검증한다. 준비만으로 이력이나 마켓 순번을 바꾸지 않는다. */
     fun prepareRegistration(
@@ -101,24 +92,49 @@ class MatchingResultState {
         firstEngineSequence: Long,
         lastEngineSequence: Long,
         events: List<MatchingEvent>,
+    ): MatchingCommandResult =
+        processRegistration(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events, commitIfNew = true)
+
+    private fun processRegistration(
+        commandId: String,
+        command: MatchingCommand,
+        expectedEventCount: Int,
+        firstEngineSequence: Long,
+        lastEngineSequence: Long,
+        events: List<MatchingEvent>,
+        commitIfNew: Boolean,
     ): MatchingCommandResult {
-        val candidate = validateRegistration(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
+        checkUsable()
+        requireCommandId(commandId)
+        val candidate = MatchingCommandResult(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
         val key = CommandKey(command.marketId, commandId)
-        records[key]?.let { return it }
-        return commit(candidate, key)
+        findIdenticalResult(key, candidate)?.let { return it }
+
+        MatchingResultValidator.validateCompleteEvents(
+            command,
+            expectedEventCount,
+            firstEngineSequence,
+            lastEngineSequence,
+            candidate.events,
+        )
+        val expectedFirst = exactAdd(lastSequences[command.marketId] ?: 0L, 1)
+        requireResult(firstEngineSequence == expectedFirst, "마켓의 다음 이벤트 순번과 다릅니다")
+        if (command is SubmitOrderCommand && OrderKey(command.marketId, command.orderId) in submittedOrders) {
+            throw MatchingResultException(MatchingResultException.Reason.DUPLICATE_SUBMIT, "이미 결과를 등록한 제출 주문입니다")
+        }
+        return if (commitIfNew) commit(candidate, key) else candidate
     }
 
-    /** 불변 결과의 전체 검증은 재실행하지 않고 소유자·현재 순번·동일 키를 확인한 뒤 쓴다. */
+    /** 준비 후 같은 마켓에 결과가 등록되면 순번이 전진한다. 이때는 동일한 결과의 재전송만 허용한다. */
     fun register(prepared: PreparedMatchingRegistration): MatchingCommandResult {
         checkUsable()
         require(prepared.belongsTo(planToken)) { "matching result registration belongs to another state" }
         val candidate = prepared.result
         val command = candidate.command
         val key = CommandKey(command.marketId, candidate.commandId)
-        findIdenticalResult(key, candidate)?.let { return it }
-        requireResult((lastSequences[command.marketId] ?: 0L) == prepared.baseSequence, "준비한 결과의 마켓 순번이 바뀌었습니다")
-
-        return commit(candidate, key)
+        val currentSequence = lastSequences[command.marketId] ?: 0L
+        if (currentSequence == prepared.baseSequence) return commit(candidate, key)
+        return findIdenticalResult(key, candidate) ?: invalidResult("준비한 결과의 마켓 순번이 바뀌었습니다")
     }
 
     private fun findIdenticalResult(
@@ -136,20 +152,15 @@ class MatchingResultState {
         candidate: MatchingCommandResult,
         key: CommandKey,
     ): MatchingCommandResult {
+        val command = candidate.command
+        val orderKey = (command as? SubmitOrderCommand)?.let { OrderKey(it.marketId, it.orderId) }
+
         isBlocked = true
-        indexResult(key, candidate)
-        lastSequences[candidate.command.marketId] = candidate.lastEngineSequence
+        records[key] = candidate
+        lastSequences[command.marketId] = candidate.lastEngineSequence
+        if (orderKey != null) submittedOrders.add(orderKey)
         isBlocked = false
         return candidate
-    }
-
-    private fun indexResult(
-        key: CommandKey,
-        result: MatchingCommandResult,
-    ) {
-        records[key] = result
-        val command = result.command
-        if (command is SubmitOrderCommand) submittedOrders.add(OrderKey(command.marketId, command.orderId))
     }
 
     fun find(
