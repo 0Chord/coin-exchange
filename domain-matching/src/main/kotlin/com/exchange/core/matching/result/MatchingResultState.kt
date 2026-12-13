@@ -68,24 +68,9 @@ class MatchingResultState {
         isBlocked = false
     }
 
-    /** 검증을 마친 불변 결과. 발급한 상태의 같은 마켓 순번에서만 처음 등록할 수 있다. */
-    class PreparedRegistration internal constructor(
-        private val ownerToken: Any,
-        internal val baseSequence: Long,
-        internal val result: MatchingCommandResult,
-    ) {
-        internal fun belongsTo(token: Any): Boolean = ownerToken === token
-    }
-
     /** 반영 중 오류 뒤에는 같은 결과의 재전송과 정상 조회도 차단한다. */
     var isBlocked: Boolean = false
         private set
-
-    @ConsistentCopyVisibility
-    data class Snapshot internal constructor(
-        val results: List<MatchingCommandResult>,
-        val lastEngineSequences: Map<MarketId, Long>,
-    )
 
     /** 실제 쓰기 전의 전체 조건을 검사한다. 동일 결과의 재전송은 최초 등록 값을 반환한다. */
     fun validateRegistration(
@@ -132,9 +117,9 @@ class MatchingResultState {
         firstEngineSequence: Long,
         lastEngineSequence: Long,
         events: List<MatchingEvent>,
-    ): PreparedRegistration {
+    ): PreparedMatchingRegistration {
         val result = validateRegistration(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
-        return PreparedRegistration(planToken, result.firstEngineSequence - 1, result)
+        return PreparedMatchingRegistration(planToken, result.firstEngineSequence - 1, result)
     }
 
     /** 전체 검증 뒤 등록하며, 같은 키의 재전송은 현재의 다음 순번보다 먼저 대조한다. */
@@ -153,7 +138,7 @@ class MatchingResultState {
     }
 
     /** 불변 결과의 전체 검증은 재실행하지 않고 소유자·현재 순번·동일 키를 확인한 뒤 쓴다. */
-    fun register(prepared: PreparedRegistration): MatchingCommandResult {
+    fun register(prepared: PreparedMatchingRegistration): MatchingCommandResult {
         checkUsable()
         require(prepared.belongsTo(planToken)) { "matching result registration belongs to another state" }
         val candidate = prepared.result
@@ -215,9 +200,9 @@ class MatchingResultState {
         submittedOrders.remove(OrderKey(marketId, terminalOrderId))
     }
 
-    fun snapshot(): Snapshot {
+    fun snapshot(): MatchingResultSnapshot {
         checkUsable()
-        return Snapshot(
+        return MatchingResultSnapshot(
             Collections.unmodifiableList(records.values.toList()),
             Collections.unmodifiableMap(LinkedHashMap(lastSequences)),
         )
