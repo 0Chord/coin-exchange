@@ -5,8 +5,6 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.MatchingEvent
-import com.exchange.core.matching.result.MatchingResultValidator.exactAdd
-import com.exchange.core.matching.result.MatchingResultValidator.requireResult
 import java.util.Collections
 
 /** 한 실행자가 소유하는 결과 등록 이력. 매칭 실행·자금 반영·I/O는 수행하지 않는다. */
@@ -62,7 +60,7 @@ class MatchingResultState {
         events: List<MatchingEvent>,
     ): MatchingCommandResult {
         checkUsable()
-        requireResult(commandId.isNotBlank(), "내부 명령 ID가 비어 있습니다")
+        requireCommandId(commandId)
         val candidate = MatchingCommandResult(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
         findIdenticalResult(CommandKey(command.marketId, commandId), candidate)?.let { return it }
 
