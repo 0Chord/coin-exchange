@@ -7,7 +7,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsLedgerProgress

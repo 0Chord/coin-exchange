@@ -26,8 +26,8 @@ import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFi
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.Side
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.CancelIntent

@@ -79,6 +79,8 @@ ARCH-05는 이름·어노테이션·상속·포트 구현 관계로 확인 가�
 | app-api | `com/exchange/core/api/order/application` | 주문 진입점·내부 작업 |
 | app-api | `com/exchange/core/api/order/application/port` | 주문 예약 저장 계약 |
 | app-api | `com/exchange/core/api/order/infrastructure/persistence` | 주문 예약 저장 |
+| app-api | `com/exchange/core/api/ledger/application` | 초기 자금 준비와 원장 대사 실행 |
+| app-api | `com/exchange/core/api/ledger/application/port` | 잔고와 분개 저장, 초기 자금 준비, 대사 조회 계약 |
 | app-api | `com/exchange/core/api/ledger/infrastructure/persistence` | 잔고·원장 저장 |
 | app-api | `com/exchange/core/api/matching/application` | 매칭 실행 연결 |
 | app-api | `com/exchange/core/api/matching/application/port` | 매칭 저장·발행 계약 |
@@ -90,7 +92,11 @@ ARCH-05는 이름·어노테이션·상속·포트 구현 관계로 확인 가�
 | domain-order | `com/exchange/core/order/market` | 마켓 거래 단위와 대금 환산 |
 | domain-order | `com/exchange/core/order/reservation` | 주문별 자금 예약과 반환 |
 | domain-order | `com/exchange/core/order/settlement` | 체결 정산 계산과 결과 |
-| domain-ledger | `com/exchange/core/ledger` | 잔고·원장 코어와 저장 포트 |
+| domain-ledger | `com/exchange/core/ledger/account` | 계정명 생성과 해석 |
+| domain-ledger | `com/exchange/core/ledger/balance` | 자산별 잔고 예약, 소비, 반환과 지급 |
+| domain-ledger | `com/exchange/core/ledger/transaction` | 분개와 자산별 차변·대변 균형 검증 |
+| domain-ledger | `com/exchange/core/ledger/opening` | 최초 자금 지급과 원본 검증 |
+| domain-ledger | `com/exchange/core/ledger/reconciliation` | 잔고 복원과 원장, 잔고, 예약 간 대사 |
 | domain-matching | `com/exchange/core/matching/command` | 주문·취소 명령과 주문 방식별 규칙 |
 | domain-matching | `com/exchange/core/matching/event` | 매칭 결과 이벤트 |
 | domain-matching | `com/exchange/core/matching/book` | 단일 주문과 가격별 주문장 상태 |

@@ -1,17 +1,18 @@
 package com.exchange.core.api.order.application
 
+import com.exchange.core.api.ledger.application.port.BalanceStore
+import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
 import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.BalanceStore
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
@@ -56,8 +57,8 @@ open class OrderFundingService(
      * @return 예약·잔고·원장 저장을 마친 ACTIVE 예약. 외부 트랜잭션이면 아직 커밋 전일 수 있다
      * @throws com.exchange.core.api.order.application.port.OrderReservationAlreadyExistsException 동일 주문 예약이
      * 이미 존재하는 경우
-     * @throws com.exchange.core.ledger.BalanceNotFoundException 사용자·자산 잔고가 없는 경우
-     * @throws com.exchange.core.ledger.InsufficientBalanceException available이 부족한 경우
+     * @throws com.exchange.core.api.ledger.application.port.BalanceNotFoundException 사용자·자산 잔고가 없는 경우
+     * @throws com.exchange.core.ledger.balance.InsufficientBalanceException available이 부족한 경우
      */
     @Transactional
     open fun reserve(
@@ -105,13 +106,13 @@ open class OrderFundingService(
             postings =
                 listOf(
                     LedgerPosting(
-                        accountId = "USER:${reservation.userId.value}:${reservation.assetId.value}:AVAILABLE",
+                        accountId = LedgerAccounts.available(reservation.userId, reservation.assetId),
                         assetId = reservation.assetId,
                         side = LedgerPostingSide.DEBIT,
                         amount = reservation.reservedAmount,
                     ),
                     LedgerPosting(
-                        accountId = "USER:${reservation.userId.value}:${reservation.assetId.value}:HOLD",
+                        accountId = LedgerAccounts.hold(reservation.userId, reservation.assetId),
                         assetId = reservation.assetId,
                         side = LedgerPostingSide.CREDIT,
                         amount = reservation.reservedAmount,

@@ -18,8 +18,8 @@ import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResu
 import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
 import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.ledger.OpeningBalanceRequestConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.trading.AdmissionCode
 import com.exchange.core.trading.AdmissionReply
 import com.exchange.core.trading.ExecuteAdmission

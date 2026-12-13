@@ -1,16 +1,17 @@
 package com.exchange.core.api.order.application
 
+import com.exchange.core.api.ledger.application.port.BalanceStore
+import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
 import com.exchange.core.api.order.application.port.OrderReservationNotFoundException
 import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
-import com.exchange.core.ledger.BalanceStore
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.reservation.OrderReservation
 import org.springframework.transaction.annotation.Transactional
@@ -89,13 +90,13 @@ open class OrderReservationReleaseService(
     ): List<LedgerPosting> =
         listOf(
             LedgerPosting(
-                accountId = "USER:${reservation.userId.value}:${reservation.assetId.value}:HOLD",
+                accountId = LedgerAccounts.hold(reservation.userId, reservation.assetId),
                 assetId = reservation.assetId,
                 side = LedgerPostingSide.DEBIT,
                 amount = amount,
             ),
             LedgerPosting(
-                accountId = "USER:${reservation.userId.value}:${reservation.assetId.value}:AVAILABLE",
+                accountId = LedgerAccounts.available(reservation.userId, reservation.assetId),
                 assetId = reservation.assetId,
                 side = LedgerPostingSide.CREDIT,
                 amount = amount,

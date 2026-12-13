@@ -1,5 +1,7 @@
 # #19 마무리 상세 명세 — 현재 기준·흐름·완료 근거
 
+> Phase 6에서 주문 예약과 원장 저장 포트를 `app-api`의 각 `application/port`로 옮겼다. 아래 이행 기록의 과거 위치와 현재 위치가 다르다. 현재 코드에 적용하는 경로는 [폴더별 책임](conventions-design.md)과 [ProjectLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt)를 따른다.
+
 > **#25 최종 확인 — 2026-10-03:** 현재 운영 검사는 P01~P09다. 같은 통합 커밋의 CI·HTML/XML, 실패 이유와 고칠 위치는 [#25 결과 읽기](ci-result-reading-review.md), 수용 조건은 [최종 명세](ci-result-reading-spec.md)에 연결한다. 아래 #19와 후속 구현 기록의 숫자·미실행 표시는 각 작성 시점의 이력이다. 구조 통과를 DB·시간 초과·복구 보장으로 확대하지 않는다.
 
 > **#23 구현 연결 — 2026-10-02:** #36 병합 통합 커밋 `59dfe6c`에서 내부 타입·잔량 직접 대입을 제한하고 내부 공유 참조를 유지했다. P09 매칭 접근 검사를 추가하고 콜백·실패·3초·interrupt·close를 실제 실행 테스트로 보강했다. [상세 명세](state-access-boundaries-spec.md), [구현 읽기](state-access-boundaries-review.md), [실행 기록](state-access-boundaries-verification.json)에 현재 진행·완료 결과를 연결한다. 아래 이전 병합 기록은 보존한다.
@@ -1332,7 +1334,7 @@ NP-14는 테스트용 문자열로 Gradle 출력을 흉내 낸 결과만으로 �
 | `MatchingEventStore` | `app-api` · `com.exchange.core.api.matching.persistence` | `List<MatchingEvent>` 저장 |
 | `MatchingEventPublisher` | `app-api` · `com.exchange.core.api.matching.publish` | `List<MatchingEvent>` 발행 |
 
-실제 정의: [포트 등록](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt), [잔고 포트](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/BalanceStore.kt), [매칭 저장 포트](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventStore.kt), [JPA 저장 구현](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/JpaMatchingEventStore.kt), [Spring Data 인터페이스](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventRepository.kt).
+실제 정의: [포트 등록](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt), [잔고 포트](../app-api/src/main/kotlin/com/exchange/core/api/ledger/application/port/BalanceStore.kt), [매칭 저장 포트](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventStore.kt), [JPA 저장 구현](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/JpaMatchingEventStore.kt), [Spring Data 인터페이스](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventRepository.kt).
 
 `MatchingEventRepository : JpaRepository<MatchingEventEntity, Long>`는 저장 구현 내부의 기술 도구다. 이름에 Repository가 붙었다고 외부 포트로 등록하지 않는다. 반대로 `MatchingEventStore`는 지금 `persistence` 패키지에 있지만 포트다. 패키지 이름으로 일괄 제외하면 이 대상을 놓친다.
 

@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryInconsistentExce
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import org.springframework.dao.DataAccessException
 import org.springframework.transaction.TransactionException
 

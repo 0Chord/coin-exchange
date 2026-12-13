@@ -1,9 +1,9 @@
 package com.exchange.core.trading
 
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalanceResult
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.MatchingEvent

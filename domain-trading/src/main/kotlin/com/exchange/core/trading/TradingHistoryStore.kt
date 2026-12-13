@@ -3,9 +3,9 @@ package com.exchange.core.trading
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerReconciliation
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.reconciliation.LedgerReconciliation
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.reservation.OrderReservation
 import java.util.Collections

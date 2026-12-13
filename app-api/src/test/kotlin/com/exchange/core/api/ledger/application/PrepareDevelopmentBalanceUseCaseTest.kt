@@ -1,11 +1,11 @@
 package com.exchange.core.api.ledger.application
 
+import com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.DevelopmentBalanceStore
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceResult
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

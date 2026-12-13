@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.trading.TradingState
 
 /** 이력을 읽으면 식별자가 있는 객체도 새로 생성되므로 JVM 참조 대신 모든 업무 값을 대조한다. */

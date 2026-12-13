@@ -5,11 +5,11 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide.CREDIT
-import com.exchange.core.ledger.LedgerPostingSide.DEBIT
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalanceConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT
+import com.exchange.core.ledger.transaction.LedgerPostingSide.DEBIT
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted

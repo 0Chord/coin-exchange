@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.Side
 import com.exchange.core.trading.OrderAdmissionResult
 import com.exchange.core.trading.OrderAdmissionState

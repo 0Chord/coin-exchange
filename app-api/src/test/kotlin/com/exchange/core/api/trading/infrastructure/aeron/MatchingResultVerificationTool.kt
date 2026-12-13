@@ -21,7 +21,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.OrderCancelRejected

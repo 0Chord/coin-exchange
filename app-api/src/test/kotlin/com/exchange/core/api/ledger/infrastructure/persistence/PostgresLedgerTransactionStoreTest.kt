@@ -1,13 +1,13 @@
 package com.exchange.core.api.ledger.infrastructure.persistence
 
 import com.exchange.core.api.config.LedgerPersistenceConfig
+import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.junit.jupiter.api.BeforeEach

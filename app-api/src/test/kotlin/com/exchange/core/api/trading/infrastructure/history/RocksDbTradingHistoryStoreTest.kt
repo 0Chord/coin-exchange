@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.history
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.trading.OrderAdmissionResult

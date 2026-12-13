@@ -133,7 +133,7 @@ class NamingPlacementScopeTest {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(42, p.folders.size)
+        assertEquals(47, p.folders.size)
         assertEquals("com.exchange.core.order.market", p.folders.single { it.id == "order-market" }.packageName)
         assertEquals("com.exchange.core.order.reservation", p.folders.single { it.id == "order-reservation" }.packageName)
         assertEquals("com.exchange.core.order.settlement", p.folders.single { it.id == "order-settlement" }.packageName)
@@ -149,7 +149,20 @@ class NamingPlacementScopeTest {
             ),
             matchingFolders,
         )
-        assertEquals("com.exchange.core.ledger", p.folders.single { it.id == "domain-ledger" }.packageName)
+        val ledgerFolders = p.folders.filter { it.module == "domain-ledger" }.associate { it.id to it.packageName }
+        assertEquals(
+            mapOf(
+                "ledger-balance" to "com.exchange.core.ledger.balance",
+                "ledger-transaction" to "com.exchange.core.ledger.transaction",
+                "ledger-account" to "com.exchange.core.ledger.account",
+                "ledger-opening" to "com.exchange.core.ledger.opening",
+                "ledger-reconciliation" to "com.exchange.core.ledger.reconciliation",
+            ),
+            ledgerFolders,
+        )
+        assertEquals("com.exchange.core.api.ledger.application.port", p.folders.single { it.id == "ledger-ports" }.packageName)
+        assertEquals("ledger-persistence", p.naming.storeTargets["ledger-ports"])
+        assertFalse(ledgerFolders.keys.any { it in p.naming.storeTargets })
         assertEquals("com.exchange.core.trading", p.folders.single { it.id == "domain-trading" }.packageName)
         assertEquals("com.exchange.core.api.ledger.application", p.folders.single { it.id == "ledger-application" }.packageName)
         assertEquals("com.exchange.core.api.order.application.port", p.folders.single { it.id == "order-ports" }.packageName)

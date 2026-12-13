@@ -6,11 +6,12 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceResult
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.TradeExecuted
@@ -396,7 +397,7 @@ class BoundedFundingState(
             if (it.opening !=
                 opening
             ) {
-                throw com.exchange.core.ledger.OpeningBalanceRequestConflictException(
+                throw com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException(
                     "same preparation ID has different funding content",
                 )
             }
@@ -1446,7 +1447,7 @@ class BoundedFundingState(
             val stream = restoredResults.stream(marketId)
             val context = configuration.context(marketId)
             val quoteAsset = context.market.quoteAssetId
-            val feeAccount = "SYSTEM:${quoteAsset.value}:FEE_REVENUE"
+            val feeAccount = LedgerAccounts.feeRevenue(quoteAsset)
             val engineThrough = restoredResults.engine(marketId)
             require(savedStream.issued == restoredResults.through(marketId)) { "settlement query frontier differs" }
             var previousEngine = 0L
@@ -1903,8 +1904,8 @@ class BoundedFundingState(
                         .add(java.math.BigInteger.valueOf(fill.makerPlan.actualFeeAmount.value))
                         .add(java.math.BigInteger.valueOf(fill.takerPlan.actualFeeAmount.value))
                 for (posting in fill.transaction.postings) {
-                    if (posting.accountId.startsWith("SYSTEM:") && posting.accountId == "SYSTEM:${posting.assetId.value}:FEE_REVENUE") {
-                        check(posting.assetId == feeAsset && posting.side == com.exchange.core.ledger.LedgerPostingSide.CREDIT)
+                    if (LedgerAccounts.isFeeRevenue(posting.accountId, posting.assetId)) {
+                        check(posting.assetId == feeAsset && posting.side == com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT)
                         ledgerRevenue = ledgerRevenue.add(java.math.BigInteger.valueOf(posting.amount.value))
                     }
                 }

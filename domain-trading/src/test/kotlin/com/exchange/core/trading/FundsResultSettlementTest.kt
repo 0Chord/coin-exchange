@@ -6,6 +6,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
@@ -568,10 +569,9 @@ class FundsResultSettlementTest {
         val data = field(owner, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")
-        val balances = field(data, "balances") as MutableMap<TradingBalanceKey, com.exchange.core.ledger.Balance>
+        val balances = field(data, "balances") as MutableMap<TradingBalanceKey, Balance>
         balances[TradingBalanceKey(seller2, f.quote)] =
-            com.exchange.core.ledger
-                .Balance(seller2, f.quote, Amount(Long.MAX_VALUE), Amount.ZERO)
+            Balance(seller2, f.quote, Amount(Long.MAX_VALUE), Amount.ZERO)
         val before = owner.fundsRecoveryState()
 
         val reply = f.apply(owner, result)
@@ -597,15 +597,15 @@ class FundsResultSettlementTest {
         val data = field(owner, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")
-        val old = field(data, "balances") as Map<TradingBalanceKey, com.exchange.core.ledger.Balance>
+        val old = field(data, "balances") as Map<TradingBalanceKey, Balance>
         val failing =
-            object : LinkedHashMap<TradingBalanceKey, com.exchange.core.ledger.Balance>(old) {
+            object : LinkedHashMap<TradingBalanceKey, Balance>(old) {
                 var writes = 0
 
                 override fun put(
                     key: TradingBalanceKey,
-                    value: com.exchange.core.ledger.Balance,
-                ): com.exchange.core.ledger.Balance? {
+                    value: Balance,
+                ): Balance? {
                     if (++writes == 2) throw IllegalStateException("injected financial write failure")
                     return super.put(key, value)
                 }

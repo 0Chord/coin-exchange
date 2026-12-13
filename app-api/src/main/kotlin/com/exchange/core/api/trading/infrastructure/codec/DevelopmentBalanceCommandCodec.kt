@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.DevelopmentB
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import java.time.Instant
 
 /** 바이트 변환만 담당한다. 중복 판단과 자금 반영은 기존 코어에 맡긴다. */

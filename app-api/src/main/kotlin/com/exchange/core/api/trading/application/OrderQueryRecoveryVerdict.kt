@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.application
 
-import com.exchange.core.ledger.ReconciliationDifference
+import com.exchange.core.ledger.reconciliation.ReconciliationDifference
 
 enum class OrderQueryRecoveryStatus { RECOVERING, READY, BLOCKED }
 

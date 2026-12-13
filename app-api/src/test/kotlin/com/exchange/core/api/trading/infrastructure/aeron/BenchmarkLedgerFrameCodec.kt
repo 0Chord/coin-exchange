@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.SettlementFactCodec
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerFrameEncoder
-import com.exchange.core.ledger.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.trading.FundsLedgerBatch
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.header.Headers

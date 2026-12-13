@@ -2,9 +2,9 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

@@ -17,9 +17,9 @@ import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecovery
 import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCodec
 import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCommand
 import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceReply
-import com.exchange.core.ledger.LedgerReconciliationScope
-import com.exchange.core.ledger.ReconciliationStatus
-import com.exchange.core.ledger.ReservationHold
+import com.exchange.core.ledger.reconciliation.LedgerReconciliationScope
+import com.exchange.core.ledger.reconciliation.ReconciliationStatus
+import com.exchange.core.ledger.reconciliation.ReservationHold
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsLedgerProgress

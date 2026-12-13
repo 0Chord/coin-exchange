@@ -7,7 +7,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingBalanceKey

@@ -2,7 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecovery
 import com.exchange.core.common.MarketId
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.trading.FundsArchiveFacts
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.FundsLedgerProgress

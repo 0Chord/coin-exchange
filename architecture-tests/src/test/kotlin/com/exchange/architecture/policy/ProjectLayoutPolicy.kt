@@ -37,6 +37,7 @@ object ProjectLayoutPolicy {
                 app("market-ports", "$base/api/market/application/port", "마켓 설정 저장·조회 계약"),
                 app("market-persistence", "$base/api/market/infrastructure/persistence", "불변 마켓 설정 버전 저장"),
                 app("ledger-application", "$base/api/ledger/application", "개발용 초기 자금의 명시적인 실행"),
+                app("ledger-ports", "$base/api/ledger/application/port", "잔고와 원장 저장 및 대사 조회 계약"),
                 app("ledger-persistence", "$base/api/ledger/infrastructure/persistence", "잔고·원장 저장"),
                 app("matching-application", "$base/api/matching/application", "매칭 전후 작업 연결"),
                 app("matching-ports", "$base/api/matching/application/port", "매칭 저장·발행 계약"),
@@ -59,6 +60,11 @@ object ProjectLayoutPolicy {
                     "$base/api/trading/infrastructure/codec/generated",
                     "접수 Protobuf 스키마가 생성한 Java 변환 코드",
                 ),
+                AllowedFolder("ledger-balance", "domain-ledger", root, "$base/ledger/balance", "자산별 잔고 전이"),
+                AllowedFolder("ledger-account", "domain-ledger", root, "$base/ledger/account", "원장 계정 식별자"),
+                AllowedFolder("ledger-transaction", "domain-ledger", root, "$base/ledger/transaction", "분개와 자산별 균형"),
+                AllowedFolder("ledger-opening", "domain-ledger", root, "$base/ledger/opening", "최초 자금 지급"),
+                AllowedFolder("ledger-reconciliation", "domain-ledger", root, "$base/ledger/reconciliation", "잔고 복원과 원장 대사"),
                 AllowedFolder("order-market", "domain-order", root, "$base/order/market", "마켓 거래 단위와 대금 환산"),
                 AllowedFolder("order-reservation", "domain-order", root, "$base/order/reservation", "주문별 자금 예약과 반환"),
                 AllowedFolder("order-settlement", "domain-order", root, "$base/order/settlement", "체결 정산 계산과 결과"),
@@ -69,14 +75,14 @@ object ProjectLayoutPolicy {
                 AllowedFolder("matching-engine", "domain-matching", root, "$base/matching/engine", "매칭 계획과 주문장 상태 전이"),
                 AllowedFolder("matching-processor", "domain-matching", root, "$base/matching/processor", "마켓별 단일 스레드 실행기"),
             ) +
-                listOf("common", "fee", "order", "ledger", "trading").map {
+                listOf("common", "fee", "order", "trading").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")
                 },
             PortPlacementPolicy.common.copy(
                 storeTargets =
                     mapOf(
                         "order-ports" to "order-persistence",
-                        "domain-ledger" to "ledger-persistence",
+                        "ledger-ports" to "ledger-persistence",
                         "domain-trading" to "trading-history",
                         "matching-ports" to "matching-persistence",
                         "market-ports" to "market-persistence",

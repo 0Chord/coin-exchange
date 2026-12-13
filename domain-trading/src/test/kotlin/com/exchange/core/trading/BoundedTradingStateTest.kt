@@ -13,10 +13,10 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.ledger.OpeningBalanceRequestConflictException
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side

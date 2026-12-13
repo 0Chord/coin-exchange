@@ -7,11 +7,11 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import java.time.Instant
@@ -23,6 +23,18 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FundsLedgerTest {
+    @Test
+    fun `개시 분개 계정과 순서가 기존 원장 검증값을 유지한다`() {
+        val opening = OpeningBalance("seed", UserId("구매자"), AssetId("KRW"), Amount(1000))
+        val transaction = opening.transaction("open", Instant.EPOCH)
+        val batch = FundsLedgerBatch(ClusterLineage(1, 2), 1, 64, listOf(transaction))
+
+        assertEquals(
+            "89e531e1eacbd8648e64633f11d8be1a4a2162eba8538adb0081ddad9185575b",
+            batch.digestAfter(FundsLedgerBatch.GENESIS_DIGEST),
+        )
+    }
+
     @Test
     fun `같은 분개 항목을 다시 써도 원장과 정산 크기는 정확한 UTF-8 값이다`() {
         val funds = ClusterLineage(1, 2)

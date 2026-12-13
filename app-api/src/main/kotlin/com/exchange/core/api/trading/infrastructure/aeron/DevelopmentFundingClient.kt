@@ -8,7 +8,7 @@ import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResu
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.driver.MediaDriver

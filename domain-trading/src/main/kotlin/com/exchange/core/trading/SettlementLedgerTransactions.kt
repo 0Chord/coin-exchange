@@ -2,10 +2,11 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
@@ -180,14 +181,14 @@ class SettlementLedgerTransactions(
         reservation: OrderReservation,
         plan: OrderFillSettlementPlan,
     ) {
-        val user = reservation.userId.value
-        val holdAccount = "USER:$user:${reservation.assetId.value}:HOLD"
+        val user = reservation.userId
+        val holdAccount = LedgerAccounts.hold(user, reservation.assetId)
         visitPostings(reservation, plan) { account, asset, side, amount ->
             val accountId =
                 when (account) {
                     Account.HOLD -> holdAccount
-                    Account.AVAILABLE -> "USER:$user:${asset.value}:AVAILABLE"
-                    Account.FEE_REVENUE -> "SYSTEM:${asset.value}:FEE_REVENUE"
+                    Account.AVAILABLE -> LedgerAccounts.available(user, asset)
+                    Account.FEE_REVENUE -> LedgerAccounts.feeRevenue(asset)
                 }
             postings.add(LedgerPosting(accountId, asset, side, amount))
         }

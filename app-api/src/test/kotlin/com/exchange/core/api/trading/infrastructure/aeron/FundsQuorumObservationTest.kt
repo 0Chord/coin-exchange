@@ -154,6 +154,27 @@ class FundsQuorumObservationTest {
     }
 
     @Test
+    fun `선거 중 다른 카운터가 재사용한 슬롯을 다시 해제해도 원 recorder가 비활성임을 식별한다`() {
+        val node = nodeObservation(inactive = true)
+        val evidence = node.path("inactiveAppendEvidence") as tools.jackson.databind.node.ObjectNode
+        evidence.put("currentRegistrationId", 522L)
+        evidence.put("currentTypeId", 1)
+        assertTrue(fundsQuorumNodeObservationViolations(node).isEmpty())
+
+        evidence.put("currentRecordState", 0)
+        assertTrue(fundsQuorumNodeObservationViolations(node).isNotEmpty())
+        evidence.put("currentRecordState", -1)
+        evidence.put("currentRegistrationId", 125L)
+        assertTrue(fundsQuorumNodeObservationViolations(node).isNotEmpty())
+        evidence.put("currentRegistrationId", 522L)
+        evidence.put("counterIdentityReadStable", false)
+        assertTrue(fundsQuorumNodeObservationViolations(node).isNotEmpty())
+        evidence.put("counterIdentityReadStable", true)
+        evidence.put("activeRecordingCounterId", 25)
+        assertTrue(fundsQuorumNodeObservationViolations(node).isNotEmpty())
+    }
+
+    @Test
     fun `미식별 중복 append와 CLOSED 상태의 누락을 선거 중단으로 바꾸지 않는다`() {
         val missing = nodeObservation()
         missing.putNull("appendPosition")

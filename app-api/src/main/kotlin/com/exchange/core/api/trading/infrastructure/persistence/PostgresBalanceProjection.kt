@@ -9,14 +9,14 @@ import com.exchange.core.api.trading.application.port.OrderQueryUnavailableExcep
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.LedgerPostingSide.CREDIT
-import com.exchange.core.ledger.LedgerPostingSide.DEBIT
-import com.exchange.core.ledger.LedgerReconciliation
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceStateException
-import com.exchange.core.ledger.ReconciliationItem
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.account.UserAccountType
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceStateException
+import com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT
+import com.exchange.core.ledger.transaction.LedgerPostingSide.DEBIT
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.TradingIdentifiers
 import com.exchange.core.trading.TradingMarketContext
@@ -183,8 +183,8 @@ internal open class PostgresBalanceProjection(
 
                 LedgerTransactionType.RESERVE, LedgerTransactionType.RELEASE -> {
                     val reserve = transaction.transactionType == LedgerTransactionType.RESERVE
-                    val debitBalance = if (reserve) ReconciliationItem.AVAILABLE else ReconciliationItem.HOLD
-                    val creditBalance = if (reserve) ReconciliationItem.HOLD else ReconciliationItem.AVAILABLE
+                    val debitBalance = if (reserve) UserAccountType.AVAILABLE else UserAccountType.HOLD
+                    val creditBalance = if (reserve) UserAccountType.HOLD else UserAccountType.AVAILABLE
                     val owner = transferAccount(transaction, debitBalance, creditBalance)
                     require(owner.asset in supportedAssets) { "마켓 밖의 예약·반환 자산입니다" }
                     OpeningBalance.validateAccount(owner.user, owner.asset)
@@ -258,9 +258,9 @@ internal open class PostgresBalanceProjection(
         for (posting in transaction.postings) {
             val asset = posting.assetId
             require(asset in assets) { "마켓 밖의 정산 자산입니다" }
-            val account = LedgerReconciliation.parseUserAccount(posting.accountId, asset)
+            val account = LedgerAccounts.parseUserAccount(posting.accountId, asset)
             if (account == null) {
-                require(posting.accountId == "SYSTEM:${asset.value}:FEE_REVENUE" && posting.side == CREDIT) {
+                require(LedgerAccounts.isFeeRevenue(posting.accountId, asset) && posting.side == CREDIT) {
                     "정산 원장 계정을 해석할 수 없습니다"
                 }
                 continue
@@ -269,7 +269,7 @@ internal open class PostgresBalanceProjection(
             OpeningBalance.validateAccount(user, asset)
             val amount = BigInteger.valueOf(posting.amount.value)
             val delta = changes.getOrPut(BalanceAccount(user, asset), ::BalanceDelta)
-            if (balance == ReconciliationItem.AVAILABLE) {
+            if (balance == UserAccountType.AVAILABLE) {
                 require(posting.side == CREDIT) { "정산 원장의 사용 가능액 방향이 올바르지 않습니다" }
                 delta.available += amount
             } else {
@@ -281,20 +281,20 @@ internal open class PostgresBalanceProjection(
 
     private fun transferAccount(
         transaction: LedgerTransaction,
-        debitBalance: ReconciliationItem,
-        creditBalance: ReconciliationItem,
+        debitBalance: UserAccountType,
+        creditBalance: UserAccountType,
     ): BalanceAccount {
         require(transaction.postings.size == 2) { "예약·반환 원장에는 한 사용자 계정 사이의 이동만 허용됩니다" }
         val debit = transaction.postings[0]
         val credit = transaction.postings[1]
-        val source = LedgerReconciliation.parseUserAccount(debit.accountId, debit.assetId)
-        val target = LedgerReconciliation.parseUserAccount(credit.accountId, credit.assetId)
+        val source = LedgerAccounts.parseUserAccount(debit.accountId, debit.assetId)
+        val target = LedgerAccounts.parseUserAccount(credit.accountId, credit.assetId)
         require(
-            source != null && source.second == debitBalance && debit.side == DEBIT &&
-                target != null && target.second == creditBalance && credit.side == CREDIT &&
-                source.first == target.first && debit.assetId == credit.assetId && debit.amount == credit.amount,
+            source != null && source.type == debitBalance && debit.side == DEBIT &&
+                target != null && target.type == creditBalance && credit.side == CREDIT &&
+                source.userId == target.userId && debit.assetId == credit.assetId && debit.amount == credit.amount,
         ) { "예약·반환 원장에 올바르지 않은 계정이 있습니다" }
-        return BalanceAccount(source.first, debit.assetId)
+        return BalanceAccount(source.userId, debit.assetId)
     }
 
     private fun readAffectedBalances(accounts: Set<BalanceAccount>): MutableMap<BalanceAccount, BalanceAmounts> {

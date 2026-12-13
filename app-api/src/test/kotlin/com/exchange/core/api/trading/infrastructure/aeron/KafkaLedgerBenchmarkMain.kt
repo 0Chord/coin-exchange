@@ -7,8 +7,8 @@ import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFac
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaPreencodedLedgerRecord
 import com.exchange.core.common.AssetId
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.TradingServiceRole
 import org.apache.kafka.clients.admin.Admin

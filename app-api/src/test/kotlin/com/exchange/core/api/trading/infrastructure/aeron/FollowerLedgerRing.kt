@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerFrameEncoder
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.FundsLedgerBatch
 import com.exchange.core.trading.ProvedSingleFillLedger

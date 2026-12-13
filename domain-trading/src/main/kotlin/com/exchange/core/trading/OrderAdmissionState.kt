@@ -6,11 +6,11 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceRequestConflictException
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceResult
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType

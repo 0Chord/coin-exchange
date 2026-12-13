@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.history
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.OrderAdmissionState
 import com.exchange.core.trading.PreparedTradingHistoryBatch

@@ -408,7 +408,7 @@ class ProductionBoundaryInputsTest {
                 ProductionScope.expectations().projectPackagePrefixes,
             )
         assertTrue(result.evaluated, result.problems.toString())
-        assertTrue("com.exchange.core.ledger.DevelopmentBalanceStore" in ProductionScope.roles.externalPorts)
+        assertTrue("com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore" in ProductionScope.roles.externalPorts)
         assertEquals(emptyList(), result.violations)
     }
 
@@ -658,7 +658,7 @@ class ProductionBoundaryInputsTest {
                 "$app.ReserveOrderUseCase" to
                     """
                     public class ReserveOrderUseCase {
-                        private com.exchange.core.ledger.BalanceStore balance;
+                        private com.exchange.core.api.ledger.application.port.BalanceStore balance;
                         private com.exchange.core.matching.processor.MarketCommandProcessor processor;
                     }
                     """.trimIndent(),
@@ -676,7 +676,7 @@ class ProductionBoundaryInputsTest {
             listOf(
                 "$app.OrderFundingService",
                 "com.exchange.core.api.matching.application.MatchingCoordinator",
-                "com.exchange.core.ledger.BalanceStore",
+                "com.exchange.core.api.ledger.application.port.BalanceStore",
                 "com.exchange.core.api.matching.application.port.MatchingEventStore",
                 "com.exchange.core.api.matching.application.port.MatchingEventPublisher",
                 "com.exchange.core.api.matching.infrastructure.persistence.JpaMatchingEventStore",
@@ -707,7 +707,7 @@ class ProductionBoundaryInputsTest {
                 "$http.InvalidMapper" to
                     """
                     public class InvalidMapper {
-                        public static com.exchange.core.ledger.BalanceStore map(com.exchange.core.ledger.BalanceStore store) { return store; }
+                        public static com.exchange.core.api.ledger.application.port.BalanceStore map(com.exchange.core.api.ledger.application.port.BalanceStore store) { return store; }
                     }
                     """.trimIndent(),
             )
@@ -716,7 +716,7 @@ class ProductionBoundaryInputsTest {
         assertTrue("$http.InvalidMapper" in r.apiTypes)
         assertTrue(
             r.violations.any {
-                it.originType == "$http.InvalidMapper" && it.targetType == "com.exchange.core.ledger.BalanceStore"
+                it.originType == "$http.InvalidMapper" && it.targetType == "com.exchange.core.api.ledger.application.port.BalanceStore"
             },
             r.toString(),
         )
@@ -794,7 +794,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `업무에서 참조한 내부 포트 정의 누락은 통과가 아닌 미평가다`() {
-        val missing = "com.exchange.core.ledger.BalanceStore"
+        val missing = "com.exchange.core.api.ledger.application.port.BalanceStore"
         val input =
             scope().let { s ->
                 s.copy(

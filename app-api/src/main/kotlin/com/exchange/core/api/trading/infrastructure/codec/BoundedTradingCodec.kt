@@ -15,7 +15,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -120,7 +120,7 @@ data class BoundedTradingReply(
     val markets: List<BoundedMarketProgress> = emptyList(),
     val lifecycle: String? = null,
     val lastAdmissionSequence: Long? = null,
-    val funding: com.exchange.core.ledger.OpeningBalanceResult? = null,
+    val funding: com.exchange.core.ledger.opening.OpeningBalanceResult? = null,
     val lineage: ClusterLineage? = null,
 )
 
@@ -496,7 +496,7 @@ class BoundedTradingCodec {
                             f.hasAlreadyPrepared(),
                     )
                     require(f.occurredAtNano in 0..999_999_999)
-                    com.exchange.core.ledger.OpeningBalanceResult(
+                    com.exchange.core.ledger.opening.OpeningBalanceResult(
                         OpeningBalance(text(f.preparationId), UserId(text(f.userId)), AssetId(text(f.assetId)), Amount(f.amount)),
                         text(f.ledgerTransactionId),
                         Instant.ofEpochSecond(f.occurredAtEpochSecond, f.occurredAtNano.toLong()),
