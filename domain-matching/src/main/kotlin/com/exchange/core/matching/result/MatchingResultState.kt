@@ -64,14 +64,7 @@ class MatchingResultState {
         checkUsable()
         requireResult(commandId.isNotBlank(), "내부 명령 ID가 비어 있습니다")
         val candidate = MatchingCommandResult(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
-        val key = CommandKey(command.marketId, commandId)
-        val previous = records[key]
-        if (previous != null) {
-            if (previous != candidate) {
-                throw MatchingResultException(MatchingResultException.Reason.CONTENT_CONFLICT, "같은 명령의 결과 내용이 다릅니다")
-            }
-            return previous
-        }
+        findIdenticalResult(CommandKey(command.marketId, commandId), candidate)?.let { return it }
 
         MatchingResultValidator.validateCompleteEvents(
             command,
@@ -124,16 +117,21 @@ class MatchingResultState {
         val candidate = prepared.result
         val command = candidate.command
         val key = CommandKey(command.marketId, candidate.commandId)
-        val previous = records[key]
-        if (previous != null) {
-            if (previous !== candidate && previous != candidate) {
-                throw MatchingResultException(MatchingResultException.Reason.CONTENT_CONFLICT, "같은 명령의 결과 내용이 다릅니다")
-            }
-            return previous
-        }
+        findIdenticalResult(key, candidate)?.let { return it }
         requireResult((lastSequences[command.marketId] ?: 0L) == prepared.baseSequence, "준비한 결과의 마켓 순번이 바뀌었습니다")
 
         return commit(candidate, key)
+    }
+
+    private fun findIdenticalResult(
+        key: CommandKey,
+        candidate: MatchingCommandResult,
+    ): MatchingCommandResult? {
+        val previous = records[key] ?: return null
+        if (previous !== candidate && previous != candidate) {
+            throw MatchingResultException(MatchingResultException.Reason.CONTENT_CONFLICT, "같은 명령의 결과 내용이 다릅니다")
+        }
+        return previous
     }
 
     private fun commit(
