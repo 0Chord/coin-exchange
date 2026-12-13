@@ -5,7 +5,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.OpeningBalanceResult
-import com.exchange.core.matching.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import java.math.BigInteger

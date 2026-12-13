@@ -6,12 +6,12 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.InMemoryMarketCommandProcessor
-import com.exchange.core.matching.MarketCommandProcessor
-import com.exchange.core.matching.MatchingCommand
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.SubmitOrderCommand
+import com.exchange.core.matching.command.MatchingCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.processor.InMemoryMarketCommandProcessor
+import com.exchange.core.matching.processor.MarketCommandProcessor
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -326,8 +326,9 @@ class MatchingCoordinatorContractTest {
         }
 
     /** submit의 실제 future만 기록하며 완료, 취소와 대기 동작은 바꾸지 않는다. */
-    private class ObservedProcessor : MarketCommandProcessor {
-        private val delegate = InMemoryMarketCommandProcessor()
+    private class ObservedProcessor(
+        private val delegate: MarketCommandProcessor = InMemoryMarketCommandProcessor(),
+    ) : MarketCommandProcessor by delegate {
         private val futures = ConcurrentHashMap<MatchingCommand, CompletableFuture<List<MatchingEvent>>>()
         private val submissions = ConcurrentHashMap<MatchingCommand, CountDownLatch>()
 
@@ -354,8 +355,6 @@ class MatchingCoordinatorContractTest {
             val completions = futures.values.map { future -> future.handle { _, _ -> Unit } }
             CompletableFuture.allOf(*completions.toTypedArray()).get(5, TimeUnit.SECONDS)
         }
-
-        override fun close() = delegate.close()
     }
 
     private fun assertEntered(

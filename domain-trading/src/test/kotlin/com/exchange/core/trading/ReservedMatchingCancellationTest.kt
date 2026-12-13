@@ -2,8 +2,8 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.OrderCancelRejected
-import com.exchange.core.matching.OrderCancelled
+import com.exchange.core.matching.event.OrderCancelRejected
+import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.Side
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

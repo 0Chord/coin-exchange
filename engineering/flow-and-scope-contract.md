@@ -47,8 +47,8 @@ flowchart LR
 | [OrderController](../app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 요청을 값·명령으로 바꾸고 응답으로 변환 | 입력 오류와 업무 거절·시스템 실패의 구분 |
 | [SubmitOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [CancelOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt) | 제출·취소 조율 | 예약·정산·해제 콜백을 언제 넘기는지 |
 | [MatchingCoordinator.process](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 실행기에 명령을 넘기고 발행·후속 작업과 응답 대기를 연결 | 발행 성공 전에는 후속 작업을 실행하지 않음 |
-| [MarketWorker.submit](../domain-matching/src/main/kotlin/com/exchange/core/matching/MarketCommandProcessor.kt) | 같은 마켓의 큐·스레드·작업 순서와 실패 전달 | 사전 작업 실패와 엔진/후속 실패의 다른 처리 |
-| [MatchingEngine](../domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingEngine.kt) | 가격·수량·상대·취소 가능 여부와 메모리 주문장 판단 | 수수료·DB 저장은 직접 수행하지 않음 |
+| [MarketWorker.submit](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketWorker.kt) | 같은 마켓의 큐·스레드·작업 순서와 실패 전달 | 사전 작업 실패와 엔진/후속 실패의 다른 처리 |
+| [MatchingEngine](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt) | 가격·수량·상대·취소 가능 여부와 메모리 주문장 판단 | 수수료·DB 저장은 직접 수행하지 않음 |
 | [자금 예약](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt), [정산](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt), [예약 해제](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 도메인 계산과 포트 호출·트랜잭션을 연결 | 트랜잭션 안에서 함께 변경하는 DB 상태 |
 
 HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증으로 설명하지 않는다. 실행 호출 화살표가 모든 계층의 자유로운 의존을 허용한다는 뜻도 아니다.
@@ -128,22 +128,17 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 | 예약 해제 실패 | 정상 완료 응답 | 해제 DB 작업은 롤백하지만 앞선 주문장 제거·이벤트 저장은 남을 수 있음 | #22, #23 |
 | HTTP 결과 대기 3초 초과 | 호출자의 결과 대기 | worker를 취소하거나 DB를 롤백하지 않음. 계속 진행할 수 있어 결과 미확정 | #20, #23 |
 
-마켓 실패 전환의 코드 조건은 `beforeMatching != null || matchingCompleted`다. 사전 작업 실패는 별도 catch에서 요청만 실패시킨다. 사전 작업 없이 엔진이 거절한 경우까지 무조건 마켓을 중단한다고 일반화하지 않는다. 실패한 마켓의 후속 큐 작업도 거부하지만 다른 마켓은 독립적으로 처리한다.
+`MarketWorker.processQueuedCommand`는 사전 작업이 실패하거나 사전 작업 없이 엔진이 명령을 거절하면 그 요청만 실패시킨다. 사전 작업 성공 뒤 엔진이 실패하거나 매칭 후 이벤트 처리가 실패하면 해당 마켓의 대기 중인 명령과 신규 명령을 거절한다. 다른 마켓은 계속 처리한다.
 
 현재 자동 보상·재처리·재시작 복구를 제공한다는 근거는 없다. 필요한 보장 변경은 별도 범위로 정하며 이 문서 정리에서 추가하지 않는다.
 
 ### 실행기의 종료와 현재 한계
 
-[MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/MarketCommandProcessor.kt)는 같은 마켓의 사전 작업 → 엔진 → 후속 작업을 하나의 worker에서 직렬 처리한다. 사전 작업의 실제 금전 부작용을 관측하는 것이 아니라, 사전 콜백의 존재·정상 반환과 매칭 완료 여부로 중단을 판단한다. 빈 사전 콜백도 존재하면 사전 작업 없는 호출과 다른 실패 분기를 탄다. 실패한 마켓의 대기·신규 명령은 콜백 실행 전에 거절하며 원인을 이어 전달한다.
+[MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt)의 JVM 실행기는 마켓마다 사전 작업 → 매칭 → 후속 작업을 한 스레드에서 처리한다. [MarketCommandStage](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandStage.kt)가 실패 시 중단 범위를 정한다. 사전 작업이 실패하거나 사전 작업 없이 매칭에 실패하면 그 명령만 실패한다. 빈 콜백도 정상 반환하면 사전 작업을 마친 것으로 본다. 그 뒤 매칭이 실패하거나 후속 작업이 실패하면 같은 마켓의 대기 중인 명령과 신규 명령을 거절하고 최초 오류를 원인으로 전달한다.
 
-호출자의 timeout이나 interrupt는 worker 취소가 아니다. interrupt에서는 호출자 스레드의 interrupt flag를 복구한다. `close()`는 신규 접수를 막고 executor의 `shutdown()`을 호출하며, 이미 접수한 작업은 계속 처리한다. 종료 완료를 기다리지는 않는다.
+호출자의 대기 시간이 끝나거나 호출자 스레드가 인터럽트돼도 작업은 계속된다. 인터럽트 시 호출자 스레드의 인터럽트 플래그를 복구한다. `close()`는 신규 접수를 막고 종료를 시작한 뒤 바로 반환한다. 종료를 기다리는 호출자는 이어서 `awaitTermination(timeout, unit)`을 사용한다. 전체 마켓이 한 번의 제한 시간을 공유하며, 시간이 지나면 작업을 취소하지 않고 `false`를 반환한다. 다시 호출해 종료를 확인할 수 있다.
 
-<details markdown="1">
-<summary>아직 구현하지 않은 실행 방식·용량·종료 개선</summary>
-
-현재 구현은 JVM 메모리의 마켓별 worker다. 큐 크기와 역압력(backpressure), worker 수 제한, 종료 완료 대기 시간, 큐 깊이 지표는 제공하지 않는다. Kafka partition·coroutine channel·bounded queue는 향후 검토할 대안이며 현재 사용 중인 기술이 아니다. 이 문서로 새 개선 작업의 착수나 특정 대안 채택을 결정하지 않는다.
-
-</details>
+`metrics(marketId)`는 작업자가 없는 마켓에는 `null`을 반환한다. 실행 중인 명령은 대기 건수에서 제외한다. 후속 작업까지 성공한 명령, 처리 도중 실패한 명령, 실행 전에 거절한 명령을 따로 센다. 마켓 상태는 실행 중(`RUNNING`), 실패로 중단(`HALTED`), 종료 처리 중(`DRAINING`), 종료 완료(`TERMINATED`)로 구분한다. 현재 큐와 작업자 수에는 별도 상한을 두지 않아 `queueCapacity`는 `null`이다. 이 지표는 단일 JVM 실행기에만 적용된다.
 
 ## 저장과 상태 판단의 경계
 
@@ -169,7 +164,7 @@ NoOp는 저장 장애 시 선택하는 fallback이 아니다. ledger 활성화�
 <details markdown="1">
 <summary>가격 우선·FIFO와 같은 주문 객체의 잔량 변경</summary>
 
-[OrderBook](../domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt)은 매수 가격을 내림차순, 매도 가격을 오름차순으로 정렬한다. 같은 가격의 [PriceLevel](../domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt)은 입력 순서(FIFO)를 유지한다.
+[OrderBook](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/OrderBook.kt)은 매수 가격을 내림차순, 매도 가격을 오름차순으로 정렬한다. 같은 가격의 [PriceLevel](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/PriceLevel.kt)은 입력 순서(FIFO)를 유지한다.
 
 ```text
 bids: 101 → order-a, order-b
@@ -181,7 +176,7 @@ asks: 102 → order-d
 
 `firstOrder/get/find`는 복사본이 아닌 같은 내부 BookOrder 참조를 반환한다. `fill(4)`를 호출하면 원수량 10은 유지되고 같은 객체의 잔량만 10 → 6으로 바뀐다. Kotlin `internal`과 잔량의 private setter는 외부 접근·직접 대입을 제한하며, 내부 객체를 불변으로 만드는 것은 아니다. Java·reflection까지 차단한다고 해석하지 않는다. 과거 `snapshot()`은 #23에서 제거됐으며 새 외부 조회 API를 제공한 것은 아니다.
 
-[상태 소유 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingStateOwnershipTest.kt)의 동일 참조·잔량·원수량 확인과 [매칭 엔진 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingEngineTest.kt)의 가격 우선·FIFO를 각각 근거로 읽는다.
+[상태 소유 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/book/MatchingStateOwnershipTest.kt)의 동일 참조·잔량·원수량 확인과 [매칭 엔진 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/engine/MatchingEngineTest.kt)의 가격 우선·FIFO를 각각 근거로 읽는다.
 
 </details>
 
@@ -192,7 +187,7 @@ asks: 102 → order-d
 | 구조 | 기술·직접 의존·포트 타입·테스트 역의존·Bean 선언 | 금액, 호출 순서, DB 원자성, 실제 DI 성공 | [운영 구조 검사](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt), [현재 적용표](architecture-check-spec.md) |
 | 순수 도메인 | 값·계산·불변 상태 전이·원본 유지 | SQL 경쟁·Spring 프록시 | [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/BalanceTest.kt), [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/reservation/OrderReservationTest.kt) |
 | DB 통합 | 실제 SQL/JPA·잠금·트랜잭션 안의 원자성 | HTTP 전체 연결·요청 전체 롤백 | 아래 예약·정산·해제 테스트 |
-| 실행기·콜백 | 순서·호출/미호출·실패 후 진행 | 재시작 복구 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/MarketCommandProcessorTest.kt), 저장 실패 테스트 |
+| 실행기·콜백 | 순서·호출/미호출·실패 후 진행 | 재시작 복구 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), 저장 실패 테스트 |
 | API 연결 | HTTP→실제 Bean→도메인→DB의 대표 흐름 | 모든 금액·실패 조합 | [OrderLifecycleE2ETest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt) |
 | 의미 리뷰 | 이름·책임·설명이 업무 의도와 맞는지 | 기계적인 무결함 증명 | 개발자 판단과 독립 PR 리뷰 |
 
@@ -207,7 +202,7 @@ asks: 102 → order-d
 | 한 체결의 양쪽 롤백·수수료 나머지·부분 체결 후 미사용 금액 반환 | [TradeSettlementServiceTest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/TradeSettlementServiceTest.kt) |
 | 실제 이벤트 저장 실패·같은 마켓 거부·다른 마켓 독립 | [MatchingCoordinatorPersistenceFailureTest](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt) |
 | 전량 체결·미체결 BUY/SELL 취소 | [OrderLifecycleE2ETest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt) |
-| 같은 마켓 순서·동시 요청·후속 큐 실패 전달 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/MarketCommandProcessorTest.kt) |
+| 같은 마켓 순서·동시 요청·후속 큐 실패 전달 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt) |
 
 | #22·23에서 보강한 사례 | 근거와 확인 수준 |
 | --- | --- |

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.matching.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.trading.TradingClusterManifest
 import com.exchange.core.trading.TradingInboxSnapshot
 import com.exchange.core.trading.TradingLifecycle

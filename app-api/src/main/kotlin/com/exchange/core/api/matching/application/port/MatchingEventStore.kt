@@ -1,6 +1,6 @@
 package com.exchange.core.api.matching.application.port
 
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 
 /**
  * MatchingEvent를 저장하는 포트.

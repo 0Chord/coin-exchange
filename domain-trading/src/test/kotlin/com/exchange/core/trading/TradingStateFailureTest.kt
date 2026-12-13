@@ -17,8 +17,9 @@ import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservedLimitBuy
 import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.trading.TradingStateFailureTestSupport.actualValues
+import com.exchange.core.trading.TradingStateFailureTestSupport.engineMarket
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterListAdd
-import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterNestedSetAdd
+import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterOrderIdAdd
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterPut
 import com.exchange.core.trading.TradingStateFailureTestSupport.map
 import com.exchange.core.trading.TradingStateFailureTestSupport.read
@@ -215,7 +216,7 @@ class TradingStateFailureTest {
     @Test
     fun `신규 실행의 엔진 순번 overflow는 실제 값을 보존하고 차단한다`() {
         val f = twoMakers()
-        map(read(f.state, "engine"), "lastEngineSequences")[market.marketId] = Long.MAX_VALUE
+        write(engineMarket(read(f.state, "engine"), market.marketId), "lastEngineSequence", Long.MAX_VALUE)
         map(read(f.state, "resultState"), "lastSequences")[market.marketId] = Long.MAX_VALUE
         val before = actualValues(f.state)
 
@@ -354,7 +355,7 @@ class TradingStateFailureTest {
         val before = actualValues(state)
         val probe =
             when (target) {
-                WriteTarget.FIRST_SEEN_ID -> failAfterNestedSetAdd(engine, "seenOrderIds", market.marketId, failure)
+                WriteTarget.FIRST_SEEN_ID -> failAfterOrderIdAdd(engineMarket(engine, market.marketId), failure)
                 WriteTarget.MIDDLE_BALANCE -> failAfterPut(admission, "balances", failure)
                 WriteTarget.LEDGER_APPEND -> failAfterListAdd(admission, "ledgerTransactions", failure)
                 WriteTarget.LAST_COMPLETION -> failAfterPut(state, "completions", failure)
@@ -366,15 +367,15 @@ class TradingStateFailureTest {
         when (target) {
             WriteTarget.FIRST_SEEN_ID -> {
                 assertEquals(f.taker.record.candidate.order.orderId, probe.writtenKey)
-                assertTrue((map(engine, "seenOrderIds").getValue(market.marketId) as Set<*>).contains(probe.writtenKey))
-                assertEquals(2L, map(engine, "lastEngineSequences")[market.marketId])
+                assertTrue((read(engineMarket(engine, market.marketId), "seenOrderIds") as Set<*>).contains(probe.writtenKey))
+                assertEquals(2L, read(engineMarket(engine, market.marketId), "lastEngineSequence"))
             }
 
             WriteTarget.MIDDLE_BALANCE -> {
                 val key = assertNotNull(probe.writtenKey)
                 assertTrue(map(admission, "balances").containsKey(key))
                 assertNotEquals(balancesBefore[key], map(admission, "balances")[key])
-                assertEquals(5L, map(engine, "lastEngineSequences")[market.marketId])
+                assertEquals(5L, read(engineMarket(engine, market.marketId), "lastEngineSequence"))
             }
 
             WriteTarget.LAST_COMPLETION -> {
@@ -393,7 +394,7 @@ class TradingStateFailureTest {
                 assertEquals(settlementIdAtThree, transaction.ledgerTransactionId)
                 assertTrue(transaction.ledgerTransactionId in TradingStateFailureTestSupport.set(admission, "transactionIds"))
                 assertTrue(transaction.sourceEventId in TradingStateFailureTestSupport.set(admission, "sourceEventIds"))
-                assertEquals(5L, map(engine, "lastEngineSequences")[market.marketId])
+                assertEquals(5L, read(engineMarket(engine, market.marketId), "lastEngineSequence"))
             }
         }
         assertNotEquals(before, actualValues(state), "실제 적용 실패를 계산 실패처럼 원상복구했다고 검증하면 안 됩니다")

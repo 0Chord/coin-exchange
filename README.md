@@ -151,7 +151,7 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 #### 상태와 재시도
 
 - **접수** — 사용자·채널·세대·순번이 요청의 식별자입니다. 같은 토큰과 내용이면 보관 중인 최초 결과를 돌려주고, 이미 정리한 순번이나 이전 세대의 토큰은 다시 실행하지 않습니다. [요청 토큰 규칙](engineering/exchange-architecture-lld.md#주문-접수와-요청-토큰)
-- **매칭** — `OrderBook`은 매수 고가순·매도 저가순으로 가격대를 탐색하고, 같은 가격대는 삽입 순서로 체결합니다. [가격 선택](domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt#L15) · [같은 가격의 주문 순서](domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt#L29)
+- **매칭** — `OrderBook`은 매수 고가순·매도 저가순으로 가격대를 탐색하고, 같은 가격대는 삽입 순서로 체결합니다. [가격 선택](domain-matching/src/main/kotlin/com/exchange/core/matching/book/OrderBook.kt#L17) · [같은 가격의 주문 순서](domain-matching/src/main/kotlin/com/exchange/core/matching/book/PriceLevel.kt#L10)
 - **전달** — 마켓별 주문 전달 순번과 결과 순번이 각각 어디까지 적용됐는지 나타냅니다. 적용한 연속 순번까지만 확인하며, 확인을 잃거나 리더가 바뀌면 미확인 구간부터 이어서 보냅니다. [정산·전달 순번과 리더 교체](engineering/exchange-architecture-lld.md#마켓별-매칭과-정산)
 
 [상세 설계 문서](engineering/exchange-architecture-lld.md)에서 각 단계의 코드 위치, 복제·복구 파일 구조와 검증 사례를 더 볼 수 있습니다.

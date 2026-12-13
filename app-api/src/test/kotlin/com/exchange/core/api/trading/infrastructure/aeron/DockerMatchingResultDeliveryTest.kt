@@ -5,7 +5,7 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCom
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator

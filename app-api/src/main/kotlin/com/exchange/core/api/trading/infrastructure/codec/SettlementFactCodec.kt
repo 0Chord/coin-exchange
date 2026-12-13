@@ -11,7 +11,7 @@ import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.MatchingResultStream

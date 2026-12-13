@@ -3,8 +3,8 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

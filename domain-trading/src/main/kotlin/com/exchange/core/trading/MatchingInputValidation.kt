@@ -5,16 +5,16 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.matching.CancelOrderCommand
-import com.exchange.core.matching.LimitOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminationReason
-import com.exchange.core.matching.MatchingResultState
-import com.exchange.core.matching.OrderCancelRejected
-import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.command.CancelOrderCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminationReason
+import com.exchange.core.matching.event.OrderCancelRejected
+import com.exchange.core.matching.event.OrderCancelled
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.matching.result.MatchingResultValidator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -263,7 +263,7 @@ internal object MatchingInputValidation {
             MatchingOutcome.MATCHED -> {
                 require(result.reason == null && result.eventCount > 0)
                 require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, result.eventCount.toLong()))
-                MatchingResultState.validateCompleteEvents(
+                MatchingResultValidator.validateCompleteEvents(
                     command(result.input),
                     result.eventCount,
                     Math.addExact(result.engineSequenceBefore, 1),
@@ -394,7 +394,7 @@ internal object MatchingInputValidation {
                 result.eventCount == 1 && result.effects.size == 1,
         )
         require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, 1))
-        MatchingResultState.validateCompleteEvents(
+        MatchingResultValidator.validateCompleteEvents(
             expirationCommand(result.input),
             1,
             result.engineSequenceAfter,
@@ -447,7 +447,7 @@ internal object MatchingInputValidation {
     ) {
         require(result.reason == null && result.eventCount == 1)
         require(result.engineSequenceAfter == Math.addExact(result.engineSequenceBefore, 1))
-        MatchingResultState.validateCompleteEvents(
+        MatchingResultValidator.validateCompleteEvents(
             cancelCommand(result.input),
             1,
             result.engineSequenceAfter,

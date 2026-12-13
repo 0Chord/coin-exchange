@@ -34,7 +34,7 @@ HTTP `202`는 자금 클러스터가 접수를 적용했다는 응답입니다. 
 
 1. 자금 리더의 [주문 전달 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt#L533)이 배치표에 따라 예약된 주문·취소를 보냅니다. 매칭이 적용한 연속 주문 순번을 자금 로그에 기록하면 해당 발송 자료를 정리할 수 있습니다.
 2. [`ReservedMatchingState.apply`](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L74)는 출처와 다음 전달 순번을 확인합니다. 이후 순번이 먼저 오면 `GAP`을 반환합니다. 매칭 효과를 준비해 결과 보관 공간을 확인하고, 수용할 수 있으면 주문장 변경과 확정 결과를 함께 반영합니다. 보관 공간이 일시적으로 부족하면 `BUSY`입니다. [효과 준비 및 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L114)
-3. 주문장은 매수 고가순·매도 저가순으로 가격대를 찾고, 같은 가격대의 `LinkedHashMap` 삽입 순서를 사용해 먼저 들어온 주문을 체결합니다. [가격대 정렬](../domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt#L15) · [같은 가격의 주문 순서](../domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt#L29)
+3. 주문장은 매수 고가순·매도 저가순으로 가격대를 찾고, 같은 가격대의 `LinkedHashMap` 삽입 순서를 사용해 먼저 들어온 주문을 체결합니다. [가격대 정렬](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/OrderBook.kt#L17) · [같은 가격의 주문 순서](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/PriceLevel.kt#L10)
 4. 매칭 리더의 [결과 전달 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L532)이 체결·취소 결과를 자금으로 보냅니다. 자금은 마켓별 결과 순번을 검증하고 잔고·예약·수수료에 적용합니다. 매칭은 자금이 적용한 연속 순번을 자기 로그에 기록한 뒤 해당 결과를 정리합니다. [자금의 결과 적용](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L458) · [매칭의 확인 기록](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L612)
 
 | 확인할 위치 | 역할 |

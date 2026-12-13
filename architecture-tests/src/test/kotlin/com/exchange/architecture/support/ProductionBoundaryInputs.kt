@@ -17,11 +17,11 @@ object ProductionBoundaryInputs {
     private val applicationPackages = useCasePackages + "$BASE.api.matching.application"
     private val apiPackages = setOf("$BASE.api.order.api", "$BASE.api.market.api", "$BASE.api.trading.api", "$BASE.api.common")
     private const val CONFIGURATION_PACKAGE = "$BASE.api.config"
-    private const val EXECUTOR_CONTRACT = "$BASE.matching.MarketCommandProcessor"
+    private const val EXECUTOR_CONTRACT = "$BASE.matching.processor.MarketCommandProcessor"
     private val httpContracts =
         setOf(
-            "$BASE.matching.MatchingCommand",
-            "$BASE.matching.MatchingEvent",
+            "$BASE.matching.command.MatchingCommand",
+            "$BASE.matching.event.MatchingEvent",
             "$BASE.trading.OrderAdmissionInput",
             "$BASE.trading.ClusterLineage",
             "$BASE.trading.MatchingResultStream",
@@ -32,7 +32,7 @@ object ProductionBoundaryInputs {
             "$BASE.order.OrderType",
             "$BASE.order.TimeInForce",
             "$BASE.trading.MatchingResultDirection",
-            "$BASE.matching.MarketOrderTerminationReason",
+            "$BASE.matching.event.MarketOrderTerminationReason",
         )
 
     // HTTP가 변환하는 공개 입력·결과만 DATA로 분류한다.

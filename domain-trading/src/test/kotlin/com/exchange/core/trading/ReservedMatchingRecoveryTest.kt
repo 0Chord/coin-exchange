@@ -1,8 +1,8 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.Quantity
-import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.matching.MatchingEngine
+import com.exchange.core.matching.engine.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.order.Side
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

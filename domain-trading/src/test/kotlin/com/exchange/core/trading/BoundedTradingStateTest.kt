@@ -17,7 +17,7 @@ import com.exchange.core.ledger.Balance
 import com.exchange.core.ledger.OpeningBalance
 import com.exchange.core.ledger.OpeningBalanceConflictException
 import com.exchange.core.ledger.OpeningBalanceRequestConflictException
-import com.exchange.core.matching.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -1032,7 +1032,6 @@ class BoundedTradingStateTest {
     }
 
     @Test
-    @Suppress("UNCHECKED_CAST")
     fun `classified read-only validation failure can persist stable quarantine without publishing partial money`() {
         val state =
             state().also {
@@ -1046,12 +1045,13 @@ class BoundedTradingStateTest {
         val buy = accepted(state, buyer, 1, intent(Side.BUY, 100, 1))
         val before = state.recoveryState()
         val engine = TradingStateFailureTestSupport.read(state, "engine")
-        val identities = TradingStateFailureTestSupport.map(engine, "seenOrderIds")
-        val delegate = identities.getValue(btcMarket.marketId) as MutableSet<Any>
-        identities[btcMarket.marketId] =
+        val market = TradingStateFailureTestSupport.engineMarket(engine, btcMarket.marketId)
+        val delegate = TradingStateFailureTestSupport.set(market, "seenOrderIds")
+        val failing =
             object : MutableSet<Any> by delegate {
                 override fun contains(element: Any): Boolean = throw IllegalStateException("injected-validation-detail-not-persisted")
             }
+        TradingStateFailureTestSupport.write(market, "seenOrderIds", failing)
         val failure = assertFailsWith<TradingInvariantViolation> { execute(state, buy) }
         assertEquals(TradingInvariantReason.MATCHING_CANDIDATE_INVALID, failure.reason)
         assertEquals(TradingExecutionPhase.MATCHING_CANDIDATE, failure.stage)
@@ -1085,7 +1085,8 @@ class BoundedTradingStateTest {
         val before = state.recoveryState()
         val failure = IllegalStateException("injected-after-engine-identity-write")
         val engine = TradingStateFailureTestSupport.read(state, "engine")
-        val probe = TradingStateFailureTestSupport.failAfterNestedSetAdd(engine, "seenOrderIds", btcMarket.marketId, failure)
+        val market = TradingStateFailureTestSupport.engineMarket(engine, btcMarket.marketId)
+        val probe = TradingStateFailureTestSupport.failAfterOrderIdAdd(market, failure)
         assertSame(failure, assertFailsWith<IllegalStateException> { execute(state, buy) })
         assertEquals(1, probe.count)
         assertTrue(state.isBlocked)

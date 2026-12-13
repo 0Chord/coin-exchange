@@ -28,7 +28,7 @@ import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.ReconciliationFailure
 import com.exchange.core.ledger.ReconciliationItem
 import com.exchange.core.ledger.ReconciliationStatus
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.LegacyPersistenceTestApplication

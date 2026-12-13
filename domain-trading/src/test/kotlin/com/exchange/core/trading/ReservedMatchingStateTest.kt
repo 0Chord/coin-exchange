@@ -7,9 +7,9 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
-import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.engine.MatchingCheckpoint
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -602,13 +602,9 @@ class ReservedMatchingStateTest {
         assertStateSame(before, owner.recoveryState())
         assertEquals(MatchingIntakeStatus.PRUNED, owner.apply(f.input(1)).status)
         // 메모리 안의 엔진 보유 ID 수를 직접 대조해 완료 원본을 숨은 seen 집합에 남기지 않음을 확인한다.
-        val dataField = owner.javaClass.getDeclaredField("data").also { it.isAccessible = true }
-        val data = dataField.get(owner)
-        val engineField = data.javaClass.getDeclaredField("engine").also { it.isAccessible = true }
-        val engine = engineField.get(data)
-        val seenField = engine.javaClass.getDeclaredField("seenOrderIds").also { it.isAccessible = true }
-        val seen = seenField.get(engine) as Map<*, *>
-        assertTrue(seen.values.all { (it as Set<*>).isEmpty() })
+        val data = TradingStateFailureTestSupport.read(owner, "data")
+        val engine = TradingStateFailureTestSupport.read(data, "engine")
+        assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
     }
 
     @Test

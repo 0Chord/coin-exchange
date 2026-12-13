@@ -4,9 +4,9 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminationReason
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminationReason
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -413,13 +413,9 @@ class FundsResultMarketOrderValidationTest {
         assertEquals(0, matching.recoveryState().activeOrders)
         assertEquals(0, matching.recoveryState().resultEntries)
         assertTrue(matching.restingOrders(f.a.marketId).isEmpty())
-        val dataField = matching.javaClass.getDeclaredField("data").also { it.isAccessible = true }
-        val data = dataField.get(matching)
-        val engineField = data.javaClass.getDeclaredField("engine").also { it.isAccessible = true }
-        val engine = engineField.get(data)
-        val identitiesField = engine.javaClass.getDeclaredField("seenOrderIds").also { it.isAccessible = true }
-        val identities = identitiesField.get(engine) as Map<*, *>
-        assertTrue(identities.values.all { (it as Set<*>).isEmpty() })
+        val data = TradingStateFailureTestSupport.read(matching, "data")
+        val engine = TradingStateFailureTestSupport.read(data, "engine")
+        assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
         f.assertConserved(funds)
     }
 

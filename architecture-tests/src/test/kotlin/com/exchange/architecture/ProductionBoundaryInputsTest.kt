@@ -416,11 +416,13 @@ class ProductionBoundaryInputsTest {
         val input =
             scope(
                 "$app.QueuedMatchingWorker" to
-                    "public class QueuedMatchingWorker { private com.exchange.core.matching.MarketCommandProcessor processor; }",
+                    "public class QueuedMatchingWorker { private com.exchange.core.matching.processor.MarketCommandProcessor processor; }",
                 "com.exchange.core.api.config.ExtraMatchingConfiguration" to
                     """
                     @org.springframework.context.annotation.Configuration
-                    public class ExtraMatchingConfiguration { private com.exchange.core.matching.InMemoryMarketCommandProcessor processor; }
+                    public class ExtraMatchingConfiguration {
+                        private com.exchange.core.matching.processor.InMemoryMarketCommandProcessor processor;
+                    }
                     """.trimIndent(),
             )
         val result = MatchingStateBoundary.inspect(input)
@@ -438,8 +440,14 @@ class ProductionBoundaryInputsTest {
 
     @Test fun `매칭 접근은 새 업무의 엔진 내부 주문과 실행기 구현 직접 참조를 거절한다`() {
         val targets =
-            listOf("MatchingEngine", "BookOrder", "PriceLevel", "OrderBook", "InMemoryMarketCommandProcessor")
-                .map { "com.exchange.core.matching.$it" }
+            listOf(
+                "com.exchange.core.matching.engine.MatchingEngine",
+                "com.exchange.core.matching.engine.MarketState",
+                "com.exchange.core.matching.book.BookOrder",
+                "com.exchange.core.matching.book.PriceLevel",
+                "com.exchange.core.matching.book.OrderBook",
+                "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor",
+            )
         val fields = targets.mapIndexed { i, target -> "private $target value$i;" }.joinToString("\n")
         val origin = "$app.DirectMatchingWorker"
         val input = scope(origin to "public class DirectMatchingWorker {\n$fields\n}")
@@ -456,8 +464,8 @@ class ProductionBoundaryInputsTest {
                 origin to
                     """
                     public class DirectEngineCaller {
-                        public void run(com.exchange.core.matching.MatchingCommand command) {
-                            new com.exchange.core.matching.MatchingEngine().process(command);
+                        public void run(com.exchange.core.matching.command.MatchingCommand command) {
+                            new com.exchange.core.matching.engine.MatchingEngine().process(command);
                         }
                     }
                     """.trimIndent(),
@@ -466,7 +474,7 @@ class ProductionBoundaryInputsTest {
         assertTrue(result.evaluated, result.problems.toString())
         assertTrue(
             result.violations.any {
-                it.originType == origin && it.targetType == "com.exchange.core.matching.MatchingEngine" &&
+                it.originType == origin && it.targetType == "com.exchange.core.matching.engine.MatchingEngine" &&
                     it.description.contains("process(") && it.lineNumber != null && it.lineNumber > 0
             },
             result.violations.toString(),
@@ -481,15 +489,15 @@ class ProductionBoundaryInputsTest {
                     """
                     @org.springframework.context.annotation.Configuration
                     public class EngineConfiguration {
-                        private com.exchange.core.matching.MatchingEngine engine;
-                        private com.exchange.core.matching.OrderBook book;
+                        private com.exchange.core.matching.engine.MatchingEngine engine;
+                        private com.exchange.core.matching.book.OrderBook book;
                     }
                     """.trimIndent(),
             )
         val result = MatchingStateBoundary.inspect(input)
         assertTrue(result.evaluated, result.problems.toString())
         assertEquals(
-            setOf("com.exchange.core.matching.MatchingEngine", "com.exchange.core.matching.OrderBook"),
+            setOf("com.exchange.core.matching.engine.MatchingEngine", "com.exchange.core.matching.book.OrderBook"),
             result.violations
                 .map {
                     it.targetType
@@ -498,7 +506,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `매칭 접근의 구현 예외는 정확한 config 위치와 Configuration 선언을 모두 요구한다`() {
-        val target = "com.exchange.core.matching.InMemoryMarketCommandProcessor"
+        val target = "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor"
         val origins =
             listOf(
                 "$app.FakeConfiguration",
@@ -543,11 +551,11 @@ class ProductionBoundaryInputsTest {
 
     @Test fun `매칭 접근 금지는 이름과 무관하게 HTTP 보조 코드에도 적용한다`() {
         val origin = "$http.LocalMatchingMapper"
-        val input = scope(origin to "public class LocalMatchingMapper { private com.exchange.core.matching.MatchingEngine engine; }")
+        val input = scope(origin to "public class LocalMatchingMapper { private com.exchange.core.matching.engine.MatchingEngine engine; }")
         val result = MatchingStateBoundary.inspect(input)
         assertTrue(result.evaluated, result.problems.toString())
         assertEquals(
-            setOf(origin to "com.exchange.core.matching.MatchingEngine"),
+            setOf(origin to "com.exchange.core.matching.engine.MatchingEngine"),
             result.violations.map { it.originType to it.targetType }.toSet(),
         )
     }
@@ -630,7 +638,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `HTTP에서 순수 도메인 엔진을 데이터로 허용하지 않는다`() {
-        val target = "com.exchange.core.matching.MatchingEngine"
+        val target = "com.exchange.core.matching.engine.MatchingEngine"
         val input =
             scope(
                 "$http.EngineController" to
@@ -651,7 +659,7 @@ class ProductionBoundaryInputsTest {
                     """
                     public class ReserveOrderUseCase {
                         private com.exchange.core.ledger.BalanceStore balance;
-                        private com.exchange.core.matching.MarketCommandProcessor processor;
+                        private com.exchange.core.matching.processor.MarketCommandProcessor processor;
                     }
                     """.trimIndent(),
             )
@@ -733,7 +741,7 @@ class ProductionBoundaryInputsTest {
                 "com.exchange.core.api.matching.infrastructure.persistence.PersistentMatchingEventPublisher",
                 "com.exchange.core.api.matching.infrastructure.persistence.MatchingEventRepository",
                 "com.exchange.core.api.matching.infrastructure.persistence.MatchingEventEntity",
-                "com.exchange.core.matching.InMemoryMarketCommandProcessor",
+                "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor",
             )
         val fields = targets.mapIndexed { i, name -> "private $name value$i;" }.joinToString("\n")
         val input = scope("$app.OrderManager" to "public class OrderManager { $fields }")
@@ -754,7 +762,7 @@ class ProductionBoundaryInputsTest {
                 "$app.BadUseCase" to
                     """
                     public class BadUseCase implements com.exchange.core.api.matching.application.port.MatchingEventPublisher {
-                        public void publish(java.util.List<? extends com.exchange.core.matching.MatchingEvent> events) {}
+                        public void publish(java.util.List<? extends com.exchange.core.matching.event.MatchingEvent> events) {}
                     }
                     """.trimIndent(),
             )

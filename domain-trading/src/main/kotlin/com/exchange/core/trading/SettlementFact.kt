@@ -3,9 +3,9 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.matching.LimitOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.market.MarketDefinition
 import java.util.Collections
 

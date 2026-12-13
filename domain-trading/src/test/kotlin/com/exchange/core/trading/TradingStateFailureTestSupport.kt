@@ -1,5 +1,6 @@
 package com.exchange.core.trading
 
+import com.exchange.core.common.MarketId
 import java.lang.reflect.Modifier
 import java.time.Instant
 
@@ -96,18 +97,22 @@ internal object TradingStateFailureTestSupport {
         return probe
     }
 
+    fun engineMarket(
+        engine: Any,
+        marketId: MarketId,
+    ): Any = map(engine, "markets").getValue(marketId)
+
+    fun retainedOrderIdSetCount(engine: Any): Int =
+        map(engine, "markets").values.count { market -> field(market, "seenOrderIds").get(market) != null }
+
     /** 이미 있는 마켓의 실제 seen-ID set을 감싸 첫 add 뒤 실패시킨다. */
-    @Suppress("UNCHECKED_CAST")
-    fun failAfterNestedSetAdd(
-        owner: Any,
-        name: String,
-        key: Any,
+    fun failAfterOrderIdAdd(
+        market: Any,
         failure: Throwable,
     ): WriteProbe {
-        val parent = map(owner, name)
-        val original = checkNotNull(parent[key]) as MutableSet<Any>
+        val original = set(market, "seenOrderIds")
         val probe = WriteProbe()
-        parent[key] =
+        val failing =
             object : MutableSet<Any> by original {
                 override fun add(element: Any): Boolean {
                     check(original.add(element)) { "실패 표지는 신규 실제 쓰기에만 남깁니다" }
@@ -115,6 +120,7 @@ internal object TradingStateFailureTestSupport {
                     throw failure
                 }
             }
+        write(market, "seenOrderIds", failing)
         return probe
     }
 

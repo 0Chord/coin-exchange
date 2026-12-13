@@ -2,10 +2,10 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.Balance
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.RestingOrderSnapshot
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.engine.RestingOrderSnapshot
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
 import com.exchange.core.trading.TradingState

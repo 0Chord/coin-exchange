@@ -28,8 +28,8 @@ import com.exchange.core.ledger.LedgerReconciliationScope
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
 import com.exchange.core.ledger.ReservationHold
-import com.exchange.core.matching.LimitOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminated
+import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce

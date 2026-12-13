@@ -5,7 +5,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionCom
 import com.exchange.core.common.Amount
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.ledger.Balance
-import com.exchange.core.matching.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.TradingState
 import java.io.InputStream

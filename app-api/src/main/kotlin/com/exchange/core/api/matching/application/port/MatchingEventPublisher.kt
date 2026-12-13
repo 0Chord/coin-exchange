@@ -1,6 +1,6 @@
 package com.exchange.core.api.matching.application.port
 
-import com.exchange.core.matching.MatchingEvent
+import com.exchange.core.matching.event.MatchingEvent
 
 /**
  * 매칭 결과 event를 외부 후속 처리로 넘기는 포트.

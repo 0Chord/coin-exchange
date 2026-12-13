@@ -2,9 +2,9 @@ package com.exchange.core.api.order.application
 
 import com.exchange.core.api.matching.application.MatchingCoordinator
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition

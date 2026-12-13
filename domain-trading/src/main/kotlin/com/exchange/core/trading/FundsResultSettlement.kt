@@ -5,11 +5,11 @@ import com.exchange.core.ledger.LedgerPosting
 import com.exchange.core.ledger.LedgerPostingSide
 import com.exchange.core.ledger.LedgerTransaction
 import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.matching.LimitFokTerminated
-import com.exchange.core.matching.LimitIocTerminated
-import com.exchange.core.matching.LimitOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.OrderCancelled
+import com.exchange.core.matching.event.LimitFokTerminated
+import com.exchange.core.matching.event.LimitIocTerminated
+import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.reservation.OrderReservation
 import java.time.Instant
 import java.util.Collections
