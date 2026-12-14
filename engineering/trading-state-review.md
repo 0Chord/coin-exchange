@@ -59,9 +59,9 @@ scale 1에서 수량 1은 base 자산 0.1개다. SELL 가격10·수량1 뒤 BUY 
 
 `TradingState`가 빈 내부 접수 상태·매칭 엔진·결과 상태를 직접 만든다. 외부에서 가진 가변 엔진이나 별도 잔고를 주입하지 않는다. 실제 잔고 map은 기존 접수 상태 하나다. 실행 중에는 체결에 참여하는 주문·사용자·자산만 읽고, 전체 snapshot은 명시적 조회에서만 복사한다.
 
-진입점은 [executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L125)다. 외부에서는 승인 순번·처리 시각만 준다. 주문 원본·정책·현재 예약을 다시 입력받지 않는다. 없는 순번과 같은 마켓의 앞 대기 건너뛰기는 값 변경 없이 입력 오류로 끝난다. 유효한 승인 주문의 내부 계산 오류부터는 차단한다.
+진입점은 [executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L128)다. 외부에서는 승인 순번·처리 시각만 준다. 주문 원본·정책·현재 예약을 다시 입력받지 않는다. 없는 순번과 같은 마켓의 앞 대기 건너뛰기는 값 변경 없이 입력 오류로 끝난다. 유효한 승인 주문의 내부 계산 오류부터는 차단한다.
 
-[모든 공개 입구](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L358)는 같은 차단 판정을 사용한다. 내부 가변 객체를 getter나 callback으로 노출하지 않고, 정상 조회는 불변 값 목록만 반환한다. 원장 ID는 실제 마켓·체결 사건 순번의 고정 바이트를 해시해 만든다. 목록 index·현재 시간·난수를 ID로 쓰지 않는다.
+[모든 공개 입구](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L361)는 같은 차단 판정을 사용한다. 내부 가변 객체를 getter나 callback으로 노출하지 않고, 정상 조회는 불변 값 목록만 반환한다. 원장 ID는 실제 마켓·체결 사건 순번의 고정 바이트를 해시해 만든다. 목록 index·현재 시간·난수를 ID로 쓰지 않는다.
 
 </details>
 
@@ -76,11 +76,11 @@ flowchart TD
   B -->|예상 밖 오류| E[일부 변경 가능 · 공통 차단]
 ```
 
-[후보 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L49)부터 [전체 결과 사전 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L62)까지는 실제 업무 값에 쓰지 않는다. 둘째 판매자에게 지급할 때 overflow가 나면 첫 계산이 성공했어도 실제 잔고·예약·주문장은 실행 직전 그대로다. 다만 유효한 승인 주문의 계산을 신뢰할 수 없어 공통 상태를 차단한다. 접수 때 묶은 300은 남으며 자동 반환하지 않는다.
+[후보 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L54)부터 [전체 결과 사전 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L67)까지는 실제 업무 값에 쓰지 않는다. 둘째 판매자에게 지급할 때 overflow가 나면 첫 계산이 성공했어도 실제 잔고·예약·주문장은 실행 직전 그대로다. 다만 유효한 승인 주문의 계산을 신뢰할 수 없어 공통 상태를 차단한다. 접수 때 묶은 300은 남으며 자동 반환하지 않는다.
 
-[실제 쓰기 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L85) 뒤에는 주문장부터 실제 값이 바뀐다. 예를 들어 주문장이 바뀐 뒤 잔고 쓰기에서 예외가 나면 주문장 변경이 남아 있을 수 있다. [오류 처리](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L96)는 차단을 유지하고 원래 오류를 전달한다. 정상 잔고 조회·새 접수·다른 마켓·과거 성공 재전송도 막는다. 원상복구나 재개 API는 이번에 없다.
+[실제 쓰기 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L90) 뒤에는 주문장부터 실제 값이 바뀐다. 예를 들어 주문장이 바뀐 뒤 잔고 쓰기에서 예외가 나면 주문장 변경이 남아 있을 수 있다. [오류 처리](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L101)는 차단을 유지하고 원래 오류를 전달한다. 정상 잔고 조회·새 접수·다른 마켓·과거 성공 재전송도 막는다. 원상복구나 재개 API는 이번에 없다.
 
-[applyAndComplete](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingExecution.kt#L47)는 주문장에 쓰기 시작할 때부터 [완료 이력 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L92)이 끝날 때까지 재진입을 막는다. 중간에 실패하면 변경된 값이 메모리에 남을 수 있어 [차단 상태를 유지한다](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L19). [단계별 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/TradingStateExecutionTimingTest.kt#L56)에서 반영 직후와 완료 기록 전후의 상태를 비교한다.
+[applyAndComplete](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingExecution.kt#L44)는 주문장에 쓰기 시작할 때부터 [완료 이력 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L97)이 끝날 때까지 재진입을 막는다. 중간에 실패하면 변경된 값이 메모리에 남을 수 있어 [차단 상태를 유지한다](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L19). [단계별 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/TradingStateExecutionTimingTest.kt#L56)에서 반영 직후와 완료 기록 전후의 상태를 비교한다.
 
 <details markdown="1">
 <summary>#128 작성 당시 executePending 구현 보기</summary>
@@ -162,7 +162,7 @@ flowchart TD
 
 ```
 
-위 사본의 SHA-256은 `7d93900d57f76240dfa78dbc469b7bb2347ff6a17a96d605fce41bf22a0722a4`이다. 현재 [executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L125)에서 호출하는 [접수 주문 실행 코드](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L24)를 함께 볼 수 있다.
+위 사본의 SHA-256은 `7d93900d57f76240dfa78dbc469b7bb2347ff6a17a96d605fce41bf22a0722a4`이다. 현재 [executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L128)에서 호출하는 [접수 주문 실행 코드](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L29)를 함께 볼 수 있다.
 
 </details>
 
@@ -171,11 +171,11 @@ flowchart TD
 <details markdown="1">
 <summary>3. 최초 접수 결과와 현재 돈을 왜 나눠 기억하나</summary>
 
-최초 접수 응답은 당시 사실인 USDT700·예약300이다. 체결 후 현재 값715·예약100으로 그 응답을 덮어쓰지 않는다. 현재 예약은 [currentReservations](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L39)에 따로 저장하고, 최초 승인 기록은 계속 유지한다. 처리했다고 원본을 지우면 같은 주문을 새 주문으로 받거나 개발 자금을 다시 지급하는 문제가 생길 수 있다.
+최초 접수 응답은 당시 사실인 USDT700·예약300이다. 체결 후 현재 값715·예약100으로 그 응답을 덮어쓰지 않는다. 현재 예약은 [currentReservations](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L37)에 따로 저장하고, 최초 승인 기록은 계속 유지한다. 처리했다고 원본을 지우면 같은 주문을 새 주문으로 받거나 개발 자금을 다시 지급하는 문제가 생길 수 있다.
 
 접수 후 처리 대기는 주문장 대기와 다르다. 상대 없는 SELL도 최초 매칭 처리는 완료돼 접수 대기에서 빠지고 주문장에는 남는다. 이후 maker로 체결되면 현재 예약이 바뀌지만 최초 접수 응답·최초 처리 완료 결과는 과거 사실로 남는다.
 
-완료 재호출은 [완료 먼저 조회](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L132)에서 최초 객체를 반환한다. 새로운 시각을 넘겨도 최초 원장 시각·ID가 바뀌지 않는다. 단, 차단 검사가 완료 조회보다 먼저다. 마지막 완료 쓰기 직후 오류가 나 일부 완료가 남았어도 이를 성공으로 반환하지 않는다.
+완료 재호출은 [완료 먼저 조회](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L135)에서 최초 객체를 반환한다. 새로운 시각을 넘겨도 최초 원장 시각·ID가 바뀌지 않는다. 단, 차단 검사가 완료 조회보다 먼저다. 마지막 완료 쓰기 직후 오류가 나 일부 완료가 남았어도 이를 성공으로 반환하지 않는다.
 
 </details>
 

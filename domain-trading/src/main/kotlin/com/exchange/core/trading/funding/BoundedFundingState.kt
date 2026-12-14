@@ -13,12 +13,10 @@ import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.ledger.FundsLedgerProgress
+import com.exchange.core.trading.funding.recovery.FundingSnapshot
 import com.exchange.core.trading.funding.recovery.FundsRecoveryAccounts
 import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
-import com.exchange.core.trading.funding.recovery.progress
-import com.exchange.core.trading.funding.recovery.recoveryState
-import com.exchange.core.trading.funding.recovery.restoreFundsRecoveryState
-import com.exchange.core.trading.funding.recovery.restoreRecoveryState
+import com.exchange.core.trading.funding.recovery.FundsRoleRestore
 import com.exchange.core.trading.funding.state.FundingSession
 import com.exchange.core.trading.funding.state.FundsArchiveFacts
 import com.exchange.core.trading.funding.state.FundsResultLimits
@@ -80,6 +78,14 @@ class BoundedFundingState(
             directDispatchReads,
         )
 
+    private val admission = FundsAdmission(session)
+    private val cancellation = FundsCancellation(session)
+    private val openingBalance = FundsOpeningBalance(session)
+    private val results = FundsResultApplication(session)
+    private val execution = IntegratedFundsExecution(session)
+    private val snapshot = FundingSnapshot(session)
+    private val recovery = FundsRoleRestore(session)
+
     val lifecycle: TradingLifecycle get() = session.lifecycle
     val isBlocked: Boolean get() = session.isBlocked
 
@@ -105,19 +111,19 @@ class BoundedFundingState(
         atLogPosition: Long = 0L,
         allowLimitIoc: Boolean = false,
         allowLimitFok: Boolean = false,
-    ): AdmissionReply = session.admit(token, intent, at, atLogPosition, allowLimitIoc, allowLimitFok)
+    ): AdmissionReply = admission.admit(token, intent, at, atLogPosition, allowLimitIoc, allowLimitFok)
 
     /** 취소 의무만 기록한다. 매칭 종료 결과를 받기 전에는 예약을 반환하지 않는다. */
     fun admitCancel(
         token: RequestToken,
         intent: CancelIntent,
-    ): CancelReply = session.admitCancel(token, intent)
+    ): CancelReply = cancellation.admit(token, intent)
 
     fun prepareDevelopmentBalance(
         opening: OpeningBalance,
         at: Instant,
         atLogPosition: Long = 0L,
-    ): OpeningBalanceResult = session.prepareDevelopmentBalance(opening, at, atLogPosition)
+    ): OpeningBalanceResult = openingBalance.prepare(opening, at, atLogPosition)
 
     fun ledgerProgress(): FundsLedgerProgress? {
         session.runningBounded()
@@ -127,33 +133,7 @@ class BoundedFundingState(
     fun recoveryAccounts(
         offset: Int,
         maxRows: Int,
-    ): FundsRecoveryAccounts? {
-        require(offset >= 0 && maxRows > 0)
-        val current = session.runningBounded()
-        val orderCount = current.liveBySequence.size
-        val totalRows = orderCount.toLong() + current.balances.size
-        if (offset > totalRows || totalRows > Int.MAX_VALUE) return null
-        val reservations =
-            if (offset < orderCount) {
-                current.liveBySequence.values
-                    .asSequence()
-                    .drop(offset)
-                    .take(maxRows)
-                    .map { it.reservation }
-                    .toList()
-            } else {
-                emptyList()
-            }
-        val balanceOffset = (offset - orderCount).coerceAtLeast(0)
-        val balances =
-            current.balances.values
-                .asSequence()
-                .drop(balanceOffset)
-                .take(maxRows - reservations.size)
-                .toList()
-        val endOffset = offset + reservations.size + balances.size
-        return FundsRecoveryAccounts(balances, reservations, endOffset.takeIf { it < totalRows })
-    }
+    ): FundsRecoveryAccounts? = snapshot.recoveryAccounts(offset, maxRows)
 
     fun readLedgerBatch(sequence: Long): FundsLedgerBatch? {
         session.runningBounded()
@@ -281,7 +261,7 @@ class BoundedFundingState(
         appliedAt: Instant,
         settlementCalculator: OrderSettlementCalculator,
         atLogPosition: Long = 0L,
-    ): FundsResultReply = session.applyMatchingResult(result, appliedAt, settlementCalculator, atLogPosition)
+    ): FundsResultReply = results.apply(result, appliedAt, settlementCalculator, atLogPosition)
 
     /** 같은 확정 로그 프레임 안의 결과를 순서대로 반영하고 적용이 끝난 순번까지만 확인한다. */
     fun applyMatchingResultBatch(
@@ -289,53 +269,31 @@ class BoundedFundingState(
         appliedAt: Instant,
         settlementCalculator: OrderSettlementCalculator,
         atLogPosition: Long,
-    ): FundsResultReply = session.applyMatchingResultBatch(batch, appliedAt, settlementCalculator, atLogPosition)
+    ): FundsResultReply = results.applyBatch(batch, appliedAt, settlementCalculator, atLogPosition)
 
-    fun fundsRecoveryState(): FundsRoleRecoveryState {
-        val configuration = checkNotNull(session.dispatchConfiguration) { "funds recovery requires a funds role" }
-        val financial = recoveryState()
-        return FundsRoleRecoveryState(
-            configuration,
-            financial,
-            checkNotNull(session.dispatch).snapshot(),
-            session.assetTotals,
-            checkNotNull(session.results).snapshot(),
-            if (configuration.inputContractVersion == 2) {
-                session.approvalInputs.values.toList()
-            } else {
-                emptyList()
-            },
-            session.cancellations.values.toList(),
-            session.lastCancellationSequence,
-            session.queryAdmissions?.snapshot(),
-            session.querySettlements
-                ?.let { retained ->
-                    configuration.assignments.associate { it.marketId to retained.snapshot(it.marketId) }
-                }.orEmpty(),
-            session.ledger?.snapshot(),
-        )
-    }
+    fun fundsRecoveryState(): FundsRoleRecoveryState = snapshot.fundsRecoveryState()
 
     /** 모든 후보를 검사한 뒤 금융과 전달 상태를 함께 게시한다. 실패한 소유자는 재사용하지 않는다. */
     fun restoreFundsRecoveryState(
         saved: FundsRoleRecoveryState,
         settlementCalculator: OrderSettlementCalculator,
-    ) = session.restoreFundsRecoveryState(saved, settlementCalculator)
+    ) = recovery.restoreFundsRecoveryState(saved, settlementCalculator)
 
     /** 통합 조율자가 읽는 값은 현재 가변 객체의 참조를 포함하지 않는다. */
-    internal fun executionInput(command: ExecuteAdmission): BoundedFundingExecution? = session.executionInput(command)
+    internal fun executionInput(command: ExecuteAdmission): BoundedFundingExecution? = execution.executionInput(command)
 
     internal fun liveOrder(
         marketId: MarketId,
         orderId: OrderId,
-    ): TradingLiveOrderSnapshot? = session.liveOrder(marketId, orderId)
+    ): TradingLiveOrderSnapshot? = execution.liveOrder(marketId, orderId)
 
     internal fun participantBalances(
         reservations: List<OrderReservation>,
         market: MarketDefinition,
-    ): List<Balance> = session.participantBalances(reservations, market)
+    ): List<Balance> = session.runningBounded().settlementChecks.participantBalances(reservations, market)
 
-    internal fun validateSettlementCurrent(settlement: OrderSettlementCandidate) = session.validateSettlementCurrent(settlement)
+    internal fun validateSettlementCurrent(settlement: OrderSettlementCandidate) =
+        session.runningBounded().settlementChecks.validateSettlementCurrent(settlement)
 
     /** 검사를 마친 한 주문의 금융 효과와 진행만 함께 반영한다. 주문장은 통합 조율자가 소유한다. */
     internal fun applyExecution(
@@ -343,19 +301,19 @@ class BoundedFundingState(
         settlement: OrderSettlementCandidate,
         resting: Boolean,
         nextFeeRevenue: BigInteger?,
-    ): List<OrderAdmissionInput> = session.applyExecution(input, settlement, resting, nextFeeRevenue)
+    ): List<OrderAdmissionInput> = execution.applyExecution(input, settlement, resting, nextFeeRevenue)
 
     internal fun block() = session.block()
 
     internal fun validateNoFillBalances(
         live: TradingLiveOrderSnapshot,
         context: TradingMarketContext,
-    ) = session.validateNoFillBalances(live.order, live.reservation, context)
+    ) = session.runningBounded().settlementChecks.validateNoFillBalances(live.order, live.reservation, context)
 
     internal fun prepareFeeRevenue(
         settlement: OrderSettlementCandidate,
         feeAsset: AssetId,
-    ): BigInteger? = session.prepareFeeRevenue(settlement, feeAsset)
+    ): BigInteger? = session.runningBounded().settlementChecks.prepareFeeRevenue(settlement, feeAsset)
 
     fun quarantine(
         position: Long,
@@ -369,15 +327,15 @@ class BoundedFundingState(
         assetId: AssetId,
     ): Balance = session.currentBalance(userId, assetId)
 
-    internal fun recoveryState(): BoundedFundingRecoveryState = session.recoveryState()
+    internal fun recoveryState(): BoundedFundingRecoveryState = snapshot.recoveryState()
 
     /** 크기가 제한된 설정 시장 벡터만 복사하므로 주문·이력 수가 늘어도 작업량은 일정하다. */
-    fun progress(): BoundedTradingProgress = session.progress()
+    fun progress(): BoundedTradingProgress = snapshot.progress()
 
     internal fun restoreRecoveryState(
         saved: BoundedFundingRecoveryState,
         settlementCalculator: OrderSettlementCalculator,
         restoreActiveDispatchBytes: Boolean = false,
         allowImmediateLimit: Boolean = false,
-    ) = session.restoreRecoveryState(saved, settlementCalculator, restoreActiveDispatchBytes, allowImmediateLimit)
+    ) = recovery.restoreRecoveryState(saved, settlementCalculator, restoreActiveDispatchBytes, allowImmediateLimit)
 }

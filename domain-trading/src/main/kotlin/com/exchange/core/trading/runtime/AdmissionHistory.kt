@@ -1,80 +1,113 @@
 package com.exchange.core.trading.runtime
 
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
 import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.TradingHistoryBatch
 import com.exchange.core.trading.history.TradingHistoryStore.PreparedTradingHistoryBatch
 
-internal fun AdmissionBook.recordCompletion(completion: TradingCompletion) {
-    if (historyStore == null) return
-    mutate {
+internal class AdmissionHistory(
+    private val book: AdmissionBook,
+) {
+    fun appendOpening(record: BalancePreparationRecord) {
+        if (book.historyStore == null) return
+        appendHistory(TradingHistoryBatch(nextHistoryOrdinal(), preparation = record, ledgerTransactions = listOf(record.transaction)))
+    }
+
+    fun appendAdmission(
+        record: AdmissionRecord,
+        request: AdmissionRequestRecord?,
+    ) {
+        if (book.historyStore == null) return
+        val candidate = record.candidate
         appendHistory(
             TradingHistoryBatch(
                 nextHistoryOrdinal(),
-                completion = completion,
-                reservations = completion.settlement.reservationChanges.map { it.next },
-                ledgerTransactions = completion.settlement.settlements.map { it.transaction },
+                request = request,
+                admission = record,
+                reservations = listOf(candidate.reservation),
+                ledgerTransactions = listOf(candidate.reserveTransaction),
             ),
         )
     }
-}
 
-internal fun AdmissionBook.prepareHistoryCapacity() {
-    if (historyStore == null) return
-    try {
-        drainHistory()
-        if (historyFull) {
-            val target = oldestStagedOrdinal
-            val durable = historyStore.awaitDurable(target)
-            check(durable in target..lastHistoryOrdinal) { "invalid history capacity acknowledgement" }
-            drainHistory()
-            check(!historyFull) { "history staging did not drain" }
-        }
-    } catch (failure: Throwable) {
-        block()
-        throw failure
+    fun appendRejection(request: AdmissionRequestRecord) {
+        if (book.historyStore == null) return
+        appendHistory(TradingHistoryBatch(nextHistoryOrdinal(), request = request))
     }
-}
 
-/** 추가 명령이 오지 않아도 영속 저장을 명시적으로 기다리는 장벽이다. */
-internal fun AdmissionBook.flushHistory() {
-    checkUsable()
-    val store = historyStore ?: return
-    try {
-        val durable = store.flush()
-        check(durable == lastHistoryOrdinal) { "history flush did not acknowledge all appends" }
-        drainHistory()
-    } catch (failure: Throwable) {
-        block()
-        throw failure
+    fun recordCompletion(completion: TradingCompletion) {
+        if (book.historyStore == null) return
+        book.mutate {
+            appendHistory(
+                TradingHistoryBatch(
+                    nextHistoryOrdinal(),
+                    completion = completion,
+                    reservations = completion.settlement.reservationChanges.map { it.next },
+                    ledgerTransactions = completion.settlement.settlements.map { it.transaction },
+                ),
+            )
+        }
     }
-}
 
-internal fun AdmissionBook.nextHistoryOrdinal(): Long = if (historyStore == null) 0L else Math.addExact(lastHistoryOrdinal, 1L)
-
-internal fun AdmissionBook.appendHistory(batch: TradingHistoryBatch) {
-    val store = historyStore ?: return
-    try {
-        check(batch.ordinal == Math.addExact(lastHistoryOrdinal, 1L))
-        batch.admission?.let { record ->
-            val order = record.candidate.order
-            check(retainedAdmission(order.marketId, order.orderId) === record) { "history admission is not the live original" }
-        }
-        batch.completion?.let { completion ->
-            val original = completion.admission
-            val order = original.candidate.order
-            check(retainedAdmission(order.marketId, order.orderId) === original) { "history completion is not the live original" }
-        }
-        val reservationSequences =
-            batch.reservations.map { reservation ->
-                checkNotNull(retainedAdmission(reservation.marketId, reservation.orderId)) {
-                    "history reservation has no live original"
-                }.sequence
+    fun prepareCapacity() {
+        if (book.historyStore == null) return
+        try {
+            book.drainHistory()
+            if (book.historyFull) {
+                val target = book.oldestStagedOrdinal
+                val durable = book.historyStore.awaitDurable(target)
+                check(durable in target..book.lastHistoryOrdinal) { "invalid history capacity acknowledgement" }
+                book.drainHistory()
+                check(!book.historyFull) { "history staging did not drain" }
             }
-        store.appendPrepared(PreparedTradingHistoryBatch(store, batch, reservationSequences))
-        stageHistory(batch)
-        drainHistory()
-    } catch (failure: Throwable) {
-        block()
-        throw failure
+        } catch (failure: Throwable) {
+            book.block()
+            throw failure
+        }
+    }
+
+    fun flush() {
+        book.checkUsable()
+        val store = book.historyStore ?: return
+        try {
+            val durable = store.flush()
+            check(durable == book.lastHistoryOrdinal) { "history flush did not acknowledge all appends" }
+            book.drainHistory()
+        } catch (failure: Throwable) {
+            book.block()
+            throw failure
+        }
+    }
+
+    private fun nextHistoryOrdinal(): Long = Math.addExact(book.lastHistoryOrdinal, 1L)
+
+    private fun appendHistory(batch: TradingHistoryBatch) {
+        val store = book.historyStore ?: return
+        try {
+            check(batch.ordinal == Math.addExact(book.lastHistoryOrdinal, 1L))
+            batch.admission?.let { record ->
+                val order = record.candidate.order
+                check(book.retainedAdmission(order.marketId, order.orderId) === record) { "history admission is not the live original" }
+            }
+            batch.completion?.let { completion ->
+                val original = completion.admission
+                val order = original.candidate.order
+                check(book.retainedAdmission(order.marketId, order.orderId) === original) { "history completion is not the live original" }
+            }
+            val reservationSequences =
+                batch.reservations.map { reservation ->
+                    checkNotNull(book.retainedAdmission(reservation.marketId, reservation.orderId)) {
+                        "history reservation has no live original"
+                    }.sequence
+                }
+            store.appendPrepared(PreparedTradingHistoryBatch(store, batch, reservationSequences))
+            book.stageHistory(batch)
+            book.drainHistory()
+        } catch (failure: Throwable) {
+            book.block()
+            throw failure
+        }
     }
 }

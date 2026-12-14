@@ -43,7 +43,7 @@ class MatchingResultEnvelope(
         val expiryBytes = if (expiredAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong()
         val textBytes =
             if (sizeResultIdWithoutString) {
-                stream.fixedResultTextBytes() + formatVersion.toLong().decimalWidth() + resultSequence.decimalWidth()
+                stream.fixedResultTextBytes() + decimalWidth(formatVersion.toLong()) + decimalWidth(resultSequence)
             } else {
                 2L * Int.SIZE_BYTES + tradingTextBytes(stream.marketId.value) + tradingTextBytes(resultId)
             }

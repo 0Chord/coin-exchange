@@ -16,7 +16,7 @@ import com.exchange.core.trading.settlement.BalanceChange
 import com.exchange.core.trading.settlement.FillSettlement
 import com.exchange.core.trading.settlement.OrderSettlementCandidate
 import com.exchange.core.trading.settlement.ReservationChange
-import com.exchange.core.trading.settlement.toSettlement
+import com.exchange.core.trading.settlement.settlementExecution
 import java.time.Instant
 
 /** 정확한 과거 값을 복원하는 경계를 명시한다. 거래를 다시 적용하지 않는다. */
@@ -116,11 +116,11 @@ object TradingHistoryValues {
         require(executionId == "EXECUTE:v1:${admission.sequence}" && matchingResult.commandId == executionId)
         require(admission.candidate.order == settlement.order && admission.candidate.market == settlement.market)
         val order = admission.candidate.order
-        require(matchingResult.command == order.toAdmissionCommand())
+        require(matchingResult.command == admissionCommand(order))
         val trades = matchingResult.events.filterIsInstance<TradeExecuted>()
         require(trades.size == settlement.settlements.size)
         trades.forEachIndexed { index, trade ->
-            require(settlement.settlements[index].execution == trade.toSettlement(occurredAt))
+            require(settlement.settlements[index].execution == settlementExecution(trade, occurredAt))
         }
         return TradingCompletion(admission, executionId, occurredAt, matchingResult, settlement)
     }

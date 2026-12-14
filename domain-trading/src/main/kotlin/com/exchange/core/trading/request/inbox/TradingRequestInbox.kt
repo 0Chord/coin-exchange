@@ -25,6 +25,14 @@ class TradingRequestInbox(
     ) {
         val entries = HashMap<Long, TradingInboxEntrySnapshot>()
         val cancelEntries = HashMap<Long, TradingCancelInboxEntrySnapshot>()
+
+        fun advanceProcessedThrough() {
+            while (processedThrough < Long.MAX_VALUE &&
+                (entries.containsKey(processedThrough + 1) || cancelEntries.containsKey(processedThrough + 1))
+            ) {
+                processedThrough++
+            }
+        }
     }
 
     private val channels = LinkedHashMap<ChannelKey, Channel>()
@@ -149,14 +157,6 @@ class TradingRequestInbox(
         entryCount = Math.addExact(entryCount, 1)
         canonicalBytes = Math.addExact(canonicalBytes, canonicalCancelEntryBytes(token.userId, intent))
         state.advanceProcessedThrough()
-    }
-
-    private fun Channel.advanceProcessedThrough() {
-        while (processedThrough < Long.MAX_VALUE &&
-            (entries.containsKey(processedThrough + 1) || cancelEntries.containsKey(processedThrough + 1))
-        ) {
-            processedThrough++
-        }
     }
 
     fun acknowledge(

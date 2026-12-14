@@ -39,7 +39,7 @@ flowchart TD
 ## 구현 범위와 근거
 
 - **한 PR의 결과**는 실제 WAS에서 응답 유실 → 같은 POST → 기존 GET을 끝까지 확인하고, 호출 순서와 예외를 실행 문서에 남기는 것이다. 현재 POST 본문이 주문 ID·접수 순번을 이미 제공하므로 이를 조회 참조로 쓴다. 먼저 기존 제품 진입점으로 시험하고, 계약과 다른 동작이 드러난 곳만 고친다.
-- **상태의 소유자**는 그대로다. 자금 엔진이 최초 판단·예약을 확정하고, 매칭 엔진이 체결을 확정하며, 자금 엔진이 정산한다. 같은 WAS의 DB 조회는 이 결과를 따라간다. 재전송 확인과 GET 반영은 각자 완료 시점이 있다. [접수와 예약](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsAdmission.kt) · [재전송·ACK·세대 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt#L39) · [DB 반영](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L346)
+- **상태의 소유자**는 그대로다. 자금 엔진이 최초 판단·예약을 확정하고, 매칭 엔진이 체결을 확정하며, 자금 엔진이 정산한다. 같은 WAS의 DB 조회는 이 결과를 따라간다. 재전송 확인과 GET 반영은 각자 완료 시점이 있다. [접수와 예약](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsAdmission.kt) · [재전송·ACK·세대 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt#L47) · [DB 반영](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L346)
 - **제품 변경의 경계**는 기존 WAS와 기존 HTTP 계약이다. 조회용 접수 원본에는 원래 요청의 채널·세대·순번이 없고, DB는 서버 접수 순번/주문 ID를 기준으로 읽는다. 요청 번호 전용 조회, 영구 응답 보관·이행, 새 테이블·전송 형식·스냅샷, 프론트 구현, 취소 API는 후속 범위다. [POST 응답](../app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L25) · [GET 판정](../app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L28) · [조회 원본 필드](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/dispatch/FundsOrderDispatch.kt)
 
 ## 수용 사례와 검증 계획

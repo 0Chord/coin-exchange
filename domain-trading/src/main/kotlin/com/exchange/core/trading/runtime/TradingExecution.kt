@@ -2,11 +2,8 @@ package com.exchange.core.trading.runtime
 
 import com.exchange.core.trading.request.execution.TradingExecutionPhase
 import com.exchange.core.trading.request.execution.TradingWriteGuard
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
 
-internal class TradingExecution(
-    val settlementCalculator: OrderSettlementCalculator,
-) {
+internal class TradingExecution {
     private val writes = TradingWriteGuard()
     val isBlocked: Boolean get() = writes.isBlocked
 

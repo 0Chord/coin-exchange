@@ -84,10 +84,10 @@ internal class FundsDispatchData(
         live: TradingLiveOrderSnapshot,
         admission: DispatchAdmission? = null,
     ): FundsOrderDispatch {
-        configuration.requireInitial(live)
         val marketId = live.order.marketId
-        val progress = markets.getValue(marketId)
         val context = configuration.context(marketId)
+        live.requireInitialReservation(context, configuration.manifest.lineage)
+        val progress = markets.getValue(marketId)
         val checked = admission ?: DispatchAdmission(live.order, context)
         require(checked.order === live.order && checked.context == context) { "dispatch charge origin differs" }
         require(hasAdmissionCapacity(marketId, progress, checked.dispatchBytes, checked.activeBytes)) { "dispatch capacity exceeded" }

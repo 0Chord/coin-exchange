@@ -52,7 +52,7 @@
 
 이전의 계산기는 ‘사용 가능 1,000 USDT에서 600 USDT를 예약한다면 사용 가능 400 USDT·예약 600 USDT’라는 후보를 반환했다. 호출자가 다시 옛 사용 가능 1,000 USDT를 넘기면 다른 주문의 500 USDT도 후보로 계산할 수 있었다. 계산 자체가 순수하기 때문에 후보 생성만으로 중복 사용을 막았다고 볼 수 없다.
 
-이번에는 [State.admit](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L53)에 주문·마켓 정의·전체 수수료 정책·명시적 원장 거래 ID·사건 시각을 넘긴다. 현재 잔고나 외부 후보를 넘기는 인자는 없다. 객체가 소유한 `(userId, assetId)` 잔고에서 다음 후보를 계산하므로, 같은 사용자의 BTC-USDT와 SUI-USDT BUY가 같은 USDT를 사용한다. 다른 사용자의 USDT는 다른 잔고 키다.
+이번에는 [State.admit](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L20)에 주문·마켓 정의·전체 수수료 정책·명시적 원장 거래 ID·사건 시각을 넘긴다. 현재 잔고나 외부 후보를 넘기는 인자는 없다. 객체가 소유한 `(userId, assetId)` 잔고에서 다음 후보를 계산하므로, 같은 사용자의 BTC-USDT와 SUI-USDT BUY가 같은 USDT를 사용한다. 다른 사용자의 USDT는 다른 잔고 키다.
 
 승인 기록은 [AdmissionRecord(sequence, candidate)](../domain-trading/src/main/kotlin/com/exchange/core/trading/history/AdmissionRecord.kt)다. 이미 검증한 후보에 원본·정책·예약·원장이 있으므로 별도 원본 목록을 여러 개 유지하지 않는다. 승인 기록을 넣는 순서가 전체 대기 순서가 되고, 마켓별 조회는 그 상대 순서를 유지한다.
 
@@ -65,11 +65,11 @@
 
 **기대:** 설명할 예약이 없는 새 상태는 초기 hold=0에서 시작하며, 승인된 접수 한 건의 모든 업무 기록이 같은 원본을 가리켜야 한다.
 
-1. [생성자 초기화](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L69)는 입력 목록을 순회해 소유 map에 불변 Balance를 넣는다. 같은 사용자·자산 키가 두 번 있거나 초기 hold가 0이 아니면 `IllegalArgumentException`으로 객체 생성을 중단한다. 초기 available=0은 허용하며, 초기화가 자금을 지급하거나 OPENING 원장을 만들지는 않는다.
-2. [접수 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L53)에서 차단 여부를 확인하고, 승인된 `(marketId, orderId)`가 이미 있는지 확인한다. 업무 키에는 userId를 넣지 않는다.
-3. [잔고 선택과 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L150)은 BUY의 quote 또는 SELL의 base 잔고를 고른다. 없으면 판단에만 해당 자산의 사용 가능 금액 0·예약 금액 0인 임시 Balance를 쓴다. 실제 계산기는 기존 주문 조건·문맥을 먼저 검증한다.
-4. [반영 전 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L155)는 후보가 현재 잔고·주문·마켓·전체 정책에 연결되는지, 원장 거래 ID·사건 ID가 사용되지 않았는지 확인한다. `Math.addExact(lastSequence, 1)`로 다음 순번을 만든다. 이 단계까지 소유 업무 상태는 바뀌지 않는다.
-5. [반영 구간](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163)에서 차단 표시를 먼저 켠다. 새 잔고, 승인 기록, 거래 ID, 사건 ID, 마지막 순번을 넣고 끝에서 차단을 푼다. `Accepted` 결과는 미리 구성하지만 이 구간을 끝내야 반환한다. 도중에 외부 작업이나 콜백을 호출하지 않는다.
+1. [생성자 초기화](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L67)는 입력 목록을 순회해 소유 map에 불변 Balance를 넣는다. 같은 사용자·자산 키가 두 번 있거나 초기 hold가 0이 아니면 `IllegalArgumentException`으로 객체 생성을 중단한다. 초기 available=0은 허용하며, 초기화가 자금을 지급하거나 OPENING 원장을 만들지는 않는다.
+2. [접수 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L20)에서 차단 여부를 확인하고, 승인된 `(marketId, orderId)`가 이미 있는지 확인한다. 업무 키에는 userId를 넣지 않는다.
+3. [잔고 선택과 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L117)은 BUY의 quote 또는 SELL의 base 잔고를 고른다. 없으면 판단에만 해당 자산의 사용 가능 금액 0·예약 금액 0인 임시 Balance를 쓴다. 실제 계산기는 기존 주문 조건·문맥을 먼저 검증한다.
+4. [반영 전 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L127)는 후보가 현재 잔고·주문·마켓·전체 정책에 연결되는지, 원장 거래 ID·사건 ID가 사용되지 않았는지 확인한다. `Math.addExact(lastSequence, 1)`로 다음 순번을 만든다. 이 단계까지 소유 업무 상태는 바뀌지 않는다.
+5. [반영 구간](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135)에서 차단 표시를 먼저 켠다. 새 잔고, 승인 기록, 거래 ID, 사건 ID, 마지막 순번을 넣고 끝에서 차단을 푼다. `Accepted` 결과는 미리 구성하지만 이 구간을 끝내야 반환한다. 도중에 외부 작업이나 콜백을 호출하지 않는다.
 
 BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예약한다. SELL은 base 수량만 예약하고 수수료 예약은 0이다. SELL의 실제 체결 대금·수수료 정산은 이번 접수 반영의 범위가 아니다.
 
@@ -82,9 +82,9 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 
 **기대:** 사용자가 수정할 수 있는 업무상 거절은 정상 결과로 돌려주고, 다른 유효 주문은 계속 받을 수 있어야 한다.
 
-이미 승인한 주문 키면 [중복 거절](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L144)을 반환한다. 같은 사용자·같은 내용뿐 아니라 수량이나 사용자가 달라도 재승인하지 않는다. 결과에는 거절 이유와 선택적 부족 정보만 있어 기존 승인 원본을 돌려주지 않는다.
+이미 승인한 주문 키면 [중복 거절](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L111)을 반환한다. 같은 사용자·같은 내용뿐 아니라 수량이나 사용자가 달라도 재승인하지 않는다. 결과에는 거절 이유와 선택적 부족 정보만 있어 기존 승인 원본을 돌려주지 않는다.
 
-중복이 아니면 기존 계산기를 호출한다. 계산기가 [Rejected를 반환한 지점](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L152)에서 그대로 상태의 거절 결과로 옮긴다. 잘못된 주문 식별자, 미지원 주문 조건, 0 수량, 표현할 수 없는 예약액, 잔고 부족의 구별을 유지한다. 상태 객체가 없는 잔고를 보고 계산기보다 먼저 부족을 반환하지 않는다.
+중복이 아니면 기존 계산기를 호출한다. 계산기가 [Rejected를 반환한 지점](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L119)에서 그대로 상태의 거절 결과로 옮긴다. 잘못된 주문 식별자, 미지원 주문 조건, 0 수량, 표현할 수 없는 예약액, 잔고 부족의 구별을 유지한다. 상태 객체가 없는 잔고를 보고 계산기보다 먼저 부족을 반환하지 않는다.
 
 없는 잔고의 유효 주문은 available=0으로 계산되므로 부족 거절이다. 임시 0 잔고를 소유 map에 저장하지 않는다. 거절한 업무 키·거래 ID·사건 ID·순번도 저장하지 않는다. 따라서 500 부족으로 거절한 주문을 400으로 줄여 다시 보내면 새로 계산할 수 있다. 이것은 최초 거절을 영구 재사용하는 안전 재시도 계약이 아니다.
 
@@ -104,9 +104,9 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 | 첫 변경 전 원장 ID·사건 ID 사용 이력 충돌 | `IllegalStateException` | 소유 업무 상태 보존. 차단되지 않는다. |
 | 첫 변경 전 다음 순번 범위 초과 | `ArithmeticException` | 순번을 되감지 않고 상태 보존. 차단되지 않는다. |
 | 첫 변경 뒤 반영 완료 전 실패 | 원래 던져진 예외 또는 `Error` | 승인 반환 없음. 차단 표시가 남아 후속 접수와 정상 조회를 막는다. 부분 변경의 롤백을 주장하지 않는다. |
-| 이미 차단된 객체를 접수·정상 조회에 재사용 | `IllegalStateException` | [checkUsable](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L425)에서 더 진행하지 않는다. `isBlocked` 진단은 가능하다. |
+| 이미 차단된 객체를 접수·정상 조회에 재사용 | `IllegalStateException` | [checkUsable](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L420)에서 더 진행하지 않는다. `isBlocked` 진단은 가능하다. |
 
-[주문을 반영하기 전에](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163) [TradingWriteGuard](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L28)가 재진입을 막는다. 쓰기를 끝내면 다시 접수할 수 있다. 쓰기 중 예외가 발생하거나 소유자가 직접 차단을 요청하면, 이후 호출이 정상 반환하더라도 [같은 상태를 다시 사용할 수 없다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L523).
+[주문을 반영하기 전에](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135) [TradingWriteGuard](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L28)가 재진입을 막는다. 쓰기를 끝내면 다시 접수할 수 있다. 쓰기 중 예외가 발생하거나 소유자가 직접 차단을 요청하면, 이후 호출이 정상 반환하더라도 [같은 상태를 다시 사용할 수 없다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L523).
 
 20번 테스트는 실제 balances map의 쓰기를 감싸 **실제 새 잔고를 쓴 직후** 지정한 실패를 던지게 한다. 그러므로 반영 중 실패 경계를 확인한다. 이 검사는 SQL 롤백·프로세스 종료·클러스터 재개를 검증하지 않는다.
 
@@ -117,9 +117,9 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 <details markdown="1">
 <summary><strong>전체 흐름 4 · 조회값·키·사건 ID를 보존한다</strong></summary>
 
-[snapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L166)은 잔고 목록·승인 대기 기록·마지막 승인 순번을 반환한다. [pendingOrders](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L177)는 한 마켓의 기록만 전체 순서에서 고른다. 둘 다 차단 여부를 먼저 확인한다.
+[snapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L162)은 잔고 목록·승인 대기 기록·마지막 승인 순번을 반환한다. [pendingOrders](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L173)는 한 마켓의 기록만 전체 순서에서 고른다. 둘 다 차단 여부를 먼저 확인한다.
 
-[immutableList](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L442)는 현재 목록을 복사한 뒤 수정 불가 목록으로 감싼다. 내부 map의 실시간 view를 내보내지 않으므로 이후 승인으로 예전 관찰값이 바뀌지 않는다. 후보·잔고·예약은 불변 값이고, 기존 원장도 분개 목록을 복사·보호한다.
+[immutableList](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L437)는 현재 목록을 복사한 뒤 수정 불가 목록으로 감싼다. 내부 map의 실시간 view를 내보내지 않으므로 이후 승인으로 예전 관찰값이 바뀌지 않는다. 후보·잔고·예약은 불변 값이고, 기존 원장도 분개 목록을 복사·보호한다.
 
 `BalanceKey(userId, assetId)`와 `OrderKey(marketId, orderId)`는 각각 두 필드다. 문자열을 콜론으로 이어붙인 키가 아니다. 따라서 `(a:b, c)`와 `(a, b:c)`가 섞이지 않는다. 서로 다른 마켓의 같은 주문 ID는 별개지만 같은 마켓의 주문 ID는 사용자 변경으로 재사용할 수 없다.
 
@@ -454,7 +454,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 
 - **질문:** ‘반영 전/반영 중 오류의 차이’, ‘마켓 사이의 공통 잔고’, ‘계산기와 상태 객체의 책임’ 중 어디를 더 자세히 볼까?
 - **사용자 실제 답변:** “반영 전 오류와 반영 중 오류의 차이”. 선택 이유는 별도로 말하지 않아 추측하지 않는다.
-- **AI 설명·근거:** 10번처럼 쓰기 전 거래 ID 충돌이면 이전 관찰값이 그대로이고 다음 정상 주문을 받을 수 있다. 20번은 실제 잔고 쓰기 직후 실패를 내므로 잔고만 바뀐 부분 상태가 가능하다. 원상 복구됐다고 약속하지 않고, 후속 접수·정상 조회를 차단해 그 상태를 계속 쓰지 못하게 한다. [제품 반영 경계](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163)와 [20번의 실제 쓰기 뒤 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L565)를 함께 읽는다.
+- **AI 설명·근거:** 10번처럼 쓰기 전 거래 ID 충돌이면 이전 관찰값이 그대로이고 다음 정상 주문을 받을 수 있다. 20번은 실제 잔고 쓰기 직후 실패를 내므로 잔고만 바뀐 부분 상태가 가능하다. 원상 복구됐다고 약속하지 않고, 후속 접수·정상 조회를 차단해 그 상태를 계속 쓰지 못하게 한다. [제품 반영 경계](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135)와 [20번의 실제 쓰기 뒤 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L565)를 함께 읽는다.
 - **반영:** 첫 화면과 전체 흐름 3에서 이 차이를 강조했다. 이 답변은 설명할 주제의 선택이며 이해·검토·승인 완료로 표시하지 않는다.
 
 문답이 이어지면 10번과 20번의 구체적인 입력·이후 호출 결과를 나란히 보며 설명을 조정한다. 이 학습 문답을 구현 진행의 새 승인 절차로 만들지는 않는다.

@@ -36,7 +36,7 @@
 
 다음은 현재 소스에서 발췌한 코드다. 링크는 이번 정리 후 소스 위치로 갱신했으며 생성한 예시 코드가 아니다.
 
-1. [adapter의 비소비 조회](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L593)는 서비스 스레드에서 `matching.readResults(...)`를 호출해 future를 완료한다. 전송 작업이 owner의 mutable Map을 직접 읽지 않는다. [기존 코어 readResults](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L211)는 결과와 issued/settled 진행 정보를 함께 반환한다.
+1. [adapter의 비소비 조회](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L593)는 서비스 스레드에서 `matching.readResults(...)`를 호출해 future를 완료한다. 전송 작업이 owner의 mutable Map을 직접 읽지 않는다. [기존 코어 readResults](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L214)는 결과와 issued/settled 진행 정보를 함께 반환한다.
 2. [worker의 receiveFunds](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L294)는 correlation·stream·context·through를 확인한다. `APPLIED`, `DUPLICATE`, `PRUNED`는 유효 누적 ACK가 있을 때만 다음 단계로 간다. 오래된 source read보다 ACK가 앞서면 소유 스레드에 최신 issued를 다시 확인한다. 낮은 ACK로 prefix를 후퇴시키지 않는다.
 3. [자금 확정 callback](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L309)은 기존 자금 코어를 그대로 사용한다.
 
@@ -59,7 +59,7 @@ val owner = checkNotNull(matching)
 val recorded = owner.acknowledgeFundsSettled(command.ack)
 ```
 
-[기존 acknowledgeFundsSettled](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L269)가 확인 prefix와 보관 결과 수·bytes를 함께 전진시킨다. worker의 전송 중 목록을 비우는 행위가 이 source 원본 삭제를 대신하지 않는다. Archive의 기존 입력 기록을 삭제하는 호출도 아니다.
+[기존 acknowledgeFundsSettled](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L272)가 확인 prefix와 보관 결과 수·bytes를 함께 전진시킨다. worker의 전송 중 목록을 비우는 행위가 이 source 원본 삭제를 대신하지 않는다. Archive의 기존 입력 기록을 삭제하는 호출도 아니다.
 
 ### 두 로그 사이에서 중단되면
 

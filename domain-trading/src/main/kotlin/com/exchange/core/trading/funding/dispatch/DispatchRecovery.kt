@@ -1,6 +1,5 @@
 package com.exchange.core.trading.funding.dispatch
 
-import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
@@ -10,7 +9,6 @@ import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.LiveOrderPhase
-import com.exchange.core.trading.request.TradingIdentifiers
 
 /** 복구가 끝날 때까지 원본 스트림에 노출하지 않는 후보. */
 internal class DispatchRecovery(
@@ -39,7 +37,9 @@ internal class DispatchRecovery(
         val cancelBySequence = cancellations.associateBy { it.input.stream.marketId to it.input.dispatchSequence }
         require(liveByAdmission.size == liveOrders.size) { "duplicate financial admission" }
         for (live in liveOrders) {
-            if (live.phase == LiveOrderPhase.PENDING) configuration.requireInitial(live)
+            if (live.phase == LiveOrderPhase.PENDING) {
+                live.requireInitialReservation(configuration.context(live.order.marketId), configuration.manifest.lineage)
+            }
             require(live.reservation.status == OrderReservationStatus.ACTIVE)
             val progress = markets.getValue(live.order.marketId)
             val charge = FundsDispatchCharge.active(live.order, configuration.context(live.order.marketId))
@@ -133,18 +133,3 @@ internal fun newDispatchProgress(
 ) = configuration.manifest.markets
     .associate { it.market.marketId to DispatchProgress(ringCapacity) }
     .toMutableMap()
-
-internal fun FundsDispatchConfiguration.requireInitial(live: TradingLiveOrderSnapshot) {
-    val order = live.order
-    val reservation = live.reservation
-    val context = context(order.marketId)
-    require(live.phase == LiveOrderPhase.PENDING && live.admissionSequence > 0 && live.marketAdmissionSequence > 0)
-    require(TradingIdentifiers.matchesOrder(order.orderId, manifest.lineage, live.admissionSequence))
-    require(live.hasActiveReservation(context))
-    require(reservation.assetId == context.market.reservationAsset(order.side))
-    require(reservation.remainingQuantity == reservation.initialQuantity && reservation.remainingAmount == reservation.reservedAmount)
-    require(
-        reservation.remainingFeeReserveAmount == reservation.initialFeeReserveAmount && reservation.feeRemainder == FeeRemainder.ZERO,
-    )
-    require(reservation.releasedAmount == null)
-}

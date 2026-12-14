@@ -78,8 +78,8 @@ internal class SingleFillSettlement(
                 initialReservations[TradingOrderKey(market.marketId, trade.takerOrderId)],
             ) { "settlement reservation is missing" }
         validation.validateSingleReservations(order, market, maker, taker)
-        val makerKey = maker.balanceKey()
-        val takerKey = taker.balanceKey()
+        val makerKey = balanceKeyOf(maker)
+        val takerKey = balanceKeyOf(taker)
         val makerUnrelatedHold = validation.unrelatedHoldAt(balanceAt(initialBalances, makerKey), maker.remainingAmount.value)
         val takerUnrelatedHold = validation.unrelatedHoldAt(balanceAt(initialBalances, takerKey), taker.remainingAmount.value)
 
@@ -177,7 +177,7 @@ internal class SingleFillSettlement(
         changes: MutableList<BalanceChange>,
     ) {
         validation.validatePlan(market, reservation, plan)
-        val nextHold = previousHold.applySettlementHold(plan)
+        val nextHold = applySettlementHold(previousHold, plan)
         if (previousHold != nextHold) changes.add(BalanceChange(previousHold, nextHold))
         if (!plan.creditAmount.isZero()) {
             val nextCredit = previousCredit.credit(plan.creditAmount)
@@ -217,7 +217,7 @@ internal class SingleFillSettlement(
             plan: OrderFillSettlementPlan,
         ): Long {
             val slot = slot(key)
-            slot.current = slot.current.applySettlementHold(plan)
+            slot.current = applySettlementHold(slot.current, plan)
             return slot.current.hold.value
         }
 

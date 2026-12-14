@@ -46,8 +46,8 @@ object ProductionScope {
                     "com.exchange.core.matching.processor.MarketWorker",
                     // 상태 소유자는 이력 저장 확인·cold 조회를 조율한다. 계산기는 순수 역할을 유지한다.
                     "com.exchange.core.trading.runtime.AdmissionBook",
-                    "com.exchange.core.trading.runtime.AdmissionHistoryKt",
-                    "com.exchange.core.trading.runtime.AdmissionCheckpointKt",
+                    "com.exchange.core.trading.runtime.AdmissionHistory",
+                    "com.exchange.core.trading.runtime.AdmissionCheckpoint",
                 ),
             reviewedPureInterfaces =
                 setOf(

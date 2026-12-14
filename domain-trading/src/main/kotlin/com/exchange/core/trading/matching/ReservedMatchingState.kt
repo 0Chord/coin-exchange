@@ -34,6 +34,8 @@ class ReservedMatchingState(
     directResultReads: Boolean = false,
 ) {
     private val writer = MatchingWriter(configuration)
+    private val submission = MatchingSubmission(writer)
+    private val cancellation = MatchingCancellation(writer)
     private val directMarket =
         if (directResultReads) {
             configuration.markets
@@ -124,7 +126,8 @@ class ReservedMatchingState(
             when {
                 before == Long.MAX_VALUE || resultSequence == null -> MatchingIntakeReply(MatchingIntakeStatus.SEQUENCE_EXHAUSTED)
                 nextDeadline != null && nextDeadline <= matchingTime -> MatchingIntakeReply(MatchingIntakeStatus.BUSY)
-                else -> writer.applyNext(state, progress, validated, matchingTime, before, resultSequence)
+                input.isCancellation -> cancellation.apply(state, progress, input, before, resultSequence)
+                else -> submission.apply(state, progress, validated, matchingTime, before, resultSequence)
             }
         return if (expirations.isEmpty()) reply else reply.copy(expirations = expirations)
     }
@@ -167,7 +170,7 @@ class ReservedMatchingState(
             val before = state.engine.lastEngineSequence(origin.stream.marketId)
             val resultSequence = nextSequenceOrNull(progress.resultIssued) ?: break
             if (before == Long.MAX_VALUE) break
-            val reply = writer.applyCancellation(state, progress, origin, before, resultSequence, expiredAt = matchingTime)
+            val reply = cancellation.apply(state, progress, origin, before, resultSequence, expiredAt = matchingTime)
             if (reply.status == MatchingIntakeStatus.BUSY) break
             expirations += checkNotNull(reply.result)
             origin = progress.nextExpiration() ?: break

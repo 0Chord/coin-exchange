@@ -25,17 +25,17 @@ data class MatchingResultStream(
         val marketBytes = tradingTextBytes(marketId.value)
         val bytes =
             2L * (Int.SIZE_BYTES.toLong() + marketBytes) + 9L +
-                matchingLineage.high.decimalWidth() + matchingLineage.low.decimalWidth() +
-                fundsLineage.high.decimalWidth() + fundsLineage.low.decimalWidth() +
-                ownershipEpoch.decimalWidth() + configurationVersion.decimalWidth()
+                decimalWidth(matchingLineage.high) + decimalWidth(matchingLineage.low) +
+                decimalWidth(fundsLineage.high) + decimalWidth(fundsLineage.low) +
+                decimalWidth(ownershipEpoch) + decimalWidth(configurationVersion)
         cachedFixedResultTextBytes = bytes
         return bytes
     }
 }
 
-internal fun Long.decimalWidth(): Int {
-    var remaining = if (this > 0L) -this else this
-    var width = if (this < 0L) 2 else 1
+internal fun decimalWidth(value: Long): Int {
+    var remaining = if (value > 0L) -value else value
+    var width = if (value < 0L) 2 else 1
     while (remaining <= -10L) {
         remaining /= 10L
         width++

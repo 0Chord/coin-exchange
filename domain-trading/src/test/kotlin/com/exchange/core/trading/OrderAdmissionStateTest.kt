@@ -530,7 +530,7 @@ class OrderAdmissionStateTest {
         assertFailsWith<IllegalStateException> { state.applySettlement(preparation) { state.block() } }
 
         assertTrue(state.isBlocked)
-        assertEquals(initial, admissionBook(state).installedBalances().single())
+        assertEquals(initial, installedBalances(admissionBook(state)).single())
         assertFailsWith<IllegalStateException> { state.snapshot() }
         assertFailsWith<IllegalStateException> { state.applySettlement(preparation) {} }
     }

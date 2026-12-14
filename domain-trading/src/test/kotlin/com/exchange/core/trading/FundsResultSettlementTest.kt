@@ -383,7 +383,7 @@ class FundsResultSettlementTest {
             assertTrue(saved.financial.liveOrders.isEmpty())
             assertEquals(FundsResultStatus.DUPLICATE, f.apply(funds, result).status)
             f.assertSame(saved, funds.fundsRecoveryState())
-            val original = funds.admit(RequestToken(f.buyer, 0, 1, 1), input.intent(), f.at)
+            val original = funds.admit(RequestToken(f.buyer, 0, 1, 1), intentOf(input), f.at)
             assertEquals(AdmissionCode.ACCEPTED, assertIs<AdmissionReply.Recorded>(original).receipt.code)
             assertFalse(original.newlyRecorded)
             f.assertConserved(funds)
@@ -649,14 +649,14 @@ class FundsResultSettlementTest {
             .also { it.isAccessible = true }
             .get(target)
 
-    private fun FundsOrderDispatch.intent() =
+    private fun intentOf(input: FundsOrderDispatch) =
         OrderIntent(
-            order.marketId,
-            stream.configurationVersion,
-            order.side,
-            order.orderType,
-            order.timeInForce,
-            order.price,
-            order.quantity,
+            input.order.marketId,
+            input.stream.configurationVersion,
+            input.order.side,
+            input.order.orderType,
+            input.order.timeInForce,
+            input.order.price,
+            input.order.quantity,
         )
 }

@@ -17,6 +17,7 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.FundsResultReply
 import com.exchange.core.trading.funding.fundsResultReleaseTransaction
@@ -59,6 +60,44 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CancellationCoreFlowTest {
+    @Test
+    fun `복원 후 취소로 반환된 공통 잔고는 다른 마켓의 새 요청만 한 번 예약한다`() {
+        val fixture = FundsResultTestFixture(inputContractVersion = 2)
+        val original = fixture.owner()
+        fixture.fund(original, fixture.buyer, fixture.quote, 300)
+        val buy = fixture.admit(original, 1, quantity = 3)
+        val secondMarket = OrderIntent(fixture.b.marketId, 7, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1))
+        val rejectedToken = RequestToken(fixture.buyer, 0, 1, 2)
+        val rejected = assertIs<AdmissionReply.Recorded>(original.admit(rejectedToken, secondMarket, fixture.at))
+        assertEquals(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE, rejected.receipt.reason)
+
+        val restored = fixture.owner(initialize = false)
+        restored.restoreFundsRecoveryState(original.fundsRecoveryState(), fixture.calculator)
+        val cancellation = CancelIntent(buy.stream.marketId, buy.order.orderId, 7)
+        val cancelToken = RequestToken(fixture.buyer, 0, 1, 3)
+        val accepted = assertIs<CancelReply.Recorded>(restored.admitCancel(cancelToken, cancellation))
+        assertEquals(CancelCode.ACCEPTED, accepted.receipt.code)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 0, 300)
+
+        val pending = restored.pendingDispatch(buy.stream, 1, 2, 1_048_576).entries
+        val matching = fixture.matching()
+        val results = pending.map { fixture.match(matching, it) }
+        val applied = restored.applyMatchingResultBatch(results, fixture.at, fixture.calculator, 1)
+        assertEquals(FundsResultStatus.APPLIED, applied.status)
+        assertEquals(2L, applied.ack?.through)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 300)
+
+        assertEquals(rejected.copy(newlyRecorded = false), restored.admit(rejectedToken, secondMarket, fixture.at))
+        val next = fixture.admit(restored, 4, market = fixture.b)
+        assertEquals(2L, next.admissionSequence)
+        assertEquals(1L, next.marketAdmissionSequence)
+        assertEquals(accepted.copy(newlyRecorded = false), restored.admitCancel(cancelToken, cancellation))
+        val repeated = restored.applyMatchingResultBatch(results, fixture.at, fixture.calculator, 2)
+        assertEquals(FundsResultStatus.DUPLICATE, repeated.status)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 200, 100)
+        fixture.assertConserved(restored)
+    }
+
     @Test
     fun `마켓 추가 후 기존 마켓에 접수한 주문과 미결 취소를 복원해 한 번만 반환한다`() {
         val fixture = FundsResultTestFixture(inputContractVersion = 2, firstMarketVersion = 6)

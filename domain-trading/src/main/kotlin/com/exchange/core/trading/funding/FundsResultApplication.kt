@@ -19,214 +19,208 @@ import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.settlement.OrderSettlementCalculator
 import java.time.Instant
 
-internal fun FundingSession.applyMatchingResult(
-    result: MatchingResultEnvelope,
-    appliedAt: Instant,
-    settlementCalculator: OrderSettlementCalculator,
-    atLogPosition: Long = 0L,
-): FundsResultReply {
-    val reply = applyFinancialResult(result, appliedAt, settlementCalculator, atLogPosition)
-    return when (reply.status) {
-        FundsResultStatus.APPLIED, FundsResultStatus.DUPLICATE, FundsResultStatus.PRUNED -> {
-            reply.copy(ack = checkNotNull(results).ack(result.stream.marketId))
-        }
+internal class FundsResultApplication(
+    private val session: FundingSession,
+) {
+    private val settlement = FundsSettlementPreparation(session)
+    private val release = FundsOrderRelease(session)
 
-        else -> {
-            reply
-        }
-    }
-}
-
-/** 같은 확정 로그 프레임 안의 결과를 순서대로 반영하고 적용이 끝난 순번까지만 확인한다. */
-internal fun FundingSession.applyMatchingResultBatch(
-    batch: List<MatchingResultEnvelope>,
-    appliedAt: Instant,
-    settlementCalculator: OrderSettlementCalculator,
-    atLogPosition: Long,
-): FundsResultReply {
-    require(batch.size >= 2)
-    val first = batch.first()
-    for (index in 1 until batch.size) {
-        val result = batch[index]
-        require(
-            result.stream == first.stream && result.input.context == first.input.context &&
-                result.resultSequence > 0 && result.resultSequence - 1 == batch[index - 1].resultSequence,
-        )
-    }
-    val state = checkNotNull(results)
-    var status = FundsResultStatus.APPLIED
-    for ((index, result) in batch.withIndex()) {
-        val applied = applyFinancialResult(result, appliedAt, settlementCalculator, atLogPosition)
-        status = applied.status
-        when (status) {
+    fun apply(
+        result: MatchingResultEnvelope,
+        appliedAt: Instant,
+        settlementCalculator: OrderSettlementCalculator,
+        atLogPosition: Long,
+    ): FundsResultReply {
+        val reply = applyFinancialResult(result, appliedAt, settlementCalculator, atLogPosition)
+        return when (reply.status) {
             FundsResultStatus.APPLIED, FundsResultStatus.DUPLICATE, FundsResultStatus.PRUNED -> {
-                Unit
-            }
-
-            FundsResultStatus.RETRYABLE_CAPACITY -> {
-                val ack = if (index == 0) null else state.ack(first.stream.marketId)
-                return applied.copy(ack = ack, expectedSequence = result.resultSequence)
+                reply.copy(ack = checkNotNull(session.results).ack(result.stream.marketId))
             }
 
             else -> {
-                return applied
+                reply
             }
         }
     }
-    return FundsResultReply(status, state.ack(first.stream.marketId))
-}
 
-/** 전체 후보를 검사한 뒤 금융·결과 prefix·전달 확인을 한 소유자의 변경으로 반영한다. */
-private fun FundingSession.applyFinancialResult(
-    result: MatchingResultEnvelope,
-    appliedAt: Instant,
-    settlementCalculator: OrderSettlementCalculator,
-    atLogPosition: Long,
-): FundsResultReply {
-    val current = runningBounded()
-    val configuration = checkNotNull(dispatchConfiguration) { "result settlement requires a funds role" }
-    val currentResults = checkNotNull(results)
-    if (!currentResults.matches(result.stream)) return FundsResultReply(FundsResultStatus.INVALID_STREAM)
-    val context = configuration.context(result.stream.marketId)
-    rejectInvalidOrRepeated(result, configuration, currentResults, context)?.let { return it }
-    if (result.input.isCancellation || result.outcome == MatchingOutcome.EXPIRED) {
-        return applyRestingOrderRelease(result, appliedAt, atLogPosition, context)
-    }
-    val progress = current.markets.getValue(result.stream.marketId)
-    val candidate =
-        try {
-            prepareSettlement(
-                result,
-                current,
-                currentResults,
-                progress,
-                context,
-                configuration,
-                appliedAt,
-                settlementCalculator,
-                atLogPosition,
+    fun applyBatch(
+        batch: List<MatchingResultEnvelope>,
+        appliedAt: Instant,
+        settlementCalculator: OrderSettlementCalculator,
+        atLogPosition: Long,
+    ): FundsResultReply {
+        require(batch.size >= 2)
+        val first = batch.first()
+        for (index in 1 until batch.size) {
+            val result = batch[index]
+            require(
+                result.stream == first.stream && result.input.context == first.input.context &&
+                    result.resultSequence > 0 && result.resultSequence - 1 == batch[index - 1].resultSequence,
             )
-                ?: return FundsResultReply(FundsResultStatus.RETRYABLE_CAPACITY)
-        } catch (_: IllegalArgumentException) {
+        }
+        val state = checkNotNull(session.results)
+        var status = FundsResultStatus.APPLIED
+        for ((index, result) in batch.withIndex()) {
+            val applied = applyFinancialResult(result, appliedAt, settlementCalculator, atLogPosition)
+            status = applied.status
+            when (status) {
+                FundsResultStatus.APPLIED, FundsResultStatus.DUPLICATE, FundsResultStatus.PRUNED -> {
+                    Unit
+                }
+
+                FundsResultStatus.RETRYABLE_CAPACITY -> {
+                    val ack = if (index == 0) null else state.ack(first.stream.marketId)
+                    return applied.copy(ack = ack, expectedSequence = result.resultSequence)
+                }
+
+                else -> {
+                    return applied
+                }
+            }
+        }
+        return FundsResultReply(status, state.ack(first.stream.marketId))
+    }
+
+    /** 전체 후보를 검사한 뒤 금융·결과 prefix·전달 확인을 한 소유자의 변경으로 반영한다. */
+    private fun applyFinancialResult(
+        result: MatchingResultEnvelope,
+        appliedAt: Instant,
+        settlementCalculator: OrderSettlementCalculator,
+        atLogPosition: Long,
+    ): FundsResultReply {
+        val current = session.runningBounded()
+        val configuration = checkNotNull(session.dispatchConfiguration) { "result settlement requires a funds role" }
+        val currentResults = checkNotNull(session.results)
+        if (!currentResults.matches(result.stream)) return FundsResultReply(FundsResultStatus.INVALID_STREAM)
+        val context = configuration.context(result.stream.marketId)
+        rejectInvalidOrRepeated(result, configuration, currentResults, context)?.let { return it }
+        if (result.input.isCancellation || result.outcome == MatchingOutcome.EXPIRED) {
+            return release.apply(result, appliedAt, atLogPosition, context)
+        }
+        val progress = current.markets.getValue(result.stream.marketId)
+        val candidate =
+            try {
+                settlement.prepare(result, current, progress, context, appliedAt, settlementCalculator, atLogPosition)
+                    ?: return FundsResultReply(FundsResultStatus.RETRYABLE_CAPACITY)
+            } catch (_: IllegalArgumentException) {
+                return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+            } catch (_: IllegalStateException) {
+                return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+            } catch (_: ArithmeticException) {
+                return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+            }
+        session.boundedMutation { commitSettlement(candidate, result, current, currentResults, context, progress) }
+        session.archiveFacts?.let { recordSettlement(it, result, candidate, atLogPosition) }
+        return appliedFundsResult
+    }
+
+    private fun rejectInvalidOrRepeated(
+        result: MatchingResultEnvelope,
+        configuration: FundsDispatchConfiguration,
+        currentResults: FundsResultData,
+        context: TradingMarketContext,
+    ): FundsResultReply? {
+        val inputStream = configuration.stream(result.stream.marketId)
+        if (result.resultSequence <= 0 || result.input.dispatchSequence !in 1..result.resultSequence ||
+            result.formatVersion != configuration.inputContractVersion ||
+            (configuration.inputContractVersion == 1 && result.input.marketAdmissionSequence != result.resultSequence) ||
+            result.input.marketAdmissionSequence !in 1..result.resultSequence || result.input.admissionSequence <= 0 ||
+            result.effects.size.toLong() > session.resultLimits.maxResultEvents.toLong() + 1 ||
+            result.eventCount > session.resultLimits.maxResultEvents
+        ) {
             return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-        } catch (_: IllegalStateException) {
+        }
+        if (result.input.stream != inputStream || result.input.context != context ||
+            result.effects.any { it.origin.stream != inputStream || it.origin.context != context }
+        ) {
+            return FundsResultReply(FundsResultStatus.INVALID_STREAM)
+        }
+
+        fun validApprovalIdentity(input: FundsOrderDispatch): Boolean =
+            input.formatVersion == configuration.inputContractVersion && input.admissionSequence > 0 && input.dispatchSequence > 0 &&
+                (configuration.inputContractVersion != 1 || input.marketAdmissionSequence == input.dispatchSequence) &&
+                input.marketAdmissionSequence in 1..input.dispatchSequence &&
+                input.order.marketId == result.stream.marketId &&
+                TradingIdentifiers.matchesOrder(input.order.orderId, configuration.manifest.lineage, input.admissionSequence)
+        if (!validApprovalIdentity(result.input) ||
+            result.effects.any { effect -> effect.origin !== result.input && !validApprovalIdentity(effect.origin) }
+        ) {
+            return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+        }
+        try {
+            if (result.canonicalBytes > session.resultLimits.maxSingleResultBytes) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+        } catch (_: IllegalArgumentException) {
             return FundsResultReply(FundsResultStatus.INVALID_RESULT)
         } catch (_: ArithmeticException) {
             return FundsResultReply(FundsResultStatus.INVALID_RESULT)
         }
-    boundedMutation { commitSettlement(candidate, result, current, currentResults, context, progress) }
-    archiveFacts?.recordSettlement(result, candidate, atLogPosition)
-    return appliedFundsResult
-}
-
-private fun FundingSession.rejectInvalidOrRepeated(
-    result: MatchingResultEnvelope,
-    configuration: FundsDispatchConfiguration,
-    currentResults: FundsResultData,
-    context: TradingMarketContext,
-): FundsResultReply? {
-    val inputStream = configuration.stream(result.stream.marketId)
-    if (result.resultSequence <= 0 || result.input.dispatchSequence !in 1..result.resultSequence ||
-        result.formatVersion != configuration.inputContractVersion ||
-        (configuration.inputContractVersion == 1 && result.input.marketAdmissionSequence != result.resultSequence) ||
-        result.input.marketAdmissionSequence !in 1..result.resultSequence || result.input.admissionSequence <= 0 ||
-        result.effects.size.toLong() > resultLimits.maxResultEvents.toLong() + 1 || result.eventCount > resultLimits.maxResultEvents
-    ) {
-        return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    }
-    if (result.input.stream != inputStream || result.input.context != context ||
-        result.effects.any { it.origin.stream != inputStream || it.origin.context != context }
-    ) {
-        return FundsResultReply(FundsResultStatus.INVALID_STREAM)
-    }
-
-    fun validApprovalIdentity(input: FundsOrderDispatch): Boolean =
-        input.formatVersion == configuration.inputContractVersion && input.admissionSequence > 0 && input.dispatchSequence > 0 &&
-            (configuration.inputContractVersion != 1 || input.marketAdmissionSequence == input.dispatchSequence) &&
-            input.marketAdmissionSequence in 1..input.dispatchSequence &&
-            input.order.marketId == result.stream.marketId &&
-            TradingIdentifiers.matchesOrder(input.order.orderId, configuration.manifest.lineage, input.admissionSequence)
-    if (!validApprovalIdentity(result.input) ||
-        result.effects.any { effect -> effect.origin !== result.input && !validApprovalIdentity(effect.origin) }
-    ) {
-        return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    }
-    try {
-        if (result.canonicalBytes > resultLimits.maxSingleResultBytes) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    } catch (_: IllegalArgumentException) {
-        return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    } catch (_: ArithmeticException) {
-        return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    }
-    currentResults.repeated(result)?.let { return FundsResultReply(it) }
-    val next = Math.addExact(currentResults.through(result.stream.marketId), 1L)
-    if (result.resultSequence != next) return FundsResultReply(FundsResultStatus.GAP, expectedSequence = next)
-    val settledDispatch = currentResults.dispatchedThrough(result.stream.marketId)
-    val dispatchedInput = result.dispatchedInput
-    if (dispatchedInput == null) {
-        if (result.input.dispatchSequence > settledDispatch) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    } else if (settledDispatch == Long.MAX_VALUE || dispatchedInput.dispatchSequence != settledDispatch + 1) {
-        return FundsResultReply(FundsResultStatus.INVALID_RESULT)
-    }
-    return null
-}
-
-private fun FundingSession.commitSettlement(
-    candidate: FundsFinancialResultCandidate,
-    result: MatchingResultEnvelope,
-    current: BoundedTradingData,
-    currentResults: FundsResultData,
-    context: TradingMarketContext,
-    progress: BoundedMarketProgress,
-) {
-    for (change in candidate.settlement.balanceChanges) {
-        current.balances[TradingBalanceKey(change.next.userId, change.next.assetId)] = change.next
-    }
-    val reservationChanges = candidate.settlement.reservationChanges
-    if (candidate.directSingleFill) {
-        candidate.participants[1].reservation = reservationChanges[0].next
-        candidate.taker.reservation = reservationChanges[1].next
-    } else {
-        for (change in reservationChanges) {
-            current.liveByOrder.getValue(change.next.marketId to change.next.orderId).reservation = change.next
+        currentResults.repeated(result)?.let { return FundsResultReply(it) }
+        val next = Math.addExact(currentResults.through(result.stream.marketId), 1L)
+        if (result.resultSequence != next) return FundsResultReply(FundsResultStatus.GAP, expectedSequence = next)
+        val settledDispatch = currentResults.dispatchedThrough(result.stream.marketId)
+        val dispatchedInput = result.dispatchedInput
+        if (dispatchedInput == null) {
+            if (result.input.dispatchSequence > settledDispatch) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
+        } else if (settledDispatch == Long.MAX_VALUE || dispatchedInput.dispatchSequence != settledDispatch + 1) {
+            return FundsResultReply(FundsResultStatus.INVALID_RESULT)
         }
+        return null
     }
-    candidate.nextFeeRevenue?.let { current.feeRevenue[context.market.quoteAssetId] = it }
-    if (result.effects.first().disposition == MatchingOrderDisposition.RESTING) candidate.taker.phase = LiveOrderPhase.RESTING
-    for (live in candidate.participants) {
-        if (live.reservation.status != OrderReservationStatus.ACTIVE) {
-            val key = live.order.marketId to live.order.orderId
-            check(current.liveByOrder.remove(key) === live)
-            check(current.liveBySequence.remove(live.admissionSequence) === live)
-            progress.activeCount--
-            checkNotNull(dispatch).finish(live.order.marketId, live.activeDispatchBytes)
-            finishApproval(live.admissionSequence)
-            retainTerminalForCancellation(key, live.reservation, result)
-        }
-    }
-    check(progress.pending.removeFirst() === candidate.taker)
-    current.pendingCount--
-    progress.executedThrough = result.input.marketAdmissionSequence
-    currentResults.record(candidate.receipt)
-    candidate.settlementFact?.let { querySettlements?.record(it) }
-    candidate.ledgerBatch?.let { checkNotNull(ledger).record(it) }
-    checkNotNull(dispatch).acknowledgeSettled(result.stream.marketId, result.input.dispatchSequence)
-}
 
-private fun FundsArchiveFacts.recordSettlement(
-    result: MatchingResultEnvelope,
-    candidate: FundsFinancialResultCandidate,
-    atLogPosition: Long,
-) {
-    val fact = candidate.settlementFact
-    val provedLedger = candidate.provedLedger
-    if (provedLedger != null) {
-        singleFillLedger(atLogPosition, provedLedger)
-    } else if (fact != null) {
-        settlement(fact, atLogPosition, candidate.ledgerTransactions)
-    } else {
-        check(!capturesOrderQueryFacts)
-        ledger(atLogPosition, candidate.ledgerTransactions)
+    private fun commitSettlement(
+        candidate: FundsFinancialResultCandidate,
+        result: MatchingResultEnvelope,
+        current: BoundedTradingData,
+        currentResults: FundsResultData,
+        context: TradingMarketContext,
+        progress: BoundedMarketProgress,
+    ) {
+        for (change in candidate.settlement.balanceChanges) {
+            current.balances[TradingBalanceKey(change.next.userId, change.next.assetId)] = change.next
+        }
+        val reservationChanges = candidate.settlement.reservationChanges
+        if (candidate.directSingleFill) {
+            candidate.participants[1].reservation = reservationChanges[0].next
+            candidate.taker.reservation = reservationChanges[1].next
+        } else {
+            for (change in reservationChanges) {
+                current.liveByOrder.getValue(change.next.marketId to change.next.orderId).reservation = change.next
+            }
+        }
+        candidate.nextFeeRevenue?.let { current.feeRevenue[context.market.quoteAssetId] = it }
+        if (result.effects.first().disposition == MatchingOrderDisposition.RESTING) candidate.taker.phase = LiveOrderPhase.RESTING
+        for (live in candidate.participants) {
+            if (live.reservation.status != OrderReservationStatus.ACTIVE) {
+                val key = live.order.marketId to live.order.orderId
+                current.removeActive(key, live, progress)
+                checkNotNull(session.dispatch).finish(live.order.marketId, live.activeDispatchBytes)
+                session.finishApproval(live.admissionSequence)
+                session.cancellations.retainTerminal(key, live.reservation, result)
+            }
+        }
+        current.finishPending(progress, candidate.taker)
+        currentResults.record(candidate.receipt)
+        candidate.settlementFact?.let { session.querySettlements?.record(it) }
+        candidate.ledgerBatch?.let { checkNotNull(session.ledger).record(it) }
+        checkNotNull(session.dispatch).acknowledgeSettled(result.stream.marketId, result.input.dispatchSequence)
     }
-    appliedResult(result)
+
+    private fun recordSettlement(
+        archive: FundsArchiveFacts,
+        result: MatchingResultEnvelope,
+        candidate: FundsFinancialResultCandidate,
+        atLogPosition: Long,
+    ) {
+        val fact = candidate.settlementFact
+        val provedLedger = candidate.provedLedger
+        if (provedLedger != null) {
+            archive.singleFillLedger(atLogPosition, provedLedger)
+        } else if (fact != null) {
+            archive.settlement(fact, atLogPosition, candidate.ledgerTransactions)
+        } else {
+            check(!archive.capturesOrderQueryFacts)
+            archive.ledger(atLogPosition, candidate.ledgerTransactions)
+        }
+        archive.appliedResult(result)
+    }
 }

@@ -46,7 +46,7 @@ class OrderSettlementCalculator(
     ): OrderSettlementCandidate {
         validation.validateOrder(order, market, allowedImmediateLimit)
         val trades = executions.toList()
-        val initialReservations = uniqueIndex(reservations) { it.orderKey() }
+        val initialReservations = uniqueIndex(reservations) { orderKeyOf(it) }
         val initialBalances = uniqueIndex(balances) { TradingBalanceKey(it.userId, it.assetId) }
         validation.validateExecutions(order, trades)
         if (trades.isEmpty()) return emptyCandidate(order, market)
@@ -64,7 +64,7 @@ class OrderSettlementCalculator(
             validation.validateInitialReservation(market, reservation)
             require(reservation.status == OrderReservationStatus.ACTIVE) { "settlement reservation must be active" }
             workingReservations[key] = reservation
-            val balanceKey = reservation.balanceKey()
+            val balanceKey = balanceKeyOf(reservation)
             outstanding[balanceKey] = Math.addExact(outstanding[balanceKey] ?: 0, reservation.remainingAmount.value)
         }
         validation.validateOriginal(order, workingReservations.getValue(TradingOrderKey(market.marketId, order.orderId)))
@@ -89,12 +89,12 @@ class OrderSettlementCalculator(
             plan: OrderFillSettlementPlan,
         ) {
             val next = validation.validatePlan(market, reservation, plan)
-            val key = reservation.balanceKey()
-            updateBalance(key) { it.applySettlementHold(plan) }
+            val key = balanceKeyOf(reservation)
+            updateBalance(key) { applySettlementHold(it, plan) }
             if (!plan.creditAmount.isZero()) {
                 updateBalance(TradingBalanceKey(reservation.userId, plan.creditAssetId)) { it.credit(plan.creditAmount) }
             }
-            workingReservations[reservation.orderKey()] = next
+            workingReservations[orderKeyOf(reservation)] = next
             val remaining = Math.subtractExact(outstanding.getValue(key), plan.reservedAmountToReduce.value)
             outstanding[key] = remaining
             require(balanceAt(workingBalances, key).hold.value == Math.addExact(remaining, unrelatedHold.getValue(key))) {

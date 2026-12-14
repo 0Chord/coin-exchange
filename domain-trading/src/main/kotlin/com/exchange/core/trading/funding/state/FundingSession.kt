@@ -2,13 +2,9 @@ package com.exchange.core.trading.funding.state
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
-import com.exchange.core.common.MarketId
-import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.ledger.balance.Balance
-import com.exchange.core.ledger.opening.OpeningBalance
-import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
 import com.exchange.core.trading.funding.dispatch.FundsDispatchData
@@ -18,7 +14,6 @@ import com.exchange.core.trading.history.TradingBoundedRetention
 import com.exchange.core.trading.history.query.QueryFactRetention
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
-import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.execution.InitializationReceipt
@@ -56,14 +51,10 @@ internal class FundingSession(
         private set
     private val totals = linkedMapOf<AssetId, Long>()
     private val approvals = linkedMapOf<Long, FundsOrderDispatch>()
-    private val pendingCancellations = linkedMapOf<Pair<MarketId, OrderId>, FundsCancellationSnapshot>()
+    private val writes = TradingWriteGuard()
+    val cancellations = PendingCancellations(writes)
     val assetTotals: Map<AssetId, Long> get() = totals
     val approvalInputs: Map<Long, FundsOrderDispatch> get() = approvals
-    val cancellations: Map<Pair<MarketId, OrderId>, FundsCancellationSnapshot> get() = pendingCancellations
-    var cancellationBytes = 0L
-        private set
-    var lastCancellationSequence = 0L
-        private set
 
     init {
         require(dispatchConfiguration == null || expectedManifest == dispatchConfiguration.manifest) {
@@ -84,7 +75,6 @@ internal class FundingSession(
     }
 
     val lifecycle: TradingLifecycle get() = bounded?.lifecycle ?: TradingLifecycle.UNINITIALIZED
-    private val writes = TradingWriteGuard()
     val isBlocked: Boolean get() = writes.isBlocked
 
     fun installRestoredState(
@@ -115,12 +105,7 @@ internal class FundingSession(
         check(bounded == null) { "funds restore requires an empty owner" }
         totals.putAll(assetTotals)
         approvalInputs.forEach { approvals[it.admissionSequence] = it }
-        for (obligation in cancellations) {
-            val order = obligation.input.order
-            pendingCancellations[order.marketId to order.orderId] = obligation
-            cancellationBytes = Math.addExact(cancellationBytes, obligation.canonicalBytes)
-        }
-        this.lastCancellationSequence = lastCancellationSequence
+        this.cancellations.restore(cancellations, lastCancellationSequence)
     }
 
     fun recordAssetTotal(
@@ -139,40 +124,6 @@ internal class FundingSession(
     fun finishApproval(sequence: Long) {
         writes.checkActive()
         approvals.remove(sequence)
-    }
-
-    fun recordCancellation(
-        key: Pair<MarketId, OrderId>,
-        obligation: FundsCancellationSnapshot,
-    ) {
-        writes.checkActive()
-        check(pendingCancellations.put(key, obligation) == null)
-        cancellationBytes = Math.addExact(cancellationBytes, obligation.canonicalBytes)
-        lastCancellationSequence = checkNotNull(obligation.input.cancel).cancelSequence
-    }
-
-    fun finishCancellation(
-        key: Pair<MarketId, OrderId>,
-        obligation: FundsCancellationSnapshot,
-    ) {
-        writes.checkActive()
-        check(pendingCancellations.remove(key) == obligation)
-        cancellationBytes -= obligation.canonicalBytes
-    }
-
-    fun retainTerminalForCancellation(
-        key: Pair<MarketId, OrderId>,
-        reservation: OrderReservation,
-        result: MatchingResultEnvelope,
-    ) {
-        writes.checkActive()
-        val obligation = pendingCancellations[key] ?: return
-        pendingCancellations[key] =
-            obligation.copy(
-                terminalReservation = reservation,
-                terminalResultSequence = result.resultSequence,
-                terminalEngineSequence = result.engineSequenceAfter,
-            )
     }
 
     fun initialize(manifest: TradingClusterManifest): InitializationReceipt {
@@ -306,7 +257,4 @@ internal class FundingSession(
     }
 
     inline fun <T> boundedMutation(crossinline action: () -> T): T = writes.mutate(action)
-
-    fun preparationBytes(opening: OpeningBalance): Long =
-        128L + tradingTextBytes(opening.preparationId) + tradingTextBytes(opening.userId.value) + tradingTextBytes(opening.assetId.value)
 }

@@ -77,7 +77,7 @@ class SettlementFact(
 
         private fun transactionBytes(transaction: LedgerTransaction): Long =
             tradingTextBytes(transaction.ledgerTransactionId).toLong() + tradingTextBytes(transaction.sourceEventId) +
-                POSTING_HEADER_BYTES * transaction.postings.size + transaction.postingTextBytes()
+                POSTING_HEADER_BYTES * transaction.postings.size + postingTextBytes(transaction)
 
         private fun checkedBytes(bytes: Long): Long {
             require(bytes <= MAX_CANONICAL_BYTES) { "settlement result exceeds the transfer limit" }

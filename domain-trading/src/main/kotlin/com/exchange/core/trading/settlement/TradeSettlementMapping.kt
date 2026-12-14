@@ -3,19 +3,20 @@ package com.exchange.core.trading.settlement
 import com.exchange.core.matching.event.TradeExecuted
 import java.time.Instant
 
-internal fun TradeExecuted.toSettlement(
+internal fun settlementExecution(
+    trade: TradeExecuted,
     occurredAt: Instant,
-    ledgerTransactionId: String = settlementTransactionId(marketId, engineSequence),
+    ledgerTransactionId: String = settlementTransactionId(trade.marketId, trade.engineSequence),
 ) = SettlementExecution(
-    marketId,
-    engineSequence,
-    makerOrderId,
-    takerOrderId,
-    makerUserId,
-    takerUserId,
-    side,
-    price,
-    quantity,
+    trade.marketId,
+    trade.engineSequence,
+    trade.makerOrderId,
+    trade.takerOrderId,
+    trade.makerUserId,
+    trade.takerUserId,
+    trade.side,
+    trade.price,
+    trade.quantity,
     ledgerTransactionId,
     occurredAt,
 )

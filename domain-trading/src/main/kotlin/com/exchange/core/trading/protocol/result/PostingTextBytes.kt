@@ -8,7 +8,8 @@ private val postingTextLengths =
     if (TradingSizeOptions.cachePostingLengths) ThreadLocal.withInitial(::PostingTextLengths) else null
 
 /** 거래가 방어적으로 복사한 불변 항목에서 검증한 문자열 크기만 다시 쓴다. */
-internal fun LedgerTransaction.postingTextBytes(): Long = postingTextLengths?.get()?.bytes(postings) ?: measurePostingTextBytes(postings)
+internal fun postingTextBytes(transaction: LedgerTransaction): Long =
+    postingTextLengths?.get()?.bytes(transaction.postings) ?: measurePostingTextBytes(transaction.postings)
 
 private fun measurePostingTextBytes(postings: List<LedgerPosting>): Long {
     var length = 0L

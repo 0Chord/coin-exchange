@@ -34,7 +34,7 @@ class FundsLedgerBatch(
                     isImmediateOrderRelease(transaction)
             require((transaction.transactionType == kind || finalOrderRelease) && transaction.postings.size <= 10)
             bytes += 64L + tradingTextBytes(transaction.ledgerTransactionId) + tradingTextBytes(transaction.sourceEventId)
-            bytes += 32L * transaction.postings.size + transaction.postingTextBytes()
+            bytes += 32L * transaction.postings.size + postingTextBytes(transaction)
         }
         require(bytes <= MAX_CANONICAL_BYTES) { "자금 명령의 분개 전송 한도를 초과했습니다" }
         canonicalBytes = bytes
@@ -68,16 +68,16 @@ class FundsLedgerBatch(
             output.writeLong(logPosition)
             output.writeInt(transactions.size)
             for (transaction in transactions) {
-                output.writeText(transaction.ledgerTransactionId)
-                output.writeText(transaction.sourceEventId)
-                output.writeText(transaction.transactionType.name)
+                writeText(output, transaction.ledgerTransactionId)
+                writeText(output, transaction.sourceEventId)
+                writeText(output, transaction.transactionType.name)
                 output.writeLong(transaction.occurredAt.epochSecond)
                 output.writeInt(transaction.occurredAt.nano)
                 output.writeInt(transaction.postings.size)
                 for (posting in transaction.postings) {
-                    output.writeText(posting.accountId)
-                    output.writeText(posting.assetId.value)
-                    output.writeText(posting.side.name)
+                    writeText(output, posting.accountId)
+                    writeText(output, posting.assetId.value)
+                    writeText(output, posting.side.name)
                     output.writeLong(posting.amount.value)
                 }
             }
@@ -85,10 +85,13 @@ class FundsLedgerBatch(
         return HEX.formatHex(digest.digest())
     }
 
-    private fun DataOutputStream.writeText(value: String) {
+    private fun writeText(
+        output: DataOutputStream,
+        value: String,
+    ) {
         val bytes = value.toByteArray(Charsets.UTF_8)
-        writeInt(bytes.size)
-        write(bytes)
+        output.writeInt(bytes.size)
+        output.write(bytes)
     }
 
     companion object {

@@ -8,7 +8,6 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.trading.funding.state.BoundedLiveOrder
 import com.exchange.core.trading.funding.state.BoundedTradingData
-import com.exchange.core.trading.funding.state.FundingSession
 import com.exchange.core.trading.protocol.result.MatchingOutcome
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.request.TradingBalanceKey
@@ -21,7 +20,7 @@ import com.exchange.core.trading.settlement.ProvedSingleFillLedger
 import com.exchange.core.trading.settlement.ReservationChange
 import com.exchange.core.trading.settlement.SettlementExecution
 import com.exchange.core.trading.settlement.SingleFillProofRecorder
-import com.exchange.core.trading.settlement.toSettlement
+import com.exchange.core.trading.settlement.settlementExecution
 import java.time.Instant
 
 /** 한 결과의 정산 후보를 만든다. 검사가 끝나기 전까지 잔고와 예약을 변경하지 않는다. */
@@ -53,7 +52,6 @@ internal class FundsFillCalculation(
     }
 
     fun settle(
-        session: FundingSession,
         tradeCount: Int,
         directSingleFill: Boolean,
         canUseSingleFillFeeProof: Boolean,
@@ -65,7 +63,7 @@ internal class FundsFillCalculation(
                 }
 
                 tradeCount == 0 -> {
-                    session.validateNoFillBalances(taker.order, taker.reservation, context)
+                    current.settlementChecks.validateNoFillBalances(taker.order, taker.reservation, context)
                     settlementCalculator.calculateEmpty(
                         taker.order,
                         context.market,
@@ -78,7 +76,7 @@ internal class FundsFillCalculation(
                 }
 
                 else -> {
-                    settleAll(session, tradeCount)
+                    settleAll(tradeCount)
                 }
             }
         if (termination == null && limitTermination == null) return settlement
@@ -106,7 +104,8 @@ internal class FundsFillCalculation(
 
     private fun execution(index: Int): SettlementExecution {
         val trade = result.events[index] as TradeExecuted
-        return trade.toSettlement(
+        return settlementExecution(
+            trade,
             appliedAt,
             TradingIdentifiers.settlement(current.manifest.lineage, context.ordinal, trade.engineSequence),
         )
@@ -125,19 +124,16 @@ internal class FundsFillCalculation(
             balances = current,
         )
 
-    private fun settleAll(
-        session: FundingSession,
-        tradeCount: Int,
-    ): OrderSettlementCandidate {
+    private fun settleAll(tradeCount: Int): OrderSettlementCandidate {
         val executions = List(tradeCount) { execution(it) }
-        session.validateNoFillBalances(taker.order, taker.reservation, context)
+        current.settlementChecks.validateNoFillBalances(taker.order, taker.reservation, context)
         val reservations = participants.map { it.reservation }
         return settlementCalculator.calculate(
             taker.order,
             context.market,
             executions,
             reservations,
-            session.participantBalances(reservations, context.market),
+            current.settlementChecks.participantBalances(reservations, context.market),
             allowedImmediateLimit = limitTermination?.timeInForce,
         )
     }
@@ -178,21 +174,22 @@ internal class FundsFillCalculation(
             taker.order,
             context.market,
             settlement.settlements,
-            settlement.balanceChanges.withRelease(BalanceChange(previousBalance, releasedBalance)) {
+            withRelease(settlement.balanceChanges, BalanceChange(previousBalance, releasedBalance)) {
                 it.next.userId == key.userId && it.next.assetId == key.assetId
             },
-            settlement.reservationChanges.withRelease(ReservationChange(taker.reservation, released)) {
+            withRelease(settlement.reservationChanges, ReservationChange(taker.reservation, released)) {
                 it.next.orderId == taker.order.orderId
             },
         )
     }
 
-    private inline fun <T : Any> List<T>.withRelease(
+    private inline fun <T : Any> withRelease(
+        original: List<T>,
         release: T,
         replaced: (T) -> Boolean,
     ): List<T> {
-        if (isEmpty()) return java.util.List.of(release)
-        val changes = filterNotTo(ArrayList(size + 1), replaced)
+        if (original.isEmpty()) return java.util.List.of(release)
+        val changes = original.filterNotTo(ArrayList(original.size + 1), replaced)
         changes.add(release)
         return changes
     }

@@ -92,12 +92,12 @@ SELL도 같은 순서다. BTC 3개 중 2개 매도는 사용 가능 1 BTC·예�
 
 | 판단 | 실제 코드에서 볼 것 |
 | --- | --- |
-| [새 요청 입구의 순서](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L68) | 차단 → 식별자 → 요청 이력 → 새 판단 순서 |
-| [최초 원본 대조](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L104) | 주문 원본이 같으면 저장된 결과, 다르면 충돌 |
-| [쓰기 전 계산과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135) | 기존 주문 중복·최신 잔고·원장 ID·다음 순번 검증 |
-| [승인 결과와 요청 기록 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163) | 차단 표시를 켜고 돈·대기·ID·순번·첫 답을 쓰고, 모두 끝나야 차단을 해제 |
-| [정상 거절의 첫 답 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L184) | 요청 기록도 반영 중 실패하면 차단 상태를 유지 |
-| [정상 조회와 이전 반환값](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L166) | 반환 목록을 복사하고 변경을 막음 |
+| [새 요청 입구의 순서](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L35) | 차단 → 식별자 → 요청 이력 → 새 판단 순서 |
+| [최초 원본 대조](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L71) | 주문 원본이 같으면 저장된 결과, 다르면 충돌 |
+| [쓰기 전 계산과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L102) | 기존 주문 중복·최신 잔고·원장 ID·다음 순번 검증 |
+| [승인 결과와 요청 기록 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135) | 차단 표시를 켜고 돈·대기·ID·순번·첫 답을 쓰고, 모두 끝나야 차단을 해제 |
+| [정상 거절의 첫 답 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L145) | 요청 기록도 반영 중 실패하면 차단 상태를 유지 |
+| [정상 조회와 이전 반환값](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L162) | 반환 목록을 복사하고 변경을 막음 |
 
 ## 테스트를 하나씩 읽기
 

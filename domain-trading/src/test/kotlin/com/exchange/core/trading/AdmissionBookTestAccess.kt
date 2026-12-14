@@ -13,4 +13,4 @@ internal fun admissionBook(state: OrderAdmissionState): AdmissionBook = TradingS
 internal fun admissionField(name: String) = AdmissionBook::class.java.getDeclaredField(name).apply { isAccessible = true }
 
 @Suppress("UNCHECKED_CAST")
-internal fun AdmissionBook.installedBalances(): Collection<Balance> = (admissionField("balances").get(this) as Map<*, Balance>).values
+internal fun installedBalances(book: AdmissionBook): Collection<Balance> = (admissionField("balances").get(book) as Map<*, Balance>).values

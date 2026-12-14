@@ -553,7 +553,7 @@ class TradingCheckpointTest {
         assertFailsWith<IllegalStateException> { recovered.snapshot() }
     }
 
-    private fun installedBalanceCount(state: TradingState): Int = admissionBook(state).installedBalances().size
+    private fun installedBalanceCount(state: TradingState): Int = installedBalances(admissionBook(state)).size
 
     private fun copy(
         checkpoint: TradingCheckpoint,

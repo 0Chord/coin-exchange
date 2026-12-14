@@ -46,7 +46,7 @@ import java.time.Instant
  */
 class TradingState(
     private val admissionCalculator: OrderAdmissionCalculator,
-    settlementCalculator: OrderSettlementCalculator,
+    private val settlementCalculator: OrderSettlementCalculator,
     historyStore: TradingHistoryStore? = null,
     historyBatchLimit: Int = 1_024,
     val boundedMode: Boolean = false,
@@ -67,7 +67,10 @@ class TradingState(
     val lifecycle: TradingLifecycle
         get() = if (!boundedMode) TradingLifecycle.RUNNING else funding?.lifecycle ?: TradingLifecycle.UNINITIALIZED
 
-    private val execution = TradingExecution(settlementCalculator)
+    private val execution = TradingExecution()
+    private val admissionExecution = AdmissionExecution(execution, settlementCalculator)
+    private val boundedExecution = BoundedExecution(execution, settlementCalculator)
+    private val checkpointValidation = TradingCheckpointValidation(settlementCalculator)
     val isBlocked: Boolean get() = execution.isBlocked
 
     fun prepareDevelopmentBalance(
@@ -135,7 +138,7 @@ class TradingState(
         val record = requireNotNull(admissionCall { admission.accepted(admissionSequence) }) { "승인된 주문이 없습니다" }
         val first = admission.firstPending(record.candidate.order.marketId)
         if (first != null) require(first.sequence == admissionSequence) { "같은 마켓의 앞선 대기 주문부터 처리해야 합니다" }
-        return execution.executeAdmission(record, first, occurredAt, observer, admission, engine, resultState, completions)
+        return admissionExecution.execute(record, first, occurredAt, observer, admission, engine, resultState, completions)
     }
 
     /** 정상 조회만 복사한다. 주문 실행 중에는 전체 상태 snapshot을 만들지 않는다. */
@@ -179,7 +182,7 @@ class TradingState(
             try {
                 admission.validateCheckpointForRestore(checkpoint)
                 check(completions.isEmpty() && resultState.snapshot().results.isEmpty()) { "trading checkpoint requires an empty owner" }
-                val restoredCompletions = execution.validateCheckpoint(admission, checkpoint)
+                val restoredCompletions = checkpointValidation.validateCheckpoint(admission, checkpoint)
                 val restoredEngine = MatchingEngine().also { it.restoreActiveCheckpoint(checkpoint.matching) }
                 val restoredResults =
                     MatchingResultState().also {
@@ -256,7 +259,7 @@ class TradingState(
         checkUsable()
         val owner = checkNotNull(funding)
         val input = owner.executionInput(command) ?: return ExecutionReply.AlreadyPassed
-        return execution.executeBounded(command, at, observer, owner, input, engine)
+        return boundedExecution.execute(command, at, observer, owner, input, engine)
     }
 
     fun quarantine(
@@ -321,10 +324,10 @@ class TradingState(
                     saved.preparationCanonicalBytes,
                     saved.incident,
                 ),
-                execution.settlementCalculator,
+                settlementCalculator,
             )
             val restoredEngine = MatchingEngine().also { it.restoreActiveCheckpoint(saved.matching) }
-            validateRecoveryRelationship(candidate.recoveryState(), saved.matching)
+            checkpointValidation.validateRecoveryRelationship(candidate.recoveryState(), saved.matching)
             execution.boundedMutation {
                 engine = restoredEngine
                 funding = candidate

@@ -7,6 +7,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.engine.MatchingCheckpoint
@@ -16,11 +17,13 @@ import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
 import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.TradingHistoryBatch
 import com.exchange.core.trading.history.TradingHistoryRetention
 import com.exchange.core.trading.history.TradingHistoryStore
 import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
+import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.settlement.OrderSettlementCandidate
 import java.time.Instant
 
@@ -31,12 +34,16 @@ import java.time.Instant
  */
 class OrderAdmissionState(
     initialBalances: List<Balance>,
-    calculator: OrderAdmissionCalculator,
+    private val calculator: OrderAdmissionCalculator,
     historyStore: TradingHistoryStore? = null,
     historyBatchLimit: Int = 1_024,
     onHistoryEvicted: (TradingHistoryBatch) -> Unit = {},
 ) {
-    private val book = AdmissionBook(initialBalances, calculator, historyStore, historyBatchLimit, onHistoryEvicted)
+    private val book = AdmissionBook(initialBalances, historyStore, historyBatchLimit, onHistoryEvicted)
+    private val history = AdmissionHistory(book)
+    private val submission = AdmissionSubmission(book, calculator, history)
+    private val settlement = AdmissionSettlement(book)
+    private val checkpointValidation = AdmissionCheckpoint(book)
 
     /** 차단 여부만 진단할 수 있다. 부분 반영 가능성이 있는 잔고를 정상 조회로 내보내지 않는다. */
     val isBlocked: Boolean get() = book.isBlocked
@@ -46,7 +53,32 @@ class OrderAdmissionState(
         opening: OpeningBalance,
         ledgerTransactionId: String,
         occurredAt: Instant,
-    ): OpeningBalanceResult = book.prepareDevelopmentBalance(opening, ledgerTransactionId, occurredAt)
+    ): OpeningBalanceResult {
+        book.checkUsable()
+        val previous = book.previousPreparation(opening.preparationId)
+        if (previous != null) {
+            if (previous.result.opening != opening) {
+                throw OpeningBalanceRequestConflictException("같은 준비 ID의 사용자·자산·금액이 다릅니다")
+            }
+            return previous.result.copy(alreadyPrepared = true)
+        }
+
+        history.prepareCapacity()
+        val key = TradingBalanceKey(opening.userId, opening.assetId)
+        val current = book.unusedOpeningBalance(key, opening)
+        require(calculator.validIdentifier(ledgerTransactionId)) { "원장 거래 식별자가 잘못됐습니다" }
+        val next = current.credit(opening.amount)
+        val transaction = opening.transaction(ledgerTransactionId, occurredAt)
+        book.checkUnusedTransaction(transaction)
+        val result = OpeningBalanceResult(opening, ledgerTransactionId, occurredAt, alreadyPrepared = false)
+        val record = BalancePreparationRecord(result, transaction)
+
+        book.mutate {
+            book.recordOpening(key, next, record)
+            history.appendOpening(record)
+        }
+        return result
+    }
 
     /** 차단 여부를 먼저 확인하고 요청 키의 존재만 조회한다. 원본 비교와 결과 판단은 admit에서 수행한다. */
     fun hasRequest(
@@ -65,7 +97,7 @@ class OrderAdmissionState(
         feePolicySnapshot: TradingFeePolicySnapshot,
         ledgerTransactionId: String,
         occurredAt: Instant,
-    ): AdmissionDecision = book.admit(requestId, order, market, feePolicySnapshot, ledgerTransactionId, occurredAt)
+    ): AdmissionDecision = submission.admit(requestId, order, market, feePolicySnapshot, ledgerTransactionId, occurredAt)
 
     /**
      * 한 소유 호출 안에서 최초 요청을 한 번 조회하고 외부 문맥 검사 뒤에 같은 원본으로 판단한다.
@@ -81,7 +113,7 @@ class OrderAdmissionState(
         occurredAt: Instant,
         checkContext: (knownRequest: Boolean) -> Boolean,
     ): AdmissionDecision? =
-        book.admitWithContextCheck(requestId, order, market, feePolicySnapshot, ledgerTransactionId, occurredAt, checkContext)
+        submission.admitWithContextCheck(requestId, order, market, feePolicySnapshot, ledgerTransactionId, occurredAt, checkContext)
 
     /**
      * 요청 ID 없는 기존 내부 호출의 계약을 유지한다. 이 입구 자체는 최초 요청 결과를 보존하지 않는다.
@@ -93,7 +125,7 @@ class OrderAdmissionState(
         feePolicySnapshot: TradingFeePolicySnapshot,
         ledgerTransactionId: String,
         occurredAt: Instant,
-    ): AdmissionDecision = book.admit(order, market, feePolicySnapshot, ledgerTransactionId, occurredAt)
+    ): AdmissionDecision = submission.admit(order, market, feePolicySnapshot, ledgerTransactionId, occurredAt)
 
     /** 반환 목록은 내부 자료와 분리되며 이후 접수로 이미 반환한 값이 바뀌지 않는다. */
     fun snapshot(): AdmissionSnapshot = book.snapshot()
@@ -104,7 +136,7 @@ class OrderAdmissionState(
     ): TradingCheckpoint = book.checkpoint(matching, completions)
 
     /** 현재 상태의 컬렉션을 바꾸기 전에 모든 검사를 마친다. 호출자는 매칭 관계도 검증한다. */
-    internal fun validateCheckpointForRestore(checkpoint: TradingCheckpoint) = book.validateCheckpointForRestore(checkpoint)
+    internal fun validateCheckpointForRestore(checkpoint: TradingCheckpoint) = checkpointValidation.validate(checkpoint)
 
     /** 공통 소유자가 전체 체크포인트를 검사한 뒤에만 호출한다. */
     internal fun applyCheckpoint(checkpoint: TradingCheckpoint) = book.applyCheckpoint(checkpoint)
@@ -135,7 +167,7 @@ class OrderAdmissionState(
     internal fun transactions(): List<LedgerTransaction> = book.transactions()
 
     /** 자금 검증 뒤 정상 입구를 잠가 반영 시점까지 기준 잔고·예약·원장 이력을 보존한다. */
-    internal fun prepareSettlement(candidate: OrderSettlementCandidate): PreparedSettlement = book.prepareSettlement(candidate)
+    internal fun prepareSettlement(candidate: OrderSettlementCandidate): PreparedSettlement = settlement.prepare(candidate)
 
     /** 이 소유자가 발급해 아직 사용하지 않은 검증 결과만 한 번 반영한다. 실패하면 차단을 유지한다. */
     internal fun applySettlement(
@@ -156,12 +188,12 @@ class OrderAdmissionState(
         orderId: OrderId,
     ): AdmissionRecord? = book.retainedAdmission(marketId, orderId)
 
-    internal fun recordCompletion(completion: TradingCompletion) = book.recordCompletion(completion)
+    internal fun recordCompletion(completion: TradingCompletion) = history.recordCompletion(completion)
 
-    internal fun prepareHistoryCapacity() = book.prepareHistoryCapacity()
+    internal fun prepareHistoryCapacity() = history.prepareCapacity()
 
     /** 추가 명령이 오지 않아도 영속 저장을 명시적으로 기다리는 장벽이다. */
-    fun flushHistory() = book.flushHistory()
+    fun flushHistory() = history.flush()
 
     fun historyRetention(): TradingHistoryRetention = book.historyRetention()
 }

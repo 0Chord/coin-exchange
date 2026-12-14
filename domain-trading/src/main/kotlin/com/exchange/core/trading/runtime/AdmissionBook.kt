@@ -11,7 +11,6 @@ import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.AdmissionRequestRecord
 import com.exchange.core.trading.history.BalancePreparationRecord
@@ -26,7 +25,6 @@ import com.exchange.core.trading.request.execution.TradingWriteGuard
 
 internal class AdmissionBook(
     initialBalances: List<Balance>,
-    val calculator: OrderAdmissionCalculator,
     val historyStore: TradingHistoryStore?,
     private val historyBatchLimit: Int,
     private val onHistoryEvicted: (TradingHistoryBatch) -> Unit,
@@ -77,7 +75,6 @@ internal class AdmissionBook(
         }
     }
 
-    /** 차단 여부를 먼저 확인하고 요청 키의 존재만 조회한다. 원본 비교와 결과 판단은 admit에서 수행한다. */
     fun hasRequest(
         userId: UserId,
         requestId: String,
@@ -162,7 +159,6 @@ internal class AdmissionBook(
         requestRecords[AdmissionRequestKey(request.order.userId, request.requestId)] = request
     }
 
-    /** 반환 목록은 내부 자료와 분리되며 이후 접수로 이미 반환한 값이 바뀌지 않는다. */
     fun snapshot(): AdmissionSnapshot {
         checkUsable()
         return AdmissionSnapshot(
@@ -327,7 +323,6 @@ internal class AdmissionBook(
         ) { "trading checkpoint requires an empty state" }
     }
 
-    /** 공통 소유자가 전체 체크포인트를 검사한 뒤에만 호출한다. */
     fun applyCheckpoint(checkpoint: TradingCheckpoint) {
         requireEmptyForRestore()
         mutate {

@@ -18,7 +18,7 @@
 2. **같은 WAS가 확정 기록을 읽어 저장한다.** 해당 마켓의 DB 저장 위치 다음부터 읽고, 단위별 모든 체결의 분개와 저장 위치를 하나의 PostgreSQL 트랜잭션으로 반영한다. 저장이 늦는 동안 기록은 자금 엔진에 남고 주문 조회의 기존 `APPLIED` 의미는 자금 엔진 적용 완료다. PostgreSQL에 저장됐다는 사실은 이번 기록의 저장 위치에서 별도로 확인한다.
 3. **커밋을 확인한 작업만 정리한다.** WAS는 DB에서 확인한 연속 저장 위치까지만 자금에 ACK를 보낸다. 자금 클러스터의 ACK 적용이 확정되면 그 구간의 전송용 원본을 정리한다. PostgreSQL의 정산 내역은 조회·대사에 계속 쓴다. 자금 정산 상태와 PostgreSQL 트랜잭션은 각자 확정된다.
 
-**현재 구현 근거.** 자금 엔진은 정산 시 분개를 계산하고 자금 상태·제한된 결과 영수증을 보존한다. 현재 영수증은 매칭 원문과 최초 적용 시각을 담으며 자체 한도에서 회수된다. 기존 조회 수집은 매칭 원문과 자금 적용 위치를 PostgreSQL에 저장하고, 커밋을 확인한 뒤 조회 원본을 ACK한다. #55는 이 흐름에 자금 엔진이 확정한 체결별 분개와 수수료 전달을 추가하는 명세다. [분개 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L115) · [자금 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsResultApplication.kt#L174) · [현재 정산 영수증](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultReceipt.kt) · [기존 저장 확인](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderQueryFeedWorker.kt#L396)
+**현재 구현 근거.** 자금 엔진은 정산 시 분개를 계산하고 자금 상태·제한된 결과 영수증을 보존한다. 현재 영수증은 매칭 원문과 최초 적용 시각을 담으며 자체 한도에서 회수된다. 기존 조회 수집은 매칭 원문과 자금 적용 위치를 PostgreSQL에 저장하고, 커밋을 확인한 뒤 조회 원본을 ACK한다. #55는 이 흐름에 자금 엔진이 확정한 체결별 분개와 수수료 전달을 추가하는 명세다. [분개 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L115) · [자금 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsResultApplication.kt#L170) · [현재 정산 영수증](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultReceipt.kt) · [기존 저장 확인](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderQueryFeedWorker.kt#L396)
 
 ## 무엇을 한 건으로 저장하고 어떤 응답을 재사용하나
 
@@ -36,7 +36,7 @@
 
 **제안하는 보존 경계.** DB 확인 대기 내역과 마지막 전달 확인 위치를 자금의 스냅샷과 이후 로그에서 복원할 수 있게 한다. 지금의 중복 비교 영수증은 별도로 회수될 수 있다. 기존 거래와 결과 순번의 복구 의미는 유지한다. 이미 운영 중인 계보의 과거 분개를 자동 채웠다고 표시하지 않으며, 첫 통합 사례는 기존 초기화 구성의 새 테스트 계보에서 증명한다.
 
-정산 내역 보관 공간은 **주문장을 바꾸기 전에** 확보한다. 활성화한 마켓의 기존 매칭 조회 원본 예산에 해당 결과가 낼 수 있는 분개의 최대 크기도 반영한다. 기존 기록이 쌓여 새 결과를 보관할 공간이 일시적으로 부족하면 `BUSY`로 기다린다. 공간을 비워도 한 결과가 들어갈 수 없으면 #166에서 합의한 `RESULT_TOO_LARGE` 최종 거절을 쓰고 예약을 반환하는 흐름을 이어간다. 이미 확정한 체결은 확보한 공간으로 계속 정산한다. 공간은 **기존 매칭 조회의 DB 저장과 자금 쪽 정산 전달 ACK 확정**이 모두 확인된 범위까지만 돌려준다. [#166](https://github.com/0Chord/coin-exchange/issues/166) · [변경 전 결과 한도 확인](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/MatchingSubmission.kt#L74)
+정산 내역 보관 공간은 **주문장을 바꾸기 전에** 확보한다. 활성화한 마켓의 기존 매칭 조회 원본 예산에 해당 결과가 낼 수 있는 분개의 최대 크기도 반영한다. 기존 기록이 쌓여 새 결과를 보관할 공간이 일시적으로 부족하면 `BUSY`로 기다린다. 공간을 비워도 한 결과가 들어갈 수 없으면 #166에서 합의한 `RESULT_TOO_LARGE` 최종 거절을 쓰고 예약을 반환하는 흐름을 이어간다. 이미 확정한 체결은 확보한 공간으로 계속 정산한다. 공간은 **기존 매칭 조회의 DB 저장과 자금 쪽 정산 전달 ACK 확정**이 모두 확인된 범위까지만 돌려준다. [#166](https://github.com/0Chord/coin-exchange/issues/166) · [변경 전 결과 한도 확인](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/MatchingSubmission.kt#L78)
 
 ## 기존 통합 시험에서 확인할 첫 사례
 
