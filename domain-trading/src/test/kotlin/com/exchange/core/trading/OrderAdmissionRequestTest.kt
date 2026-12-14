@@ -110,7 +110,6 @@ class OrderAdmissionRequestTest {
         assertInitialInsufficientBalance(assertIs<AdmissionDecision.Rejected>(admit(state, "R1", input)))
         assertSnapshotValue(beforeReplay, state.snapshot())
 
-        // 최초 거절은 주문 키나 원장 ID를 소비하지 않아 같은 주문·원장 ID를 새 요청에 사용할 수 있다.
         val accepted = assertIs<AdmissionDecision.Accepted>(admit(state, "R2", input))
         assertBuyRecord(accepted.record, input, balance(1_200_000_000), balance(900_000_000, 300_000_000))
         val afterAccepted = state.snapshot()
@@ -121,7 +120,6 @@ class OrderAdmissionRequestTest {
         assertRequest(afterAccepted.requests.single { it.requestId == "R1" }, "R1", input, first)
         assertRequest(afterAccepted.requests.single { it.requestId == "R2" }, "R2", input, accepted)
 
-        // 승인된 주문의 중복 검사보다 R1의 최초 거절 조회가 먼저여야 한다.
         assertInitialInsufficientBalance(assertIs<AdmissionDecision.Rejected>(admit(state, "R1", input)))
         assertSnapshotValue(afterAccepted, state.snapshot())
         assertEquals(listOf(accepted.record), state.pendingOrders(market.marketId))
@@ -324,7 +322,6 @@ class OrderAdmissionRequestTest {
             )
         invalidContexts.forEachIndexed { index, (definition, applied, ledger) ->
             assertResultValue(first, admit(state, "R1", input, definition, applied, ledger, time.plusSeconds(120)))
-            // 새 업무 키와 충분한 700 USDT를 준비해 중복·잔고 부족이 서버 문맥 오류를 가리지 않게 한다.
             assertFailsWith<IllegalArgumentException> {
                 admit(state, "control-$index", order("control-$index"), definition, applied, ledger)
             }
@@ -418,7 +415,6 @@ class OrderAdmissionRequestTest {
             )
             assertSnapshotValue(before, state.snapshot())
         }
-        // 빈 기존 ID는 값 객체 생성에서 거절되므로 접수 입구까지 도달했다고 세지 않는다.
         listOf("", " \t").forEach { blank ->
             assertFailsWith<IllegalArgumentException> { UserId(blank) }
             assertFailsWith<IllegalArgumentException> { MarketId(blank) }
@@ -513,7 +509,6 @@ class OrderAdmissionRequestTest {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         admit(state, "previous")
         val input = order("second")
-        // 정답을 계산하는 용도가 아니라 실제 원장 사건 ID의 충돌 지점을 준비하는 용도다.
         val candidate =
             assertIs<OrderAdmissionResult.Calculated>(
                 calculator.calculate(input, market, policy, balance(700_000_000, 300_000_000), "ledger-second", time),
@@ -801,7 +796,6 @@ class OrderAdmissionRequestTest {
         assertFailsWith<IllegalStateException> { state.hasRequest(user, "previous-rejected") }
         assertFailsWith<IllegalStateException> { state.hasRequest(user, "missing") }
         assertFailsWith<IllegalStateException> { state.hasRequest(UserId("other-user"), "previous-accepted") }
-        // 오류 뒤 내부 상태의 rollback을 가정하지 않고, 전에 반환한 관찰값만 그대로 확인한다.
         assertEquals(listOf(balance(700_000_000, 300_000_000)), before.balances)
         assertEquals(1L, before.lastSequence)
         assertEquals(1, before.pendingOrders.size)

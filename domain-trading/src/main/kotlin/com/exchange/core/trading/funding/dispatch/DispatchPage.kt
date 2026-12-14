@@ -74,7 +74,6 @@ internal fun readDispatchPage(
     }
     if (wholePageEntries > 0 && result.size > wholePageEntries) {
         val completeEntries = result.size / wholePageEntries * wholePageEntries
-        // 바이트 한도에 걸린 마지막 불완전 페이지는 다음 조회에서 읽는다.
         if (completeEntries < result.size) result.subList(completeEntries, result.size).clear()
     }
     return reply(FundsDispatchReadStatus.BATCH, result)

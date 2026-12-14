@@ -61,11 +61,6 @@ class FundsDispatchDataTest {
     @Test
     fun `logical charge v1 has independently counted fixed slots and UTF8 strings`() {
         val original = live(1, 1, a)
-        // order: 28 + 5(A) + 38(ID) + 5(u) = 76.
-        // reservation: 81 + 5 + 38 + 5 + 7(USD) = 136.
-        // context: 56 + 5(A) + 7(BTC) + 7(USD) = 75.
-        // active: 24 + 76 + 136 + 75 = 311.
-        // dispatch: 80 + 5(route) + 38(reserve ID) + 287 = 410.
         assertEquals(311L, FundsDispatchCharge.active(original.order, a))
         assertEquals(410L, FundsDispatchCharge.dispatch(original.order, a))
         val korean = original.order.copy(userId = UserId("한"))
@@ -79,7 +74,6 @@ class FundsDispatchDataTest {
         val context = a.copy(market = a.market.copy(marketId = MarketId("시장"), quoteAssetId = AssetId("USD🌐")))
         val buy = live(1, 1, a).order.copy(side = Side.BUY)
         val sell = buy.copy(side = Side.SELL)
-        // 기존 주문과 같은 ID이며, context market이 5byte, quote asset이 4byte 길다.
         assertEquals(324L, FundsDispatchCharge.active(buy, context))
         assertEquals(423L, FundsDispatchCharge.dispatch(buy, context))
         assertEquals(320L, FundsDispatchCharge.active(sell, context))

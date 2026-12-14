@@ -37,7 +37,6 @@ internal fun FundingSession.restoreFundsRecoveryState(
             allowImmediateLimit = configuration.inputContractVersion == 2,
         )
         if (saved.results == null) {
-            // 결과 상태가 없는 과거 v1은 최초 PENDING 형식만 허용한다.
             require(financial.markets.all { it.executedThrough == 0L }) { "legacy funds snapshot has settled progress" }
             require(financial.liveOrders.all { it.phase == LiveOrderPhase.PENDING }) { "legacy funds snapshot has settled orders" }
         }
@@ -92,7 +91,6 @@ private fun validateAssetTotals(saved: FundsRoleRecoveryState): Map<AssetId, Lon
     val reconstructed = linkedMapOf<AssetId, Long>()
     for ((asset, total) in totals) {
         require(total.signum() >= 0 && total <= BigInteger.valueOf(Long.MAX_VALUE)) { "asset total limit exceeded" }
-        // 준비가 없던 0 잔고 행은 총량 기록을 새로 만들지 않는다.
         if (asset in preparedAssets) reconstructed[asset] = total.longValueExact()
     }
     require(saved.assetTotals == reconstructed) { "funds asset total counters differ" }

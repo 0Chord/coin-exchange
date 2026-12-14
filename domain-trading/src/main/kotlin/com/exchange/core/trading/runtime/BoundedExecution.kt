@@ -121,7 +121,6 @@ internal fun TradingExecution.executeBounded(
             ExecutionReply.Applied(receipt)
         }
     } catch (failure: TradingInvariantViolation) {
-        // 쓰기 전에 명시적으로 분류한 검증 실패만 안전하게 격리 상태로 저장할 수 있다.
         if (applying) {
             block()
             owner.block()

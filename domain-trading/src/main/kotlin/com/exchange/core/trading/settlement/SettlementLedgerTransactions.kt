@@ -140,7 +140,6 @@ class SettlementLedgerTransactions(
             val plannedFee = Math.addExact(makerPlan.actualFeeAmount.value, takerPlan.actualFeeAmount.value)
             postedFee.takeIf { hasPosting && baseDelta == 0L && quoteDelta == 0L && it == plannedFee }
         } catch (_: ArithmeticException) {
-            // 긴 합계나 예상 밖 자산은 기존 원장 검증과 오류 경계를 사용한다.
             null
         }
     }

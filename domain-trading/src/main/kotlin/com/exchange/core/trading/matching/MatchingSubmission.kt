@@ -28,8 +28,6 @@ internal fun MatchingWriter.applyNext(
     if (input.isCancellation) return applyCancellation(state, progress, input, before, resultSequence)
     val deadline = input.order.expiresAtEpochMillis
     val expiredAt = matchingTime.takeIf { deadline != null && deadline <= it }
-    // 어떤 제출 이벤트도 고정폭만으로 32 byte 이상이다. 이 보수적 하한을 넘는 계획은
-    // 전체 결과에도 들어갈 수 없으므로 작은 byte 예산에서 거대한 임시 목록을 만들지 않는다.
     val candidateEvents = minOf(configuration.limits.maxResultEvents.toLong(), configuration.limits.maxSingleResultBytes / 32).toInt()
     val prepared =
         if (expiredAt == null) {

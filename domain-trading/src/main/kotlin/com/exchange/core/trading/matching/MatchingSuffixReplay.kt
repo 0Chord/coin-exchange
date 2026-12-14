@@ -241,8 +241,6 @@ internal class MatchingSuffixReplay(
                 otherBytes = Math.addExact(otherBytes, minOf(limits.maxActiveBytes, configuration.limits.maxActiveBytes))
             }
         }
-        // 서로 다른 정산 frontier의 snapshot만으로 다른 마켓의 당시 점유를 알아낼 수는 없다.
-        // 로컬 초과를 확인하거나, 고정된 다른 마켓 한도상 공통 초과가 가능한지까지만 검사한다.
         require(
             afterCount > local.maxActiveOrders || afterBytes > local.maxActiveBytes ||
                 afterCount > configuration.limits.maxActiveOrders - otherCount ||

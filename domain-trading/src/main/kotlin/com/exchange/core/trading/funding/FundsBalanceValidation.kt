@@ -62,8 +62,6 @@ internal fun FundingSession.prepareFeeRevenue(
     feeAsset: AssetId,
 ): BigInteger? {
     val current = runningBounded()
-    // SPOT 정산에서는 두 참여자 모두에게 이 시장의 quote 자산으로 수수료를 부과한다.
-    // 체결별 임시 맵이나 maker·taker 목록 없이 정확한 수익을 한 번만 누적한다.
     val fills = settlement.settlements
     val transactionIds = if (fills.size > 1) hashSetOf<String>() else null
     val eventIds = if (fills.size > 1) hashSetOf<String>() else null
@@ -114,7 +112,6 @@ internal fun FundingSession.validateResultConservation(
     val market = settlement.market
     if (feeAsset != market.quoteAssetId) return validateResultConservationWithBigInteger(settlement, feeAsset, nextFee)
 
-    // 자금 역할의 자산 총량은 Long 범위다. 중간 합이 넘치면 기존 정밀도로 검사한다.
     var baseDelta = 0L
     var quoteDelta = 0L
     try {

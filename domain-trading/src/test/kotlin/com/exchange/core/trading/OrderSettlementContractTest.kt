@@ -78,7 +78,6 @@ class OrderSettlementContractTest {
         val buyer = f.reservations.first()
         val seller = f.reservations.last()
 
-        // 현재 잔량과 예약은 맞아도 최초 예약 금액만 손상되면 거절한다.
         assertInvalid(f.copy(reservations = listOf(buyer.copy(reservedAmount = Amount(301))) + f.reservations.drop(1)))
         assertInvalid(f.copy(reservations = f.reservations.dropLast(1) + seller.copy(reservedAmount = Amount(2))))
         assertInvalid(f.copy(reservations = listOf(buyer.copy(remainingAmount = Amount(299))) + f.reservations.drop(1)))
@@ -561,8 +560,6 @@ class OrderSettlementContractTest {
         assertInvalid(
             f.copy(reservations = listOf(buyer.copy(remainingAmount = Amount(103), remainingFeeReserveAmount = Amount(1)), seller)),
         )
-        // 최초 5개 주문의 수수료 예약 3은 정상이다. 현재 잔량 2개에는 2만 필요하므로
-        // 최초 예약 검증이 아니라 현재 수수료 예약의 의미가 틀린 사례다.
         val initialBuyer = reservation("buy", "buyer", Side.BUY, 51, 5, paid, feeReserve = 3)
         val reservedOrder = assertIs<ReservedLimitBuy>(initialBuyer.order)
         val overReserved =
@@ -887,7 +884,6 @@ class OrderSettlementContractTest {
     @Test
     fun `단일 체결 분개 합산이 Long을 넘으면 기존 원장의 정확한 검증을 사용한다`() {
         val ledger = SettlementLedgerTransactions()
-        // 개별 계획은 Long 범위 안에 두고, 두 차변이 같은 자산에 합산될 때만 범위를 넘게 한다.
         val sell = reservation("sell", "seller", Side.SELL, 1, Long.MAX_VALUE).copy(assetId = usdt)
         val buy = reservation("buy", "buyer", Side.BUY, 3, 1)
         val sellPlan =

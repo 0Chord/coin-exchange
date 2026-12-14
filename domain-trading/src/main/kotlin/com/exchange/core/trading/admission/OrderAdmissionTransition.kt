@@ -43,7 +43,6 @@ internal fun validateAdmissionTransition(
     require(reservation.initialFeeReserveAmount == reservation.remainingFeeReserveAmount)
     require(reservation.feeRemainder == FeeRemainder.ZERO)
     if (order.side == Side.SELL) {
-        // SELL 수수료는 판매대금에서 차감하므로 팔 수량에 더해 미리 묶지 않는다.
         require(reservation.reservedAmount.value == requireNotNull(order.quantity).value)
         require(reservation.initialFeeReserveAmount == Amount.ZERO)
     }

@@ -216,7 +216,6 @@ internal object MatchingResultValidation {
                 "a market order cannot be a resting maker"
             }
             require(trade.price == maker.origin.order.price && trade.quantity <= makerBefore)
-            // 보이는 maker의 잔량을 두고 다음 maker로 건너뛰는 결과는 정상 매칭이 만들 수 없다.
             if (takerRemaining != null) {
                 require(trade.quantity.value == minOf(takerRemaining, makerBefore.value)) {
                     "result skips visible maker quantity"
@@ -235,7 +234,6 @@ internal object MatchingResultValidation {
                 require(terminated != null && terminated.reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED) {
                     "market buy with remaining maker quantity must exhaust its budget"
                 }
-                // 전체 체결 대금은 위에서 이벤트별로 검증했다. 마지막 maker에 한 step을 더 살 수 있는지만 검사한다.
                 requireMarketBuyCannotAfford(
                     result.input,
                     trade.price,
@@ -334,7 +332,6 @@ internal object MatchingResultValidation {
             try {
                 market.quoteAmount(price, quantity).value
             } catch (_: IllegalArgumentException) {
-                // 검증된 tick/step이므로 Long 범위를 넘는 대금은 예산에 들어갈 수 없다.
                 return
             }
         if (quoteAmount > budget - previousQuote) return

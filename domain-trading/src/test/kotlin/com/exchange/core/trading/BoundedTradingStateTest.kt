@@ -632,7 +632,6 @@ class BoundedTradingStateTest {
         assertTrue(saved.liveOrders.isEmpty())
         assertEquals(Amount.ZERO, original.currentBalance(buyer, usdt).available)
 
-        // 정상 복구 시 이미 비워진 대금 잔고로 다시 매수해서는 안 된다.
         val valid = state().also { it.restoreRecoveryState(saved) }
         val repeated = assertIs<AdmissionReply.Recorded>(valid.admit(RequestToken(buyer, 0, 1, 1), input, at))
         assertEquals(first, repeated.receipt)
@@ -739,7 +738,7 @@ class BoundedTradingStateTest {
         assertEquals(beforeMarketConflict.balances, state.recoveryState().balances)
         assertEquals(beforeMarketConflict.liveOrders, state.recoveryState().liveOrders)
         assertEquals(beforeMarketConflict.inbox, state.recoveryState().inbox)
-        assertEquals(2, state.boundedRetention().balances) // 충돌하는 SUI 내용으로 수신자 키를 할당해서는 안 된다.
+        assertEquals(2, state.boundedRetention().balances)
         assertEquals(AckStatus.ACKNOWLEDGED, state.acknowledgeReceipts(buyer, 0, 1, 2).status)
         assertEquals("RETIRED_UNAVAILABLE", assertIs<AdmissionReply.Refused>(state.admit(token, value, at)).reason)
         assertEquals(1, state.boundedRetention().pendingOrders)
@@ -846,7 +845,6 @@ class BoundedTradingStateTest {
             assertTrue(state.book(btcMarket.marketId).isEmpty())
             assertTrue(state.book(suiMarket.marketId).isEmpty())
         }
-        // 각 마켓 안의 순서만 제한하므로 SUI를 BTC보다 먼저 실행할 수 있다.
         assertIs<ExecutionReply.Applied>(execute(state, suiFirst, suiMarket))
         assertIs<ExecutionReply.Applied>(execute(state, btcFirst))
         assertIs<ExecutionReply.Applied>(execute(state, btcSecond))
@@ -953,7 +951,6 @@ class BoundedTradingStateTest {
         for (owner in listOf(newReceiver, restored)) {
             assertFailsWith<OpeningBalanceConflictException> { fund(owner, buyer, btc, 1) }
             assertTrue(fund(owner, buyer, usdt, 1000).alreadyPrepared)
-            // 조회에 보이는 합성 0원 잔고는 아직 준비할 수 있다.
             assertEquals(Amount.ZERO, owner.currentBalance(buyer, sui).available)
             assertFalse(fund(owner, buyer, sui, 1).alreadyPrepared)
         }

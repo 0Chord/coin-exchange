@@ -38,7 +38,6 @@ internal fun FundingSession.prepareDevelopmentBalance(
     val key = TradingBalanceKey(opening.userId, opening.assetId)
     val existing = current.balances[key]
     val old = existing ?: Balance(opening.userId, opening.assetId, Amount.ZERO, Amount.ZERO)
-    // 주문 접수로 만들어 둔 0원 잔고도 이미 사용한 잔고다.
     opening.requireUnused(old, existing != null)
     val bytes = preparationBytes(opening)
     if (current.preparations.size >= limits.maxPreparations || bytes > limits.maxPreparationBytes - current.preparationBytes ||

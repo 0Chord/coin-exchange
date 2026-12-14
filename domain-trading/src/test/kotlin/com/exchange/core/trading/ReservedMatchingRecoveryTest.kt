@@ -208,7 +208,6 @@ class ReservedMatchingRecoveryTest {
         assertEquals("injected result write failure", failure.message)
         assertTrue(owner.isBlocked)
         assertEquals(TradingLifecycle.QUARANTINED, owner.lifecycle)
-        // 실패 전 엔진 쓰기는 이미 끝났다. 자동 롤백했다고 오인하지 않는다.
         val engine = field(data, "engine") as MatchingEngine
         assertEquals(1L, engine.lastEngineSequence(fixture.a.marketId))
         assertEquals(1, engine.restingOrders(fixture.a.marketId).size)

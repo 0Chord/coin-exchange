@@ -487,7 +487,6 @@ class QueryRetentionCoreTest {
             assertEquals(saved.financial.liveOrders, restored.fundsRecoveryState().financial.liveOrders)
             assertEquals(original, restored.readQueryAdmissions(1, 1, 10_000).entries.single())
 
-            // 순번과 주문 ID는 같고 예약 계산도 유효하지만 실제 금융 주문의 최초 수량과 다르다.
             val changed = f.input(1, quantity = 4)
             assertEquals(original.order.orderId, changed.order.orderId)
             val retained = assertNotNull(saved.queryAdmissions)

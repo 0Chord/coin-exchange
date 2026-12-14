@@ -30,7 +30,6 @@ class QueryRetentionConfiguration(
 
     internal fun settlementRetention(): QueryRetentionConfiguration? {
         if (capabilityVersion < 2) return null
-        // 마켓마다 다른 매칭 클러스터에서 보존 한도를 동시에 모두 사용할 수 있다.
         var entries = 0
         var bytes = 0L
         val effectiveLimits =

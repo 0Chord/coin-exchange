@@ -29,7 +29,6 @@ internal class FundsLedger(
     ): FundsLedgerBatch? {
         val batch = FundsLedgerBatch(lineage, Math.addExact(issued, 1L), atLogPosition, transactions)
         require(batch.followsLogPosition(lastLogPosition)) { "자금 원장 위치가 올바르지 않습니다" }
-        // DB가 밀려도 앞서 접수된 주문의 정산·반환이 먼저 진행될 수 있게 여유를 둔다.
         val spareEntries = if (leaveRoomForResult) 1 else 0
         val spareBytes = if (leaveRoomForResult) FundsLedgerBatch.MAX_CANONICAL_BYTES else 0L
         val entryLimit = FundsLedgerRecovery.MAX_RETAINED_ENTRIES - spareEntries

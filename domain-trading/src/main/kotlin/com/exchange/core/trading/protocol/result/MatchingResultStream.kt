@@ -23,9 +23,8 @@ data class MatchingResultStream(
         val cached = cachedFixedResultTextBytes
         if (cached != 0L) return cached
         val marketBytes = tradingTextBytes(marketId.value)
-        // 마켓 ID는 독립 필드와 결과 ID 안에서 한 번씩 기록한다.
         val bytes =
-            2L * (Int.SIZE_BYTES.toLong() + marketBytes) + 9L + // M과 구분자 8개
+            2L * (Int.SIZE_BYTES.toLong() + marketBytes) + 9L +
                 matchingLineage.high.decimalWidth() + matchingLineage.low.decimalWidth() +
                 fundsLineage.high.decimalWidth() + fundsLineage.low.decimalWidth() +
                 ownershipEpoch.decimalWidth() + configurationVersion.decimalWidth()
@@ -35,7 +34,6 @@ data class MatchingResultStream(
 }
 
 internal fun Long.decimalWidth(): Int {
-    // Long.MIN_VALUE도 셀 수 있도록 음수 쪽에서 나눈다.
     var remaining = if (this > 0L) -this else this
     var width = if (this < 0L) 2 else 1
     while (remaining <= -10L) {

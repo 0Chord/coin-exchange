@@ -32,7 +32,7 @@
 
 OPENING 두 분개는 기존 규칙 그대로다. 1,000 USDT 사례는 시스템의 개발 자금 계정 차변 1,000 / 사용자의 사용 가능 계정 대변 1,000이다. 사용자 예약 계정은 이때 바꾸지 않는다. 이후 주문 예약은 별도의 RESERVE 기록이다.
 
-[실제 반영 구간](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L165)은 잔고·준비 기록·원장 ID 사용 이력 쓰기 앞에서 차단 표시를 켠다. 쓰기를 모두 마친 경우에만 끈다. 중간 오류를 잡아 성공으로 바꾸거나 `finally`에서 무조건 해제하지 않는다. 차단 뒤에는 신규·반복 지급, 두 주문 입구와 정상 조회를 거절하며 `isBlocked` 진단만 가능하다.
+[실제 반영 구간](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163)은 잔고·준비 기록·원장 ID 사용 이력 쓰기 앞에서 차단 표시를 켠다. 쓰기를 모두 마친 경우에만 끈다. 중간 오류를 잡아 성공으로 바꾸거나 `finally`에서 무조건 해제하지 않는다. 차단 뒤에는 신규·반복 지급, 두 주문 입구와 정상 조회를 거절하며 `isBlocked` 진단만 가능하다.
 
 </details>
 

@@ -318,10 +318,8 @@ class CancellationCoreValidationTest {
                 copyRecovery(saved, results = FundsResultRecoveryState(results.limits, results.streams, altered, results.receiptBytes)),
             )
         }
-        // 이전 세대의 정상 완료 결과는 현재 세대로 바꾸지 않고도 복원할 수 있다.
         f.funds.rotateEpoch(f.buyer, 0, 1)
         f.emptyOwner().restoreFundsRecoveryState(f.saved(), f.calculator)
-        // 번호2가 비어 있어도 실제 접수한 번호3의 최초 응답이 있으면 정상 원본이다.
         val gap = CancellationValidationFixture()
         gap.fund(gap.buyer, gap.quote, 1_000)
         val target = gap.admit(1)
@@ -464,7 +462,6 @@ class CancellationCoreValidationTest {
     @Test
     fun `C22 UTF8 256바이트 소유자의 실제 취소 원본과 반환도 보존 한도 안에서 처리한다`() {
         val f = CancellationValidationFixture()
-        // 개시 잔고의 64 code point와 주문 원본의 UTF-8 256-byte 상한을 함께 만족한다.
         val user = UserId("😀".repeat(64))
         assertEquals(256, user.value.toByteArray(Charsets.UTF_8).size)
         f.fund(user, f.quote, 1_000)

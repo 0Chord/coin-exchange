@@ -79,7 +79,6 @@ class OrderAdmissionSequenceIndexTest {
     fun `Int 경계와 Int로 접히는 먼 Long 구간과 Long 최대값까지 기존 원본을 덮어쓰지 않는다`() {
         val state = state()
         val first = admit(state, "first").record
-        // (sequence - 1) / 1024 = 2^32. 구간 키를 Int로 줄이면 첫 구간과 충돌한다.
         val distant = 4_398_046_511_105L
         val sequences =
             listOf(
@@ -155,7 +154,6 @@ class OrderAdmissionSequenceIndexTest {
                     assertFailsWith<IllegalStateException> { state.snapshot() }
                     assertFailsWith<IllegalStateException> { state.pendingOrders(market.marketId) }
                     assertFailsWith<IllegalStateException> { state.hasRequest(user, "request-first") }
-                    // SQL rollback을 가정하지 않는다. 오류 전에 반환한 값만 그대로 관찰한다.
                     assertSame(first, before.pendingOrders.single())
                     assertEquals(Amount(9_999), before.balances.single().available)
                 }

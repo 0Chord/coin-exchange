@@ -611,8 +611,6 @@ class ReservedMatchingStateTest {
     @Test
     fun `수기 논리 byte와 한 byte 부족 경계를 검사한다`() {
         val small = MatchingIntakeTestFixture(identifierBytes = 34)
-        // user34: 원본502 + effect522 + book119 + 고정104 + market11 + resultId28 = 1286.
-        // 최대 순번의 거절도 원본502 + effect522 + 고정104 + market11 + resultId46 = 1185로 들어간다.
         for (budget in listOf(2_572L, 2_571L)) {
             val owner = small.owner(small.limits(resultBytes = budget, maxSingleResultBytes = 1_286))
             val first = assertNotNull(owner.apply(small.input(1, user = "u".repeat(34))).result)
@@ -630,7 +628,6 @@ class ReservedMatchingStateTest {
         }
         val owner = small.owner()
         val unicode = assertNotNull(owner.apply(small.input(1, user = "매수")).result)
-        // 두 한글은 UTF-8 6byte다. buyer5보다 원본 두 곳/effect 두 곳/book 한 곳에서 총5byte 증가한다.
         assertEquals(1_146L, unicode.canonicalBytes)
         assertEquals(446L, owner.recoveryState().activeBytes)
     }
@@ -671,7 +668,6 @@ class ReservedMatchingStateTest {
         assertEquals(MatchingIntakeStatus.INVALID_INPUT, owner.apply(f.input(65, admission = 1)).status)
         assertStateSame(before, owner.recoveryState())
         assertEquals(MatchingIntakeStatus.PRUNED, owner.apply(f.input(1)).status)
-        // 메모리 안의 엔진 보유 ID 수를 직접 대조해 완료 원본을 숨은 seen 집합에 남기지 않음을 확인한다.
         val data = TradingStateFailureTestSupport.read(owner, "data")
         val engine = TradingStateFailureTestSupport.read(data, "engine")
         assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
@@ -718,7 +714,6 @@ class ReservedMatchingStateTest {
                 ?.engineSequence,
         )
         val before = owner.recoveryState()
-        // 활성 한도를 넘어서 event0 거절이 가능한 입력이어도 engine MAX가 우선한다.
         val exhausted = owner.apply(f.input(Long.MAX_VALUE, quantity = 1))
         assertEquals(MatchingIntakeStatus.SEQUENCE_EXHAUSTED, exhausted.status)
         assertNull(exhausted.result)

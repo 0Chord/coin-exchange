@@ -120,8 +120,6 @@ class OrderAdmissionCalculator(
         if (order.orderType == OrderType.MARKET && !market.supportsMarketOrders()) {
             return AdmissionTransitionResult.Rejected(Reason.UNSUPPORTED_ORDER_CONDITION)
         }
-        // 수량·정책 문맥을 먼저 확인했으므로 이 단계의 알려진 실패는 금액 표현 거절이다.
-        // 잔고 예약과 원장 계산은 이 거절 변환 이후에 수행한다.
         val reservation =
             try {
                 reservationCalculator.open(

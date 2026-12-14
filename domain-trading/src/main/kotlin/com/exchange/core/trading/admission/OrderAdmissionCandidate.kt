@@ -68,7 +68,6 @@ class OrderAdmissionCandidate internal constructor(
         expectedAssetId: AssetId,
         amount: Amount,
     ) {
-        // 원장의 자산별 균형만으로는 잘못된 사용자·계정·방향을 찾을 수 없다.
         require(reserveTransaction.transactionType == LedgerTransactionType.RESERVE)
         val postings = reserveTransaction.postings
         require(postings.size == 2)

@@ -290,7 +290,6 @@ class FundsResultSettlementTest {
         val lastInput = f.admit(original, 2, f.seller, Side.SELL, 51)
         assertEquals(lastInput, f.admit(restored, 2, f.seller, Side.SELL, 51))
         val result = f.match(matching, lastInput)
-        // 메시지의 승인 원본은 나머지0이다. 금융 상태의 현재 나머지510000을 덮어쓰면 안 된다.
         assertEquals(
             FeeRemainder.ZERO,
             result.effects[1]
@@ -580,8 +579,6 @@ class FundsResultSettlementTest {
         f.apply(owner, f.match(matching, f.admit(owner, 1, f.seller, Side.SELL, 90)))
         f.apply(owner, f.match(matching, f.admit(owner, 1, seller2, Side.SELL, 95)))
         val result = f.match(matching, f.admit(owner, 1, quantity = 3))
-        // 정상 승인·총량 상한으로는 만들 수 없는 손상을 테스트 내부에서만 주입한다.
-        // 첫 maker 지급은 계산 가능하고 둘째 maker의 credit에서만 Long 범위를 넘는다.
         val data = field(field(owner, "session")!!, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")

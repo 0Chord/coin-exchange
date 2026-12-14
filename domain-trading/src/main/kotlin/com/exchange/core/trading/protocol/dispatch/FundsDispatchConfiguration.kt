@@ -110,7 +110,6 @@ class FundsDispatchConfiguration(
                 "dispatch budget cannot retain even one minimum order"
             }
         }
-        // 자금 전용 포맷이 재사용하는 manifest-v1의 실제 표현 한도를 먼저 결속한다.
         require(manifest.markets.size <= 128 && manifestBytes(manifest) <= 3_072L) {
             "funds manifest exceeds the snapshot-v1 format bound"
         }
@@ -142,7 +141,6 @@ class FundsDispatchConfiguration(
         const val MAX_SNAPSHOT_BYTES: Long = 128L * 1_024 * 1_024
 
         private fun manifestBytes(manifest: TradingClusterManifest): Long {
-            // magic/버전·lineage·고정 수치·문자열 길이 prefix·목록 수를 합한 v1 고정폭이다.
             var bytes =
                 120L + tradingTextBytes(manifest.algorithmId) +
                     tradingTextBytes(manifest.executionArtifactSha256) + tradingTextBytes(manifest.schemaSha256)
@@ -177,16 +175,11 @@ class FundsDispatchConfiguration(
                 bytes: Long,
             ) = Math.multiplyExact(count.toLong(), bytes)
             var bound = 256L * 1_024
-            // Inbox v1은 모든 문자열·숫자와 384-byte 최초 응답 슬롯을 이미 계산한다.
-            // 두 배의 여유로 저장 형식의 enum 문자열과 행 구분 비용을 포함한다.
             bound = Math.addExact(bound, Math.multiplyExact(base.maxInboxBytes, 2L))
             bound = Math.addExact(bound, Math.multiplyExact(base.maxPreparationBytes, 4L))
-            // 두 보존 예산 모두 주문·예약·정책의 전체 문자열을 포함한다.
-            // 네 배의 여유로 enum 문자열·예약 blob·목록 구분 비용을 포함한다.
             bound = Math.addExact(bound, Math.multiplyExact(dispatch.maxActiveBytes, 4L))
             bound = Math.addExact(bound, Math.multiplyExact(dispatch.maxDispatchBytes, 4L))
             if (inputContractVersion == 2) {
-                // 활성 최초 원본과 미완료 취소의 종료 근거는 기존 전달/금융 예산과 별도로 보존한다.
                 bound = Math.addExact(bound, Math.multiplyExact(dispatch.maxActiveBytes, 2L))
                 bound = Math.addExact(bound, Math.multiplyExact(dispatch.maxDispatchBytes, 2L))
             }

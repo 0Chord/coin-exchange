@@ -178,71 +178,71 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 <details markdown="1" id="test-C1"><summary>C1 · 같은 판매자의 서로 다른 두 주문</summary>
 
-메서드: [같은 판매자의 서로 다른 주문은 지급을 합하고 예약은 각각 끝낸다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L154)
+메서드: [같은 판매자의 서로 다른 주문은 지급을 합하고 예약은 각각 끝낸다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L153)
 
 - **Given:** SELL90·95 각 1을 같은 사용자에게 두고 BTC 예약 2로 시작합니다.
 - **When:** 두 체결을 한 번 계산합니다.
-- **Then:** 판매자 USDT185·BTC 예약 0, 두 SELL 각각 SETTLED, 변경 예약 3개이고 입력은 그대로입니다.90을 95로 덮어쓰는 오류를 구분합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L159)
+- **Then:** 판매자 USDT185·BTC 예약 0, 두 SELL 각각 SETTLED, 변경 예약 3개이고 입력은 그대로입니다.90을 95로 덮어쓰는 오류를 구분합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L158)
 
 </details>
 
 <details markdown="1" id="test-C2"><summary>C2 · 사용자가 매수·매도 양쪽인 경우</summary>
 
-메서드: [같은 사용자가 양쪽이면 지급과 소비가 겹친 잔고를 덮어쓰지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L168)
+메서드: [같은 사용자가 양쪽이면 지급과 소비가 겹친 잔고를 덮어쓰지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L167)
 
 - **Given:** 한 사용자가 BUY100×2와 SELL90·95를 소유하고 USDT 사용 가능 800·예약 200, BTC 사용 가능 0·예약 2를 가집니다.
 - **When:** 같은 사용자의 두 방향 체결을 계산합니다.
-- **Then:** USDT1000·예약 0, BTC2·예약 0, 고유 잔고 변경 2개·예약 모두 SETTLED이며 입력은 그대로입니다. 새 자전거래 금지 정책을 추가하는 테스트는 아닙니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L189)
+- **Then:** USDT1000·예약 0, BTC2·예약 0, 고유 잔고 변경 2개·예약 모두 SETTLED이며 입력은 그대로입니다. 새 자전거래 금지 정책을 추가하는 테스트는 아닙니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L188)
 
 </details>
 
 <details markdown="1" id="test-C3"><summary>C3 · 대상 밖 예약 50 보존</summary>
 
-메서드: [다른 주문에 묶인 50은 두 체결 뒤에도 남긴다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L197)
+메서드: [다른 주문에 묶인 50은 두 체결 뒤에도 남긴다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L196)
 
 - **Given:** 구매자의 전체 USDT hold는 350, 이번 BUY 예약은 300입니다.
 - **When:** 두 체결을 계산합니다.
-- **Then:** 사용 가능 715·전체 hold150, 이번 BUY 예약 100으로 대상 밖 50이 남습니다. 원본도 보존합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L202)
+- **Then:** 사용 가능 715·전체 hold150, 이번 BUY 예약 100으로 대상 밖 50이 남습니다. 원본도 보존합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L201)
 
 </details>
 
 <details markdown="1" id="test-C4"><summary>C4 · 처음 수취하는 자산</summary>
 
-메서드: [처음 받는 자산의 잔고 항목이 없어도 0에서 수취 후보를 만든다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L208)
+메서드: [처음 받는 자산의 잔고 항목이 없어도 0에서 수취 후보를 만든다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L207)
 
 - **Given:** 구매자의 BTC 잔고 항목을 입력에 넣지 않습니다.
 - **When:** 두 체결을 계산합니다.
-- **Then:** BTC 변경의 이전 값은 0·예약 0, 다음 값은 2·예약 0입니다. 입력 목록에 새 BTC 잔고는 삽입되지 않습니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L213)
+- **Then:** BTC 변경의 이전 값은 0·예약 0, 다음 값은 2·예약 0입니다. 입력 목록에 새 BTC 잔고는 삽입되지 않습니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L212)
 
 </details>
 
 <details markdown="1" id="test-C5"><summary>C5 ·51 두 건의 주문별 수수료 나머지</summary>
 
-메서드: [수수료 나머지는 BUY의 다음 체결로 넘기고 서로 다른 SELL 주문끼리는 합치지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L221)
+메서드: [수수료 나머지는 BUY의 다음 체결로 넘기고 서로 다른 SELL 주문끼리는 합치지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L220)
 
 - **Given:** maker 0.5%·taker 1%, BUY51×2의 예약 104·사용 가능 896입니다. 같은 판매자의 서로 다른 SELL 주문 두 개와 체결합니다.
 - **When:** 두 체결을 순서대로 계산합니다.
-- **Then:** BUY 수수료 0→1·나머지 510000→20000·남은 수수료 예약 2→0, 최종 USDT897·hold0·BTC2입니다. SELL은 각각 수수료 0·나머지 255000, 지급 합 102·원장 수익 1이며 입력은 그대로입니다. [수수료 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L236) · [최종 잔고·수익](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L248)
+- **Then:** BUY 수수료 0→1·나머지 510000→20000·남은 수수료 예약 2→0, 최종 USDT897·hold0·BTC2입니다. SELL은 각각 수수료 0·나머지 255000, 지급 합 102·원장 수익 1이며 입력은 그대로입니다. [수수료 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L235) · [최종 잔고·수익](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L247)
 
 </details>
 
 <details markdown="1" id="test-C6"><summary>C6 · 이전 taker BUY가 이번 maker로 참여</summary>
 
-메서드: [이전에 taker였던 BUY가 maker가 되면 저장된 나머지와 이번 maker 요율을 쓴다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L259)
+메서드: [이전에 taker였던 BUY가 maker가 되면 저장된 나머지와 이번 maker 요율을 쓴다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L258)
 
 - **Given:** 기존 BUY 잔량 4·거래 예약 204+수수료 3·나머지 510000, USDT742·hold207입니다. 새 SELL4개가 51에 체결됩니다.
 - **When:** BUY를 maker, SELL을 taker로 계산합니다.
-- **Then:** BUY 수수료 1·나머지 530000·반환 2·사용 가능 744, SELL 수수료 2·나머지 40000·순지급 202, 원장 수익 3입니다. 원래 입력은 보존합니다. [계획 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L280) · [잔고·수익](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L299)
+- **Then:** BUY 수수료 1·나머지 530000·반환 2·사용 가능 744, SELL 수수료 2·나머지 40000·순지급 202, 원장 수익 3입니다. 원래 입력은 보존합니다. [계획 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L279) · [잔고·수익](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L298)
 
 </details>
 
 <details markdown="1" id="test-C7"><summary>C7 · SELL taker의 두 maker 가격 체결</summary>
 
-메서드: [SELL taker는 두 BUY maker 가격의 대금을 더하고 남은 base 예약을 보존한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L307)
+메서드: [SELL taker는 두 BUY maker 가격의 대금을 더하고 남은 base 예약을 보존한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L306)
 
 - **Given:** SELL95×3의 BTC 예약 3, BUY105×1·BUY100×1의 USDT 예약 105·100입니다.
 - **When:**105와 100에 한 개씩 체결합니다.
-- **Then:** SELL은 USDT205·BTC hold1·잔량 1·ACTIVE입니다. BUY들은 BTC1 지급·USDT hold0·SETTLED이고, 사용 가능 895·900과 원본을 보존합니다. [판매자 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L330) · [구매자 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L335)
+- **Then:** SELL은 USDT205·BTC hold1·잔량 1·ACTIVE입니다. BUY들은 BTC1 지급·USDT hold0·SETTLED이고, 사용 가능 895·900과 원본을 보존합니다. [판매자 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L329) · [구매자 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L334)
 
 </details>
 
@@ -250,31 +250,31 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 <details markdown="1" id="test-C8"><summary>C8 · 빈 체결 목록</summary>
 
-메서드: [빈 체결은 주문과 마켓만 보존하고 변경과 원장은 만들지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L345)
+메서드: [빈 체결은 주문과 마켓만 보존하고 변경과 원장은 만들지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L344)
 
 - **Given:** 주문·예약·잔고는 두고 체결만 비웁니다.
 - **When:** 빈 목록으로 계산합니다.
-- **Then:** 주문·마켓은 같고 정산·잔고 변경·예약 변경은 모두 0개이며 입력은 그대로입니다. 실제 처리 완료 기록은 검사하지 않습니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L350)
+- **Then:** 주문·마켓은 같고 정산·잔고 변경·예약 변경은 모두 0개이며 입력은 그대로입니다. 실제 처리 완료 기록은 검사하지 않습니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L349)
 
 </details>
 
 <details markdown="1" id="test-C9"><summary>C9 · 같은 입력 반복 계산</summary>
 
-메서드: [같은 입력은 원장 객체의 참조와 무관하게 같은 필드의 후보를 만든다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L387)
+메서드: [같은 입력은 원장 객체의 참조와 무관하게 같은 필드의 후보를 만든다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L386)
 
 - **Given:** 동일한 주문·예약·잔고·원장 ID·시각입니다.
 - **When:** 두 번 계산합니다.
-- **Then:** 전후 잔고·예약, 체결·양쪽 계획이 같고 원장은 ID·사건·유형·시각·분개 필드를 비교합니다. 입력도 보존합니다. 원장 객체 참조를 비교하거나 실제 중복 저장을 검사하는 것은 아닙니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L393)
+- **Then:** 전후 잔고·예약, 체결·양쪽 계획이 같고 원장은 ID·사건·유형·시각·분개 필드를 비교합니다. 입력도 보존합니다. 원장 객체 참조를 비교하거나 실제 중복 저장을 검사하는 것은 아닙니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L392)
 
 </details>
 
 <details markdown="1" id="test-C10"><summary>C10 · 입출력 목록 분리</summary>
 
-메서드: [호출자 목록을 비우거나 결과 목록 수정을 시도해도 계산한 후보는 유지된다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L411)
+메서드: [호출자 목록을 비우거나 결과 목록 수정을 시도해도 계산한 후보는 유지된다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L410)
 
 - **Given:** 변경 가능한 입력 목록으로 정상 후보를 계산합니다.
 - **When:** 호출자가 입력 세 목록을 비우고, 반환 목록들과 분개 목록에 수정도 시도합니다.
-- **Then:** 체결 2개·예약 변경 3개·구매자 715·hold100은 유지되고 결과 목록 수정은 거절됩니다. [변경 전후 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L422)
+- **Then:** 체결 2개·예약 변경 3개·구매자 715·hold100은 유지되고 결과 목록 수정은 거절됩니다. [변경 전후 검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L421)
 
 </details>
 
@@ -284,101 +284,101 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 <details markdown="1" id="test-C11"><summary>C11 · 중복 예약·잔고 키</summary>
 
-메서드: [중복 예약과 중복 잔고 키는 마지막 값으로 덮어쓰지 않고 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L440)
+메서드: [중복 예약과 중복 잔고 키는 마지막 값으로 덮어쓰지 않고 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L439)
 
 - **Given:** 정상 예약 또는 잔고 하나를 같은 키로 다시 넣습니다.
 - **When:** 각각 계산합니다.
-- **Then:** 두 입력 모두 거절하고 원본을 보존합니다. 마지막 값으로 덮어쓰는 구현을 구분합니다. [호출과 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L442) · [공통 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1004)
+- **Then:** 두 입력 모두 거절하고 원본을 보존합니다. 마지막 값으로 덮어쓰는 구현을 구분합니다. [호출과 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L441) · [공통 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1000)
 
 </details>
 
 <details markdown="1" id="test-C12"><summary>C12 · 다른 taker·마켓·방향 혼입</summary>
 
-메서드: [다른 taker와 마켓과 방향이 섞인 체결은 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L447)
+메서드: [다른 taker와 마켓과 방향이 섞인 체결은 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L446)
 
 - **Given:** 둘째 체결의 taker 주문·사용자·마켓·방향을 각각 바꾸고 원본 주문의 마켓도 따로 바꿉니다.
 - **When:** 각 잘못된 연결로 계산합니다.
-- **Then:** 모두 거절하고 원본을 보존합니다. 첫 체결이 정상이어도 다른 주문의 체결을 같은 묶음으로 받지 않습니다. [반례 목록과 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L449)
+- **Then:** 모두 거절하고 원본을 보존합니다. 첫 체결이 정상이어도 다른 주문의 체결을 같은 묶음으로 받지 않습니다. [반례 목록과 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L448)
 
 </details>
 
 <details markdown="1" id="test-C13"><summary>C13 · 순번 양수·연속·주어진 순서</summary>
 
-메서드: [체결 순번은 양수이며 주어진 순서대로 연속이어야 한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L463)
+메서드: [체결 순번은 양수이며 주어진 순서대로 연속이어야 한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L462)
 
 - **Given:**0·음수, 역순, 중간 순번 누락, 동일 순번, 같은 체결 반복을 각각 만듭니다.
 - **When:** 각 목록을 계산합니다.
-- **Then:** 전부 거절하고 입력을 보존합니다. 정렬하거나 불량 항목을 건너뛰어 통과시킬 수 없습니다. [입력·검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L465)
+- **Then:** 전부 거절하고 입력을 보존합니다. 정렬하거나 불량 항목을 건너뛰어 통과시킬 수 없습니다. [입력·검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L464)
 
 </details>
 
 <details markdown="1" id="test-C14"><summary>C14 · 원장 ID</summary>
 
-메서드: [빈 원장 ID와 한 묶음의 중복 원장 ID는 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L478)
+메서드: [빈 원장 ID와 한 묶음의 중복 원장 ID는 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L477)
 
 - **Given:** 공백 원장 ID, 서로 다른 순번의 같은 원장 ID를 각각 만듭니다.
 - **When:** 각각 계산합니다.
-- **Then:** 거절하고 입력을 보존합니다. 과거 실제 반영 ID 충돌은 검사하지 않습니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L480)
+- **Then:** 거절하고 입력을 보존합니다. 과거 실제 반영 ID 충돌은 검사하지 않습니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L479)
 
 </details>
 
 <details markdown="1" id="test-C15"><summary>C15 · 예약 누락·소유자·자산 연결</summary>
 
-메서드: [빠진 예약과 다른 사용자와 자산을 연결한 예약은 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L487)
+메서드: [빠진 예약과 다른 사용자와 자산을 연결한 예약은 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L486)
 
 - **Given:** 둘째 예약 누락과 사용자·마켓·주문 ID·방향·예약 자산·maker 가격의 잘못된 연결, RELEASED 예약을 각각 만듭니다.
 - **When:** 각 입력으로 계산합니다.
-- **Then:** 모두 거절하고 입력을 보존합니다. 누락 예약을 0으로 만들거나 다른 사람의 예약을 소비하지 않습니다. [반례·검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L489)
+- **Then:** 모두 거절하고 입력을 보존합니다. 누락 예약을 0으로 만들거나 다른 사람의 예약을 소비하지 않습니다. [반례·검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L488)
 
 </details>
 
 <details markdown="1" id="test-C16"><summary>C16 · 원본 주문과 taker 예약 불일치</summary>
 
-메서드: [원본과 다른 지정가 또는 최초 수량의 taker 예약은 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L515)
+메서드: [원본과 다른 지정가 또는 최초 수량의 taker 예약은 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L514)
 
 - **Given:** 원본의 지정가·최초 수량·소유자·방향을 바꾸거나 MARKET·IOC로 바꿉니다.
 - **When:** 각 원본을 같은 예약과 연결해 계산합니다.
-- **Then:** 모두 거절하고 입력을 보존합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L517)
+- **Then:** 모두 거절하고 입력을 보존합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L516)
 
 </details>
 
 <details markdown="1" id="test-C17"><summary>C17 · 생성자를 통과한 예약 의미 오류</summary>
 
-메서드: [생성자를 통과해도 BUY 거래 예약과 SELL 수량 예약의 의미가 다르면 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L526)
+메서드: [생성자를 통과해도 BUY 거래 예약과 SELL 수량 예약의 의미가 다르면 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L525)
 
 - **Given:** BUY 남은 예약 299(정상 300), SELL 잔량 1에 예약 2, SELL 수수료 예약 1, 선물 정책을 각각 만듭니다.
 - **When:** 생성 가능한 객체를 실제 계산기에 넘깁니다.
-- **Then:** 모두 거절하고 입력을 보존합니다. 양수·합계만 검사하는 구현을 구분합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L530)
+- **Then:** 모두 거절하고 입력을 보존합니다. 양수·합계만 검사하는 구현을 구분합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L529)
 
 </details>
 
 <details markdown="1" id="test-C18"><summary>C18 · 현재 수수료 예약의 부족·과다</summary>
 
-메서드: [수수료 예약은 현재 잔량과 나머지에 필요한 금액이어야 한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L550)
+메서드: [수수료 예약은 현재 잔량과 나머지에 필요한 금액이어야 한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L549)
 
 - **Given:** BUY51×2의 필요한 수수료 2 대신 1, 최초 BUY51×5의 정상 수수료 3을 현재 잔량 2에도 3으로 남긴 입력을 각각 만듭니다.
 - **When:** 각 현재 예약으로 계산합니다.
-- **Then:** 모두 거절하고 입력을 보존합니다. 과다 사례는 최초 예약·원본 수량을 맞춰 현재 의미의 오류가 다른 오류에 가려지지 않게 합니다. [부족 검사](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L561) · [과다 검사](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L568)
+- **Then:** 모두 거절하고 입력을 보존합니다. 과다 사례는 최초 예약·원본 수량을 맞춰 현재 의미의 오류가 다른 오류에 가려지지 않게 합니다. [부족 검사](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L560) · [과다 검사](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L565)
 
 </details>
 
 <details markdown="1" id="test-C19"><summary>C19 · 한 체결을 감당해도 대상 예약보다 작은 hold</summary>
 
-메서드: [한 체결 대금은 감당해도 대상 예약 합보다 hold가 적으면 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L583)
+메서드: [한 체결 대금은 감당해도 대상 예약 합보다 hold가 적으면 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L580)
 
 - **Given:** BUY 예약 300·hold100에 첫 90 체결만 전달합니다. 당장 소비 90+반환 10은 가능한 입력입니다.
 - **When:** 한 체결을 계산합니다.
-- **Then:** 대상 예약 전체를 뒷받침하지 못하므로 거절하고 원본을 보존합니다. 한 체결 소비량만 검사하는 구현을 구분합니다. [입력·검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L584)
+- **Then:** 대상 예약 전체를 뒷받침하지 못하므로 거절하고 원본을 보존합니다. 한 체결 소비량만 검사하는 구현을 구분합니다. [입력·검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L581)
 
 </details>
 
 <details markdown="1" id="test-C20"><summary>C20 · 같은 사용자의 두 예약 합</summary>
 
-메서드: [같은 사용자의 두 예약 합이 hold를 넘으면 각각 소비 가능해 보여도 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L589)
+메서드: [같은 사용자의 두 예약 합이 hold를 넘으면 각각 소비 가능해 보여도 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L586)
 
 - **Given:** 같은 판매자의 서로 다른 SELL 예약 1 두 개에 BTC 전체 hold1을 둡니다.
 - **When:** 두 체결을 계산합니다.
-- **Then:** 대상 합 2를 뒷받침하지 못하므로 거절하고 원본을 보존합니다. 같은 키 중복 입력과는 다른 합계 검사입니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L590)
+- **Then:** 대상 합 2를 뒷받침하지 못하므로 거절하고 원본을 보존합니다. 같은 키 중복 입력과는 다른 합계 검사입니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L587)
 
 </details>
 
@@ -386,41 +386,41 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 <details markdown="1" id="test-C21"><summary>C21 · 첫 체결은 성공 가능하지만 둘째 지급이 overflow</summary>
 
-메서드: [첫 체결만 계산하면 성공하지만 둘째 지급이 넘치면 전체 후보 없이 입력을 보존한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L595)
+메서드: [첫 체결만 계산하면 성공하지만 둘째 지급이 넘치면 전체 후보 없이 입력을 보존한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L592)
 
 - **Given:** 모든 예약·hold는 정상이고 둘째 판매자의 USDT 사용 가능만 `Long.MAX_VALUE`입니다.
 - **When:** 먼저 첫 체결만 계산한 뒤 두 체결 모두 계산합니다. 실패 뒤에는 앞 후보와 새 정상 입력의 결과도 다시 읽습니다.
-- **Then:** 첫 후보는 710·hold200·판매자 90, 전체 계산은 `ArithmeticException`입니다. 원본 700·hold300·예약 300과 첫 후보를 보존하고, 같은 계산기의 새 정상 계산은 715·hold100입니다. [앞 성공·뒤 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L598) · [실패 뒤 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L603)
+- **Then:** 첫 후보는 710·hold200·판매자 90, 전체 계산은 `ArithmeticException`입니다. 원본 700·hold300·예약 300과 첫 후보를 보존하고, 같은 계산기의 새 정상 계산은 715·hold100입니다. [앞 성공·뒤 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L595) · [실패 뒤 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L600)
 
 </details>
 
 <details markdown="1" id="test-C22"><summary>C22 · 없는 소비 잔고·수량 초과·0체결</summary>
 
-메서드: [없는 소비 잔고와 체결 수량 초과는 실패하며 입력을 바꾸지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L611)
+메서드: [없는 소비 잔고와 체결 수량 초과는 실패하며 입력을 바꾸지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L608)
 
 - **Given:** 둘째 판매자의 BTC 잔고 누락, 예약 1에 체결 2, 수량 0 체결을 각각 만듭니다.
 - **When:** 각 입력을 계산합니다.
-- **Then:** 모두 거절하고 원본을 보존합니다. 수취 잔고를 0에서 시작하는 규칙과 소비할 돈이 없는 경우를 구분합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L613)
+- **Then:** 모두 거절하고 원본을 보존합니다. 수취 잔고를 0에서 시작하는 규칙과 소비할 돈이 없는 경우를 구분합니다. [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L610)
 
 </details>
 
 <details markdown="1" id="test-C23"><summary>C23 · 정수로 표현할 수 없는 대금 1.5</summary>
 
-메서드: [소수 대금을 정수로 정확히 표현할 수 없으면 반올림하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L619)
+메서드: [소수 대금을 정수로 정확히 표현할 수 없으면 반올림하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L616)
 
 - **Given:** scale2, 정상 BUY200×2 예약 4에 SELL150×1을 연결해 실제 체결 대금 1.5를 만듭니다.
 - **When:** 그 마켓의 scale로 계산합니다.
-- **Then:** `IllegalArgumentException`이며 입력은 그대로입니다.1이나 2로 반올림해 성공시키지 않습니다. [준비](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L620) · [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L631)
+- **Then:** `IllegalArgumentException`이며 입력은 그대로입니다.1이나 2로 반올림해 성공시키지 않습니다. [준비](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L617) · [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L628)
 
 </details>
 
 <details markdown="1" id="test-C24"><summary>C24 · 거래 대금 자체의 Long overflow</summary>
 
-메서드: [거래 대금이 Long 범위를 넘으면 작은 값으로 감싸지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L636)
+메서드: [거래 대금이 Long 범위를 넘으면 작은 값으로 감싸지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L633)
 
 - **Given:** 가격 `Long.MAX_VALUE`·수량 2와 범위 내 양수 예약 객체를 전달합니다.
 - **When:** 거래 대금을 포함한 예약 의미를 계산합니다.
-- **Then:** `IllegalArgumentException`이고 입력은 그대로입니다. 이 사례는 초기 의미 검사에서 실패할 수 있으므로 둘째 체결까지 진행한 실패로 설명하지 않습니다. [입력](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L637) · [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L652)
+- **Then:** `IllegalArgumentException`이고 입력은 그대로입니다. 이 사례는 초기 의미 검사에서 실패할 수 있으므로 둘째 체결까지 진행한 실패로 설명하지 않습니다. [입력](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L634) · [검증문](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L649)
 
 </details>
 
@@ -468,10 +468,10 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 ### 테스트 준비와 공통 검증문을 읽을 때
 
-- [공통 fixture](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L983)는 기본 BUY100×3·SELL90/95와 현재 예약·잔고를 직접 준비합니다. 새 후보 계산기의 출력을 정답으로 다시 사용하지 않습니다.
-- [assertInvalid](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1004)는 `IllegalArgumentException`과 입력 잔고·예약 보존을 함께 검사합니다. [assertInputsUnchanged](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1012)는 복사해 둔 입력 세 목록과 값을 대조합니다.
-- [assertBalance](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1018)는 사용자·자산으로 후보의 최종 잔고를 찾아 손으로 정한 `Balance`와 비교합니다. [feeRevenue](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1034)는 결과 분개에서 USDT 수익 대변만 합합니다. 수수료 기대값을 만들어 주는 함수는 아닙니다.
-- 계약 테스트의 [reservation helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1080)는 정해 둔 초기 금액으로 기존 불변 예약을 만듭니다. 소수 대금·overflow 반례는 주어진 scale에서 후보 계산기가 의미를 대조하도록 값 객체를 별도로 준비합니다.
+- [공통 fixture](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L979)는 기본 BUY100×3·SELL90/95와 현재 예약·잔고를 직접 준비합니다. 새 후보 계산기의 출력을 정답으로 다시 사용하지 않습니다.
+- [assertInvalid](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1000)는 `IllegalArgumentException`과 입력 잔고·예약 보존을 함께 검사합니다. [assertInputsUnchanged](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1008)는 복사해 둔 입력 세 목록과 값을 대조합니다.
+- [assertBalance](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1014)는 사용자·자산으로 후보의 최종 잔고를 찾아 손으로 정한 `Balance`와 비교합니다. [feeRevenue](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1030)는 결과 분개에서 USDT 수익 대변만 합합니다. 수수료 기대값을 만들어 주는 함수는 아닙니다.
+- 계약 테스트의 [reservation helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderSettlementContractTest.kt#L1076)는 정해 둔 초기 금액으로 기존 불변 예약을 만듭니다. 소수 대금·overflow 반례는 주어진 scale에서 후보 계산기가 의미를 대조하도록 값 객체를 별도로 준비합니다.
 - 원장 검사의 [posting helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/SettlementLedgerTransactionsTest.kt#L223)는 명시한 네 필드를 값 객체로 감쌀 뿐입니다.0 금액 항목 생략과 전체 사용자·계정·방향은 실제 목록 비교로 확인합니다.
 
 </details>

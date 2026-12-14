@@ -240,7 +240,6 @@ class OrderAdmissionCandidateTest {
                 "u:x" to "y",
                 "u" to "x:y",
                 " user " to " asset ",
-                // 직접 후보 생성에는 계산기의 64 code point·NUL·서로게이트 제한을 새로 적용하지 않는다.
                 "u".repeat(65) to "a".repeat(65),
                 "u\u0000x" to "a\u0000x",
                 "\uD800" to "\uDC00",
@@ -308,7 +307,6 @@ class OrderAdmissionCandidateTest {
                             )
                         }
                     assertEquals("Failed requirement.", construction.message)
-                    // 보존한 최초 원본이 손상된 상황에서도 같은 공개 검증 경로를 다시 호출한다.
                     field.set(value, corrupted)
                     val revalidation = assertFailsWith<IllegalArgumentException> { value.validate() }
                     assertEquals("Failed requirement.", revalidation.message)

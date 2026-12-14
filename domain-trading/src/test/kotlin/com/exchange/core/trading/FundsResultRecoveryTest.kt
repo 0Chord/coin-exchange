@@ -389,7 +389,6 @@ class FundsResultRecoveryTest {
                         if (index == 1) effect.copy(beforeQuantity = Quantity(2), afterQuantity = Quantity(1)) else effect
                     },
             )
-        // 각 묶음의 체결1·잔량 감소1 모양은 맞지만 앞 결과의 잔량3에서 이어지지 않는다.
         val broken = replace(results, receipts = listOf(results.receipts[0], middle.copy(result = forged), results.receipts[2]))
 
         assertRestoreRejected(f, replace(saved, results = broken))

@@ -172,7 +172,6 @@ private fun validateEffects(
     if (directSingleFill) check(reservationChanges.size == participants.size)
     for ((index, effect) in result.effects.withIndex()) {
         val currentReservation = participants[index].reservation
-        // 매칭 결과는 taker가 먼저이고 단일 체결의 예약 변경은 maker가 먼저다.
         val after =
             if (changesByOrder == null) {
                 val change = reservationChanges[1 - index]

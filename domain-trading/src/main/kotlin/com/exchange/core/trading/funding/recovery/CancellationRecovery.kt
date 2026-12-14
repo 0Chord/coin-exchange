@@ -105,7 +105,6 @@ internal class CancellationRecovery(
         val channel = requireNotNull(channels[request.userId to request.channel]) { "cancellation has no issued channel" }
         require(request.epoch <= channel.epoch)
         if (request.epoch == channel.epoch && request.sequence > channel.retiredThrough) {
-            // 처리 경계 뒤의 비연속 요청도 실제 최초 응답이 보관되어 있으면 유효하다.
             val entry = requireNotNull(channel.cancelEntries.singleOrNull { it.sequence == request.sequence })
             require(
                 entry.intent.marketId == input.order.marketId && entry.intent.targetOrderId == input.order.orderId &&
@@ -194,11 +193,9 @@ internal class CancellationRecovery(
             }
         }
         require(input.admissionSequence in 1..saved.financial.lastAdmissionSequence)
-        // 완료 이력을 새로 만들지 않고 보존 중인 최초 응답·정산 원본에 대조한다.
         retainedAdmissions[input.admissionSequence]?.let { (channel, entry) ->
             require(channel.userId == input.order.userId && entry.receipt.orderId == input.order.orderId)
             require(entry.receipt.marketAdmissionSequence == input.marketAdmissionSequence)
-            // 기존 마켓의 전송 버전은 등록 시점에 고정된다. 요청 버전은 인박스 복원에서 설정 이력과 대조한다.
             require(entry.intent.toAdmission(requireNotNull(entry.receipt.orderId), channel.userId) == input.order) {
                 "cancellation origin differs from retained admission"
             }
@@ -261,7 +258,6 @@ internal class CancellationRecovery(
             val entries = saved.cancellations.filter { it.input.stream.marketId == market.market.marketId }
             val limits = configuration.limits.marketLimits.getValue(market.market.marketId)
             require(entries.size <= limits.maxDispatchEntries && entries.sumOf { it.canonicalBytes } <= limits.maxDispatchBytes)
-            // receipt와 전달 payload를 모두 회수했어도 미정산 업무 의무의 빈 순번을 허용하지 않는다.
             val marketId = market.market.marketId
             val unsettled = hashSetOf<Long>()
             for ((key, input) in originals) {

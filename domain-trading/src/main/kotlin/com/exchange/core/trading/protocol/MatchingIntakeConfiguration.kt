@@ -173,7 +173,6 @@ class MatchingIntakeConfiguration(
     }
 
     private fun requireCancellationFits(maximal: FundsOrderDispatch) {
-        // GTD의 만료 시각을 가진 원문도 가장 큰 수동 취소와 독립 만료 결과에 들어갈 수 있어야 한다.
         val target =
             maximal.copy(
                 dispatchSequence = Long.MAX_VALUE - 1,
@@ -280,7 +279,6 @@ class MatchingIntakeConfiguration(
                 if (orderType == OrderType.MARKET && side == Side.BUY) null else Quantity(context.market.quantityStep),
                 if (orderType == OrderType.MARKET && side == Side.BUY) Amount(1) else null,
             )
-        // charge는 값의 폭만 보므로 합법 숫자 중 가장 작은 예약으로 최대 문자열 원본을 구성한다.
         val reservation =
             reservationCalculator.open(
                 market = context.market,

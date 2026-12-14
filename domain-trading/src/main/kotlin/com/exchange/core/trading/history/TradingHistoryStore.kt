@@ -62,7 +62,6 @@ interface TradingHistoryStore {
     /** 이미 추가한 순번에 같은 복구 장벽을 적용한다. 이후 append의 저장도 함께 확인할 수 있다. */
     fun awaitDurable(ordinal: Long): Long {
         require(ordinal >= 0) { "history durability target must not be negative" }
-        // 일부 구간만 기다릴 수 없는 저장소는 기존의 전체 flush 계약을 유지한다.
         val durable = flush()
         check(durable >= ordinal) { "history did not acknowledge the requested ordinal" }
         return durable

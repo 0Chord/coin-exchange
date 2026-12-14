@@ -96,7 +96,6 @@ class SettlementFact(
             for (event in result.events) {
                 if (event !is TradeExecuted) continue
                 val userBytes = tradingTextBytes(event.makerUserId.value) + tradingTextBytes(event.takerUserId.value)
-                // 체결 ID와 원본 이벤트 ID, 사용자 항목 양쪽 최대 4개씩, 시스템 수수료 양쪽 최대 1개씩.
                 val postingBytes = POSTING_HEADER_BYTES + 20L + 2L * assetBytes
                 bytes += tradeBytes(event) + TRANSACTION_ID_BYTES + SOURCE_EVENT_FIXED_BYTES + marketBytes +
                     10 * postingBytes + 4L * userBytes
@@ -116,7 +115,6 @@ class SettlementFact(
                     }
                 }
             if (hasRelease) {
-                // 즉시 종료 주문의 원장에는 정산 뒤 잔여 예약 반환 한 건이 추가된다.
                 val userBytes = tradingTextBytes(result.input.order.userId.value)
                 bytes += 192L + 2L * (48L + userBytes + 2L * assetBytes)
             }

@@ -223,7 +223,6 @@ class BoundedFundingStateTest {
             assertEquals(Balance(buyer, usdt, Amount.ZERO, Amount.ZERO), initializing.currentBalance(buyer, usdt), label)
             assertEquals(0, initializing.boundedRetention().liveOrders, label)
 
-            // 다른 설정 자체는 유효하고 자금을 가진다. 거절 대상은 설정과 소유자의 결속이다.
             val foreign = assembled(foreignManifest).also { it.initialize(foreignManifest) }
             fund(foreign, buyer, usdt, 1_000)
             val restoring = assembled()
@@ -269,7 +268,6 @@ class BoundedFundingStateTest {
         val buyReceipt = assertIs<AdmissionReply.Recorded>(state.admit(RequestToken(buyer, 0, 1, 1), buy(marketA, 100, 1), at)).receipt
         val buyInput = requireNotNull(state.executionInput(execute(buyReceipt)))
         val reservations = listOf(sellInput.live.reservation, buyInput.live.reservation)
-        // 매칭 객체 대신 이미 분리된 금융 입력으로 기존 계산기를 사용한다.
         val execution =
             SettlementExecution(
                 marketA.marketId,

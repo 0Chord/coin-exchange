@@ -58,7 +58,6 @@ class FundsResultValidationRegressionTest {
         assertEquals(FundsResultStatus.INVALID_RESULT, reply.status)
         assertNull(reply.ack)
         f.assertSame(before, owner.fundsRecoveryState())
-        // taker가 먼저 소진되어 마지막 maker에 잔량을 남기는 정상 부분 체결은 허용한다.
         val partial = FundsResultTestFixture()
         val partialOwner = partial.owner()
         val partialMatching = partial.matching()

@@ -152,7 +152,6 @@ internal class FundsResultData(
         require(saved.limits == limits)
         require(saved.streams.size == markets.size && saved.streams.map { it.stream.marketId }.toSet() == markets.keys)
         require(saved.receipts.size <= limits.maxReceiptEntries && saved.receiptBytes in 0..limits.maxReceiptBytes)
-        // v1에는 신규 승인과 결과 순번이 같다. 저장하지 않던 추가 필드는 기존 경계에서 유도한다.
         val streams =
             if (configuration.inputContractVersion == 1) {
                 saved.streams.map {
@@ -260,7 +259,6 @@ internal class FundsResultData(
         for ((key, effect) in latestEffects) {
             val live = liveByOrder[key]
             if (effect.disposition == MatchingOrderDisposition.RESTING) {
-                // 한 stream의 연속 보존 구간 안에서 이 주문에 적용한 마지막 효과다.
                 require(live != null && live.phase == LiveOrderPhase.RESTING)
                 requireFundsOriginal(effect.origin, live)
                 require(live.reservation.remainingQuantity == effect.afterQuantity)

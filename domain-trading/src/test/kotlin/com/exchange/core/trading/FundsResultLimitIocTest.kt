@@ -103,7 +103,6 @@ class FundsResultLimitIocTest {
         val admissionSequence = assertNotNull(admission.receipt.marketAdmissionSequence)
         val input = funds.pendingDispatch(maker.stream, admissionSequence, 1, 1_048_576).entries.single()
 
-        // maker 체결 한 건과 IOC 종료 한 건이 필요하다. 앞 결과 보관 중에는 최종 거절도 보관할 수 없다.
         val beforeBusy = funds.fundsRecoveryState()
         val busy = matching.apply(input)
         assertEquals(MatchingIntakeStatus.BUSY, busy.status)

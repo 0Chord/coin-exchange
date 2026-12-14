@@ -383,7 +383,6 @@ internal class AdmissionBook(
         durableHistoryOrdinal = durable
         while (historyBatches.isNotEmpty() && historyBatches.first().ordinal <= durable) {
             val batch = historyBatches.first()
-            // 승인 참조를 해제하기 전에 소유자가 매칭 상태를 정리한다.
             onHistoryEvicted(batch)
             batch.request?.let { requestRecords.remove(AdmissionRequestKey(it.order.userId, it.requestId)) }
             batch.preparation?.let { preparations.remove(it.result.opening.preparationId) }
@@ -408,7 +407,6 @@ internal class AdmissionBook(
         val key = TradingOrderKey(record.candidate.order.marketId, record.candidate.order.orderId)
         if (currentReservations[key]?.status == OrderReservationStatus.ACTIVE) return
         if ((terminalOrdinals[key] ?: Long.MAX_VALUE) > durableHistoryOrdinal) return
-        // 주문이 대기 큐를 떠난 뒤에만 예약이 종료 상태가 된다.
         records.remove(key)
         currentReservations.remove(key)
         terminalOrdinals.remove(key)

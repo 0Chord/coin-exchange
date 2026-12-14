@@ -175,7 +175,6 @@ class OrderAdmissionFundingTest {
 
     @Test
     fun `현재 잔고가 0이어도 초기 자금 개시 예약 이력을 잊고 재지급하지 않는다`() {
-        // 현재 코어에는 출금·전액 정산 입구가 없다. 잔고만 0으로 만든 뒤 기존 근거의 보존을 검사한다.
         listOf("initial", "opening", "reserve").forEach { history ->
             val state = if (history == "opening") state() else state(listOf(balance(1_000_000_000)))
             if (history == "opening") fund(state)
@@ -408,7 +407,6 @@ class OrderAdmissionFundingTest {
                 assertEquals(2, usedIds(state, "sourceEventIds").size)
                 snapshot
             }
-        // RequestRecord·Candidate·LedgerTransaction의 참조나 equals 대신 업무 의미 필드만 비교한다.
         assertEquals(snapshotValues(observations[0]), snapshotValues(observations[1]))
         assertEquals(usedIds(first, "sourceEventIds"), usedIds(second, "sourceEventIds"))
     }

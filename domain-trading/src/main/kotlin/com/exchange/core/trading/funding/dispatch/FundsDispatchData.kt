@@ -214,7 +214,6 @@ internal class FundsDispatchData(
         if (stream != directStream || fromSequence <= 0 || maxEntries <= 0 || maxBytes <= 0) return null
         repeat(2) {
             val published = publishedDispatch ?: return null
-            // 바로 다음 순번은 빈 페이지로 응답할 수 있다. 건너뛴 순번은 자금 스레드에서 현재 진행 상태를 확인한다.
             if (fromSequence - 1 > published.issued) return null
             val page =
                 readDispatchPage(

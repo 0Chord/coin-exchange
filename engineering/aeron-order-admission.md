@@ -552,7 +552,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** hasRequest는 키 존재만 알려 주며 accepted라는 문자열이 승인 결과를 뜻하지 않는다. 다른 사용자의 그 키에 저장한 결과는 수량 0 거절이다. 새 조회가 원본 비교나 결과 재판정을 한다고 설명하지 않는다. 순수 메모리·단일 실행자 검사이며 이번 설명에서는 재실행·독립 리뷰 판정을 하지 않았다.
 
-[실제 검증문 보기 · OrderAdmissionRequestTest.kt:608](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L608)
+[실제 검증문 보기 · OrderAdmissionRequestTest.kt:608](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L603)
 
 </details>
 
@@ -567,7 +567,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 이번 보강은 기존 반영 실패 검사에 좁은 요청 조회의 차단 assertion을 추가한 것이다. 통제된 private 쓰기 실패를 사용하며 실제 JVM 종료·분산 장애·롤백을 검증하지 않는다. 20조합은 한 @Test 안의 반복이다. 현재 테스트 소스를 설명했고 실행 통과나 독립 리뷰 판정을 새로 주장하지 않았다.
 
-[실제 검증문 보기 · OrderAdmissionRequestTest.kt:542](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L542)
+[실제 검증문 보기 · OrderAdmissionRequestTest.kt:542](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L537)
 
 </details>
 
@@ -582,7 +582,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 정상 거절도 최초 결과 저장 중 실패하면 객체를 계속 사용할 수 없다는 경계다. 실패 뒤 실제 내부 요청 map을 롤백했다고 확인하지 않으며, 새 hasRequest assertion은 공유 helper 793~796행에 있다. 4조합을 독립 JUnit 테스트 수에 더하지 않는다. 실행·독립 리뷰 상태는 이 설명에서 판단하지 않았다.
 
-[실제 검증문 보기 · OrderAdmissionRequestTest.kt:553](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L553)
+[실제 검증문 보기 · OrderAdmissionRequestTest.kt:553](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L548)
 
 </details>
 

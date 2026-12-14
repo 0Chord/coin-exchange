@@ -76,11 +76,11 @@ flowchart TD
   B -->|예상 밖 오류| E[일부 변경 가능 · 공통 차단]
 ```
 
-[후보 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L50)부터 [전체 결과 사전 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L63)까지는 실제 업무 값에 쓰지 않는다. 둘째 판매자에게 지급할 때 overflow가 나면 첫 계산이 성공했어도 실제 잔고·예약·주문장은 실행 직전 그대로다. 다만 유효한 승인 주문의 계산을 신뢰할 수 없어 공통 상태를 차단한다. 접수 때 묶은 300은 남으며 자동 반환하지 않는다.
+[후보 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L49)부터 [전체 결과 사전 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L62)까지는 실제 업무 값에 쓰지 않는다. 둘째 판매자에게 지급할 때 overflow가 나면 첫 계산이 성공했어도 실제 잔고·예약·주문장은 실행 직전 그대로다. 다만 유효한 승인 주문의 계산을 신뢰할 수 없어 공통 상태를 차단한다. 접수 때 묶은 300은 남으며 자동 반환하지 않는다.
 
-[실제 쓰기 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L87) 뒤에는 주문장부터 실제 값이 바뀐다. 예를 들어 주문장이 바뀐 뒤 잔고 쓰기에서 예외가 나면 주문장 변경이 남아 있을 수 있다. [오류 처리](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L98)는 차단을 유지하고 원래 오류를 전달한다. 정상 잔고 조회·새 접수·다른 마켓·과거 성공 재전송도 막는다. 원상복구나 재개 API는 이번에 없다.
+[실제 쓰기 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L85) 뒤에는 주문장부터 실제 값이 바뀐다. 예를 들어 주문장이 바뀐 뒤 잔고 쓰기에서 예외가 나면 주문장 변경이 남아 있을 수 있다. [오류 처리](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L96)는 차단을 유지하고 원래 오류를 전달한다. 정상 잔고 조회·새 접수·다른 마켓·과거 성공 재전송도 막는다. 원상복구나 재개 API는 이번에 없다.
 
-[applyAndComplete](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingExecution.kt#L51)는 주문장에 쓰기 시작할 때부터 [완료 이력 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L94)이 끝날 때까지 재진입을 막는다. 중간에 실패하면 변경된 값이 메모리에 남을 수 있어 [차단 상태를 유지한다](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L19). [단계별 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/TradingStateExecutionTimingTest.kt#L56)에서 반영 직후와 완료 기록 전후의 상태를 비교한다.
+[applyAndComplete](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingExecution.kt#L47)는 주문장에 쓰기 시작할 때부터 [완료 이력 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt#L92)이 끝날 때까지 재진입을 막는다. 중간에 실패하면 변경된 값이 메모리에 남을 수 있어 [차단 상태를 유지한다](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L19). [단계별 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/TradingStateExecutionTimingTest.kt#L56)에서 반영 직후와 완료 기록 전후의 상태를 비교한다.
 
 <details markdown="1">
 <summary>#128 작성 당시 executePending 구현 보기</summary>

@@ -41,7 +41,6 @@ internal fun AdmissionBook.prepareDevelopmentBalance(
     val result = OpeningBalanceResult(opening, ledgerTransactionId, occurredAt, alreadyPrepared = false)
     val record = BalancePreparationRecord(result, transaction)
 
-    // 쓰기를 시작한 뒤에는 일부만 반영됐을 수 있다. 전부 끝나야 정상 사용을 허용한다.
     mutate {
         recordOpening(key, next, record)
         if (historyStore != null) {
@@ -145,7 +144,6 @@ private fun AdmissionBook.prepare(
         return AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER)
     }
 
-    // 기존 통합 실행은 시장가 종료·반환 결과를 처리하지 않으므로 예약 전에 거절한다.
     if (order.orderType == OrderType.MARKET) return AdmissionDecision.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
 
     val assetId = market.reservationAsset(order.side)
@@ -184,7 +182,6 @@ private fun AdmissionBook.applyAccepted(
 }
 
 private fun AdmissionBook.rememberRejected(request: AdmissionRequestRecord) {
-    // 정상 거절도 요청 이력은 바뀐다. 기록이 끝나지 않으면 첫 답을 신뢰할 수 없다.
     mutate {
         recordRequest(request)
         if (historyStore != null) appendHistory(TradingHistoryBatch(nextHistoryOrdinal(), request = request))

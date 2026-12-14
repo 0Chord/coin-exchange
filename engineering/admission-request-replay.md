@@ -92,11 +92,11 @@ SELL도 같은 순서다. BTC 3개 중 2개 매도는 사용 가능 1 BTC·예�
 
 | 판단 | 실제 코드에서 볼 것 |
 | --- | --- |
-| [새 요청 입구의 순서](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L69) | 차단 → 식별자 → 요청 이력 → 새 판단 순서 |
-| [최초 원본 대조](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L105) | 주문 원본이 같으면 저장된 결과, 다르면 충돌 |
-| [쓰기 전 계산과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L136) | 기존 주문 중복·최신 잔고·원장 ID·다음 순번 검증 |
-| [승인 결과와 요청 기록 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L165) | 차단 표시를 켜고 돈·대기·ID·순번·첫 답을 쓰고, 모두 끝나야 차단을 해제 |
-| [정상 거절의 첫 답 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L186) | 요청 기록도 반영 중 실패하면 차단 상태를 유지 |
+| [새 요청 입구의 순서](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L68) | 차단 → 식별자 → 요청 이력 → 새 판단 순서 |
+| [최초 원본 대조](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L104) | 주문 원본이 같으면 저장된 결과, 다르면 충돌 |
+| [쓰기 전 계산과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135) | 기존 주문 중복·최신 잔고·원장 ID·다음 순번 검증 |
+| [승인 결과와 요청 기록 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163) | 차단 표시를 켜고 돈·대기·ID·순번·첫 답을 쓰고, 모두 끝나야 차단을 해제 |
+| [정상 거절의 첫 답 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L184) | 요청 기록도 반영 중 실패하면 차단 상태를 유지 |
 | [정상 조회와 이전 반환값](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L166) | 반환 목록을 복사하고 변경을 막음 |
 
 ## 테스트를 하나씩 읽기
@@ -109,23 +109,23 @@ SELL도 같은 순서다. BTC 3개 중 2개 매도는 사용 가능 1 BTC·예�
 | --- | --- |
 | [승인한 구매 요청을 다시 보내도 돈을 두 번 묶지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L61) | R01 · 순수 메모리 동작 |
 | [거절한 요청은 잔고가 늘어도 갑자기 승인되지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L92) | R05 · 순수 메모리 동작 |
-| [매도 재전송도 팔 BTC를 한 번만 묶는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L135) | R02 · 순수 메모리 동작 |
-| [요청 ID를 유지한 채 내용을 바꾸면 첫 답을 덮어쓰지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L189) | R03 · 순수 메모리 동작 |
-| [새 요청으로 기존 주문을 보내면 새 요청의 첫 답은 중복 거절이다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L222) | R04 · 순수 메모리 동작 |
-| [기존 입구와 새 입구를 번갈아 써도 같은 주문은 두 번 승인되지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L248) | R04 · 순수 메모리 동작 |
-| [정상 거절도 그 요청의 첫 답으로 남는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L272) | R06 · 순수 메모리 동작 |
-| [서버 정책이 바뀌어도 재전송의 첫 답은 바뀌지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L299) | R07 · 순수 메모리 동작 |
-| [다른 사용자의 같은 요청 ID를 내 요청과 섞지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L339) | R08 · 순수 메모리 동작 |
-| [요청 ID 길이는 글자의 code point로 센다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L382) | R09 · 순수 메모리 동작 |
-| [잘못된 식별자는 이미 아는 요청이어도 먼저 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L392) | R09 · 순수 메모리 동작 |
-| [허용 길이와 마켓·주문 ID의 콜론을 과도하게 거절하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L432) | R09 · 순수 메모리 동작 |
-| [겉보기 비슷한 요청 ID를 임의로 합치지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L451) | R09 · 순수 메모리 동작 |
-| [상태 변경 전 내부 오류는 요청의 첫 거절로 저장하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L467) | R10 · 순수 메모리 동작 |
-| [승인 순번 범위를 넘으면 쓰기를 시작하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L497) | R10 · 순수 메모리 동작 |
-| [원장 사건 ID가 이미 쓰였다면 요청 결과를 남기기 전에 멈춘다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L512) | R10 · 순수 메모리 동작 |
-| [승인 쓰기 일부만 끝났으면 이후 정상 요청을 받지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L542) | R11 · 순수 메모리 동작 |
-| [거절의 첫 답 기록이 실패해도 객체를 차단한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L553) | R11 · 순수 메모리 동작 |
-| [반환 목록을 수정하거나 거절 기록을 이용해 내부 돈을 바꿀 수 없다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L562) | R12 · 순수 메모리 동작 |
+| [매도 재전송도 팔 BTC를 한 번만 묶는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L133) | R02 · 순수 메모리 동작 |
+| [요청 ID를 유지한 채 내용을 바꾸면 첫 답을 덮어쓰지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L187) | R03 · 순수 메모리 동작 |
+| [새 요청으로 기존 주문을 보내면 새 요청의 첫 답은 중복 거절이다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L220) | R04 · 순수 메모리 동작 |
+| [기존 입구와 새 입구를 번갈아 써도 같은 주문은 두 번 승인되지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L246) | R04 · 순수 메모리 동작 |
+| [정상 거절도 그 요청의 첫 답으로 남는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L270) | R06 · 순수 메모리 동작 |
+| [서버 정책이 바뀌어도 재전송의 첫 답은 바뀌지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L297) | R07 · 순수 메모리 동작 |
+| [다른 사용자의 같은 요청 ID를 내 요청과 섞지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L336) | R08 · 순수 메모리 동작 |
+| [요청 ID 길이는 글자의 code point로 센다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L379) | R09 · 순수 메모리 동작 |
+| [잘못된 식별자는 이미 아는 요청이어도 먼저 거절한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L389) | R09 · 순수 메모리 동작 |
+| [허용 길이와 마켓·주문 ID의 콜론을 과도하게 거절하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L428) | R09 · 순수 메모리 동작 |
+| [겉보기 비슷한 요청 ID를 임의로 합치지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L447) | R09 · 순수 메모리 동작 |
+| [상태 변경 전 내부 오류는 요청의 첫 거절로 저장하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L463) | R10 · 순수 메모리 동작 |
+| [승인 순번 범위를 넘으면 쓰기를 시작하지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L493) | R10 · 순수 메모리 동작 |
+| [원장 사건 ID가 이미 쓰였다면 요청 결과를 남기기 전에 멈춘다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L508) | R10 · 순수 메모리 동작 |
+| [승인 쓰기 일부만 끝났으면 이후 정상 요청을 받지 않는다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L537) | R11 · 순수 메모리 동작 |
+| [거절의 첫 답 기록이 실패해도 객체를 차단한다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L548) | R11 · 순수 메모리 동작 |
+| [반환 목록을 수정하거나 거절 기록을 이용해 내부 돈을 바꿀 수 없다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L557) | R12 · 순수 메모리 동작 |
 
 ### 1. 승인한 구매 요청을 다시 보내도 돈을 두 번 묶지 않는다
 
@@ -146,123 +146,123 @@ SELL도 같은 순서다. BTC 3개 중 2개 매도는 사용 가능 1 BTC·예�
 - **준비:** 사용 가능 3 BTC와 1,000 USDT, maker 0.1%·taker 0.2% 정책에서 2 BTC를 판다.
 - **실행:** 같은 R1을 두 번 보낸다.
 - **확인:** 사용 가능 1 BTC·예약 2 BTC, 사전 수수료 예약 0이다. USDT는 1,000 그대로다. 첫 정책·원장·시각·승인 순번과 요청 이력 한 건을 확인한다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L135) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L141).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L133) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L139).
 
 ### 4. 요청 ID를 유지한 채 내용을 바꾸면 첫 답을 덮어쓰지 않는다
 
 - **준비:** R1의 BUY 승인을 먼저 저장한다.
 - **실행:** 마켓·주문 ID·방향·종류·유효 조건·가격·수량 중 하나씩 바꾼 7개 원본을 R1로 보내고 마지막에 원래 원본을 다시 보낸다.
 - **확인:** 변경한 7개는 내용 충돌이다. 돈·순번·대기·요청 원본·첫 결과가 보존되고 원래 원본은 첫 승인을 받는다. 사용자 값 변경은 별도 사용자 키 테스트에서 다룬다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L189) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L192).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L187) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L190).
 
 ### 5. 새 요청으로 기존 주문을 보내면 새 요청의 첫 답은 중복 거절이다
 
 - **준비:** R1이 이미 같은 마켓·주문 ID를 승인했다.
 - **실행:** 새 R2로 그 주문 제출 → R2 재전송 → R2의 수량 변경 순서다.
 - **확인:** 앞의 두 번은 주문 중복, 내용 변경은 충돌이다. R1 승인과 R2 최초 중복 거절 이력만 있고 돈·원장·대기·승인 순번은 하나다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L222) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L225).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L220) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L223).
 
 ### 6. 기존 입구와 새 입구를 번갈아 써도 같은 주문은 두 번 승인되지 않는다
 
 - **준비:** 요청 ID 없는 기존 입구와 새 입구를 같은 상태 객체에 연결한다.
 - **실행:** 기존 입구 승인 후 새 입구로 제출하는 경우와, 새 입구 승인 후 기존 입구로 제출하는 경우를 각각 실행한다.
 - **확인:** 두 번째는 모두 주문 중복이다. 사용 가능 700 USDT·예약 300 USDT, 승인 순번·대기는 하나다. 요청 이력에는 새 입구에서 처리한 승인 또는 거절 한 건만 남는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L248) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L253).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L246) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L251).
 
 ### 7. 정상 거절도 그 요청의 첫 답으로 남는다
 
 - **준비:** 유효한 식별자에 MARKET, IOC, 수량 0, 표현할 수 없는 1 최소단위 가격·수량을 각각 준비한다.
 - **실행:** 각 입력을 별도 상태에서 같은 요청 ID로 두 번 보낸다.
 - **확인:** 앞의 두 입력은 미지원 조건, 세 번째는 수량 오류, 네 번째는 예약 금액 표현 불가다. 요청 원본·최초 사유는 한 건, 자금·원장 ID·대기·승인 순번은 추가되지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L272) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L283).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L270) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L281).
 
 ### 8. 서버 정책이 바뀌어도 재전송의 첫 답은 바뀌지 않는다
 
 - **준비:** R1의 정상 BUY 승인과 당시 마켓·정책·원장 ID·시각을 보관한다.
 - **실행:** R1에 바뀐 마켓 단위·수수료·ID·시각을 제공한다. 또 불일치 마켓·빈 원장 ID·현물 외 정책을 각각 제공하고, 같은 잘못된 문맥을 새 요청·새 주문에도 제공한다.
 - **확인:** R1은 첫 문맥과 결과를 유지한다. 새 요청 대조군은 실제로 내부 오류를 내며 상태·요청 이력은 그대로다. 재전송에서만 새 문맥을 사용하지 않음을 확인한다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L299) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L302).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L297) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L300).
 
 ### 9. 다른 사용자의 같은 요청 ID를 내 요청과 섞지 않는다
 
 - **준비:** 사용자 A·B가 각각 사용 가능 1,000 USDT를 가지고 다른 주문에 같은 R1을 사용한다.
 - **실행:** 두 주문 승인 → B의 새 R2로 A의 승인된 주문 키 제출 → B의 기존 R1을 그 내용으로 변경 → B의 원래 R1 재전송 순서다.
 - **확인:** A·B는 각각 300 USDT만 예약하고 승인 순번은 1·2다. B의 R2는 중복 거절, 바꾼 R1은 충돌, 원래 R1은 B의 첫 승인을 받는다. B에게 A의 승인 원본을 반환하지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L339) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L344).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L336) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L341).
 
 ### 10. 요청 ID 길이는 글자의 code point로 센다
 
 - **준비:** 요청 ID x 한 개, x 64개, 보조문자 64개를 각각 준비한다.
 - **실행:** 각각 새 상태에서 승인 요청을 보낸다.
 - **확인:** 모두 승인된다. 원문 ID가 그대로 기록되고 사용 가능 700 USDT·예약 300 USDT가 된다. 보조문자 64개를 UTF-16 128칸이라는 이유로 거절하지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L382) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L385).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L379) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L382).
 
 ### 11. 잘못된 식별자는 이미 아는 요청이어도 먼저 거절한다
 
 - **준비:** R1을 승인한 상태에 잘못된 요청 ID와 기존 주문 식별자들을 준비한다.
 - **실행:** 요청 ID 8개 오류, 사용자·마켓·주문 ID 각각 6개 오류와 사용자 콜론을 제출한다. 빈 기존 ID는 생성자에서 따로 확인한다.
 - **확인:** 요청 ID 오류와 기존 주문 ID 오류 사유를 구분한다. 충돌·중복으로 바뀌지 않으며 이력·돈·순번·원장 사용 이력이 추가되지 않는다. 빈 기존 ID는 코어에 도달한 사례로 세지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L392) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L399).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L389) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L396).
 
 ### 12. 허용 길이와 마켓·주문 ID의 콜론을 과도하게 거절하지 않는다
 
 - **준비:** 64개 일반 문자·64개 보조문자를 사용자/마켓/주문 ID에 넣고, 콜론은 마켓·주문 ID에만 넣는다.
 - **실행:** 마켓 정의·사용자 잔고를 해당 입력과 연결해 8개 유효 조합을 각각 제출한다.
 - **확인:** 모두 순번 1로 승인되고 원문이 남는다. 사용 가능 700 USDT·예약 300 USDT다. 사용자 콜론은 앞의 잘못된 식별자 테스트에서 거절한다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L432) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L441).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L428) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L437).
 
 ### 13. 겉보기 비슷한 요청 ID를 임의로 합치지 않는다
 
 - **준비:** R1, 앞뒤 공백이 있는 R1, r1, é, 분해형 e+악센트, R:1의 6개 원문과 다른 주문 ID를 준비한다.
 - **실행:** 같은 사용자가 여섯 요청을 차례로 제출한다.
 - **확인:** 원문 여섯 개가 그대로 별개 이력에 남는다. 대기 6건·승인 순번 6, 사용 가능 1,200 USDT·예약 1,800 USDT다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L451) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L456).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L447) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L452).
 
 ### 14. 상태 변경 전 내부 오류는 요청의 첫 거절로 저장하지 않는다
 
 - **준비:** 첫 주문을 승인해 700 USDT가 남은 상태에서 새 주문 키와 새 R1을 준비한다.
 - **실행:** 불일치 마켓·현물 외 정책·빈 원장 ID·이미 쓴 원장 ID를 각각 제공한 후 같은 R1을 올바른 문맥과 새 원장 ID로 재시도한다.
 - **확인:** 첫 오류에는 이력·돈·순번 변화와 객체 차단이 없다. 수정 후에는 순번 2로 승인돼 사용 가능 400 USDT·예약 600 USDT가 된다. 중복·잔고 부족으로 오류 위치를 가리지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L467) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L482).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L463) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L478).
 
 ### 15. 승인 순번 범위를 넘으면 쓰기를 시작하지 않는다
 
 - **준비:** 테스트에서 승인 순번을 Long 최대값으로 준비한다.
 - **실행:** 새 R1의 승인 계산을 시도한다.
 - **확인:** 범위 초과 오류가 난다. 요청 이력·원장 사용 ID·돈·대기 상태는 그대로이며 객체가 차단되지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L497) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L502).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L493) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L498).
 
 ### 16. 원장 사건 ID가 이미 쓰였다면 요청 결과를 남기기 전에 멈춘다
 
 - **준비:** 첫 주문을 승인해 700 USDT가 남은 상태에서 새 주문의 실제 사건 ID를 계산해 충돌 준비로만 사용 이력에 넣는다.
 - **실행:** 새 R1을 처리해 충돌을 확인하고 테스트 준비의 충돌 ID를 제거한 뒤 같은 R1을 재시도한다.
 - **확인:** 첫 실패는 내부 오류이고 요청 이력·돈·순번은 그대로, 객체는 사용 가능하다. 충돌을 제거한 뒤 순번 2로 승인되고 사용 가능 400 USDT·예약 600 USDT가 된다. 계산기를 기대 금액 생성에 쓰지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L512) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L518).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L508) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L513).
 
 ### 17. 승인 쓰기 일부만 끝났으면 이후 정상 요청을 받지 않는다
 
 - **준비:** 이전 승인·이전 거절을 보관한 상태에서 실제 저장 구조의 쓰기 위치만 테스트로 통제한다.
 - **실행:** 잔고·대기 주문·금전 원장 ID·사건 ID·요청 이력의 5개 위치 × 쓰기 전/후 × Exception/Error의 20개 조합에서 새 승인을 시도한다.
 - **확인:** 같은 오류가 그대로 전달되고 객체가 차단된다. 신규·실패 요청·이전 승인/거절 재전송·충돌/잘못된 식별자·기존 입구·정상 조회 모두 차단된다. 이전 반환값 보존만 확인하며 내부 롤백은 주장하지 않는다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L542) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L546).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L537) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L541).
 
 ### 18. 거절의 첫 답 기록이 실패해도 객체를 차단한다
 
 - **준비:** 이전 정상 이력이 있는 상태에서 새 IOC 거절을 준비하고 요청 이력 쓰기를 통제한다.
 - **실행:** 요청 이력 쓰기 전/후 × Exception/Error의 4개 조합에서 처리한다.
 - **확인:** 정상 거절을 반환하지 않고 같은 오류를 전달한다. 이후 모든 접수·재전송·정상 조회를 차단한다. 돈을 안 옮겼어도 첫 답 기록을 신뢰할 수 없는 경계를 확인한다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L553) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L556).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L548) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L551).
 
 ### 19. 반환 목록을 수정하거나 거절 기록을 이용해 내부 돈을 바꿀 수 없다
 
 - **준비:** 초기 잔고 목록과 첫 거절 snapshot을 보관한다.
 - **실행:** 반환 목록 수정 시도 → 같은 업무 키·같은 원장 ID를 새 유효 요청으로 승인 → 옛 거절 재전송 순서다.
 - **확인:** 수정 시도는 거절된다. 거절이 쓰지 않은 원장 ID를 승인에서 한 번 쓸 수 있으며 순번은 1이다. 사용 가능 700 USDT·예약 300 USDT다. 초기/첫 관찰값과 옛 거절, 실제 원장 항목은 그대로 보호된다.
-- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L562) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L569).
+- **근거:** [실제 실행 순서](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L557) · [검증문 시작](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L564).
 
-공통 검증문은 [BUY의 독립 금액·예약·두 원장 항목](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L642)과 [첫 부족 금액](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L685)을 비교한다. [요청 기록](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L694)과 [첫 결과의 의미 있는 필드](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L714)를 대조하며 후보 객체의 참조 동일성을 요구하지 않는다. [전체 snapshot 대조](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L747)는 돈·대기·이력·순번의 누락과 추가를 확인한다.
+공통 검증문은 [BUY의 독립 금액·예약·두 원장 항목](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L637)과 [첫 부족 금액](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L680)을 비교한다. [요청 기록](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L689)과 [첫 결과의 의미 있는 필드](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L709)를 대조하며 후보 객체의 참조 동일성을 요구하지 않는다. [전체 snapshot 대조](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L742)는 돈·대기·이력·순번의 누락과 추가를 확인한다.
 
-[실패 뒤 차단 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L772)은 [테스트용 쓰기 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L814)만 주입한다. [후속 자금 준비](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L849)는 R05의 같은 객체 이력을 유지하기 위한 장치이며, 제품 입금·복구 기능이 아니다.
+[실패 뒤 차단 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L767)은 [테스트용 쓰기 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L808)만 주입한다. [후속 자금 준비](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L843)는 R05의 같은 객체 이력을 유지하기 위한 장치이며, 제품 입금·복구 기능이 아니다.
 
 ## 실행·독립 리뷰 상태
 

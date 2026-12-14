@@ -367,7 +367,6 @@ class TradingHistoryRetentionTest {
                         backend.append(prepared.batch)
                     }
 
-                    // 실제 영속화 지점을 전진시키지 않고 1을 반환해 성공한 것으로 응답한다.
                     override fun awaitDurable(ordinal: Long): Long = reported
                 }
             val state = state(store, historyBatchLimit = 1)

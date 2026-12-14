@@ -23,7 +23,6 @@ internal fun AdmissionBook.prepareHistoryCapacity() {
     try {
         drainHistory()
         if (historyFull) {
-            // 저장을 확인한 연속 구간 하나의 용량을 비운다. 이후 쓰기는 병렬로 계속될 수 있다.
             val target = oldestStagedOrdinal
             val durable = historyStore.awaitDurable(target)
             check(durable in target..lastHistoryOrdinal) { "invalid history capacity acknowledgement" }

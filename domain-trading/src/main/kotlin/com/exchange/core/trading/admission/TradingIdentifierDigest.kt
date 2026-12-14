@@ -32,7 +32,6 @@ internal fun tradingIdentifierSha256(bytes: ByteArray): ByteArray {
         digest.reset()
         digest.digest(bytes)
     } catch (failure: Throwable) {
-        // 예상 밖 해시 실패 뒤에도 다음 호출이 부분 입력이나 손상된 실행기를 재사용하지 않는다.
         identifierDigests.remove()
         throw failure
     }

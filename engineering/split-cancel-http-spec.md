@@ -51,7 +51,7 @@ sequenceDiagram
 | 전송 전 기한 만료·연결 불가, 또는 엔진의 명시적 미준비·미지원 | `503` | 전송 전 실패는 `NOT_SUBMITTED`, 엔진이 명시한 `NOT_READY`·`UNSUPPORTED_COMMAND`는 해당 코드를 반환한다. `NOT_SUBMITTED`는 이번 전송 시도에 대한 결과다. |
 | 전송 후 응답 또는 설정된 내구 확인이 기한 안에 오지 않음 | `504 OUTCOME_UNKNOWN` | 요청 토큰과 대상을 응답에 남긴다. 호출자는 같은 취소를 재전송하고 기존 GET에서 주문을 확인할 수 있다. |
 
-호출자는 받아 보관한 **연속 요청 구간**까지 기존 응답 ACK를 보낸다. 자금 엔진은 자체 연속 처리 경계를 검증하고 해당 구간의 응답을 정리한다. 미완료 취소와 예약은 각자의 완료 조건을 따로 따른다. `GET /api/trading/v3/markets/{marketId}/orders/{orderId}`에 `minAdmissionSequence`를 쓸 때는 원래 주문의 **접수 순번**을 넣는다. 이 값은 주문 접수의 조회 반영을 보장하고, 취소·반환 진행은 조회된 주문 상태와 금융 상태를 함께 확인한다. [응답 유실 계약](order-timeout-recovery-spec.md) · [기존 응답 ACK](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt#L163)
+호출자는 받아 보관한 **연속 요청 구간**까지 기존 응답 ACK를 보낸다. 자금 엔진은 자체 연속 처리 경계를 검증하고 해당 구간의 응답을 정리한다. 미완료 취소와 예약은 각자의 완료 조건을 따로 따른다. `GET /api/trading/v3/markets/{marketId}/orders/{orderId}`에 `minAdmissionSequence`를 쓸 때는 원래 주문의 **접수 순번**을 넣는다. 이 값은 주문 접수의 조회 반영을 보장하고, 취소·반환 진행은 조회된 주문 상태와 금융 상태를 함께 확인한다. [응답 유실 계약](order-timeout-recovery-spec.md) · [기존 응답 ACK](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt#L162)
 
 ## 변경 범위와 구현 순서
 

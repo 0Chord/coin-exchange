@@ -26,7 +26,6 @@ private class PostingTextLengths {
         val index = System.identityHashCode(postings) and (keys.size - 1)
         if (keys[index] === postings) return lengths[index]
         val length = measurePostingTextBytes(postings)
-        // 큰 항목은 계산하되 이 스레드가 그 목록을 계속 보관하지 않는다.
         if (length <= 1_024L) {
             lengths[index] = length
             keys[index] = postings

@@ -32,7 +32,6 @@ internal fun TradingExecution.executeAdmission(
     completions: MutableMap<Long, TradingCompletion>,
 ): TradingCompletion {
     val admissionSequence = record.sequence
-    // 대상 선택 오류와 달리, 승인된 주문의 내부 계산·관계 오류는 공통 상태를 불신하게 한다.
     try {
         check(first === record) { "승인 원본과 처리 대기가 연결되지 않습니다" }
         val original = record.candidate
@@ -74,7 +73,6 @@ internal fun TradingExecution.executeAdmission(
                         plan.lastEngineSequence,
                         plan.events,
                     )
-                // 실제 쓰기 전에 이력 보관 공간도 준비한다. 조회는 당시 값만 복원한다.
                 completedSettlement = settlement.compactForHistory()
                 preparedSettlement = admission.prepareSettlement(settlement)
                 preparedRegistration
@@ -126,8 +124,6 @@ private fun TradingExecution.validateParticipants(
         ) { "주문장 maker와 현재 예약이 다릅니다" }
         reservations.add(maker)
     }
-    // 체결이 있으면 정산 계산기가 참여자의 예약 합계와 현재 hold를 함께 검사한다.
-    // 체결 없는 신규 대기 주문도 최초 예약을 실제로 보유하는지는 확인한다.
     if (plan.fills.isEmpty()) {
         settlementCalculator.validateReservation(original.market, taker)
         check(admission.currentBalance(taker.userId, taker.assetId).hold >= taker.remainingAmount) { "현재 hold가 예약보다 작습니다" }
@@ -165,7 +161,6 @@ private fun validateJointResult(
 
         fun nextReservation(orderId: OrderId): OrderReservation {
             if (nextReservations != null) return nextReservations.getValue(orderId)
-            // associate와 동일하게 마지막 키를 선택하고, 누락된 키는 getValue의 예외로 거절한다.
             for (index in candidate.reservationChanges.lastIndex downTo 0) {
                 val next = candidate.reservationChanges[index].next
                 if (next.orderId == orderId) return next
