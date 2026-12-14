@@ -12,6 +12,5 @@ data class FundsCancellationSnapshot(
 ) {
     val terminalStatus get() = terminalReservation?.status
 
-    // 종료 전에 완료 기록의 최대 공간도 확보한다. 실제 잔량 변화에 따라 예산을 줄이지 않는다.
     val canonicalBytes: Long get() = Math.addExact(input.dispatchCanonicalBytes, input.activeCanonicalBytes + 128L)
 }

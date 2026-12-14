@@ -35,7 +35,7 @@ class SettlementFact(
     override fun hashCode(): Int = 31 * (31 * stream.hashCode() + resultSequence.hashCode()) + fills.hashCode()
 
     companion object {
-        // Aeron 메시지에 포함되는 헤더와 상관 ID를 제외한 최대 본문 크기다.
+        // Aeron 세션 헤더 32바이트 + 조회 헤더 4바이트 + 상관 ID 8바이트
         const val MAX_CANONICAL_BYTES = 2L * 1024 * 1024 - 44
 
         private const val POSTING_HEADER_BYTES = 32L
@@ -60,7 +60,6 @@ class SettlementFact(
             checkedBytes(headerBytes(result.stream) + tradeBytes(trade) + transactionBytes(transaction))
         }
 
-        // 보수적으로 잡은 분개 크기가 한도를 넘으면 실제 분개를 먼저 만들어 판단한다.
         internal fun canProveSingleFillWithoutMaterializing(
             result: MatchingResultEnvelope,
             trade: TradeExecuted,

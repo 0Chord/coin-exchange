@@ -27,7 +27,6 @@ class MatchingResultEnvelope(
             "${stream.fundsLineage.high}:${stream.fundsLineage.low}:${stream.marketId.value}:" +
             "${stream.ownershipEpoch}:${stream.configurationVersion}:$resultSequence"
 
-    // 같은 불변 결과를 서비스와 전달 작업이 읽는다. 계산된 크기만 공유한다.
     @Volatile
     private var cachedCanonicalBytes = 0L
 

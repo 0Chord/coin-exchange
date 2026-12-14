@@ -554,7 +554,6 @@ class OrderAdmissionStateTest {
         assertTrue(first.isBlocked)
     }
 
-    // 공개 장애 주입 API 없이 실제 잔고 쓰기 직후의 실패만 통제한다. SQL 롤백을 기대하지 않는다.
     private fun failAfterBalanceWrite(
         state: OrderAdmissionState,
         failure: Throwable,

@@ -111,7 +111,6 @@ class OrderAdmissionState(
 
     fun pendingOrders(marketId: MarketId): List<AdmissionRecord> = book.pendingOrders(marketId)
 
-    // 공통 소유자만 사용하는 참여 계약. 최초 기록을 현재 예약으로 덮어쓰지 않는다.
     internal fun accepted(sequence: Long): AdmissionRecord? = book.accepted(sequence)
 
     internal fun accepted(

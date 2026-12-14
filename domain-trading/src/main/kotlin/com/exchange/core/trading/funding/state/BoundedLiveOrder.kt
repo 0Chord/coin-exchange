@@ -11,7 +11,6 @@ internal class BoundedLiveOrder(
     val order: OrderAdmissionInput,
     var reservation: OrderReservation,
     var phase: LiveOrderPhase,
-    // 자금 역할에서 접수할 때 더했던 논리 크기다.
     val activeDispatchBytes: Long,
 ) {
     fun snapshot() = TradingLiveOrderSnapshot(admissionSequence, marketAdmissionSequence, order, reservation, phase)

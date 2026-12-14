@@ -705,7 +705,6 @@ class OrderAdmissionRequestTest {
         assertResultValue(firstResult, record.result)
     }
 
-    // 필드 값으로 비교해 후보·원장 객체의 참조 동일성을 재전송 계약에 추가하지 않는다.
     private fun assertResultValue(
         expected: AdmissionDecision,
         actual: AdmissionDecision,
@@ -839,7 +838,6 @@ class OrderAdmissionRequestTest {
         }
     }
 
-    // 새 입금 기능 대신 테스트 준비에서만 같은 상태 객체의 잔고를 기존 credit 결과로 바꾼다.
     private fun creditOwnedBalance(
         state: OrderAdmissionState,
         amount: Amount,

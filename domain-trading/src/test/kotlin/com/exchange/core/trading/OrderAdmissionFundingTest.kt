@@ -477,7 +477,6 @@ class OrderAdmissionFundingTest {
         assertEquals("반영 중 오류로 접수 상태가 차단됐습니다", error.message)
     }
 
-    // 기존 접수 테스트의 방식으로만 실제 collection 쓰기 경계를 통제한다. 제품 장애 스위치는 없다.
     private fun failOnWrite(
         state: OrderAdmissionState,
         target: String,

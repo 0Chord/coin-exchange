@@ -21,8 +21,6 @@ class OrderAdmissionCandidate internal constructor(
     val reservation: OrderReservation,
     val reserveTransaction: LedgerTransaction,
 ) {
-    // 승인 이력이 이전 Balance 객체를 계속 붙잡지 않도록 당시 값만 보존한다.
-    // 현재 order/reservation에서 파생하지 않아 원본의 소유자·금액 손상 검사도 유지한다.
     private val balanceUserId = previousBalance.userId
     private val balanceAssetId = previousBalance.assetId
     private val previousAvailable = previousBalance.available.value

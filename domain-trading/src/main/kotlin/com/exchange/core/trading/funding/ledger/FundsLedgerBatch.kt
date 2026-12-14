@@ -92,7 +92,6 @@ class FundsLedgerBatch(
     }
 
     companion object {
-        // 체결에는 같은 분개 외에 체결 정보도 실어야 하므로 기존 정산 전송 한도의 여유를 재사용한다.
         const val MAX_CANONICAL_BYTES = 2L * 1024 * 1024 - 64
         const val GENESIS_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
         private val HEX = HexFormat.of()

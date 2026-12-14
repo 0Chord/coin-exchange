@@ -96,7 +96,6 @@ internal class CancellationRecovery(
         }
     }
 
-    // 보관 중인 완료 결과와 미완료 의무에 같은 발급 규칙을 적용한다. 전체 완료 이력을 따로 만들지 않는다.
     private fun cancellationWitness(input: FundsOrderDispatch): FundsCancelDispatch {
         val identity = requireNotNull(input.cancel)
         require(identity.cancelSequence in 1..saved.lastCancellationSequence)

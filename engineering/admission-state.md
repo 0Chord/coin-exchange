@@ -104,7 +104,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 | 첫 변경 전 원장 ID·사건 ID 사용 이력 충돌 | `IllegalStateException` | 소유 업무 상태 보존. 차단되지 않는다. |
 | 첫 변경 전 다음 순번 범위 초과 | `ArithmeticException` | 순번을 되감지 않고 상태 보존. 차단되지 않는다. |
 | 첫 변경 뒤 반영 완료 전 실패 | 원래 던져진 예외 또는 `Error` | 승인 반환 없음. 차단 표시가 남아 후속 접수와 정상 조회를 막는다. 부분 변경의 롤백을 주장하지 않는다. |
-| 이미 차단된 객체를 접수·정상 조회에 재사용 | `IllegalStateException` | [checkUsable](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L426)에서 더 진행하지 않는다. `isBlocked` 진단은 가능하다. |
+| 이미 차단된 객체를 접수·정상 조회에 재사용 | `IllegalStateException` | [checkUsable](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L425)에서 더 진행하지 않는다. `isBlocked` 진단은 가능하다. |
 
 [주문을 반영하기 전에](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163) [TradingWriteGuard](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L28)가 재진입을 막는다. 쓰기를 끝내면 다시 접수할 수 있다. 쓰기 중 예외가 발생하거나 소유자가 직접 차단을 요청하면, 이후 호출이 정상 반환하더라도 [같은 상태를 다시 사용할 수 없다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L523).
 
@@ -119,7 +119,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 
 [snapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L166)은 잔고 목록·승인 대기 기록·마지막 승인 순번을 반환한다. [pendingOrders](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L177)는 한 마켓의 기록만 전체 순서에서 고른다. 둘 다 차단 여부를 먼저 확인한다.
 
-[immutableList](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L443)는 현재 목록을 복사한 뒤 수정 불가 목록으로 감싼다. 내부 map의 실시간 view를 내보내지 않으므로 이후 승인으로 예전 관찰값이 바뀌지 않는다. 후보·잔고·예약은 불변 값이고, 기존 원장도 분개 목록을 복사·보호한다.
+[immutableList](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L442)는 현재 목록을 복사한 뒤 수정 불가 목록으로 감싼다. 내부 map의 실시간 view를 내보내지 않으므로 이후 승인으로 예전 관찰값이 바뀌지 않는다. 후보·잔고·예약은 불변 값이고, 기존 원장도 분개 목록을 복사·보호한다.
 
 `BalanceKey(userId, assetId)`와 `OrderKey(marketId, orderId)`는 각각 두 필드다. 문자열을 콜론으로 이어붙인 키가 아니다. 따라서 `(a:b, c)`와 `(a, b:c)`가 섞이지 않는다. 서로 다른 마켓의 같은 주문 ID는 별개지만 같은 마켓의 주문 ID는 사용자 변경으로 재사용할 수 없다.
 
@@ -133,7 +133,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 
 모두 `OrderAdmissionStateTest`의 순수 메모리 도메인 테스트다. 실제 `OrderAdmissionCalculator → OrderReservationCalculator → BuyOrderFundingQuoteCalculator → TradingFeeReserveCalculator`를 사용한다. DB·HTTP·브로커·동시 실행은 없다. **아래 20개는 `@Test` 메서드 정의 수다. 실제 실행에서는 이 20개가 모두 통과했고, 테스트 안의 반복 입력은 별도 JUnit 테스트 수에 더하지 않는다.** 테스트 소스의 반복 입력은 별도로 적었다. 파라미터 테스트 어노테이션으로 독립 수집되는 사례는 없다.
 
-공통 준비는 [45행](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L45)과 [order/balance/admit helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L577)다. 기본 주문은 `user-1`, BTC-USDT, BUY LIMIT/GTC, 가격 100 USDT, 수량 3 BTC, 수수료 0이다. 시각은 고정된 `2026-10-16T00:00:00Z`, 기본 거래 ID는 `ledger-주문ID`다.
+공통 준비는 [45행](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L45)과 [order/balance/admit helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L576)다. 기본 주문은 `user-1`, BTC-USDT, BUY LIMIT/GTC, 가격 100 USDT, 수량 3 BTC, 수수료 0이다. 시각은 고정된 `2026-10-16T00:00:00Z`, 기본 거래 ID는 `ledger-주문ID`다.
 
 표시 단위는 **USDT scale 6, BTC scale 8**이다. 1,000 USDT=`1_000_000_000`, 가격 100 USDT=`100_000_000`, 3 BTC=`300_000_000`이다. SUI 예시도 테스트에서 base scale 8로 준비한다. 이는 테스트의 명시적 마켓 정의다.
 
@@ -432,12 +432,12 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 
 각 반복마다 새 객체를 만든다. 실패 입력은 `IllegalStateException("반영 중 실패")`과 `AssertionError("반영 중 Error")` 두 종류다. 이는 테스트가 우연히 실패한 assertion을 무시하는 구조가 아니라, 테스트가 의도적으로 던질 `Throwable` 객체를 준비한 것이다.
 
-- **Given:** USDT 1,000에서 기본 300 주문을 승인하고 직전 관찰값을 보관한다. [failAfterBalanceWrite](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L558)가 내부 balances map을 감싼다. 새 값을 실제 원본 map에 넣은 뒤 지정한 실패를 던지도록 준비한다.
+- **Given:** USDT 1,000에서 기본 300 주문을 승인하고 직전 관찰값을 보관한다. [failAfterBalanceWrite](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L557)가 내부 balances map을 감싼다. 새 값을 실제 원본 map에 넣은 뒤 지정한 실패를 던지도록 준비한다.
 - **When 1 / Then 1:** 신규 주문 `second`를 접수하면 `assertFailsWith<Throwable>`로 던짐을 받고 `assertSame`으로 지정한 바로 그 실패 객체인지 확인한다. `Accepted` 반환으로 끝나지 않으며 `isBlocked=true`다.
 - **When 2 / Then 2:** 신규 `third`, 기존 기본 주문의 재접수, `snapshot`, 마켓별 `pendingOrders` 네 호출 모두 `IllegalStateException`이다. 업무 중복 처리보다 차단 확인이 앞선다는 경계도 포함한다.
 - **Then — 이전 관찰값:** 실패 전에 받은 잔고는 사용 가능 700 USDT·예약 300 USDT, 대기 순번은 `[1]`, 마지막 순번은 1 그대로다. 실패 뒤 내부 최신 잔고가 롤백됐다는 assertion은 없다. 정상 조회를 차단하기 때문에 그 부분 상태를 정상 결과로 읽지 않는다.
 
-**근거:** [실패 두 종류·발생 호출·재사용 차단·이전 관찰값 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L447), [실제 쓰기 뒤 실패를 던지는 장치](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L566). 한 반영 위치의 통제된 실패를 확인하며 JVM 강제 종료·디스크 보존·복구 재개를 증명하지 않는다.
+**근거:** [실패 두 종류·발생 호출·재사용 차단·이전 관찰값 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L447), [실제 쓰기 뒤 실패를 던지는 장치](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L565). 한 반영 위치의 통제된 실패를 확인하며 JVM 강제 종료·디스크 보존·복구 재개를 증명하지 않는다.
 
 </details>
 
@@ -454,7 +454,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 
 - **질문:** ‘반영 전/반영 중 오류의 차이’, ‘마켓 사이의 공통 잔고’, ‘계산기와 상태 객체의 책임’ 중 어디를 더 자세히 볼까?
 - **사용자 실제 답변:** “반영 전 오류와 반영 중 오류의 차이”. 선택 이유는 별도로 말하지 않아 추측하지 않는다.
-- **AI 설명·근거:** 10번처럼 쓰기 전 거래 ID 충돌이면 이전 관찰값이 그대로이고 다음 정상 주문을 받을 수 있다. 20번은 실제 잔고 쓰기 직후 실패를 내므로 잔고만 바뀐 부분 상태가 가능하다. 원상 복구됐다고 약속하지 않고, 후속 접수·정상 조회를 차단해 그 상태를 계속 쓰지 못하게 한다. [제품 반영 경계](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163)와 [20번의 실제 쓰기 뒤 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L566)를 함께 읽는다.
+- **AI 설명·근거:** 10번처럼 쓰기 전 거래 ID 충돌이면 이전 관찰값이 그대로이고 다음 정상 주문을 받을 수 있다. 20번은 실제 잔고 쓰기 직후 실패를 내므로 잔고만 바뀐 부분 상태가 가능하다. 원상 복구됐다고 약속하지 않고, 후속 접수·정상 조회를 차단해 그 상태를 계속 쓰지 못하게 한다. [제품 반영 경계](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L163)와 [20번의 실제 쓰기 뒤 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L565)를 함께 읽는다.
 - **반영:** 첫 화면과 전체 흐름 3에서 이 차이를 강조했다. 이 답변은 설명할 주제의 선택이며 이해·검토·승인 완료로 표시하지 않는다.
 
 문답이 이어지면 10번과 20번의 구체적인 입력·이후 호출 결과를 나란히 보며 설명을 조정한다. 이 학습 문답을 구현 진행의 새 승인 절차로 만들지는 않는다.
