@@ -6,14 +6,14 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.reconciliation.LedgerReconciliationReport
 import com.exchange.core.ledger.reconciliation.LedgerReconciliationScope
 import com.exchange.core.ledger.reconciliation.ReservationHold
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.FundsLedgerProgress
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.MatchingFundsSettledAck
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.SettlementFact
-import com.exchange.core.trading.TradingMarketContext
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.funding.ledger.FundsLedgerProgress
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.protocol.result.SettlementFact
+import com.exchange.core.trading.request.topology.TradingMarketContext
 
 internal const val MAX_LEDGER_PAGE_ENTRIES = 32
 

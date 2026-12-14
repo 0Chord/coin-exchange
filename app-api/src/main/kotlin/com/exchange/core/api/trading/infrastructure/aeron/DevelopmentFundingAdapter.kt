@@ -20,14 +20,19 @@ import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayloa
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.ledger.opening.OpeningBalanceConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.AdmissionReply
-import com.exchange.core.trading.ExecuteAdmission
-import com.exchange.core.trading.ExecutionReply
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingRecoveryState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.request.execution.ExecutionReceipt
+import com.exchange.core.trading.request.execution.ExecutionReply
+import com.exchange.core.trading.request.execution.TradingInvariantViolation
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.runtime.TradingSnapshot
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.Publication
@@ -51,7 +56,7 @@ import java.util.concurrent.TimeUnit
 internal data class FundingObservation(
     val position: Long,
     /** 명시적 상태 관찰에서만 채운다. 일반 명령의 관찰은 누적 상태를 복사하지 않는다. */
-    val snapshot: TradingState.Snapshot?,
+    val snapshot: TradingSnapshot?,
     val result: DevelopmentBalanceResultPayload?,
     val failure: String? = null,
     val malformedMessages: Long = 0,
@@ -61,8 +66,8 @@ internal data class FundingObservation(
     val admissionResult: AdmissionResultPayload? = null,
     val appliedRole: String? = null,
     val executionSequence: Long? = null,
-    val executionCompletion: TradingState.Completion? = null,
-    val compactExecution: com.exchange.core.trading.ExecutionReceipt? = null,
+    val executionCompletion: TradingCompletion? = null,
+    val compactExecution: ExecutionReceipt? = null,
 )
 
 /** 확정 callback에서 같은 코어에 동기 적용하고, 이미 만든 결과의 전달만 재시도한다. */
@@ -77,7 +82,7 @@ internal class DevelopmentFundingAdapter(
     private var telemetry: TradingNodeTelemetry = TradingNodeTelemetry.NONE,
     private var telemetryNanoTime: NanoClock = SystemNanoClock.INSTANCE,
     private val snapshots: TradingSnapshotPersistence? = null,
-    private val boundedManifest: com.exchange.core.trading.TradingClusterManifest? = null,
+    private val boundedManifest: TradingClusterManifest? = null,
     private val trustedBoundedControl: Boolean = false,
     private val onFatal: (Throwable) -> Unit,
 ) : ClusteredService {
@@ -237,7 +242,7 @@ internal class DevelopmentFundingAdapter(
             var fundingResult: DevelopmentBalanceResultPayload? = null
             var admissionResult: AdmissionResultPayload? = null
             var executionSequence: Long? = null
-            var executionCompletion: TradingState.Completion? = null
+            var executionCompletion: TradingCompletion? = null
             val reply =
                 when (command) {
                     is Command.Funding -> {
@@ -367,11 +372,11 @@ internal class DevelopmentFundingAdapter(
 
         fun reply(
             code: String,
-            admission: com.exchange.core.trading.AdmissionReceipt? = null,
+            admission: com.exchange.core.trading.request.AdmissionReceipt? = null,
             epoch: Long? = null,
             retired: Long? = null,
         ) = BoundedTradingReply(decoded.correlationId, code, position, admission, epoch, retired)
-        var execution: com.exchange.core.trading.ExecutionReceipt? = null
+        var execution: ExecutionReceipt? = null
         var executionSequence: Long? = null
         val response =
             when {
@@ -479,11 +484,11 @@ internal class DevelopmentFundingAdapter(
                                 ) {
                                     reply("ACCOUNT_ALREADY_USED")
                                 } catch (
-                                    input: com.exchange.core.trading.TradingFundingInputException,
+                                    input: com.exchange.core.trading.request.TradingFundingInputException,
                                 ) {
                                     reply(input.reason.name)
                                 } catch (
-                                    _: com.exchange.core.trading.TradingCapacityException,
+                                    _: com.exchange.core.trading.request.TradingCapacityException,
                                 ) {
                                     reply("RETRYABLE_CAPACITY")
                                 }
@@ -504,10 +509,10 @@ internal class DevelopmentFundingAdapter(
                                         state.executePending(
                                             command.command,
                                             Instant.ofEpochMilli(timestamp),
-                                            callbackCapture ?: com.exchange.core.trading.TradingExecutionObserver.NONE,
+                                            callbackCapture ?: com.exchange.core.trading.runtime.TradingExecutionObserver.NONE,
                                         )
                                     }
-                                } catch (violation: com.exchange.core.trading.TradingInvariantViolation) {
+                                } catch (violation: TradingInvariantViolation) {
                                     if (state.isBlocked) throw violation
                                     state.quarantine(position, violation.reason.name)
                                     tradingReady = false
@@ -570,7 +575,7 @@ internal class DevelopmentFundingAdapter(
         session: ClientSession?,
         response: BoundedTradingReply?,
         sequence: Long?,
-        execution: com.exchange.core.trading.ExecutionReceipt?,
+        execution: ExecutionReceipt?,
     ) {
         val applied =
             FundingObservation(
@@ -660,7 +665,7 @@ internal class DevelopmentFundingAdapter(
     }
 
     /** callback과 doBackgroundWork 안에서만 읽는다. 반환값은 이후 업무 쓰기로 바뀌지 않는다. */
-    fun captureSnapshotOnServiceThread(): TradingState.Snapshot {
+    fun captureSnapshotOnServiceThread(): TradingSnapshot {
         check(this::serviceThread.isInitialized && Thread.currentThread() === serviceThread) { "상태 복사는 서비스 스레드에서만 가능합니다" }
         check(started) { "개발 자금 서비스가 준비되지 않았습니다" }
         check(!snapshotInProgress) { "영구 Snapshot 처리 중에는 상태 관찰을 미룹니다" }
@@ -779,8 +784,8 @@ internal class DevelopmentFundingAdapter(
                 AdmissionResultPayload.Reason.EXECUTION_CONTEXT_MISMATCH,
             )
         }
-        callbackCapture?.sequence = (result as? OrderAdmissionState.Result.Accepted)?.record?.sequence
-        if (!knownRequest && result is OrderAdmissionState.Result.Accepted) submitExecution(result.record.sequence)
+        callbackCapture?.sequence = (result as? AdmissionDecision.Accepted)?.record?.sequence
+        if (!knownRequest && result is AdmissionDecision.Accepted) submitExecution(result.record.sequence)
         return AdmissionResultPayload.from(command, result)
     }
 

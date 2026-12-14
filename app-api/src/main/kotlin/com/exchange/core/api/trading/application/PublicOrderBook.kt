@@ -1,11 +1,11 @@
 package com.exchange.core.api.trading.application
 
 import com.exchange.core.order.Side
-import com.exchange.core.trading.MatchingOrderDisposition
-import com.exchange.core.trading.MatchingOrderEffect
-import com.exchange.core.trading.MatchingOutcome
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.MatchingResultStream
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
 import java.math.BigInteger
 import java.util.Collections
 import java.util.TreeMap

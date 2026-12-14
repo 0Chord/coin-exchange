@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.history
 
-import com.exchange.core.trading.QueryFactsRecovery
-import com.exchange.core.trading.QueryRetentionConfiguration
+import com.exchange.core.trading.history.query.QueryFactsRecovery
+import com.exchange.core.trading.history.query.QueryRetentionConfiguration
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

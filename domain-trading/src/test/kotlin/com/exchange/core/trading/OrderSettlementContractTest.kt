@@ -28,6 +28,12 @@ import com.exchange.core.order.reservation.ReservedLimitBuy
 import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.settlement.InitialReservationValidationFailure
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.settlement.SettlementExecution
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -757,7 +763,10 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = { fees.add(it) },
+                    proof = { amount, ledger ->
+                        assertNull(ledger)
+                        fees.add(amount)
+                    },
                 ) { user, asset ->
                     balances.getValue(user to asset)
                 }
@@ -819,7 +828,6 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = null,
                     expectedTakerFee = expectedTakerFee,
                 ) { user, asset ->
                     byKey.getValue(user to asset)
@@ -838,7 +846,10 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = { fee = it },
+                    proof = { amount, ledger ->
+                        assertNull(ledger)
+                        fee = amount
+                    },
                     expectedTakerFee = expectedTakerFee,
                 ) { user, asset ->
                     byKey.getValue(user to asset)
@@ -854,7 +865,7 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = { error("invalid taker fee reached financial proof") },
+                    proof = { _, _ -> error("invalid taker fee reached financial proof") },
                     expectedTakerFee = Amount(expectedTakerFee.value + 1),
                 ) { user, asset -> byKey.getValue(user to asset) }
             }

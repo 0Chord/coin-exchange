@@ -2,8 +2,8 @@ package com.exchange.core.api.trading.infrastructure.codec
 
 import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerTransactionType
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

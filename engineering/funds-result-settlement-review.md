@@ -39,15 +39,15 @@
 
 | 코드 | 이번 책임 |
 | --- | --- |
-| [BoundedFundingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt) | `applyMatchingResult`가 검사→후보→반영을 조율. `matchingSettlementAck`는 비소비 누적 확인 조회. 통합 실행 전용 검사는 유지 |
-| [FundsResultSettlement](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsResultSettlement.kt) | 결과 수신 한도·응답·불변 receipt·유한 FIFO·정산/회수 경계와 복원 검사. 최종 거절의 균형 반환 분개 |
-| [MatchingInputValidation](../domain-trading/src/main/kotlin/com/exchange/core/trading/MatchingInputValidation.kt) | 매칭·자금이 공유하는 순수 전체 결과 검사. 자금에서 주문장을 생성하지 않음 |
-| [FundsDispatch](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsDispatch.kt) | 정산 종료의 활성 건수/bytes 회수, PENDING·RESTING과 전달 prefix의 복원 관계 |
-| [기존 정산 계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderSettlementCalculator.kt) | 현재 예약·잔고에서 복수 체결을 이어 계산. 이번에 정산 규칙을 다시 구현하지 않음 |
+| [BoundedFundingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt) | `applyMatchingResult`가 검사→후보→반영을 조율. `matchingSettlementAck`는 비소비 누적 확인 조회. 통합 실행 전용 검사는 유지 |
+| [FundsResultData](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultData.kt) | 결과 수신 한도·응답·불변 receipt·유한 FIFO·정산/회수 경계와 복원 검사. 최종 거절의 균형 반환 분개 |
+| [MatchingInputValidation](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/MatchingInputValidation.kt) | 매칭·자금이 공유하는 순수 전체 결과 검사. 자금에서 주문장을 생성하지 않음 |
+| [FundsDispatchData](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/dispatch/FundsDispatchData.kt) | 정산 종료의 활성 건수/bytes 회수, PENDING·RESTING과 전달 prefix의 복원 관계 |
+| [기존 정산 계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt) | 현재 예약·잔고에서 복수 체결을 이어 계산. 이번에 정산 규칙을 다시 구현하지 않음 |
 | [자금 snapshot codec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodec.kt) | v2의 금융·전달·정산 경계·receipt와 제한적 v1 읽기, 길이/체크섬·빈 owner 의미 검증 |
 | [공통 결과 snapshot codec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingResultSnapshotCodec.kt) | 매칭 결과 바이트 표현을 재사용. 기존 매칭 v1 필드 순서는 유지 |
 
-조립·복구 값의 연결은 [TradingRoleAssembly](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRoleAssembly.kt)와 [FundsRoleRecoveryState](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsRoleRecoveryState.kt)에 있다. 도메인에는 Aeron·Spring·Protobuf·파일 쓰기를 넣지 않았다.
+조립·복구 값의 연결은 [TradingRoleAssembly](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt)와 [FundsRoleRecoveryState](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/recovery/FundsRoleRecoveryState.kt)에 있다. 도메인에는 Aeron·Spring·Protobuf·파일 쓰기를 넣지 않았다.
 
 ## 정상 적용·중복·실패가 나뉘는 곳
 

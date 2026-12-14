@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingRun
 import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.archive.Archive
 import io.aeron.archive.ArchiveThreadingMode
 import io.aeron.archive.client.AeronArchive

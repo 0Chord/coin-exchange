@@ -3,9 +3,9 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

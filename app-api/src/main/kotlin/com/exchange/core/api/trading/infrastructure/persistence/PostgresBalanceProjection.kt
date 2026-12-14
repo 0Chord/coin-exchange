@@ -17,9 +17,9 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT
 import com.exchange.core.ledger.transaction.LedgerPostingSide.DEBIT
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.TradingIdentifiers
-import com.exchange.core.trading.TradingMarketContext
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.TradingMarketContext
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate

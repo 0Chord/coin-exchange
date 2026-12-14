@@ -3,14 +3,103 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultReceipt
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.funding.state.FundsResultStreamRecovery
+import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
+import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.TradingResourceLimits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class FundsResultRecoveryTest {
+    private fun pendingMarketBuy(f: FundsResultTestFixture): FundsRoleRecoveryState {
+        val owner = f.owner()
+        f.fund(owner, f.buyer, f.quote, 1_000)
+        owner.rotateEpoch(f.buyer, 0, 0)
+        val token = RequestToken(f.buyer, 0, 1, 1)
+        val intent = OrderIntent(f.a.marketId, 7, Side.BUY, OrderType.MARKET, TimeInForce.IOC, null, null, Amount(300))
+        val recorded = assertIs<AdmissionReply.Recorded>(owner.admit(token, intent, f.at))
+        assertEquals(1L, recorded.receipt.marketAdmissionSequence)
+        val stream = f.configuration.stream(f.a.marketId)
+        val dispatch = owner.pendingDispatch(stream, 1, 1, 1_048_576).entries.single()
+        f.match(f.matching(), dispatch)
+        owner.acknowledgeMatchingApplied(FundsMatchingAppliedAck(stream, 1, dispatch.context))
+        assertEquals(1L, owner.acknowledgeReceipts(f.buyer, 0, 1, 1).retiredThrough)
+        val original = owner.fundsRecoveryState()
+        val normal = f.owner(initialize = false)
+        normal.restoreFundsRecoveryState(original, f.calculator)
+        f.assertBalance(normal, f.buyer, f.quote, 700, 300)
+        return original
+    }
+
+    @Test
+    fun `최초 응답과 전달 원본을 정리한 뒤에도 복원할 시장가 예산이 예약과 다르면 차단한다`() {
+        val f = FundsResultTestFixture(marketProtectionBps = 1_000)
+        val original = pendingMarketBuy(f)
+        val live = original.financial.liveOrders.single()
+        val wrong = live.copy(order = live.order.copy(quoteBudget = Amount(301)))
+        val saved = replace(original, financial = financial(original.financial, live = listOf(wrong)))
+
+        val restored = f.owner(initialize = false)
+        assertFailsWith<IllegalArgumentException> { restored.restoreFundsRecoveryState(saved, f.calculator) }
+        assertTrue(restored.isBlocked)
+    }
+
+    @Test
+    fun `정산 순번을 모두 맞춰도 시장가 주문은 주문장에 남은 상태로 복원할 수 없다`() {
+        val f = FundsResultTestFixture(marketProtectionBps = 1_000)
+        val original = pendingMarketBuy(f)
+        val wrong =
+            original.financial.liveOrders
+                .single()
+                .copy(phase = LiveOrderPhase.RESTING)
+        val markets =
+            original.financial.markets.map {
+                if (it.marketId == f.a.marketId) it.copy(executedThrough = 1, pendingAdmissionSequences = emptyList()) else it
+            }
+        val results = requireNotNull(original.results)
+        val streams =
+            results.streams.map {
+                if (it.stream.marketId == f.a.marketId) FundsResultStreamRecovery(it.stream, 1, 1, 1, 1, 0, 0) else it
+            }
+        val saved =
+            replace(
+                original,
+                financial = financial(original.financial, live = listOf(wrong), markets = markets),
+                results = replace(results, streams = streams),
+            )
+
+        val restored = f.owner(initialize = false)
+        assertFailsWith<IllegalArgumentException> { restored.restoreFundsRecoveryState(saved, f.calculator) }
+        assertTrue(restored.isBlocked)
+    }
+
     @Test
     fun `부분 정산을 복원한 뒤 같은 결과와 다음 maker 체결을 이어 처리한다`() {
         val f = FundsResultTestFixture()
@@ -132,7 +221,7 @@ class FundsResultRecoveryTest {
         assertEquals(1L, progress.retiredThrough)
         assertEquals(1L, progress.retiredEngineSequence)
         assertEquals(2, progress.receiptEntries)
-        assertEquals(listOf(2L, 3L), saved.results!!.receipts.map { it.result.resultSequence })
+        assertEquals(listOf(2L, 3L), saved.results.receipts.map { it.result.resultSequence })
         val restored = f.owner(false).also { it.restoreFundsRecoveryState(saved, f.calculator) }
 
         val old = f.apply(restored, results.first(), f.at.plusSeconds(100))
@@ -161,14 +250,14 @@ class FundsResultRecoveryTest {
         assertEquals(listOf(f.b.marketId, f.a.marketId), saved.results!!.receipts.map { it.result.stream.marketId })
         assertEquals(
             1L,
-            saved.results!!
+            saved.results
                 .streams
                 .first()
                 .retiredThrough,
         )
         assertEquals(
             0L,
-            saved.results!!
+            saved.results
                 .streams
                 .last()
                 .retiredThrough,
@@ -215,10 +304,10 @@ class FundsResultRecoveryTest {
 
         val saved = owner.fundsRecoveryState()
         assertEquals(1, saved.results!!.receipts.size)
-        assertTrue(saved.results!!.receiptBytes <= f.resultLimits.maxReceiptBytes)
+        assertTrue(saved.results.receiptBytes <= f.resultLimits.maxReceiptBytes)
         assertEquals(
             2L,
-            saved.results!!
+            saved.results
                 .streams
                 .first()
                 .resultThrough,

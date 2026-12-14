@@ -25,7 +25,12 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.OrderAdmissionResult.Reason
+import com.exchange.core.trading.admission.AdmissionTransitionResult
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.admission.OrderAdmissionResult.Reason
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.Test

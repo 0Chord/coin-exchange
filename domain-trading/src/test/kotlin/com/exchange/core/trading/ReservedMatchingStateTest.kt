@@ -15,6 +15,27 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.MatchingResultValidation
+import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
+import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.ValidatedDispatch
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.protocol.result.MatchingResultCharge
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultReadStatus
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +48,47 @@ import kotlin.test.assertTrue
 
 class ReservedMatchingStateTest {
     private val f = MatchingIntakeTestFixture()
+
+    @Test
+    fun `최초 예약을 검사한 입력만 같은 호출의 매칭 결과 검증에서 재사용한다`() {
+        val configuration = f.configuration()
+        val owner = ReservedMatchingState(configuration).also { it.initialize() }
+        val input = f.input(1)
+        val original = ValidatedDispatch.from(configuration, input)
+        val result = assertNotNull(owner.apply(input).result)
+        MatchingResultValidation.requirePrepared(original, result)
+
+        val copy = ValidatedDispatch.from(configuration, input.copy())
+        assertFailsWith<IllegalStateException> { MatchingResultValidation.requirePrepared(copy, result) }
+        val damaged = input.copy(reservation = input.reservation.copy(remainingAmount = Amount(299)))
+        assertFailsWith<IllegalArgumentException> { ValidatedDispatch.from(configuration, damaged) }
+        MatchingResultValidation.requireResult(configuration, result)
+    }
+
+    @Test
+    fun `결과를 만든 뒤 생산자가 목록을 비워도 전송할 사건과 주문별 효과는 변하지 않는다`() {
+        val original = assertNotNull(f.owner().apply(f.input(1)).result)
+        val events = original.events.toMutableList()
+        val effects = original.effects.toMutableList()
+        val message =
+            MatchingResultEnvelope(
+                original.stream,
+                original.resultSequence,
+                original.input,
+                original.outcome,
+                original.reason,
+                original.engineSequenceBefore,
+                original.engineSequenceAfter,
+                events,
+                effects,
+            )
+        events.clear()
+        effects.clear()
+        assertEquals(original, message)
+        assertEquals(original.canonicalBytes, message.canonicalBytes)
+        assertFailsWith<UnsupportedOperationException> { (message.events as MutableList<*>).clear() }
+        assertFailsWith<UnsupportedOperationException> { (message.effects as MutableList<*>).clear() }
+    }
 
     @Test
     fun `빈 주문장에 대기 결과를 남기고 같은 입력은 최초 결과를 돌려준다`() {
@@ -515,8 +577,16 @@ class ReservedMatchingStateTest {
                             versionOne.events,
                             versionOne.effects.map { it.copy(origin = original) },
                         )
-                    val originalBytes = MatchingResultCharge.result(result, sizeResultIdWithoutString = false)
+                    val originalBytes =
+                        104L + 2 * Int.SIZE_BYTES +
+                            stream.marketId.value
+                                .encodeToByteArray()
+                                .size +
+                            result.resultId.encodeToByteArray().size + original.dispatchCanonicalBytes +
+                            result.events.sumOf(MatchingResultCharge::event) + result.effects.sumOf(MatchingResultCharge::effect)
+                    assertEquals(originalBytes, MatchingResultCharge.result(result, sizeResultIdWithoutString = false), result.resultId)
                     assertEquals(originalBytes, MatchingResultCharge.result(result, sizeResultIdWithoutString = true), result.resultId)
+                    assertEquals(originalBytes, MatchingResultCharge.result(result), result.resultId)
                 }
             }
         }

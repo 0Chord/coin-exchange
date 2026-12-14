@@ -16,6 +16,40 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.FundsResultReply
+import com.exchange.core.trading.funding.fundsResultReleaseTransaction
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.CancelCode
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.CancelReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.inbox.AckStatus
+import com.exchange.core.trading.request.inbox.EpochStatus
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,6 +59,36 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CancellationCoreFlowTest {
+    @Test
+    fun `마켓 추가 후 기존 마켓에 접수한 주문과 미결 취소를 복원해 한 번만 반환한다`() {
+        val fixture = FundsResultTestFixture(inputContractVersion = 2, firstMarketVersion = 6)
+        val funds = fixture.owner()
+        fixture.fund(funds, fixture.buyer, fixture.quote, 300)
+        val order = fixture.admit(funds, 1, quantity = 2)
+        assertEquals(6L, order.stream.configurationVersion)
+        val token = RequestToken(fixture.buyer, 0, 1, 2)
+        val intent = CancelIntent(fixture.a.marketId, order.order.orderId, 7)
+        val accepted = assertIs<CancelReply.Recorded>(funds.admitCancel(token, intent))
+        assertEquals(CancelCode.ACCEPTED, accepted.receipt.code)
+
+        val restored = fixture.owner(initialize = false)
+        restored.restoreFundsRecoveryState(funds.fundsRecoveryState(), fixture.calculator)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 100, 200)
+        val retry = assertIs<CancelReply.Recorded>(restored.admitCancel(token, intent))
+        assertFalse(retry.newlyRecorded)
+        assertEquals(accepted.receipt, retry.receipt)
+
+        val matching = fixture.matching()
+        val pending = restored.pendingDispatch(order.stream, 1, 2, 1_048_576).entries
+        assertEquals(2, pending.size)
+        for (input in pending) {
+            assertEquals(FundsResultStatus.APPLIED, fixture.apply(restored, fixture.match(matching, input)).status)
+        }
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 300)
+        assertFalse(assertIs<CancelReply.Recorded>(restored.admitCancel(token, intent)).newlyRecorded)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 300)
+    }
+
     @Test
     fun `C01 부분 체결 뒤 취소 확정은 남은 예약 200만 한 번 반환한다`() {
         val f = CancellationFixture()

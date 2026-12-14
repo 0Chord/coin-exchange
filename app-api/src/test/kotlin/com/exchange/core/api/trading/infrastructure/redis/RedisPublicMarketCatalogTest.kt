@@ -10,7 +10,7 @@ import com.exchange.core.api.trading.application.PublicMarketAccess
 import com.exchange.core.api.trading.application.PublicMarketCatalog
 import com.exchange.core.api.trading.application.PublicMarketCatalogRead
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.junit.jupiter.api.Test
 import org.testcontainers.containers.GenericContainer
 import tools.jackson.databind.json.JsonMapper

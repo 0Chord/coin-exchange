@@ -13,8 +13,8 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Aeron
 import io.aeron.AeronCounters
 import io.aeron.CommonContext

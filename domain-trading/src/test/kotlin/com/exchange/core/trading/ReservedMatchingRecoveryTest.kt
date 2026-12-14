@@ -4,6 +4,14 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.order.Side
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
+import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.execution.TradingLifecycle
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

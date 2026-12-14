@@ -64,21 +64,20 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.AdmissionReceipt
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.FundsRoleRecoveryState
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.SettlementFact
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingIdentifiers
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.SettlementFact
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import com.github.dockerjava.api.model.ExposedPort
 import io.aeron.ChannelUri
 import io.aeron.Image
@@ -2057,11 +2056,11 @@ class SplitFundsTradingHttpTest {
         cancelled: Long,
     ) {
         var last: HttpResponse<String>? = null
-        await("GTD $orderId 만료 $cancelled·반환 $financialStatus", { last?.body().orEmpty() }) {
+        await("GTD $orderId 만료 $cancelled·반환 $financialStatus", { "HTTP ${last?.statusCode()} ${last?.body()}" }) {
             val response = getQuery(http, url, orderId)
             last = response
-            val order = json.readTree(response.body())
-            response.statusCode() == 200 && order.path("timeInForce").asString() == "GTD" &&
+            val order = response.orderIfReady(orderId) ?: return@await false
+            order.path("timeInForce").asString() == "GTD" &&
                 order.path("state").asString() == "EXPIRED" && order.path("financialStatus").asString() == financialStatus &&
                 order.path("filledQuantity").longValue(-1) == filled && order.path("remainingQuantity").longValue(-1) == 0L &&
                 order.path("cancelledQuantity").longValue(-1) == cancelled
@@ -2242,12 +2241,12 @@ class SplitFundsTradingHttpTest {
         cancelled: Long,
     ) {
         var last: HttpResponse<String>? = null
-        await("지정가 FOK $orderId $state 체결 $filled·자동 취소 $cancelled·정산 $financialStatus", { last?.body().orEmpty() }) {
+        await("지정가 FOK $orderId $state 체결 $filled·자동 취소 $cancelled·정산 $financialStatus", { "HTTP ${last?.statusCode()} ${last?.body()}" }) {
             val response = getQuery(http, url, orderId)
             last = response
-            val order = json.readTree(response.body())
-            response.statusCode() == 200 &&
-                order.path("orderType").asString() == "LIMIT" && order.path("timeInForce").asString() == "FOK" &&
+            val order = response.orderIfReady(orderId) ?: return@await false
+            order.path("orderType").asString() == "LIMIT" &&
+                order.path("timeInForce").asString() == "FOK" &&
                 order.path("state").asString() == state && order.path("financialStatus").asString() == financialStatus &&
                 order.path("initialQuantity").longValue(-1) == 3L && order.path("filledQuantity").longValue(-1) == filled &&
                 order.path("remainingQuantity").longValue(-1) == 0L && order.path("cancelledQuantity").longValue(-1) == cancelled
@@ -2285,12 +2284,12 @@ class SplitFundsTradingHttpTest {
         financialStatus: String,
     ) {
         var last: HttpResponse<String>? = null
-        await("지정가 IOC $orderId 체결 1·자동 취소 2·정산 $financialStatus", { last?.body().orEmpty() }) {
+        await("지정가 IOC $orderId 체결 1·자동 취소 2·정산 $financialStatus", { "HTTP ${last?.statusCode()} ${last?.body()}" }) {
             val response = getQuery(http, url, orderId)
             last = response
-            val order = json.readTree(response.body())
-            response.statusCode() == 200 &&
-                order.path("orderType").asString() == "LIMIT" && order.path("timeInForce").asString() == "IOC" &&
+            val order = response.orderIfReady(orderId) ?: return@await false
+            order.path("orderType").asString() == "LIMIT" &&
+                order.path("timeInForce").asString() == "IOC" &&
                 order.path("state").asString() == "TERMINATED" && order.path("financialStatus").asString() == financialStatus &&
                 order.path("initialQuantity").longValue(-1) == 3L && order.path("filledQuantity").longValue(-1) == 1L &&
                 order.path("remainingQuantity").longValue(-1) == 0L && order.path("cancelledQuantity").longValue(-1) == 2L
@@ -2338,8 +2337,8 @@ class SplitFundsTradingHttpTest {
         await("시장가 $orderId 체결 $filled·정산 $financialStatus", { "마지막 응답 ${last?.statusCode()}: ${last?.body()}" }) {
             val response = getQuery(http, url, orderId)
             last = response
-            val body = json.readTree(response.body())
-            response.statusCode() == 200 && body.path("orderType").asString() == "MARKET" &&
+            val body = response.orderIfReady(orderId) ?: return@await false
+            body.path("orderType").asString() == "MARKET" &&
                 body.path("state").asString() == "TERMINATED" && body.path("filledQuantity").longValue() == filled &&
                 body.path("financialStatus").asString() == financialStatus
         }
@@ -7120,6 +7119,31 @@ class SplitFundsTradingHttpTest {
             HttpResponse.BodyHandlers.ofString(),
         )
 
+    private fun HttpResponse<String>.orderIfReady(expectedOrderId: String): JsonNode? {
+        val status = statusCode()
+        val payload = body()
+        val contentType = headers().firstValue("Content-Type").orElse("").substringBefore(';')
+        if (status == 503 && (payload.isBlank() || contentType == "text/html")) return null
+
+        assertEquals("application/json", contentType, "HTTP $status $payload")
+        val order = json.readTree(payload)
+        val code = order.path("code").asString()
+        if (status == 200) {
+            assertEquals("ORDER_FOUND", code, payload)
+            assertEquals("BTC-USDT", order.path("marketId").asString(), payload)
+            assertEquals(expectedOrderId, order.path("orderId").asString(), payload)
+            return order
+        }
+
+        when (status) {
+            202 -> assertEquals("QUERY_CATCHING_UP", code, payload)
+            404 -> assertEquals("ORDER_NOT_FOUND_AS_OF", code, payload)
+            503 -> assertTrue(code == "QUERY_NOT_READY" || code == "QUERY_UNAVAILABLE", payload)
+            else -> error("예상하지 못한 주문 조회 응답 HTTP $status $payload")
+        }
+        return null
+    }
+
     private fun awaitQueryStatus(
         harness: TradingHarness,
         http: HttpClient,
@@ -7206,10 +7230,10 @@ class SplitFundsTradingHttpTest {
             harness.funds.poll()
             val response = getQuery(http, url, orderId, minimum)
             last = response
-            val body = json.readTree(response.body())
-            response.statusCode() == 200 && body.path("state").asString() == state &&
-                body.path("filledQuantity").longValue() == filled && body.path("remainingQuantity").longValue() == remaining &&
-                body.path("cancelledQuantity").longValue() == cancelled && body.path("financialStatus").asString() == financialStatus &&
+            val body = response.orderIfReady(orderId) ?: return@await false
+            body.path("state").asString() == state &&
+                body.path("filledQuantity").longValue(-1) == filled && body.path("remainingQuantity").longValue(-1) == remaining &&
+                body.path("cancelledQuantity").longValue(-1) == cancelled && body.path("financialStatus").asString() == financialStatus &&
                 (pendingReason == null || body.path("pendingReason").asString() == pendingReason)
         }
         return checkNotNull(last)

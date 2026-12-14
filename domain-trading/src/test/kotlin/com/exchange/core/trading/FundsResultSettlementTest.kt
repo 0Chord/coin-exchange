@@ -10,6 +10,22 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -128,7 +144,7 @@ class FundsResultSettlementTest {
         )
         assertEquals(
             f.at,
-            before.results!!
+            before.results
                 .receipts
                 .last()
                 .appliedAt,
@@ -175,7 +191,7 @@ class FundsResultSettlementTest {
         )
         assertEquals(
             5L,
-            saved.results!!
+            saved.results
                 .streams
                 .first()
                 .settledEngineSequence,
@@ -358,7 +374,7 @@ class FundsResultSettlementTest {
             )
             assertEquals(
                 0L,
-                saved.results!!
+                saved.results
                     .streams
                     .first()
                     .settledEngineSequence,
@@ -566,7 +582,7 @@ class FundsResultSettlementTest {
         val result = f.match(matching, f.admit(owner, 1, quantity = 3))
         // 정상 승인·총량 상한으로는 만들 수 없는 손상을 테스트 내부에서만 주입한다.
         // 첫 maker 지급은 계산 가능하고 둘째 maker의 credit에서만 Long 범위를 넘는다.
-        val data = field(owner, "bounded")!!
+        val data = field(field(owner, "session")!!, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")
         val balances = field(data, "balances") as MutableMap<TradingBalanceKey, Balance>
@@ -594,7 +610,7 @@ class FundsResultSettlementTest {
         f.apply(owner, f.match(matching, f.admit(owner, 1, f.seller, Side.SELL)))
         val result = f.match(matching, f.admit(owner, 1))
         val before = owner.fundsRecoveryState()
-        val data = field(owner, "bounded")!!
+        val data = field(field(owner, "session")!!, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")
         val old = field(data, "balances") as Map<TradingBalanceKey, Balance>

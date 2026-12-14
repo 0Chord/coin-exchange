@@ -1,8 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.TradingSnapshot
 import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 
@@ -66,5 +67,5 @@ internal fun awaitAutomaticCompletion(
     error("승인 ${result.sequence} 자동 실행을 확인하지 못했습니다")
 }
 
-internal fun originalApprovalRecords(snapshot: TradingState.Snapshot): List<OrderAdmissionState.Record> =
-    snapshot.requests.mapNotNull { (it.result as? OrderAdmissionState.Result.Accepted)?.record }.distinctBy { it.sequence }
+internal fun originalApprovalRecords(snapshot: TradingSnapshot): List<AdmissionRecord> =
+    snapshot.requests.mapNotNull { (it.result as? AdmissionDecision.Accepted)?.record }.distinctBy { it.sequence }

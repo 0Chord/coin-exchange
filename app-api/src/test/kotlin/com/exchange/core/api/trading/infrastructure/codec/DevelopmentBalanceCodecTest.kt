@@ -7,7 +7,7 @@ import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceResult
-import com.exchange.core.trading.OrderAdmissionResult
+import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.google.protobuf.Descriptors
 import com.google.protobuf.Message
 import org.junit.jupiter.api.Test

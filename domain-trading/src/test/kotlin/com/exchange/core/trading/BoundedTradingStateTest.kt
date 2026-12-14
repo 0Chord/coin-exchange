@@ -24,6 +24,41 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
+import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.TradingFundingInputException
+import com.exchange.core.trading.request.TradingFundingRejection
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.request.execution.ExecutionReply
+import com.exchange.core.trading.request.execution.InitializationReceipt
+import com.exchange.core.trading.request.execution.TradingExecutionPhase
+import com.exchange.core.trading.request.execution.TradingIncident
+import com.exchange.core.trading.request.execution.TradingInvariantReason
+import com.exchange.core.trading.request.execution.TradingInvariantViolation
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.inbox.AckStatus
+import com.exchange.core.trading.request.inbox.EpochStatus
+import com.exchange.core.trading.request.inbox.TradingInboxSnapshot
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.runtime.TradingExecutionObserver
+import com.exchange.core.trading.runtime.TradingState
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.Test
@@ -36,6 +71,37 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class BoundedTradingStateTest {
+    @Test
+    fun `한도 모드는 이력 모드의 대기 목록 조회를 거절해도 거래를 계속한다`() {
+        val owner = state().also { it.initialize(manifest()) }
+        assertFailsWith<IllegalStateException> { owner.pendingOrders(btcMarket.marketId) }
+        assertFalse(owner.isBlocked)
+        assertEquals(TradingLifecycle.RUNNING, owner.lifecycle)
+        owner.progress()
+    }
+
+    @Test
+    fun `한도 모드는 이력 체크포인트 복원 요청을 거절하고 원래 상태를 유지한다`() {
+        val owner = state().also { it.initialize(manifest()) }
+        val previous = owner.progress()
+        val empty =
+            TradingCheckpoint(
+                balances = emptyList(),
+                usedBalances = emptyList(),
+                admissions = emptyList(),
+                reservations = emptyList(),
+                pendingAdmissionSequences = emptyList(),
+                completions = emptyList(),
+                lastAdmissionSequence = 0,
+                historyOrdinal = 0,
+                matching = MatchingCheckpoint(emptyList()),
+            )
+
+        assertFailsWith<IllegalStateException> { owner.restoreCheckpoint(empty) }
+        assertFalse(owner.isBlocked)
+        assertEquals(previous, owner.progress())
+    }
+
     private val btc = AssetId("BTC")
     private val sui = AssetId("SUI")
     private val usdt = AssetId("USDT")

@@ -127,7 +127,7 @@ MarketConfigurationUseCase → MarketConfigurationStore → PostgreSQL
 | [MarketConfigurationResponses](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationResponses.kt#L9) | 등록·상세·요약·페이지·오류 DTO를 관리한다. application 결과를 기존 응답 키로 명시적으로 변환한다. |
 | [MarketConfigurationRequestConverter](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRequestConverter.kt#L26) | 전체 HTTP 본문을 최대 65,537바이트만 읽어 한도를 검사하고, 엄격한 UTF-8과 Jackson 필드 읽기로 등록 DTO를 만든다. |
 | [MarketConfigurationHttpExceptionHandler](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L26) | 마켓 설정 API 패키지에만 적용되는 Advice다. JSON 응답 수용 조건과 입력·업무 오류의 HTTP 응답 변환을 모은다. |
-| [기존 ApiExceptionHandler](../app-api/src/main/kotlin/com/exchange/core/api/common/ApiExceptionHandler.kt#L27) | `HttpMediaTypeNotSupportedException`을 명시적으로 415로 반환한다. 기존 IllegalArgumentException 원인 매칭이 본문 형식 오류를 400으로 바꾸는 일을 막는다. |
+| [기존 ApiExceptionHandler (현재 테스트 구성)](../app-api/src/test/kotlin/com/exchange/core/api/common/ApiExceptionHandler.kt#L30) | `HttpMediaTypeNotSupportedException`을 명시적으로 415로 반환한다. 기존 IllegalArgumentException 원인 매칭이 본문 형식 오류를 400으로 바꾸는 일을 막는다. |
 | [MarketConfigurationUseCase](../app-api/src/main/kotlin/com/exchange/core/api/market/application/MarketConfigurationUseCase.kt#L7) | 공통 버전·크기·페이지 한도를 검사하고, 미존재를 명시적 오류로 바꾼다. |
 | [MarketConfigurationStore](../app-api/src/main/kotlin/com/exchange/core/api/market/application/port/MarketConfigurationStore.kt#L7) | 등록·상세·목록 저장 계약이다. HTTP나 JDBC 타입을 요구하지 않는다. |
 | [PostgresMarketConfigurationStore.register](../app-api/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L22) | 실제 DB 등록·경합·도메인 설정 내용 비교·최초 저장 지문 반환·커밋과 실패 분류를 맡는다. |
@@ -260,7 +260,7 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 새 market 코드를 기존 검사 대상에 포함시켜, HTTP가 저장소를 바로 호출하거나 UseCase가 JDBC에 묶이는 우회를 계속 감지하려는 변경이다. 검사 규칙을 완화하지 않았다.
 
 - [ProjectLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt#L34)는 `market/api`, `market/application`, `market/application/port`, `market/infrastructure/persistence`의 정확한 위치·역할을 등록한다. [NamingRules](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/NamingRules.kt#L220)는 이 영역의 Controller·UseCase·Store·HTTP 데이터 이름과 위치를 검사한다.
-- [ProductionBoundaryInputs](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionBoundaryInputs.kt#L24)는 Controller→UseCase와 공개 결과·오류 5개 타입을 연결한다. 공개 데이터도 application의 기술 의존 검사에 남겨, 결과 객체 안에 JDBC를 숨길 수 없게 한다. 일반 내부 업무 타입까지 HTTP 공개 데이터로 허용하지 않는다.
+- [ProductionBoundaryInputs](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionBoundaryInputs.kt#L28)는 Controller→UseCase와 공개 결과·오류 5개 타입을 연결한다. 공개 데이터도 application의 기술 의존 검사에 남겨, 결과 객체 안에 JDBC를 숨길 수 없게 한다. 일반 내부 업무 타입까지 HTTP 공개 데이터로 허용하지 않는다.
 - [ProductionScope](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt#L36)는 `MarketConfigurationStore`를 외부 포트로 등록한다. 핵심 타입이 사라지면 빈 검사 통과로 처리하지 않는다.
 - [NamingPlacementScopeTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementScopeTest.kt#L131)는 폴더 21개가 25개가 된 이유와 새 4개 경로·포트 구현 매핑을 검증한다. [NamingPlacementIntegrationTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementIntegrationTest.kt#L28)와 [NamingPlacementGradleScenario](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementGradleScenario.kt#L32)는 기존 검사기 예제의 준비 정책에도 새 UseCase 영역을 넣는다. 제품 동작 테스트를 추가한 변경은 아니다.
 
@@ -268,18 +268,18 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 
 구조 검사 준비에서는 축소된 fixture의 market 폴더 정책과 허용 package 목록 기대값을 보완했다. [NamingPlacementGradleAutomaticTest의 AUTO-26](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementGradleAutomaticTest.kt#L97)는 허용 package 기대값에 market 영역을 포함한다. 검사 제외나 위반 허용으로 실패를 숨긴 변경이 아니다. snapshot `11bb1f7`의 구조 검사 381개와 필수 운영 검사 P01~P09를 통과했다.
 
-[ProductionBoundaryInputsTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L107)의 새 메서드 6개는 다음을 검사한다.
+[ProductionBoundaryInputsTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L108)의 새 메서드 6개는 다음을 검사한다.
 
 | 메서드별 목적·위치 | 실제 확인 |
 | --- | --- |
-| [정상 HTTP→UseCase→포트](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L107) | 실제 제품과 새 예제 타입을 검사 대상에 포함하며 HTTP/application/이름 규칙 위반 없음 |
-| [HTTP의 저장·내부 업무 우회](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L141) | Store·Postgres 구현·일반 내부 업무 타입을 직접 참조한 위반 대상 집합이 정확히 일치 |
-| [UseCase의 JDBC·구현 참조](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L169) | Connection·Postgres 구현 직접 참조를 정확히 검출 |
-| [공개 결과·오류도 검사 포함](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L192) | 공개 5개 타입이 HTTP 데이터와 application 기술 의존 검사 양쪽에 포함 |
-| [공개 결과 안의 숨은 JDBC](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L203) | 결과 타입을 JDBC 참조가 있는 실제 바이트코드로 바꿔 Connection 위반 검출 |
-| [Store 공개 계약](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L231) | 새 Store가 ARCH06 검사 대상이며 계약 위반 없음 |
+| [정상 HTTP→UseCase→포트](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L108) | 실제 제품과 새 예제 타입을 검사 대상에 포함하며 HTTP/application/이름 규칙 위반 없음 |
+| [HTTP의 저장·내부 업무 우회](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L142) | Store·Postgres 구현·일반 내부 업무 타입을 직접 참조한 위반 대상 집합이 정확히 일치 |
+| [UseCase의 JDBC·구현 참조](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L170) | Connection·Postgres 구현 직접 참조를 정확히 검출 |
+| [공개 결과·오류도 검사 포함](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L193) | 공개 5개 타입이 HTTP 데이터와 application 기술 의존 검사 양쪽에 포함 |
+| [공개 결과 안의 숨은 JDBC](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L204) | 결과 타입을 JDBC 참조가 있는 실제 바이트코드로 바꿔 Connection 위반 검출 |
+| [Store 공개 계약](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L261) | 새 Store가 ARCH06 검사 대상이며 계약 위반 없음 |
 
-기존 [포트 누락 사례](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L633)에도 새 Store를 추가했다. 위반 예제가 검출되면 검사기 테스트가 통과하는 것이며, 이것만으로 DB·HTTP 동작까지 증명하지 않는다.
+기존 [포트 누락 사례](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L663)에도 새 Store를 추가했다. 위반 예제가 검출되면 검사기 테스트가 통과하는 것이며, 이것만으로 DB·HTTP 동작까지 증명하지 않는다.
 
 집중 테스트를 재실행하려면 Docker가 동작하는 환경에서 다음을 사용한다.
 

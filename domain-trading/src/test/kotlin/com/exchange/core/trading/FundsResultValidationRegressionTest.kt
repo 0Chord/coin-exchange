@@ -3,6 +3,12 @@ package com.exchange.core.trading
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

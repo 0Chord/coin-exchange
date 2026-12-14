@@ -13,10 +13,10 @@ import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.SettledTrade
-import com.exchange.core.trading.SettlementFact
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.protocol.result.SettledTrade
+import com.exchange.core.trading.protocol.result.SettlementFact
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

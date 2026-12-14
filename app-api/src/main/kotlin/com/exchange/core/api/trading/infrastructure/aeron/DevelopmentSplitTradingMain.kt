@@ -1,16 +1,16 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsDispatchLimits
-import com.exchange.core.trading.MarketMatchingIntakeLimits
-import com.exchange.core.trading.MatchingIntakeLimits
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketAssignment
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingRoleDeclaration
-import com.exchange.core.trading.TradingRoleTopology
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.aeron.admissionBookForTest
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -12,8 +13,13 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
+import com.exchange.core.trading.runtime.AdmissionSnapshot
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertContentEquals
@@ -422,7 +428,7 @@ class DevelopmentBalanceProtocolFlowTest {
     }
 
     private fun assertOpening(
-        record: OrderAdmissionState.PreparationRecord,
+        record: BalancePreparationRecord,
         command: DevelopmentBalanceCommandPayload,
     ) {
         val transaction = record.transaction
@@ -441,7 +447,7 @@ class DevelopmentBalanceProtocolFlowTest {
     }
 
     /** 후보·원장·기록의 객체 동일성 대신 원본과 모든 의미 필드를 비교한다. */
-    private fun snapshotValues(snapshot: OrderAdmissionState.Snapshot): List<Any> =
+    private fun snapshotValues(snapshot: AdmissionSnapshot): List<Any> =
         listOf(
             snapshot.balances,
             snapshot.pendingOrders.map(::recordValues),
@@ -450,7 +456,7 @@ class DevelopmentBalanceProtocolFlowTest {
             snapshot.preparations.map { listOf(it.result, transactionValues(it.transaction)) },
         )
 
-    private fun requestValues(request: OrderAdmissionState.RequestRecord): List<Any> =
+    private fun requestValues(request: AdmissionRequestRecord): List<Any> =
         listOf(
             request.requestId,
             request.order,
@@ -459,12 +465,12 @@ class DevelopmentBalanceProtocolFlowTest {
             request.ledgerTransactionId,
             request.occurredAt,
             when (val result = request.result) {
-                is OrderAdmissionState.Result.Accepted -> recordValues(result.record)
-                is OrderAdmissionState.Result.Rejected -> result
+                is AdmissionDecision.Accepted -> recordValues(result.record)
+                is AdmissionDecision.Rejected -> result
             },
         )
 
-    private fun recordValues(record: OrderAdmissionState.Record): List<Any> =
+    private fun recordValues(record: AdmissionRecord): List<Any> =
         record.candidate.let { candidate ->
             listOf(
                 record.sequence,
@@ -492,12 +498,13 @@ class DevelopmentBalanceProtocolFlowTest {
         state: OrderAdmissionState,
         failure: Throwable,
     ) {
-        val field = OrderAdmissionState::class.java.getDeclaredField("preparations").apply { isAccessible = true }
+        val book = state.admissionBookForTest()
+        val field = book.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
 
         @Suppress("UNCHECKED_CAST")
-        val original = field.get(state) as MutableMap<Any, Any>
+        val original = field.get(book) as MutableMap<Any, Any>
         field.set(
-            state,
+            book,
             object : MutableMap<Any, Any> by original {
                 override fun put(
                     key: Any,

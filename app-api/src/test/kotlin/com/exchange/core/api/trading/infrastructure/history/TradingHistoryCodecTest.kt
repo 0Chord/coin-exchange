@@ -3,9 +3,9 @@ package com.exchange.core.api.trading.infrastructure.history
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingHistoryValues
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.TradingHistoryValues
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -56,13 +56,13 @@ class TradingHistoryCodecTest {
     }
 
     @Test
-    fun `eager full frames reject copied nonpositive admission sequences before encoding`() {
+    fun `eager full frames reject nonpositive admission sequences before encoding`() {
         val fixture = TradingHistoryFixture().apply { completedTrade() }
         val invalid =
             fixture.batches
                 .mapNotNull { it.admission }
                 .first()
-                .copy(sequence = 0)
+                .withInvalidSequence()
         assertFailsWith<IllegalStateException> { codec.encodeAdmission(invalid) }
         val original = fixture.batches.mapNotNull { it.request }.first()
         val request =
@@ -73,7 +73,7 @@ class TradingHistoryCodecTest {
                 original.feePolicySnapshot,
                 original.ledgerTransactionId,
                 original.occurredAt,
-                OrderAdmissionState.Result.Accepted(invalid),
+                AdmissionDecision.Accepted(invalid),
             )
         assertFailsWith<IllegalStateException> { codec.encodeRequest(request) }
     }
@@ -86,7 +86,7 @@ class TradingHistoryCodecTest {
             batch.request?.let { request ->
                 val full = codec.encodeRequest(request)
                 assertContentEquals(full, codec.encodeRequest(codec.decodeStoredRequest(full) { error("unexpected reference") }))
-                if (request.result is OrderAdmissionState.Result.Accepted) {
+                if (request.result is AdmissionDecision.Accepted) {
                     val referenced = codec.encodeReferencedRequest(request)
                     assertEquals(7, ByteBuffer.wrap(referenced).getInt(8))
                     assertTrue(referenced.size < full.size)
@@ -211,7 +211,7 @@ class TradingHistoryCodecTest {
                 fixture.policy,
                 "ledger\uDC00",
                 fixture.time,
-                OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER),
+                AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER),
             )
         val restored = codec.decodeRequest(codec.encodeRequest(request))
         assertEquals(request.requestId, restored.requestId)

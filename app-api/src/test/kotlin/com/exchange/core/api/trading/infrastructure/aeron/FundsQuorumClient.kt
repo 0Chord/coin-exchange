@@ -11,8 +11,8 @@ import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
 import java.nio.file.Path

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

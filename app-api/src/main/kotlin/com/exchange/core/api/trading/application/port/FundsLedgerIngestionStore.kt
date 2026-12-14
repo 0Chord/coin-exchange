@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.application.port
 
-import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 
 internal interface FundsLedgerIngestionStore {
     /** 비어 있는 원장으로 시작할 수 있을 때만 null을 반환한다. */

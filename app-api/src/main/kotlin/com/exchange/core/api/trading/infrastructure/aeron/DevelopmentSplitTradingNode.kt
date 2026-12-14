@@ -2,9 +2,9 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsArchiveFacts
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.state.FundsArchiveFacts
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Aeron
 import io.aeron.Counter
 import io.aeron.archive.Archive

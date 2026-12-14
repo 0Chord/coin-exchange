@@ -61,7 +61,7 @@ WAS는 주문·취소와 조회의 진입점입니다. 거래 상태는 자금·
 
 [![자금·매칭 Archive의 확정 입력이 조회 반영으로, 매칭 Archive가 별도로 호가 작업을 거쳐 WAS 메모리로 향한다](.github/assets/archive-query-flow.svg)](.github/assets/archive-query-flow.svg)
 
-Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회에 사용합니다. 공개 호가는 매칭 로그를 따로 따라가는 작업이 WAS 메모리에 공개합니다. 조회의 최신성은 각 작업의 반영 위치에 따라 달라집니다. 이 구성을 검증한 3+3노드 시험은 단일 마켓에서 실행했습니다. [Archive 모드 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L406) · [조회 반영의 상세 설계](engineering/exchange-architecture-lld.md#조회-반영과-응답)
+Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회에 사용합니다. 공개 호가는 매칭 로그를 따로 따라가는 작업이 WAS 메모리에 공개합니다. 조회의 최신성은 각 작업의 반영 위치에 따라 달라집니다. 이 구성을 검증한 3+3노드 시험은 단일 마켓에서 실행했습니다. [Archive 모드 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3178) · [조회 반영의 상세 설계](engineering/exchange-architecture-lld.md#조회-반영과-응답)
 
 #### 클러스터 내부
 
@@ -90,7 +90,7 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 #### 주문 접수부터 정산 조회까지
 
-바로 체결될 수 있는 지정가 주문 한 건의 예입니다. 접수 응답 전달과 내부 주문 전달은 각각 진행됩니다. 연결한 HTTP 시험은 기본 조회 수집 모드에서 정산 반영 뒤의 주문 상태를 확인합니다. [실제 HTTP 후속 체결 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1204)
+바로 체결될 수 있는 지정가 주문 한 건의 예입니다. 접수 응답 전달과 내부 주문 전달은 각각 진행됩니다. 연결한 HTTP 시험은 기본 조회 수집 모드에서 정산 반영 뒤의 주문 상태를 확인합니다. [실제 HTTP 후속 체결 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3982)
 
 [![주문 접수, 매칭과 정산, PostgreSQL 반영과 HTTP 조회의 세 시퀀스](.github/assets/order-lifecycle.svg)](.github/assets/order-lifecycle.svg)
 
@@ -100,7 +100,7 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 #### 부분 체결 후 잔량 취소
 
-매도 3개를 접수하고, 1개가 체결된 뒤 남은 2개를 취소하는 실제 HTTP 시험입니다. 이 사례의 가격은 개당 100이고 수수료는 0입니다. [시험 코드](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L951)
+매도 3개를 접수하고, 1개가 체결된 뒤 남은 2개를 취소하는 실제 HTTP 시험입니다. 이 사례의 가격은 개당 100이고 수수료는 0입니다. [시험 코드](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3726)
 
 매도 자산의 **사용 가능 / 예약** 잔액은 다음과 같이 바뀝니다.
 
@@ -123,7 +123,7 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 [![현물 거래 패키지 구조. app-api의 config와 trading은 같은 깊이에 있고, trading에는 api·application.port·infrastructure가 있습니다. 별도 도메인 모듈에는 trading·matching·order·fee·ledger·common 패키지가 있습니다.](.github/assets/trading-package-layout.svg)](.github/assets/trading-package-layout.svg)
 
-`config`에서 UseCase에 Gateway와 저장소 구현체를 연결합니다. `domain-trading`은 역할 설정에 따라 자금·매칭 상태를 조립합니다. [현물 거래 패키지](app-api/src/main/kotlin/com/exchange/core/api/trading) · [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config) · [거래 노드 진입점](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt) · [역할별 상태 조립](domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRoleAssembly.kt#L98)
+`config`에서 UseCase에 Gateway와 저장소 구현체를 연결합니다. `domain-trading`은 역할 설정에 따라 자금·매칭 상태를 조립합니다. [현물 거래 패키지](app-api/src/main/kotlin/com/exchange/core/api/trading) · [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config) · [거래 노드 진입점](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt) · [역할별 상태 조립](domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt#L22)
 
 #### 모듈 의존성
 
@@ -133,20 +133,20 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 `app-api`가 HTTP·Aeron·PostgreSQL을 연결하고, `domain-trading`은 주문·매칭·수수료·원장 규칙을 조합합니다. [app-api Gradle 선언](app-api/build.gradle.kts#L47) · [domain-trading Gradle 선언](domain-trading/build.gradle.kts#L18)
 
-`architecture-tests`는 Gradle의 직접 선언과 컴파일된 코드의 참조 방향을 검사합니다. `benchmark-jmh`는 거래 규칙의 성능을 측정합니다. [아키텍처 검사](architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt#L101) · [CI](.github/workflows/build-and-test.yml#L42) · [벤치마크](benchmark-jmh/README.md)
+`architecture-tests`는 Gradle의 직접 선언과 컴파일된 코드의 참조 방향을 검사합니다. `benchmark-jmh`는 거래 규칙의 성능을 측정합니다. [아키텍처 검사](architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt#L107) · [CI](.github/workflows/build-and-test.yml#L42) · [벤치마크](benchmark-jmh/README.md)
 
 #### 주문과 조회의 추상화
 
 **주문·취소 POST**
 
-1. [`BoundedTradingOrderController`](app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L21)가 HTTP 입력과 응답을 맡습니다. [`BoundedTradingOrderUseCase`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/BoundedTradingOrderUseCase.kt#L71)는 현재 `BoundedTradingOrderGateway`에 위임합니다.
-2. [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L54)이 Gateway 계약에 `BoundedAeronGateway`를 연결합니다. Gateway는 대기열과 미응답 요청 한도를 관리하고 응답을 원래 요청에 연결합니다. `SplitFundsGatewayTransport`가 Aeron 세션과 전송 형식을 맡습니다. [Gateway 구현](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGateway.kt#L104) · [Transport](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsGatewayTransport.kt#L200)
-3. 거래 노드의 [`SplitTradingClusterAdapter`](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L189)가 커밋된 명령을 역할별 상태에 전달합니다. 금액을 예약하거나 주문장을 변경하는 판단은 [`BoundedFundingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt#L140)와 [`ReservedMatchingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L74)가 맡습니다.
+1. [`BoundedTradingOrderController`](app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L27)가 HTTP 입력과 응답을 맡습니다. [`BoundedTradingOrderUseCase`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/BoundedTradingOrderUseCase.kt#L77)는 현재 `BoundedTradingOrderGateway`에 위임합니다.
+2. [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L77)이 Gateway 계약에 `BoundedAeronGateway`를 연결합니다. Gateway는 대기열과 미응답 요청 한도를 관리하고 응답을 원래 요청에 연결합니다. `SplitFundsGatewayTransport`가 Aeron 세션과 전송 형식을 맡습니다. [Gateway 구현](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGateway.kt#L183) · [Transport](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsGatewayTransport.kt#L127)
+3. 거래 노드의 [`SplitTradingClusterAdapter`](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L300)가 커밋된 명령을 역할별 상태에 전달합니다. 금액을 예약하거나 주문장을 변경하는 판단은 [`BoundedFundingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)와 [`ReservedMatchingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L74)가 맡습니다.
 
 **주문·체결 GET과 조회 반영**
 
 - [`OrderQueryUseCase`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L40)는 [`OrderQueryStore`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/port/OrderQueryStore.kt#L13)를 통해 주문을 읽고 조회 준비 상태와 반영 순번을 판정합니다. [`PostgresOrderQueryStore`](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryStore.kt#L34)가 SQL을 맡습니다. 체결 목록의 조회 상태·체결·정산 반영은 UseCase의 읽기 전용 `REPEATABLE_READ` 트랜잭션에서 함께 읽습니다. [트랜잭션 선언](app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L93)
-- Archive 모드의 WAS는 재생 전용 상태를 만들어 거래 노드와 **같은 명령 적용 코드**로 접수·체결·정산 정보를 다시 계산합니다. 조회 반영 작업은 그 결과를 PostgreSQL에 저장하고, 공개 호가 작업은 별도로 WAS 메모리를 갱신합니다. [Archive 명령 재생](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveProjection.kt#L57) · [조회 반영과 DB 복구](engineering/exchange-architecture-lld.md#조회-반영과-응답)
+- Archive 모드의 WAS는 재생 전용 상태를 만들어 거래 노드와 **같은 명령 적용 코드**로 접수·체결·정산 정보를 다시 계산합니다. 조회 반영 작업은 그 결과를 PostgreSQL에 저장하고, 공개 호가 작업은 별도로 WAS 메모리를 갱신합니다. [Archive 명령 재생](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveProjection.kt#L134) · [조회 반영과 DB 복구](engineering/exchange-architecture-lld.md#조회-반영과-응답)
 
 #### 상태와 재시도
 
@@ -162,8 +162,8 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 | --- | --- |
 | 두 마켓에서 같은 잔고를 동시에 사용 | 가용액 1,000에 대해 600과 500을 동시에 예약 요청했을 때 한 건만 승인됐습니다. 자금 3노드와 매칭 클러스터 두 개를 각각 3노드로 구성했습니다. [공유 자금 검증](https://github.com/0Chord/coin-exchange/pull/185) |
 | 매칭·자금 리더 교체와 자금 과반 상실 | 한 매칭 리더가 중단돼도 공통 자금이 정상인 동안 다른 마켓은 거래를 이어갔습니다. 자금 리더 교체 후 같은 요청에 최초 접수 결과를 반환했고, 자금 과반을 잃은 구간에는 새 예약 확정이 차단됐습니다. [매칭 리더](https://github.com/0Chord/coin-exchange/pull/186) · [자금 리더](https://github.com/0Chord/coin-exchange/pull/187) · [과반 상실](https://github.com/0Chord/coin-exchange/pull/188) |
-| WAS 기동 후 PostgreSQL 중단 | 자금 3노드·매칭 3노드와 `sync=2`에서 DB가 멈춘 동안에도 HTTP 접수·정산과 공개 호가 갱신을 확인했습니다. 매칭 리더 교체와 DB 복구 뒤 고유 정산 ID 9개, 연속 원장 24묶음을 대조했고, 두 클러스터와 WAS를 재시작한 뒤에도 DB 반영 결과가 같았습니다. [복구 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L583) |
-| 자금·매칭 재시작 | 양쪽 역할의 스냅샷을 남기고 이후 명령까지 처리한 뒤, 같은 기록으로 재시작해 상태와 처리 위치를 대조했습니다. [스냅샷 복원 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L2095) |
+| WAS 기동 후 PostgreSQL 중단 | 자금 3노드·매칭 3노드와 `sync=2`에서 DB가 멈춘 동안에도 HTTP 접수·정산과 공개 호가 갱신을 확인했습니다. 매칭 리더 교체와 DB 복구 뒤 고유 정산 ID 9개, 연속 원장 24묶음을 대조했고, 두 클러스터와 WAS를 재시작한 뒤에도 DB 반영 결과가 같았습니다. [복구 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3178) |
+| 자금·매칭 재시작 | 양쪽 역할의 스냅샷을 남기고 이후 명령까지 처리한 뒤, 같은 기록으로 재시작해 상태와 처리 위치를 대조했습니다. [스냅샷 복원 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L5070) |
 
 [DB 중단부터 조회 재개까지 시퀀스](engineering/exchange-architecture-lld.md#장애에서-이어가는-흐름)
 

@@ -30,8 +30,8 @@ import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandlePr
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.cluster.ClusterMember
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty

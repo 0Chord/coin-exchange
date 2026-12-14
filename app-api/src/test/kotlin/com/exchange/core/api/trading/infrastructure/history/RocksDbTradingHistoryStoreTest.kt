@@ -6,12 +6,14 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.PreparedTradingHistoryBatch
-import com.exchange.core.trading.TradingHistoryBatch
-import com.exchange.core.trading.TradingHistoryStore
-import com.exchange.core.trading.TradingHistoryValues
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.TradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryStore
+import com.exchange.core.trading.history.TradingHistoryStore.PreparedTradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryValues
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.rocksdb.FlushOptions
@@ -125,9 +127,9 @@ class RocksDbTradingHistoryStoreTest {
         val fixture = TradingHistoryFixture()
         fixture.funding("seller", "BTC", 10)
         fixture.funding("buyer", "KRW", 100_000)
-        val maker = (fixture.admit("maker", "seller", Side.SELL, 3) as OrderAdmissionState.Result.Accepted).record
+        val maker = (fixture.admit("maker", "seller", Side.SELL, 3) as AdmissionDecision.Accepted).record
         fixture.execute(maker)
-        val first = (fixture.admit("first", "buyer", Side.BUY, 1) as OrderAdmissionState.Result.Accepted).record
+        val first = (fixture.admit("first", "buyer", Side.BUY, 1) as AdmissionDecision.Accepted).record
         fixture.execute(first)
         val partialMaker =
             fixture.state
@@ -136,7 +138,7 @@ class RocksDbTradingHistoryStoreTest {
                 .single { it.orderId == maker.candidate.order.orderId }
         assertEquals(2L, requireNotNull(partialMaker.remainingQuantity).value)
         assertEquals(OrderReservationStatus.ACTIVE, partialMaker.status)
-        val second = (fixture.admit("second", "buyer", Side.BUY, 2) as OrderAdmissionState.Result.Accepted).record
+        val second = (fixture.admit("second", "buyer", Side.BUY, 2) as AdmissionDecision.Accepted).record
         fixture.execute(second)
         val finalMaker =
             fixture.state
@@ -183,9 +185,9 @@ class RocksDbTradingHistoryStoreTest {
             fixture.funding("seller", "BTC", 1_000)
             fixture.funding("buyer", "KRW", 10_000_000)
             repeat(20) { index ->
-                val maker = (fixture.admit("sell-$index", "seller", Side.SELL) as OrderAdmissionState.Result.Accepted).record
+                val maker = (fixture.admit("sell-$index", "seller", Side.SELL) as AdmissionDecision.Accepted).record
                 fixture.execute(maker)
-                val taker = (fixture.admit("buy-$index", "buyer", Side.BUY) as OrderAdmissionState.Result.Accepted).record
+                val taker = (fixture.admit("buy-$index", "buyer", Side.BUY) as AdmissionDecision.Accepted).record
                 fixture.execute(taker)
             }
             assertEquals(fixture.batches.last().ordinal, store.flush())
@@ -249,10 +251,10 @@ class RocksDbTradingHistoryStoreTest {
     }
 
     @Test
-    fun `derived admission and full accepted request reject copied nonpositive sequences before publication`() {
+    fun `derived admission and full accepted request reject nonpositive sequences before publication`() {
         val fixture = TradingHistoryFixture().apply { completedTrade() }
         val original = fixture.batches.mapNotNull { it.admission }.first()
-        val invalid = original.copy(sequence = 0)
+        val invalid = original.withInvalidSequence()
         val request = fixture.batches.mapNotNull { it.request }.first()
         for (requestOnly in listOf(false, true)) {
             val store = RocksDbTradingHistoryStore.createRebuildableIndex(directory.resolve("invalid-sequence-$requestOnly"), limits)
@@ -268,7 +270,7 @@ class RocksDbTradingHistoryStoreTest {
                                 request.feePolicySnapshot,
                                 request.ledgerTransactionId,
                                 request.occurredAt,
-                                OrderAdmissionState.Result.Accepted(invalid),
+                                AdmissionDecision.Accepted(invalid),
                             ),
                     )
                 } else {
@@ -425,7 +427,7 @@ class RocksDbTradingHistoryStoreTest {
                     val db = privateField<RocksDB>(store, "database")
                     for (batch in fixture.batches) {
                         batch.request?.let {
-                            val expectedKind = if (it.result is OrderAdmissionState.Result.Accepted) 7 else 1
+                            val expectedKind = if (it.result is AdmissionDecision.Accepted) 7 else 1
                             assertEquals(expectedKind, ByteBuffer.wrap(assertNotNull(db.get(dataKey(1, batch.ordinal)))).getInt(8))
                         }
                         batch.completion?.let {
@@ -450,7 +452,7 @@ class RocksDbTradingHistoryStoreTest {
         val different =
             TradingHistoryFixture().apply {
                 funding("seller", "BTC", 200)
-                execute((admit("sell", "seller", Side.SELL) as OrderAdmissionState.Result.Accepted).record)
+                execute((admit("sell", "seller", Side.SELL) as AdmissionDecision.Accepted).record)
             }
         val request = different.batches.mapNotNull { it.request }.single()
         val completion = different.batches.mapNotNull { it.completion }.single()
@@ -721,7 +723,7 @@ class RocksDbTradingHistoryStoreTest {
             val fixture = TradingHistoryFixture(store)
             fixture.funding("seller", "BTC", 100)
             fixture.funding("buyer", "KRW", 100_000)
-            var original: com.exchange.core.trading.TradingState.Completion? = null
+            var original: com.exchange.core.trading.history.TradingCompletion? = null
             repeat(40) { index ->
                 for ((side, user) in listOf(Side.SELL to "seller", Side.BUY to "buyer")) {
                     val id = "$user-$index"
@@ -733,7 +735,7 @@ class RocksDbTradingHistoryStoreTest {
                             fixture.policy,
                             "reserve-$id",
                             fixture.time,
-                        ) as OrderAdmissionState.Result.Accepted
+                        ) as AdmissionDecision.Accepted
                     val completion = fixture.state.executePending(accepted.record.sequence, fixture.time.plusNanos(index.toLong()))
                     if (original == null) original = completion
                 }
@@ -760,7 +762,7 @@ class RocksDbTradingHistoryStoreTest {
                     fixture.policy.copy(scheduleVersion = 99),
                     "unused-ledger",
                     fixture.time.plusSeconds(999),
-                ) as OrderAdmissionState.Result.Accepted
+                ) as AdmissionDecision.Accepted
             assertEquals(1L, duplicate.record.sequence)
             assertEquals(fixture.policy, duplicate.record.candidate.feePolicySnapshot)
             assertEquals(before.balances, fixture.state.snapshot().balances)
@@ -980,7 +982,7 @@ class RocksDbTradingHistoryStoreTest {
         fixture: TradingHistoryFixture,
         user: String,
         requestId: String,
-    ): OrderAdmissionState.RequestRecord =
+    ): AdmissionRequestRecord =
         TradingHistoryValues.requestRecord(
             requestId,
             fixture.order("order-$requestId", user, Side.BUY),
@@ -988,7 +990,7 @@ class RocksDbTradingHistoryStoreTest {
             fixture.policy,
             "ledger-$requestId",
             fixture.time,
-            OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER),
+            AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER),
         )
 
     private fun dataKey(

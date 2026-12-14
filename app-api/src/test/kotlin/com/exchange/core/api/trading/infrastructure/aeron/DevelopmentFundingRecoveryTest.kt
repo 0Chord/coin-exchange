@@ -12,7 +12,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingSnapshot
 import io.aeron.Aeron
 import io.aeron.Image
 import io.aeron.cluster.ClusterControl
@@ -187,7 +187,7 @@ class DevelopmentFundingRecoveryTest {
     fun `확정 승인 뒤 내부 제출 전에 중단되면 Archive 재생이 대기 실행을 다시 생성한다`() {
         val config = config().copy(resultTimeoutMs = 300)
         val interruptSubmission = AtomicBoolean()
-        val interruptedState = AtomicReference<TradingState.Snapshot?>()
+        val interruptedState = AtomicReference<TradingSnapshot?>()
         val command = order("PENDING", "PENDING-ORDER")
         val node =
             DevelopmentFundingNode.start(config) { service ->
@@ -272,8 +272,8 @@ class DevelopmentFundingRecoveryTest {
     private fun snapshot(
         node: DevelopmentFundingNode,
         completed: Int,
-    ): TradingState.Snapshot {
-        var observed: TradingState.Snapshot? = null
+    ): TradingSnapshot {
+        var observed: TradingSnapshot? = null
         eventually {
             assertNull(node.error)
             observed = node.captureObservation()?.snapshot
@@ -282,7 +282,7 @@ class DevelopmentFundingRecoveryTest {
         return assertNotNull(observed)
     }
 
-    private fun stateValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun stateValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
             fundingAppliedFields(
                 DevelopmentFundingSettings(directory.resolve("evidence-only")),

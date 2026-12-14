@@ -36,7 +36,7 @@
 
 다음은 현재 소스에서 발췌한 코드다. 링크는 이번 정리 후 소스 위치로 갱신했으며 생성한 예시 코드가 아니다.
 
-1. [adapter의 비소비 조회](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L593)는 서비스 스레드에서 `matching.readResults(...)`를 호출해 future를 완료한다. 전송 작업이 owner의 mutable Map을 직접 읽지 않는다. [기존 코어 readResults](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L180)는 결과와 issued/settled 진행 정보를 함께 반환한다.
+1. [adapter의 비소비 조회](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L593)는 서비스 스레드에서 `matching.readResults(...)`를 호출해 future를 완료한다. 전송 작업이 owner의 mutable Map을 직접 읽지 않는다. [기존 코어 readResults](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L211)는 결과와 issued/settled 진행 정보를 함께 반환한다.
 2. [worker의 receiveFunds](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L294)는 correlation·stream·context·through를 확인한다. `APPLIED`, `DUPLICATE`, `PRUNED`는 유효 누적 ACK가 있을 때만 다음 단계로 간다. 오래된 source read보다 ACK가 앞서면 소유 스레드에 최신 issued를 다시 확인한다. 낮은 ACK로 prefix를 후퇴시키지 않는다.
 3. [자금 확정 callback](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L309)은 기존 자금 코어를 그대로 사용한다.
 
@@ -49,7 +49,7 @@ val applied =
     )
 ```
 
-`timestamp`는 확정 callback의 시각이다. 원격 작업이 자기 시계로 돈을 바꾸지 않는다. [기존 applyMatchingResult](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt#L272)는 원본·정책·체결/효과·순서와 정산 후보를 검증하고 한 번 적용한다. 뒤늦은 같은 결과는 최초 금융 효과·receipt 시각을 다시 만들지 않는다.
+`timestamp`는 확정 callback의 시각이다. 원격 작업이 자기 시계로 돈을 바꾸지 않는다. [기존 applyMatchingResult](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsResultApplication.kt)는 원본·정책·체결/효과·순서와 정산 후보를 검증하고 한 번 적용한다. 뒤늦은 같은 결과는 최초 금융 효과·receipt 시각을 다시 만들지 않는다.
 
 4. [worker의 recordSettlementAck](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L563)는 자기 matching 연결로 `SplitResultDeliveryCommand.RecordAck(ack)`를 보낸다. 자금 응답을 받은 것과 이 명령의 확정은 별개다. ACK를 한 번에 최신 누적값 하나로 보관하고 기본16건/2ms 또는 drain 조건에서 제출한다. 회수 제어용 byte 여유를 별도로 남겨 결과가 찼다고 ACK까지 굶지 않게 한다.
 5. [매칭 확정 callback](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L339)의 아래 호출이 실제 source 회수 경계다.
@@ -59,7 +59,7 @@ val owner = checkNotNull(matching)
 val recorded = owner.acknowledgeFundsSettled(command.ack)
 ```
 
-[기존 acknowledgeFundsSettled](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L244)가 확인 prefix와 보관 결과 수·bytes를 함께 전진시킨다. worker의 전송 중 목록을 비우는 행위가 이 source 원본 삭제를 대신하지 않는다. Archive의 기존 입력 기록을 삭제하는 호출도 아니다.
+[기존 acknowledgeFundsSettled](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L269)가 확인 prefix와 보관 결과 수·bytes를 함께 전진시킨다. worker의 전송 중 목록을 비우는 행위가 이 source 원본 삭제를 대신하지 않는다. Archive의 기존 입력 기록을 삭제하는 호출도 아니다.
 
 ### 두 로그 사이에서 중단되면
 
@@ -134,7 +134,7 @@ val recorded = owner.acknowledgeFundsSettled(command.ack)
 | client [client:58](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitResultDeliveryClientTest.kt#L58) | `/existing-node-driver`와 endpoint를 Factory 대역에 넘긴다. offer는 codec으로 correlation을 읽고 poll은 **다른 correlation 응답을 먼저**, 맞는 응답을 뒤에 준다. 실제 Aeron/Driver 생성·서버·복제 로그 없음. |
 | worker [worker:744](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgentTest.kt#L744) · [worker:873](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgentTest.kt#L873) · [worker:901](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgentTest.kt#L901) | 실제 자금·매칭 도메인 상태. buyer Q1,000 / seller A5, 수수료0, A/Q scale0, epoch1/config7. 기본 `produce()`는 BUY1@1을 실제 승인·예약 후 매칭에 적용한다. 예약·준비·epoch 회전 시각은 EPOCH. source 대역은 future를 즉시/지연 완료한다. 전송 대역 offer는 실제 자금 정산(고정 `1970-01-01T00:00:00.123Z`)·매칭 ACK 도메인 함수를 호출한다. `holdFunds`는 정산 **후 응답만 보류**한다. override 응답이 있으면 그 도메인 호출 자체를 건너뛰므로 그 행의 가짜 ACK를 실제 금융 정산 증거로 읽지 않는다. `cycles()`는 고정 가상시계로 doWork를 반복하며 실제 시간 경과가 아니다. |
 | worker 시간·한도 [limits:32](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L32) | 가상 now=1ns. 시도3초, 재연결50ms, BUSY1~20ms, ACK2ms/16건, keepalive500ms, 종료5초. 조회8건·논리2MiB / 전송8건·실제4MiB가 기본. 아래 시각 경계는 `advance()`로 이동한다. |
-| adapter [adapter:76](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L76) · [adapter:677](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L677) · [adapter:711](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L711) | 실제 역할 owner와 실제 codec/callback. buyer QUOTE1,000, BASE/QUOTE scale0, 수수료0, 기본 BUY1@100. callback 확정 시각 T=`1,793,664,000,000ms`(2026-11-03T00:00:00Z). Mockito Cluster·ClientSession·snapshot publication/Image가 통신·Archive를 대신한다. command당 모의 logPosition +64, frame 앞32byte를 두고 callback에 본문 offset32를 준다. 따라서 실제 quorum·force·Archive 재생 증거는 아니다. |
+| adapter [adapter:123](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L123) · [adapter:2298](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L2298) · [adapter:2351](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L2351) | 실제 역할 owner와 실제 codec/callback. buyer QUOTE1,000, BASE/QUOTE scale0, 수수료0, 기본 BUY1@100. callback 확정 시각 T=`1,793,664,000,000ms`(2026-11-03T00:00:00Z). Mockito Cluster·ClientSession·snapshot publication/Image가 통신·Archive를 대신한다. command당 모의 logPosition +64, frame 앞32byte를 두고 callback에 본문 offset32를 준다. 따라서 실제 quorum·force·Archive 재생 증거는 아니다. |
 | startup [startup:44](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingRoleStartupTest.kt#L44) · [startup:367](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingRoleStartupTest.kt#L367) · [startup:392](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingRoleStartupTest.kt#L392) | `@TempDir` 아래 root와 실제 설정 객체·identity bytes를 사용한다. 새 3개는 설정 단계만 호출하며 실제 노드/Driver를 시작하지 않는다. 경로 미생성 assertion을 실제 네트워크 기동 성공으로 넓히지 않는다. |
 
 ### codec — 원문을 복원하거나 잘못된 입력을 거절한다 (모두 U)
@@ -143,7 +143,7 @@ val recorded = owner.acknowledgeFundsSettled(command.ack)
 | --- | --- | --- |
 | C01 maker 원본 보존 [codec:73](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L73) / R2 | maker1명의 SELL1@100과 BUY2@100이 체결1·잔량1을 만드는 결과. correlation91로 encode→decode→재encode. | schema89·body길이 일치, 결과 전체 equality·resultId 동일, maker 최초 원본은 taker와 다름, effect before 수량[2,1], 재encode bytes 동일. wire에 파생 result_id 필드가 없음. 금융 정산은 실행하지 않는다. |
 | C02 명령·응답 선택값 [codec:99](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L99) / R2,R24 | 결과3이 active cap 최종 거절, engine5→5·사건0·원본 수량 유지. Describe/Apply/Progress/RecordAck(through MAX)를 각각 왕복. ACK·expected·issued MAX 응답 및 전부 null인 응답 왕복. | 각 명령 envelope·응답 전체 equality. 선택 필드가 없을 때도 그대로 복원한다. 거절의 예약 반환은 검사하지 않는다. |
-| C03 최대 식별자·정수 [codec:129](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L129) / R2,R24 | UTF-8 256byte 이름(`한`85+a), 256byte 자산명, 음수 비트 lineage, 정책/epoch/config/result/입력 순번 MAX, engine MAX→MAX의 최종 거절. | 파생 resultId는 256byte 초과임을 먼저 확인하고 결과 전체 왕복 equality. 마지막 순번의 worker cursor 처리는 W17에서 다룬다. 실제 도메인 MAX 발급·정산은 기존 [ReservedMatchingStateTest:508](../domain-trading/src/test/kotlin/com/exchange/core/trading/ReservedMatchingStateTest.kt#L508) / [FundsResultRecoveryTest:308](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultRecoveryTest.kt#L308) 회귀에서 별도로 확인한다. |
+| C03 최대 식별자·정수 [codec:129](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L129) / R2,R24 | UTF-8 256byte 이름(`한`85+a), 256byte 자산명, 음수 비트 lineage, 정책/epoch/config/result/입력 순번 MAX, engine MAX→MAX의 최종 거절. | 파생 resultId는 256byte 초과임을 먼저 확인하고 결과 전체 왕복 equality. 마지막 순번의 worker cursor 처리는 W17에서 다룬다. 실제 도메인 MAX 발급·정산은 기존 [ReservedMatchingStateTest:681](../domain-trading/src/test/kotlin/com/exchange/core/trading/ReservedMatchingStateTest.kt#L681) / [FundsResultRecoveryTest:399](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultRecoveryTest.kt#L399) 회귀에서 별도로 확인한다. |
 | C04 전송 상계 [codec:167](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L167) / R2,R3,R23 | descriptor 계약과 기본 논리1,048,576byte/사건1,024, 최대 이름 원본을 준비. 상계 계산 및 fixture encode. | 기본 상계1,377,824byte < frame MAX, Long.MAX 논리 크기는 산술 예외, 사건16,385는 거절. 원본 charge=293+12문자열 UTF-8 합을 독립 산식으로 대조하고 예시 wire≤상계. 모든 실제 네트워크 메시지를 보낸 증거는 아니다. |
 | C05 정상 큰 결과 [codec:201](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L201) / R3 | 수수료0 실제 매칭 owner. 최대 사용자 이름으로 논리상한 안에 들어갈 maker 수 n을 이진탐색. SELL1 maker를 실제 적용하고 각 결과 ACK 회수 후 BUY(n+1) 적용. | 매 입력 APPLIED, 최종 논리1,040,000~1,048,576byte, wire>32KiB·상계 이내, 전체 결과 왕복 equality. n은 공급자에서 계산되며 고정 사전 개수가 아니다. codec 안의 검사로 실제 Aeron 도달을 주장하지 않는다. |
 | C06 누락·미지 중첩필드 [codec:245](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L245) · [codec:525](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodecTest.kt#L525) / R2,R18 | `result(2)`의 **실제 채워진 필드**를 재귀 순회. reason/released_amount를 제외한 필드를 하나씩 제거하고 각 중첩 Message에 unknown field127을 하나씩 추가. | 생성한 모든 변형이 AdmissionMessageException. optional field를 무조건 필수라고 가정한 검사가 아니다. 비어 있는 모든 가능한 protobuf 필드 조합을 전수한 것은 아니다. |
@@ -333,7 +333,7 @@ D06은 **기본 논리 한도에 근접한 정상 정산**, **receipt FIFO 회�
 | R9 | W05/A02·기존 FIFO 회귀, D06 최종 retired162/result1 재전송 | 충족. 실제 PRUNED through367·6업무상태 불변. worker 대역만을 FIFO 증거로 쓰지 않음. |
 | R10 | D01 정산 후/매칭 ACK 전 full-log 재시작 | 충족. funds 금융/prefix와 matching 결과 보존 후 ACK로만 회수. |
 | R11 | W04/W06/W07 등 낮은 ACK·correlation 경계, D01 기록 응답 유실 | 충족. 확인 prefix 후퇴·미래 결과 회수0. |
-| R12 | A04/W10/W11, 기존 [FundsResultSettlementTest:398](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt#L398) | 충족. GAP 무변경·순서 재개/늦은 GAP progress 대조. actual 네트워크 역순 주입을 실행했다는 주장은 아님. |
+| R12 | A04/W10/W11, 기존 [FundsResultSettlementTest:415](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt#L415) | 충족. GAP 무변경·순서 재개/늦은 GAP progress 대조. actual 네트워크 역순 주입을 실행했다는 주장은 아님. |
 | R13 | D01 명시 적용 ACK 보류·결과 먼저 정산 | 충족. 결과로 전달 자료 회수, 뒤늦은 주문 ACK 무변경. |
 | R14 | D05 최종 중간·최종·중복 checkpoint | 충족. Q700/hold300→Q1000/hold0, 기존 예약/book/engine 유지, DUPLICATE 추가 반환0. |
 | R15 | W03/W12 등 timeout/backpressure, D04 실제 BUSY | 충족. 일시 장애로 예약 반환·거절 재분류 없음. |
@@ -349,7 +349,7 @@ D06은 **기본 논리 한도에 근접한 정상 정산**, **receipt FIFO 회�
 | R25 | D01~D06 각 역할3사본별 고정 금융·원본/결과 예산 | 충족. 합계나 노드간 일치만으로 정합성을 대신하지 않음. |
 | R26 | 실제9회 실행의 finally/보고서와 다른 UID 읽기, 소스 정리 경로 리뷰 | 충족. 이번 관측 run 모두 소유 자원 정리. 모든 정리 실패/파일 교체 stress를 수행했다고 확대하지 않음. |
 | R27 | required-final의 기존 #168 client/codec/worker·역할 artifact·snapshot·integrated 회귀 + 기존 한 방향 Docker | 충족. 기존 경로의 bytes/ACK/hold·실행 분리 유지. 전체 제품/DB suite 실행과는 다름. |
-| R28 | 기존 [FundsResultSettlementTest:555](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt#L555)/[588](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt#L588), adapter의 fail 경계 | 충족. 계산 실패 전체 무변경과 실제 쓰기 실패 owner 차단을 재확인. malformed만 좁게 거절하고 금융 오류를 삼키는 catch를 추가하지 않음. |
+| R28 | 기존 [FundsResultSettlementTest:572](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt#L572)/[604](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt#L604), adapter의 fail 경계 | 충족. 계산 실패 전체 무변경과 실제 쓰기 실패 owner 차단을 재확인. malformed만 좁게 거절하고 금융 오류를 삼키는 catch를 추가하지 않음. |
 
 위 C/L/W/A/S/D 번호의 준비·행동·실제 assertion은 §4의 모든 신규 검사 설명에 있다. R28의 기존 단위는 내부 손상을 시험에서만 주입한다. 네트워크 장애로 실제 금융 쓰기 오류를 만든 시험이라고 소개하지 않는다. 향후 범위인 조합 장애·실제 리더/과반 failover 전수·운영 보안·전체 원장 적재는 이 판정에 포함하지 않는다.
 

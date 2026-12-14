@@ -17,9 +17,9 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
-import com.exchange.core.trading.OrderAdmissionCalculator
-import com.exchange.core.trading.OrderSettlementCalculator
-import com.exchange.core.trading.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.lang.management.ManagementFactory
 import java.time.Instant
 import kotlin.math.ceil

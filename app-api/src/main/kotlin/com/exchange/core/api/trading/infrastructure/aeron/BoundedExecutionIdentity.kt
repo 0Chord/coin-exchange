@@ -7,7 +7,7 @@ import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingState
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files

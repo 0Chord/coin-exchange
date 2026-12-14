@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import io.aeron.cluster.RecordingLog
 
 /** 증명의 구조만 검사하는 픽스처다. 실제 Archive 바이트는 RemoteTradingRecoveryTest에서 검사한다. */

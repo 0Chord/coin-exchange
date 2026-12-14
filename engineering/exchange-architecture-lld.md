@@ -18,24 +18,49 @@ Spring Boot WAS와 자금·매칭 노드 실행 코드는 `app-api`에 있습니
 
 `domain-trading`이 주문·수수료·매칭·원장의 규칙을 조합합니다. HTTP 응답 변환, 클러스터 통신, DB 트랜잭션은 `app-api`에서 확인할 수 있습니다. [거래 도메인 의존성](../domain-trading/build.gradle.kts#L19) · [전체 모듈 목록](../settings.gradle.kts)
 
+### `domain-trading`에서 주문 한 건 따라가기
+
+자금 노드와 매칭 노드는 서로의 상태를 직접 읽지 않습니다. [역할 조립](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt)에서 두 노드를 구분하고, [예약된 주문](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/dispatch/FundsOrderDispatch.kt)과 [매칭 결과](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/result/MatchingResultEnvelope.kt)를 주고받습니다. 예를 들어 100에 3개를 사는 지정가 주문이 1개만 체결된 뒤 취소되는 경우, 수수료가 0이면 아래 순서로 200을 돌려줍니다.
+
+| 읽는 순서 | 코드에서 확인할 내용 |
+| --- | --- |
+| 1. `request`와 `admission` | [인박스](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt)에서 같은 토큰의 최초 응답을 찾습니다. 새 주문이면 [접수 계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt)가 주문 조건과 가용 잔고로 300을 예약할 수 있는지 계산합니다. |
+| 2. `funding`에서 `protocol`로 | [자금 접수](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsAdmission.kt)에서 예약을 반영하고 [전달 대기열](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/dispatch/FundsDispatchData.kt)에 주문을 남깁니다. 전달받은 매칭 노드는 [예약 원본과 마켓 설정](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/MatchingInputValidation.kt)을 검증합니다. |
+| 3. `matching` | [주문 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/MatchingSubmission.kt)에서 체결 후보와 [각 주문의 잔량 변화](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/MatchingEffects.kt)를 계산합니다. 결과를 보관할 공간까지 검사한 후 주문장에 잔량 2개를 남깁니다. |
+| 4. `settlement`와 `funding` | 자금 노드가 [정산에 참여한 주문과 예약](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsSettlementPreparation.kt)을 대조합니다. [정산 계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt)가 100에 해당하는 잔고 변경과 분개를 만들고, [결과 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsResultApplication.kt)에서 반영한 순번까지 응답합니다. |
+| 5. 취소와 복원 | [취소 접수](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsCancellation.kt) 시점에는 200이 계속 묶입니다. [매칭 취소](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/MatchingCancellation.kt)가 확정된 뒤 자금 노드가 [남은 예약을 반환](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsOrderRelease.kt)합니다. 재시작하면 [복원 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/recovery/CancellationRecovery.kt)에서 미처리 취소와 원래 주문을 대조합니다. |
+
+한 실행기 안에서 거래를 끝내는 경로는 [`runtime/TradingState`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt)에서 시작합니다. [이력을 저장하는 실행](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionExecution.kt)과 [보관량을 제한하는 실행](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/BoundedExecution.kt)이 분리돼 있습니다. `history`에는 [이력 저장소 계약](../domain-trading/src/main/kotlin/com/exchange/core/trading/history/TradingHistoryStore.kt)과 [체크포인트](../domain-trading/src/main/kotlin/com/exchange/core/trading/history/checkpoint/TradingCheckpoint.kt)를 두고, 저장소를 호출하는 접수 상태는 [`runtime/OrderAdmissionState`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/OrderAdmissionState.kt)에 둡니다.
+
+### 상태를 찾을 때 보는 하위 패키지
+
+| 확인할 내용 | 코드 위치 |
+| --- | --- |
+| 누가 요청을 받고 어디까지 처리했나 | `request/topology`에서 마켓별 역할을 정합니다. `request/inbox`는 요청 토큰과 최초 응답을 보관하고, `request/execution`은 실행 단계와 오류 사유를 정의합니다. |
+| 매칭 노드가 아직 받지 못한 주문은 어디에 있나 | 자금 노드의 `funding/dispatch`가 전달 대기열을 관리합니다. 노드 간에 주고받는 주문과 취소 메시지는 `protocol/dispatch`, 체결 결과와 정산 확인 메시지는 `protocol/result`에 있습니다. |
+| 잔고와 원장 반영 여부는 어디서 구분하나 | `funding/state`에서 [잔고와 활성 주문](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundingSession.kt)을 관리합니다. `funding/ledger`는 [저장 확인을 기다리는 분개](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/ledger/FundsLedger.kt)를, `history/query`는 [조회에 넘길 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/history/query/QueryFactRetention.kt)을 보관합니다. |
+| 재기동할 때 어떤 값을 대조하나 | 자금 노드는 `funding/recovery`에서 [저장한 상태를 복원](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/recovery/FundsRoleRestore.kt)합니다. 통합 실행기는 [체크포인트 전체를 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingCheckpointValidation.kt)하면서 `history/checkpoint`에서 [접수와 정산 내역을 원본과 대조](../domain-trading/src/main/kotlin/com/exchange/core/trading/history/checkpoint/TradingHistoryComparison.kt)합니다. |
+
+[아키텍처 검사](../architecture-tests/src/test/kotlin/com/exchange/architecture/TradingDependenciesTest.kt)는 자금과 매칭이 공용 메시지를 함께 사용하는 경우를 허용합니다. 두 영역 사이의 직접 참조와 상위 영역, 개별 패키지, 소스 파일 단위의 순환 의존은 거절합니다.
+
 ## 주문 접수와 요청 토큰
 
 | 순서 | 실제 코드 | 상태 또는 응답 |
 | --- | --- | --- |
-| HTTP 주문·취소 | [`BoundedTradingOrderController`](../app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L24), [`BoundedTradingOrderUseCase`](../app-api/src/main/kotlin/com/exchange/core/api/trading/application/BoundedTradingOrderUseCase.kt#L71) | Controller가 요청 형식을 확인합니다. UseCase는 Gateway에 위임합니다. |
-| Aeron 전송 | [`BoundedAeronGateway`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGateway.kt#L146), [`SplitFundsGatewayTransport`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsGatewayTransport.kt#L200) | Gateway가 대기열과 미응답 한도를 관리합니다. Transport가 분리형 클러스터 메시지로 변환해 자금으로 보내며, Gateway가 응답을 원래 HTTP 요청과 연결합니다. |
-| 자금에 명령 적용 | [`SplitTradingClusterAdapter`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L889), [`BoundedFundingState`](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt#L140) | 요청 토큰의 기존 결과를 먼저 확인합니다. 새 주문을 승인하면 예약·접수 결과·매칭에 보낼 주문을 함께 반영합니다. |
+| HTTP 주문·취소 | [`BoundedTradingOrderController`](../app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L23), [`BoundedTradingOrderUseCase`](../app-api/src/main/kotlin/com/exchange/core/api/trading/application/BoundedTradingOrderUseCase.kt#L77) | Controller가 요청 형식을 확인합니다. UseCase는 Gateway에 위임합니다. |
+| Aeron 전송 | [`BoundedAeronGateway`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGateway.kt#L183), [`SplitFundsGatewayTransport`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsGatewayTransport.kt#L249) | Gateway가 대기열과 미응답 한도를 관리합니다. Transport가 분리형 클러스터 메시지로 변환해 자금으로 보내며, Gateway가 응답을 원래 HTTP 요청과 연결합니다. |
+| 자금에 명령 적용 | [`SplitTradingClusterAdapter`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L1169), [`BoundedFundingState`](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt) | 요청 토큰의 기존 결과를 먼저 확인합니다. 새 주문을 승인하면 예약·접수 결과·매칭에 보낼 주문을 함께 반영합니다. |
 
-요청은 `(userId, channel, epoch, sequence)`로 구분합니다. 같은 토큰과 내용은 보관 중인 최초 결과를 재사용합니다. 같은 토큰의 내용이 달라지면 `REQUEST_CONTENT_CONFLICT`, 이전 세대는 `FENCED_EPOCH`입니다. 응답 확인으로 정리한 순번은 `RETIRED_UNAVAILABLE`이므로 그 토큰이 새 주문으로 실행되지 않습니다. [토큰과 최초 결과 조회](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRequestInbox.kt#L90) · [응답 확인과 정리](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRequestInbox.kt#L214)
+요청은 `(userId, channel, epoch, sequence)`로 구분합니다. 같은 토큰과 내용은 보관 중인 최초 결과를 재사용합니다. 같은 토큰의 내용이 달라지면 `REQUEST_CONTENT_CONFLICT`, 이전 세대는 `FENCED_EPOCH`입니다. 응답 확인으로 정리한 순번은 `RETIRED_UNAVAILABLE`이므로 그 토큰이 새 주문으로 실행되지 않습니다. [토큰과 최초 결과 조회](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt#L39) · [응답 확인과 정리](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt#L163)
 
-HTTP `202`는 자금 클러스터가 접수를 적용했다는 응답입니다. 취소 접수는 대상 주문·요청 토큰을 확인한 뒤 취소 명령을 같은 마켓 전달 순서에 넣습니다. 남은 예약금의 반환은 매칭 결과가 자금에 적용될 때 일어납니다. [취소 접수](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt#L263) · [응답 유실 시험](order-timeout-recovery-spec.md)
+HTTP `202`는 자금 클러스터가 접수를 적용했다는 응답입니다. 취소 접수는 대상 주문·요청 토큰을 확인한 뒤 취소 명령을 같은 마켓 전달 순서에 넣습니다. 남은 예약금의 반환은 매칭 결과가 자금에 적용될 때 일어납니다. [취소 접수](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsCancellation.kt) · [응답 유실 시험](order-timeout-recovery-spec.md)
 
 ## 마켓별 매칭과 정산
 
-1. 자금 리더의 [주문 전달 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt#L533)이 배치표에 따라 예약된 주문·취소를 보냅니다. 매칭이 적용한 연속 주문 순번을 자금 로그에 기록하면 해당 발송 자료를 정리할 수 있습니다.
-2. [`ReservedMatchingState.apply`](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L74)는 출처와 다음 전달 순번을 확인합니다. 이후 순번이 먼저 오면 `GAP`을 반환합니다. 매칭 효과를 준비해 결과 보관 공간을 확인하고, 수용할 수 있으면 주문장 변경과 확정 결과를 함께 반영합니다. 보관 공간이 일시적으로 부족하면 `BUSY`입니다. [효과 준비 및 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L114)
+1. 자금 리더의 [주문 전달 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt#L544)이 배치표에 따라 예약된 주문·취소를 보냅니다. 매칭이 적용한 연속 주문 순번을 자금 로그에 기록하면 해당 발송 자료를 정리할 수 있습니다.
+2. [`ReservedMatchingState.apply`](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L74)는 출처와 다음 전달 순번을 확인합니다. 이후 순번이 먼저 오면 `GAP`을 반환합니다. 매칭 효과를 준비해 결과 보관 공간을 확인하고, 수용할 수 있으면 주문장 변경과 확정 결과를 함께 반영합니다. 보관 공간이 일시적으로 부족하면 `BUSY`입니다. [효과 준비 및 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/MatchingSubmission.kt)
 3. 주문장은 매수 고가순·매도 저가순으로 가격대를 찾고, 같은 가격대의 `LinkedHashMap` 삽입 순서를 사용해 먼저 들어온 주문을 체결합니다. [가격대 정렬](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/OrderBook.kt#L17) · [같은 가격의 주문 순서](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/PriceLevel.kt#L10)
-4. 매칭 리더의 [결과 전달 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L532)이 체결·취소 결과를 자금으로 보냅니다. 자금은 마켓별 결과 순번을 검증하고 잔고·예약·수수료에 적용합니다. 매칭은 자금이 적용한 연속 순번을 자기 로그에 기록한 뒤 해당 결과를 정리합니다. [자금의 결과 적용](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L458) · [매칭의 확인 기록](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L612)
+4. 매칭 리더의 [결과 전달 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L617)이 체결·취소 결과를 자금으로 보냅니다. 자금은 마켓별 결과 순번을 검증하고 잔고·예약·수수료에 적용합니다. 매칭은 자금이 적용한 연속 순번을 자기 로그에 기록한 뒤 해당 결과를 정리합니다. [자금의 결과 적용](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L697) · [매칭의 확인 기록](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt#L704)
 
 | 확인할 위치 | 역할 |
 | --- | --- |
@@ -45,11 +70,11 @@ HTTP `202`는 자금 클러스터가 접수를 적용했다는 응답입니다. 
 | 클러스터 로그 위치 | 클러스터 내부 복제·커밋·스냅샷 위치 확인 |
 | 조회 반영 순번 | WAS가 PostgreSQL에 어느 접수·체결·원장까지 반영했는지 확인 |
 
-두 전달 작업은 각 역할의 준비된 리더에서 송신합니다. 역할이 바뀌면 이전 전송 세대를 비활성화하고, 새 리더가 복제된 상태를 기준으로 아직 확인되지 않은 구간부터 이어 보냅니다. [리더와 전송 세대](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L1096) · [리더 교체 시험](funds-leader-failover-verification.md)
+두 전달 작업은 각 역할의 준비된 리더에서 송신합니다. 역할이 바뀌면 이전 전송 세대를 비활성화하고, 새 리더가 복제된 상태를 기준으로 아직 확인되지 않은 구간부터 이어 보냅니다. [리더와 전송 세대](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L1424) · [리더 교체 시험](funds-leader-failover-verification.md)
 
 ### 부분 체결 후 잔량 취소
 
-이 시퀀스는 매도 3개 중 1개가 체결된 시점부터 시작합니다. 조회에 나타나는 잔량과 예약액은 README에서 단계별로 볼 수 있습니다. [수량과 예약 변화](../README.md#부분-체결-후-잔량-취소) · [같은 취소의 한 번 반환을 검증한 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L951)
+이 시퀀스는 매도 3개 중 1개가 체결된 시점부터 시작합니다. 조회에 나타나는 잔량과 예약액은 README에서 단계별로 볼 수 있습니다. [수량과 예약 변화](../README.md#부분-체결-후-잔량-취소) · [부분 체결과 잔량 반환을 검증한 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3726) · [같은 취소 ID를 반환하는 검증문](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L4502)
 
 ```mermaid
 sequenceDiagram
@@ -74,7 +99,7 @@ sequenceDiagram
 
 ## 클러스터 내부
 
-3노드 구성에서 자금·매칭 클러스터는 각각 **리더 1대와 팔로워 2대**로 구성합니다. 클러스터마다 자기 명령 로그를 복제하며, 각 노드 JVM은 같은 역할의 거래 상태를 자기 메모리와 기록 경로에 유지합니다. [거래 배치](../README.md#거래-경로) · [노드 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L334)
+3노드 구성에서 자금·매칭 클러스터는 각각 **리더 1대와 팔로워 2대**로 구성합니다. 클러스터마다 자기 명령 로그를 복제하며, 각 노드 JVM은 같은 역할의 거래 상태를 자기 메모리와 기록 경로에 유지합니다. [거래 배치](../README.md#거래-경로) · [노드 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L291)
 
 | 노드 JVM 안의 구성요소 | 하는 일 |
 | --- | --- |
@@ -95,7 +120,7 @@ sequenceDiagram
 
 ### 노드별 저장과 스냅샷 복구
 
-기록은 **노드별 실행 디렉터리**에 남습니다. 같은 역할의 세 노드도 각자 자기 파일을 사용합니다. 재시작할 때는 기존 기록 경로와 노드 설정이 일치하는지 확인한 뒤 `archive/`와 `cluster/`를 다시 엽니다. [노드별 경로 설정](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt#L92) · [재시작 검사](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L548)
+기록은 **노드별 실행 디렉터리**에 남습니다. 같은 역할의 세 노드도 각자 자기 파일을 사용합니다. 재시작할 때는 기존 기록 경로와 노드 설정이 일치하는지 확인한 뒤 `archive/`와 `cluster/`를 다시 엽니다. [노드별 경로 설정](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt#L100) · [재시작 검사](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L635)
 
 | 파일 또는 경로 | 보관하는 내용 |
 | --- | --- |
@@ -106,13 +131,13 @@ sequenceDiagram
 
 `recordingId`는 해당 노드에서 스냅샷 데이터를 찾는 키입니다. 스냅샷의 `logPosition`은 그 상태에 반영된 명령 로그의 위치이며, 이후 로그를 이어 읽는 기준입니다. [Aeron 기록 구조](https://aeron.io/docs/aeron-cluster/operating-aeron-cluster/)
 
-분리형 거래 노드는 **Archive 데이터·카탈로그·Consensus 파일 동기화를 각각 `2`**로 설정합니다. Aeron의 수준 `2`는 데이터와 파일 메타데이터 동기화를 요청합니다. Archive는 블록 기록과 `force(true)`가 끝난 뒤 기록 위치를 올립니다. 복제에 필요한 기록 위치가 늦게 전진하면 커밋도 그만큼 기다립니다. [우리 노드의 설정](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L375) · [Aeron 파일 기록](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-archive/src/main/java/io/aeron/archive/RecordingWriter.java#L130-L147) · [기록 위치 갱신](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-archive/src/main/java/io/aeron/archive/RecordingSession.java#L233-L241)
+분리형 거래 노드는 **Archive 데이터·카탈로그·Consensus 파일 동기화를 각각 `2`**로 설정합니다. Aeron의 수준 `2`는 데이터와 파일 메타데이터 동기화를 요청합니다. Archive는 블록 기록과 `force(true)`가 끝난 뒤 기록 위치를 올립니다. 복제에 필요한 기록 위치가 늦게 전진하면 커밋도 그만큼 기다립니다. [우리 노드의 설정](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L430) · [Aeron 파일 기록](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-archive/src/main/java/io/aeron/archive/RecordingWriter.java#L130-L147) · [기록 위치 갱신](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-archive/src/main/java/io/aeron/archive/RecordingSession.java#L233-L241)
 
-통합 시험은 리더에 `SNAPSHOT`을 명시적으로 요청합니다. 각 노드는 그 로그 위치에서 역할 상태를 Archive에 저장합니다. 자금 스냅샷에는 **잔고·예약·수수료·접수 결과와 전달 진행 상태**, 매칭 스냅샷에는 **주문장·잔량·결과 순번과 아직 정산 확인을 받지 않은 결과**가 들어갑니다. 기록이 완료되면 합의 모듈은 서비스와 합의 스냅샷의 ID 및 로그 위치를 `recording.log`에 등록합니다. [스냅샷 요청](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L318) · [역할 상태 저장](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L1059) · [스냅샷 등록](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java#L3154-L3189)
+통합 시험은 리더에 `SNAPSHOT`을 명시적으로 요청합니다. 각 노드는 그 로그 위치에서 역할 상태를 Archive에 저장합니다. 자금 스냅샷에는 **잔고·예약·수수료·접수 결과와 전달 진행 상태**, 매칭 스냅샷에는 **주문장·잔량·결과 순번과 아직 정산 확인을 받지 않은 결과**가 들어갑니다. 기록이 완료되면 합의 모듈은 서비스와 합의 스냅샷의 ID 및 로그 위치를 `recording.log`에 등록합니다. [스냅샷 요청](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L345) · [역할 상태 저장](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L1387) · [스냅샷 등록](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java#L3154-L3189)
 
 [![재시작한 노드가 recording.log에서 기록 ID와 로그 위치 P를 읽고, Archive에서 스냅샷과 이후 로그를 복원한다](../.github/assets/cluster-snapshot-recovery.svg)](../.github/assets/cluster-snapshot-recovery.svg)
 
-유효한 스냅샷이 없고 처음부터의 로그가 남아 있으면 로그부터 재생합니다. 기존 통합 시험에서는 자금·매칭 양쪽에 스냅샷을 남기고 추가 명령을 처리한 뒤, 같은 기록으로 두 역할을 재시작해 상태와 처리 위치를 대조합니다. [Aeron 복구 계획](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-cluster/src/main/java/io/aeron/cluster/RecordingLog.java#L1731-L1765) · [우리 복원 코드](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L141) · [양쪽 역할 복원 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L2095)
+유효한 스냅샷이 없고 처음부터의 로그가 남아 있으면 로그부터 재생합니다. 기존 통합 시험에서는 자금·매칭 양쪽에 스냅샷을 남기고 추가 명령을 처리한 뒤, 같은 기록으로 두 역할을 재시작해 상태와 처리 위치를 대조합니다. [Aeron 복구 계획](https://github.com/aeron-io/aeron/blob/1.53.3/aeron-cluster/src/main/java/io/aeron/cluster/RecordingLog.java#L1731-L1765) · [우리 복원 코드](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L153) · [양쪽 역할 복원 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L5070)
 
 <details>
 <summary>거래 배치·주문·조회·클러스터 그림의 Mermaid 원본</summary>
@@ -215,16 +240,16 @@ sequenceDiagram
 
 ## 조회 반영과 응답
 
-1. [`OrderQueryConfig`](../app-api/src/main/kotlin/com/exchange/core/api/config/OrderQueryConfig.kt#L119)가 일반 조회 수집과 Archive 모드를 구성합니다. 현재 Archive 모드는 한 마켓과 한 매칭 담당을 사용합니다. [구성 제약](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingConfiguration.kt#L139)
-2. [`SplitArchiveSource`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveSource.kt#L153)는 리더의 과반 커밋·서비스 적용·Archive 기록 위치가 모두 도달한 구간을 읽습니다. 리더나 기록이 바뀌면 이전 재생 경계와 새 로그가 이어지는지 확인합니다. [`SplitArchiveProjection`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveProjection.kt#L57)이 기록된 입력을 재생해 접수·체결·원장·정산 사실을 재구성합니다.
-3. [`ArchiveOrderQueryFeedWorker`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/ArchiveOrderQueryFeedWorker.kt#L177)는 접수와 원장을 먼저 반영합니다. 관련 주문의 접수가 모두 저장된 매칭 결과부터 반영하고, 체결 정산 기록을 커밋한 다음 주문의 자금 상태를 `APPLIED`로 표시합니다.
-4. [`PostgresOrderQueryFeedStore`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L696)는 접수·매칭 원문과 조회 행·반영 순번을 같은 트랜잭션으로 기록합니다. 이미 반영한 순번을 다시 읽으면 저장된 원문을 대조합니다. [`OrderQueryUseCase`](../app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L184)는 저장한 진행 위치와 요청의 `minAdmissionSequence`를 비교해 조회 완료, 따라잡는 중, 부재를 판단합니다. [HTTP 응답](../README.md#api와-조회-기준)
+1. [`OrderQueryConfig`](../app-api/src/main/kotlin/com/exchange/core/api/config/OrderQueryConfig.kt#L156)가 일반 조회 수집과 Archive 모드를 구성합니다. Archive 모드는 마켓별로 담당 매칭 그룹을 찾고 그룹별로 로그를 읽습니다. [매칭 그룹은 1~2개까지 지원합니다](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingConfiguration.kt#L330). [외부 복원 보호는 단일 마켓에서만 사용합니다](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/ArchiveOrderQueryFeedWorker.kt#L145).
+2. [`SplitArchiveSource`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveSource.kt#L385)는 리더의 과반 커밋·서비스 적용·Archive 기록 위치가 모두 도달한 구간을 읽습니다. 리더나 기록이 바뀌면 이전 재생 경계와 새 로그가 이어지는지 확인합니다. [`SplitArchiveProjection`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveProjection.kt#L113)이 기록된 입력을 재생해 접수·체결·원장·정산 사실을 재구성합니다.
+3. [`ArchiveOrderQueryFeedWorker`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/ArchiveOrderQueryFeedWorker.kt#L284)는 접수와 원장을 먼저 반영합니다. 관련 주문의 접수가 모두 저장된 매칭 결과부터 반영하고, 체결 정산 기록을 커밋한 다음 주문의 자금 상태를 `APPLIED`로 표시합니다.
+4. [`PostgresOrderQueryFeedStore`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L999)는 접수·매칭 원문과 조회 행·반영 순번을 같은 트랜잭션으로 기록합니다. 이미 반영한 순번을 다시 읽으면 저장된 원문을 대조합니다. [`OrderQueryUseCase`](../app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L183)는 저장한 진행 위치와 요청의 `minAdmissionSequence`를 비교해 조회 완료, 따라잡는 중, 부재를 판단합니다. [HTTP 응답](../README.md#api와-조회-기준)
 
-[잔고 반영](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresBalanceProjection.kt)과 [차트 집계](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/CandleProjectionWorker.kt)는 커밋된 원장·정산 기록을 사용합니다. [공개 호가 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/PublicOrderBookWorker.kt#L181)은 매칭 Archive를 별도로 따라가며, 같은 WAS 안에서 상위 10호가를 메모리에 공개합니다.
+[잔고 반영](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresBalanceProjection.kt)과 [차트 집계](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/CandleProjectionWorker.kt)는 커밋된 원장·정산 기록을 사용합니다. [공개 호가 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/PublicOrderBookWorker.kt#L107)은 매칭 Archive를 별도로 따라가며, 같은 WAS 안에서 상위 10호가를 메모리에 공개합니다.
 
 ## 장애에서 이어가는 흐름
 
-아래는 WAS를 먼저 기동한 뒤 PostgreSQL을 멈춘 3+3노드 시험입니다. 매칭 리더를 교체하는 동안 거래와 공개 호가 갱신을 확인하고, DB 복구 뒤 이미 저장된 순번과 원문을 대조해 남은 구간을 적용합니다. 재시작 전후 결과와 실제 검증 수치는 README에 있습니다. [장애 검증 결과](../README.md#정합성과-장애-검증) · [DB 중단과 리더 교체 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L583)
+아래는 WAS를 먼저 기동한 뒤 PostgreSQL을 멈춘 3+3노드 시험입니다. 매칭 리더를 교체하는 동안 거래와 공개 호가 갱신을 확인하고, DB 복구 뒤 이미 저장된 순번과 원문을 대조해 남은 구간을 적용합니다. 재시작 전후 결과와 실제 검증 수치는 README에 있습니다. [장애 검증 결과](../README.md#정합성과-장애-검증) · [DB 중단과 리더 교체 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3178)
 
 ```mermaid
 sequenceDiagram

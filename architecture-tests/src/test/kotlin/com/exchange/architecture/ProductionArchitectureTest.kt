@@ -10,6 +10,7 @@ import com.exchange.architecture.rules.ModuleDependencyDirection
 import com.exchange.architecture.rules.NamingRules
 import com.exchange.architecture.rules.PortContractIndependence
 import com.exchange.architecture.rules.ProductionDependencyIsolation
+import com.exchange.architecture.rules.TradingDependencies
 import com.exchange.architecture.support.IsolationInputs
 import com.exchange.architecture.support.MainSourceSnapshot
 import com.exchange.architecture.support.ModuleRegistration
@@ -70,9 +71,14 @@ class ProductionArchitectureTest {
                 ProductionScope.nonProductionTargets(),
             )
         assertTrue(scope.problems.isEmpty(), "Scope collection failed; ARCH-01 not evaluated:\n${scope.problems.joinToString("\n")}")
+        TradingDependencies.check(scope.classesByModule.getValue("domain-trading"))
         val classified = RoleClassifier.classify(scope.classesByModule, ProductionScope.roles)
         // 저장 확인을 수행하는 상태 소유자만 실행기로 분류한다. 순수 계산기가 같이 제외되면 실패한다.
-        listOf("OrderAdmissionCalculator", "OrderSettlementCalculator", "SettlementLedgerTransactions").forEach {
+        listOf(
+            "admission.OrderAdmissionCalculator",
+            "settlement.OrderSettlementCalculator",
+            "settlement.SettlementLedgerTransactions",
+        ).forEach {
             assertTrue("com.exchange.core.trading.$it" in classified.roles.pureDomain, "순수 계산 역할 누락: $it")
         }
         assertTrue(

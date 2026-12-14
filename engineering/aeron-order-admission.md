@@ -21,7 +21,7 @@
 1. [DevelopmentOrderClient.main](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt)은 입력한 주문을 기존 Protobuf 바이트로 만들고 Aeron에 보낸다. 양수 offer는 전송 수용이며 아직 접수 승인이 아니다.
 2. 기존 [DevelopmentFundingNode](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt)가 만든 **한 개**의 OrderAdmissionState를 그대로 사용한다. 설정에는 고정 마켓과 수수료 정책을 추가했다.
 3. [DevelopmentFundingAdapter.onSessionMessage](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt)가 정확한 바이트 구간을 읽고 자금 준비와 주문 명령을 구분한다. 정상 주문을 미지원 메시지로 버리던 곳이 바뀌었다.
-4. 주문 분기는 [OrderAdmissionState.hasRequest](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt)로 기존 요청 여부를 확인한다. 차단된 객체이면 이 조회도 실패한다. 기존 키는 기존 admit이 최초 결과·내용 충돌을 판단하고, 신규 키만 고정 설정을 검사한다.
+4. 주문 분기는 [OrderAdmissionState.hasRequest](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L81)로 기존 요청 여부를 확인한다. 차단된 객체이면 이 조회도 실패한다. 기존 키는 기존 admit이 최초 결과·내용 충돌을 판단하고, 신규 키만 고정 설정을 검사한다.
 5. 설정이 맞으면 기존 admit이 최신 잔고에서 계산하고, 예약·대기·RESERVE·최초 결과를 기억한다. 응답 사유 변환과 전달은 app-api가 맡는다.
 6. 서비스는 완성된 상태 사본과 결과를 관찰값으로 공개한 뒤 응답한다. 외부 스레드는 그 사본을 읽고 가변 엔진을 직접 만지지 않는다.
 7. 클라이언트는 사용자·요청·마켓·주문 네 식별자를 대조한 뒤 접수 결과를 표시한다. 결과를 못 받으면 같은 사용자·요청 ID·원본으로 재확인하도록 안내한다.
@@ -552,7 +552,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** hasRequest는 키 존재만 알려 주며 accepted라는 문자열이 승인 결과를 뜻하지 않는다. 다른 사용자의 그 키에 저장한 결과는 수량 0 거절이다. 새 조회가 원본 비교나 결과 재판정을 한다고 설명하지 않는다. 순수 메모리·단일 실행자 검사이며 이번 설명에서는 재실행·독립 리뷰 판정을 하지 않았다.
 
-[실제 검증문 보기 · OrderAdmissionRequestTest.kt:601](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L601)
+[실제 검증문 보기 · OrderAdmissionRequestTest.kt:608](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L608)
 
 </details>
 
@@ -567,7 +567,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 이번 보강은 기존 반영 실패 검사에 좁은 요청 조회의 차단 assertion을 추가한 것이다. 통제된 private 쓰기 실패를 사용하며 실제 JVM 종료·분산 장애·롤백을 검증하지 않는다. 20조합은 한 @Test 안의 반복이다. 현재 테스트 소스를 설명했고 실행 통과나 독립 리뷰 판정을 새로 주장하지 않았다.
 
-[실제 검증문 보기 · OrderAdmissionRequestTest.kt:535](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L535)
+[실제 검증문 보기 · OrderAdmissionRequestTest.kt:542](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L542)
 
 </details>
 
@@ -582,7 +582,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 정상 거절도 최초 결과 저장 중 실패하면 객체를 계속 사용할 수 없다는 경계다. 실패 뒤 실제 내부 요청 map을 롤백했다고 확인하지 않으며, 새 hasRequest assertion은 공유 helper 793~796행에 있다. 4조합을 독립 JUnit 테스트 수에 더하지 않는다. 실행·독립 리뷰 상태는 이 설명에서 판단하지 않았다.
 
-[실제 검증문 보기 · OrderAdmissionRequestTest.kt:546](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L546)
+[실제 검증문 보기 · OrderAdmissionRequestTest.kt:553](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L553)
 
 </details>
 

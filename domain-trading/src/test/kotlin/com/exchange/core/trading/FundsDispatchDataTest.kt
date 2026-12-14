@@ -18,6 +18,31 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.AdmissionTransitionResult
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.funding.dispatch.FundsDispatchData
+import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
+import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
+import com.exchange.core.trading.protocol.dispatch.DispatchAdmission
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchCharge
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchReadStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleTopology
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -86,7 +111,7 @@ class FundsDispatchDataTest {
         val other = live(1, 1, a)
         val admission = checkNotNull(data.admission(original.order))
         val foreignContext = a.copy(market = a.market.copy(quoteAssetId = AssetId("Q")))
-        val foreign = FundsDispatchData.Admission(original.order, foreignContext)
+        val foreign = DispatchAdmission(original.order, foreignContext)
         val before = data.snapshot()
         assertFailsWith<IllegalArgumentException> { data.prepare(other, admission) }
         assertFailsWith<IllegalArgumentException> { data.prepare(original, foreign) }

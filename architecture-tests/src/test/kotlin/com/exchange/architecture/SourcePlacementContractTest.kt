@@ -57,21 +57,30 @@ class SourcePlacementContractTest {
         assertEquals(listOf("com", "example", "order", "application"), r.sources.single().packageSegments)
     }
 
-    @Test fun `trading은 정확한 코어 폴더만 허용하고 임의 하위 폴더는 거절한다`() {
-        val allowed = file("com/exchange/core/trading/Candidate.kt", "package com.exchange.core.trading\nclass Candidate")
-        val nested = file("com/exchange/core/trading/internal/Detail.kt", "package com.exchange.core.trading.internal\nclass Detail")
+    @Test fun `trading은 등록된 패키지만 허용하고 그 아래 임의 폴더도 거절한다`() {
+        val admission =
+            file("com/exchange/core/trading/admission/Candidate.kt", "package com.exchange.core.trading.admission\nclass Candidate")
+        val ledger =
+            file("com/exchange/core/trading/funding/ledger/Entry.kt", "package com.exchange.core.trading.funding.ledger\nclass Entry")
+        val unknown = file("com/exchange/core/trading/internal/Detail.kt", "package com.exchange.core.trading.internal\nclass Detail")
+        val nested =
+            file(
+                "com/exchange/core/trading/funding/ledger/extra/Item.kt",
+                "package com.exchange.core.trading.funding.ledger.extra\nclass Item",
+            )
+        val files = setOf(admission, ledger, unknown, nested)
         val result =
             SourcePlacement
                 .inspect(
-                    listOf(MainSourceRoot("domain-trading", root, "src/main/kotlin", setOf(allowed, nested))),
+                    listOf(MainSourceRoot("domain-trading", root, "src/main/kotlin", files)),
                     ProjectLayoutPolicy.target,
                     ProductionScope.requiredTypes.keys,
                 ).result
 
         assertTrue(result.evaluated, result.problems.toString())
-        assertEquals(setOf(allowed.toString(), nested.toString()), result.evaluatedFiles)
-        assertEquals(setOf(nested.toString()), result.violations.map { it.subject }.toSet())
-        assertEquals(listOf("allowedFolder"), result.violations.map { it.item })
+        assertEquals(files.map { it.toString() }.toSet(), result.evaluatedFiles)
+        assertEquals(setOf(unknown.toString(), nested.toString()), result.violations.map { it.subject }.toSet())
+        assertEquals(listOf("allowedFolder", "allowedFolder"), result.violations.map { it.item })
     }
 
     @Test fun `NAME-18 파일만 위로 옮기면 클래스가 없어도 폴더 불일치를 보고한다`() {

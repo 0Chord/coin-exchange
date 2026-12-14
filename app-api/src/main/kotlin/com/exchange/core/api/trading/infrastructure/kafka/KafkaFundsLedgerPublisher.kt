@@ -5,7 +5,7 @@ import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
 import com.exchange.core.api.trading.application.port.PreencodedLedgerPublicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerGroupMetadata

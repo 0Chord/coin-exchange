@@ -18,8 +18,9 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.TradingSnapshot
 import io.aeron.ChannelUri
 import org.junit.jupiter.api.io.TempDir
 import java.net.DatagramSocket
@@ -408,7 +409,7 @@ class AeronRecordedInputTest {
                 }
         ).sortedBy { it.position }
 
-    private fun assertRepresentativeState(snapshot: TradingState.Snapshot) {
+    private fun assertRepresentativeState(snapshot: TradingSnapshot) {
         assertEquals(Amount(700_000_000), snapshot.balances.single().available)
         assertEquals(Amount(300_000_000), snapshot.balances.single().hold)
         assertEquals(1L, snapshot.lastAdmissionSequence)
@@ -424,8 +425,8 @@ class AeronRecordedInputTest {
         assertEquals("RESERVE", pending.candidate.reserveTransaction.transactionType.name)
         assertEquals(Amount(300_000_000), pending.candidate.reservation.remainingAmount)
         assertEquals(listOf("R1", "R2"), snapshot.requests.map { it.requestId })
-        assertIs<OrderAdmissionState.Result.Accepted>(snapshot.requests[0].result)
-        assertIs<OrderAdmissionState.Result.Rejected>(snapshot.requests[1].result)
+        assertIs<AdmissionDecision.Accepted>(snapshot.requests[0].result)
+        assertIs<AdmissionDecision.Rejected>(snapshot.requests[1].result)
     }
 
     private fun completed(read: RecordedArchiveRead): RecordedArchiveRead.Complete = assertIs(read, read.toString())
@@ -456,7 +457,7 @@ class AeronRecordedInputTest {
         return value
     }
 
-    private fun snapshotValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun snapshotValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
             snapshot.balances,
             snapshot.lastAdmissionSequence,
@@ -478,7 +479,7 @@ class AeronRecordedInputTest {
             },
         )
 
-    private fun recordValues(record: OrderAdmissionState.Record): List<Any?> =
+    private fun recordValues(record: AdmissionRecord): List<Any?> =
         record.candidate.let {
             listOf(
                 record.sequence,
@@ -492,10 +493,10 @@ class AeronRecordedInputTest {
             )
         }
 
-    private fun resultValues(result: OrderAdmissionState.Result): List<Any?> =
+    private fun resultValues(result: AdmissionDecision): List<Any?> =
         when (result) {
-            is OrderAdmissionState.Result.Accepted -> listOf("승인", recordValues(result.record))
-            is OrderAdmissionState.Result.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
+            is AdmissionDecision.Accepted -> listOf("승인", recordValues(result.record))
+            is AdmissionDecision.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
         }
 
     private fun transactionValues(transaction: LedgerTransaction): List<Any?> =

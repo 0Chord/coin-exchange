@@ -2,6 +2,7 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
@@ -21,6 +22,42 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.FundsResultReply
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsArchiveFacts
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.runtime.TradingRoleAssembly
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -34,14 +71,14 @@ internal class FundsResultTestFixture(
     limits: TradingResourceLimits = TradingResourceLimits(),
     marketProtectionBps: Int? = null,
     private val inputContractVersion: Int = 1,
+    firstMarketVersion: Long = 7,
 ) {
     val buyer = UserId("buyer")
     val seller = UserId("seller")
     val quote = AssetId("QUOTE")
     val a =
         MarketDefinition(
-            com.exchange.core.common
-                .MarketId("A-QUOTE"),
+            MarketId("A-QUOTE"),
             AssetId("A"),
             quote,
             0,
@@ -49,8 +86,7 @@ internal class FundsResultTestFixture(
         )
     val b =
         MarketDefinition(
-            com.exchange.core.common
-                .MarketId("B-QUOTE"),
+            MarketId("B-QUOTE"),
             AssetId("B"),
             quote,
             0,
@@ -66,7 +102,20 @@ internal class FundsResultTestFixture(
         )
     val contexts = listOf(TradingMarketContext(a, fees, 0), TradingMarketContext(b, fees, 1))
     val manifest =
-        TradingClusterManifest(ClusterLineage(1, 2), "funds-result-test", "0".repeat(64), "1".repeat(64), 7, contexts, limits)
+        TradingClusterManifest(
+            ClusterLineage(1, 2),
+            "funds-result-test",
+            "0".repeat(64),
+            "1".repeat(64),
+            7,
+            contexts,
+            limits,
+            configurationMarkets =
+                buildMap {
+                    if (firstMarketVersion < 7) put(firstMarketVersion, setOf(a.marketId))
+                    put(7L, setOf(a.marketId, b.marketId))
+                },
+        )
     val topology =
         TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, ClusterLineage(3, 4), 1) })
     private val dispatchLimits =
@@ -108,7 +157,10 @@ internal class FundsResultTestFixture(
             )
         }
 
-    fun owner(initialize: Boolean = true): BoundedFundingState =
+    fun owner(
+        initialize: Boolean = true,
+        archiveFacts: FundsArchiveFacts? = null,
+    ): BoundedFundingState =
         TradingRoleAssembly
             .funds(
                 topology,
@@ -117,6 +169,7 @@ internal class FundsResultTestFixture(
                 dispatchLimits = dispatchLimits,
                 resultLimits = resultLimits,
                 inputContractVersion = inputContractVersion,
+                archiveFacts = archiveFacts,
             ).also { if (initialize) it.initialize(manifest) }
 
     fun matching(limits: MatchingIntakeLimits = matchingConfiguration.limits): ReservedMatchingState =

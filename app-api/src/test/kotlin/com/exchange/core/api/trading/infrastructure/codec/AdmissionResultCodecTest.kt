@@ -4,8 +4,8 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -22,7 +22,7 @@ class AdmissionResultCodecTest {
     fun `실제 접수 승인은 자금 반영 뒤 작은 확인 응답으로 왕복한다`() {
         val state = admissionState()
         val command = commands.decode(commands.encode(admissionCommand()))
-        val result = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, command))
+        val result = assertIs<AdmissionDecision.Accepted>(admit(state, command))
         val response = AdmissionResultPayload.from(command, result)
         assertEquals(AdmissionResultPayload.Accepted("user-1", "R1", "BTC-USDT", "O1", 1), response)
         assertEquals(response, results.decode(results.encode(response)))
@@ -100,7 +100,7 @@ class AdmissionResultCodecTest {
                     null
                 }
 
-            val payload = AdmissionResultPayload.from(command, OrderAdmissionState.Result.Rejected(domainReason, detail))
+            val payload = AdmissionResultPayload.from(command, AdmissionDecision.Rejected(domainReason, detail))
 
             assertEquals(AdmissionResultPayload.Rejected("user-1", "R1", "BTC-USDT", "O1", publicReason, detail), payload)
         }
@@ -109,7 +109,7 @@ class AdmissionResultCodecTest {
     @Test
     fun `GTD 만료 거절은 기존 접수 코덱으로 변환할 수 없다`() {
         val command = admissionCommand()
-        val rejection = OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION)
+        val rejection = AdmissionDecision.Rejected(OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION)
 
         val failure = assertFailsWith<IllegalStateException> { AdmissionResultPayload.from(command, rejection) }
 

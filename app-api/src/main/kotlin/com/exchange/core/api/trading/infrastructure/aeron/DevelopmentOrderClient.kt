@@ -13,7 +13,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionInput
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.driver.MediaDriver

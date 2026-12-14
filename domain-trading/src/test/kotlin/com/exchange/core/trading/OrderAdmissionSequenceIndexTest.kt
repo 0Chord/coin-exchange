@@ -19,6 +19,11 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -203,8 +208,8 @@ class OrderAdmissionSequenceIndexTest {
     private fun admit(
         state: OrderAdmissionState,
         id: String,
-    ): OrderAdmissionState.Result.Accepted =
-        assertIs<OrderAdmissionState.Result.Accepted>(
+    ): AdmissionDecision.Accepted =
+        assertIs<AdmissionDecision.Accepted>(
             state.admit(
                 "request-$id",
                 OrderAdmissionInput(
@@ -227,7 +232,7 @@ class OrderAdmissionSequenceIndexTest {
     private fun setLastSequence(
         state: OrderAdmissionState,
         sequence: Long,
-    ) = field("lastSequence").setLong(state, sequence)
+    ) = admissionField("lastSequence").setLong(admissionBook(state), sequence)
 
     /** 공개 장애 API 없이 실제 구간 map put 또는 실제 참조 set 한 지점만 통제한다. */
     private fun failSequenceWrite(
@@ -236,16 +241,19 @@ class OrderAdmissionSequenceIndexTest {
         afterWrite: Boolean,
         failure: Throwable,
     ) {
+        val index = TradingStateFailureTestSupport.read(admissionBook(state), "recordsBySequence")
+        val segments = TradingStateFailureTestSupport.field(index, "segments")
+
         @Suppress("UNCHECKED_CAST")
-        val original = field("recordsBySequence").get(state) as MutableMap<Long, MutableList<OrderAdmissionState.Record?>>
+        val original = segments.get(index) as MutableMap<Long, MutableList<AdmissionRecord?>>
         if (newSegment) {
-            field("recordsBySequence").set(
-                state,
-                object : MutableMap<Long, MutableList<OrderAdmissionState.Record?>> by original {
+            segments.set(
+                index,
+                object : MutableMap<Long, MutableList<AdmissionRecord?>> by original {
                     override fun put(
                         key: Long,
-                        value: MutableList<OrderAdmissionState.Record?>,
-                    ): MutableList<OrderAdmissionState.Record?>? {
+                        value: MutableList<AdmissionRecord?>,
+                    ): MutableList<AdmissionRecord?>? {
                         if (afterWrite) original[key] = value
                         throw failure
                     }
@@ -254,17 +262,15 @@ class OrderAdmissionSequenceIndexTest {
         } else {
             val segment = original.getValue(0L)
             original[0L] =
-                object : MutableList<OrderAdmissionState.Record?> by segment {
+                object : MutableList<AdmissionRecord?> by segment {
                     override fun set(
                         index: Int,
-                        element: OrderAdmissionState.Record?,
-                    ): OrderAdmissionState.Record? {
+                        element: AdmissionRecord?,
+                    ): AdmissionRecord? {
                         if (afterWrite) segment[index] = element
                         throw failure
                     }
                 }
         }
     }
-
-    private fun field(name: String) = OrderAdmissionState::class.java.getDeclaredField(name).apply { isAccessible = true }
 }

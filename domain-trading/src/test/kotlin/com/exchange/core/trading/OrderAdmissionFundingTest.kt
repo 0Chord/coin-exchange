@@ -27,6 +27,14 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
+import com.exchange.core.trading.runtime.AdmissionSnapshot
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,7 +97,7 @@ class OrderAdmissionFundingTest {
     fun `300 USDT 주문 예약 후 준비를 반복해도 사용 가능 700 예약 300을 유지한다`() {
         val state = state()
         val original = fund(state)
-        val accepted = assertIs<OrderAdmissionState.Result.Accepted>(admit(state))
+        val accepted = assertIs<AdmissionDecision.Accepted>(admit(state))
         val before = state.snapshot()
 
         assertEquals(original.copy(alreadyPrepared = true), fund(state))
@@ -116,7 +124,7 @@ class OrderAdmissionFundingTest {
             assertEquals(before, state.snapshot())
             assertFalse(state.isBlocked)
         }
-        assertEquals(2L, assertIs<OrderAdmissionState.Result.Accepted>(admit(state, "R2", order("second"), "next-ledger")).record.sequence)
+        assertEquals(2L, assertIs<AdmissionDecision.Accepted>(admit(state, "R2", order("second"), "next-ledger")).record.sequence)
     }
 
     @Test
@@ -173,7 +181,7 @@ class OrderAdmissionFundingTest {
             if (history == "opening") fund(state)
             if (history == "reserve") admit(state)
             @Suppress("UNCHECKED_CAST")
-            val balances = field("balances").get(state) as MutableMap<Any, Balance>
+            val balances = admissionField("balances").get(admissionBook(state)) as MutableMap<Any, Balance>
             val key = balances.entries.single().key
             balances[key] = balance(0)
             val before = state.snapshot()
@@ -189,7 +197,7 @@ class OrderAdmissionFundingTest {
     fun `부족 거절 후 자금을 준비해도 같은 요청은 첫 거절 새 요청만 최신 잔고로 판단한다`() {
         val state = state()
         val shortage =
-            OrderAdmissionState.Result.Rejected(
+            AdmissionDecision.Rejected(
                 OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE,
                 OrderAdmissionResult.InsufficientBalance(usdt, Amount.ZERO, Amount(300_000_000), Amount(300_000_000)),
             )
@@ -202,7 +210,7 @@ class OrderAdmissionFundingTest {
         assertEquals(listOf(firstRequest), state.snapshot().requests)
         assertEquals(shortage, admit(state, "R0"))
         assertEquals(listOf(balance(1_000_000_000)), state.snapshot().balances)
-        assertEquals(1L, assertIs<OrderAdmissionState.Result.Accepted>(admit(state, "R1")).record.sequence)
+        assertEquals(1L, assertIs<AdmissionDecision.Accepted>(admit(state, "R1")).record.sequence)
         assertEquals(shortage, admit(state, "R0"))
         assertEquals(listOf(balance(700_000_000, 300_000_000)), state.snapshot().balances)
         assertEquals(listOf("R0", "R1"), state.snapshot().requests.map { it.requestId })
@@ -234,7 +242,7 @@ class OrderAdmissionFundingTest {
         val state = state()
 
         @Suppress("UNCHECKED_CAST")
-        val ids = field("sourceEventIds").get(state) as MutableSet<String>
+        val ids = admissionField("sourceEventIds").get(admissionBook(state)) as MutableSet<String>
         ids.add("OPENING:P1")
         val before = state.snapshot()
 
@@ -383,7 +391,7 @@ class OrderAdmissionFundingTest {
                 assertFailsWith<OpeningBalanceRequestConflictException> { fund(state, opening(amount = 2_000_000_000)) }
                 val shortage = admit(state, "R2", order("large", 800_000_000), "large-ledger")
                 assertEquals(
-                    OrderAdmissionState.Result.Rejected(
+                    AdmissionDecision.Rejected(
                         OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE,
                         OrderAdmissionResult.InsufficientBalance(usdt, Amount(700_000_000), Amount(800_000_000), Amount(100_000_000)),
                     ),
@@ -405,7 +413,7 @@ class OrderAdmissionFundingTest {
         assertEquals(usedIds(first, "sourceEventIds"), usedIds(second, "sourceEventIds"))
     }
 
-    private fun snapshotValues(snapshot: OrderAdmissionState.Snapshot): List<Any> =
+    private fun snapshotValues(snapshot: AdmissionSnapshot): List<Any> =
         listOf(
             snapshot.balances,
             snapshot.lastSequence,
@@ -424,7 +432,7 @@ class OrderAdmissionFundingTest {
             },
         )
 
-    private fun recordValues(record: OrderAdmissionState.Record): List<Any> {
+    private fun recordValues(record: AdmissionRecord): List<Any> {
         val candidate = record.candidate
         return listOf(
             record.sequence,
@@ -438,10 +446,10 @@ class OrderAdmissionFundingTest {
         )
     }
 
-    private fun resultValues(result: OrderAdmissionState.Result): Any =
+    private fun resultValues(result: AdmissionDecision): Any =
         when (result) {
-            is OrderAdmissionState.Result.Accepted -> recordValues(result.record)
-            is OrderAdmissionState.Result.Rejected -> result
+            is AdmissionDecision.Accepted -> recordValues(result.record)
+            is AdmissionDecision.Rejected -> result
         }
 
     private fun transactionValues(transaction: LedgerTransaction): List<Any> =
@@ -480,9 +488,9 @@ class OrderAdmissionFundingTest {
     ) {
         if (target == "transactionIds" || target == "sourceEventIds") {
             @Suppress("UNCHECKED_CAST")
-            val original = field(target).get(state) as MutableSet<String>
-            field(target).set(
-                state,
+            val original = admissionField(target).get(admissionBook(state)) as MutableSet<String>
+            admissionField(target).set(
+                admissionBook(state),
                 object : MutableSet<String> by original {
                     override fun add(element: String): Boolean {
                         if (afterWrite) original.add(element)
@@ -492,9 +500,9 @@ class OrderAdmissionFundingTest {
             )
         } else {
             @Suppress("UNCHECKED_CAST")
-            val original = field(target).get(state) as MutableMap<Any, Any>
-            field(target).set(
-                state,
+            val original = admissionField(target).get(admissionBook(state)) as MutableMap<Any, Any>
+            admissionField(target).set(
+                admissionBook(state),
                 object : MutableMap<Any, Any> by original {
                     override fun put(
                         key: Any,
@@ -513,13 +521,11 @@ class OrderAdmissionFundingTest {
         name: String,
     ): Set<String> {
         @Suppress("UNCHECKED_CAST")
-        return (field(name).get(state) as Set<String>).toSet()
+        return (admissionField(name).get(admissionBook(state)) as Set<String>).toSet()
     }
 
-    private fun field(name: String) = OrderAdmissionState::class.java.getDeclaredField(name).apply { isAccessible = true }
-
     private fun assertOpening(
-        record: OrderAdmissionState.PreparationRecord,
+        record: BalancePreparationRecord,
         opening: OpeningBalance,
     ) {
         val transaction = record.transaction

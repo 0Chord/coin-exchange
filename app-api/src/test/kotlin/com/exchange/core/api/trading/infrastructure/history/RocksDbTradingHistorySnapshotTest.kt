@@ -2,10 +2,11 @@ package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.common.UserId
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingHistoryBatch
-import com.exchange.core.trading.TradingHistoryValues
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.TradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryValues
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.rocksdb.WriteOptions
@@ -119,7 +120,7 @@ class RocksDbTradingHistorySnapshotTest {
                         fixture.policy,
                         "old:원장😀",
                         fixture.time,
-                        OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE),
+                        AdmissionDecision.Rejected(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE),
                     ),
             ),
         )
@@ -301,7 +302,7 @@ class RocksDbTradingHistorySnapshotTest {
         return ordinal to rows
     }
 
-    private fun rejected(fixture: TradingHistoryFixture): OrderAdmissionState.RequestRecord =
+    private fun rejected(fixture: TradingHistoryFixture): AdmissionRequestRecord =
         TradingHistoryValues.requestRecord(
             "next-request",
             fixture.order("next-order", "next-user", Side.BUY),
@@ -309,7 +310,7 @@ class RocksDbTradingHistorySnapshotTest {
             fixture.policy,
             "next-ledger",
             fixture.time,
-            OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER),
+            AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER),
         )
 
     private fun writeOptions(store: RocksDbTradingHistoryStore): WriteOptions =

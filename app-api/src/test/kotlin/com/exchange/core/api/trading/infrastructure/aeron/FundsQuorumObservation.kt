@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.RequestToken
 import io.aeron.archive.status.RecordingPos
 import org.agrona.concurrent.status.CountersReader
 import tools.jackson.databind.json.JsonMapper

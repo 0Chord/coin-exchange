@@ -19,6 +19,12 @@ object ProjectLayoutPolicy {
             path: String,
             reason: String,
         ) = AllowedFolder(id, "app-api", root, path, reason)
+
+        fun trading(
+            path: String,
+            reason: String,
+        ) = AllowedFolder("domain-trading-${path.replace('/', '-')}", "domain-trading", root, "$base/trading/$path", reason)
+
         LayoutPolicy(
             ProductionScope.requiredTypes.keys
                 .sorted()
@@ -74,8 +80,27 @@ object ProjectLayoutPolicy {
                 AllowedFolder("matching-result", "domain-matching", root, "$base/matching/result", "매칭 결과 검증과 이력"),
                 AllowedFolder("matching-engine", "domain-matching", root, "$base/matching/engine", "매칭 계획과 주문장 상태 전이"),
                 AllowedFolder("matching-processor", "domain-matching", root, "$base/matching/processor", "마켓별 단일 스레드 실행기"),
+                trading("request", "주문과 취소 요청, 응답과 식별자"),
+                trading("request/inbox", "요청 중복 검사와 응답 확인, 채널 관리"),
+                trading("request/topology", "클러스터 역할과 마켓 배치"),
+                trading("request/execution", "실행 단계와 응답, 상태 위반"),
+                trading("admission", "주문 접수와 예약 계산"),
+                trading("settlement", "체결 정산과 분개 생성"),
+                trading("history", "거래 이력 값과 저장 계약"),
+                trading("history/query", "조회용 기록의 보존과 회수"),
+                trading("history/checkpoint", "거래 복원 데이터와 원본 대조"),
+                trading("protocol", "매칭 입력과 결과의 수신 조건 및 검증"),
+                trading("protocol/dispatch", "자금에서 매칭으로 전달하는 주문과 확인 응답"),
+                trading("protocol/result", "매칭에서 자금으로 전달하는 결과와 정산 확인 응답"),
+                trading("funding", "주문 접수와 취소, 정산 결과 적용"),
+                trading("funding/state", "잔고와 활성 주문, 결과 적용 순번"),
+                trading("funding/dispatch", "주문 전달 대기열과 확인된 주문 회수"),
+                trading("funding/ledger", "자금 원장 보관과 진행 순번"),
+                trading("funding/recovery", "자금 상태 복원과 정합성 검증"),
+                trading("matching", "예약 주문 매칭과 결과 보관"),
+                trading("runtime", "통합 거래 실행과 역할 조립"),
             ) +
-                listOf("common", "fee", "order", "trading").map {
+                listOf("common", "fee", "order").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")
                 },
             PortPlacementPolicy.common.copy(
@@ -83,7 +108,7 @@ object ProjectLayoutPolicy {
                     mapOf(
                         "order-ports" to "order-persistence",
                         "ledger-ports" to "ledger-persistence",
-                        "domain-trading" to "trading-history",
+                        "domain-trading-history" to "trading-history",
                         "matching-ports" to "matching-persistence",
                         "market-ports" to "market-persistence",
                         "trading-ports" to "trading-persistence",

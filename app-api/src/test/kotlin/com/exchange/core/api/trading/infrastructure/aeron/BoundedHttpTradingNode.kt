@@ -2,10 +2,10 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.trading.ExecutionReceipt
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingRecoveryState
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.execution.ExecutionReceipt
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import io.aeron.Image
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.Cluster

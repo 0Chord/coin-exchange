@@ -8,8 +8,8 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.apache.kafka.common.header.internals.RecordHeaders
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
@@ -29,6 +29,22 @@ class BenchmarkLedgerFrameCodecTest {
             LedgerPosting("USER:buyer:USDT:AVAILABLE", asset, LedgerPostingSide.DEBIT, Amount(200)),
             LedgerPosting("USER:buyer:USDT:HOLD", asset, LedgerPostingSide.CREDIT, Amount(200)),
         )
+
+    @Test
+    fun `전송 캐시와 길이 캐시는 묶음 전송에서만 함께 켠다`() {
+        validatePostingCaches(grouped = false, cachePostings = false, cachePostingLengths = false)
+        validatePostingCaches(grouped = true, cachePostings = true, cachePostingLengths = true)
+        validatePostingCaches(grouped = true, cachePostings = false, cachePostingLengths = false)
+        assertFailsWith<IllegalArgumentException> {
+            validatePostingCaches(grouped = true, cachePostings = true, cachePostingLengths = false)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validatePostingCaches(grouped = true, cachePostings = false, cachePostingLengths = true)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validatePostingCaches(grouped = false, cachePostings = true, cachePostingLengths = true)
+        }
+    }
 
     @Test
     fun `묶음은 같은 Archive 위치와 기존 분개 바이트 및 체크포인트를 보존한다`() {

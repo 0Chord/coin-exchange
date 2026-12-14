@@ -11,7 +11,7 @@ import com.exchange.core.api.trading.application.requireOrderQueryText
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
 import com.exchange.core.api.trading.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.api.trading.infrastructure.redis.RedisMarketDataCacheWorker
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean

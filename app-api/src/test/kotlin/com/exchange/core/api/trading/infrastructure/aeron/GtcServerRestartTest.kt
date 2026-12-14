@@ -9,7 +9,7 @@ import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecovery
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
 import com.exchange.core.order.Side
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir

@@ -35,6 +35,11 @@ import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.request.execution.TradingExecutionPhase
+import com.exchange.core.trading.runtime.TradingExecutionObserver
+import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -179,7 +184,7 @@ class TradingStateFailureTest {
                 "예약 누락" to
                     { state -> reservationMap(state).entries.removeIf { (it.value as OrderReservation).orderId == OrderId("unmatched") } },
                 "hold 부족" to { state ->
-                    val balances = map(read(state, "admission"), "balances")
+                    val balances = map(admissionBook(state), "balances")
                     val entry = balances.entries.single { (it.value as Balance).userId == buyer }
                     balances[entry.key] = (entry.value as Balance).copy(hold = Amount(99))
                 },
@@ -273,7 +278,7 @@ class TradingStateFailureTest {
     @Test
     fun `새 SETTLEMENT의 실제 체결 사건 ID가 사용 이력과 충돌하면 쓰기 전에 차단한다`() {
         val f = twoMakers()
-        TradingStateFailureTestSupport.set(read(f.state, "admission"), "sourceEventIds").add("MATCHING:BTC-USDT:3")
+        TradingStateFailureTestSupport.set(admissionBook(f.state), "sourceEventIds").add("MATCHING:BTC-USDT:3")
 
         assertPreWriteFailure(f.state, f.taker.record.sequence)
     }
@@ -347,8 +352,8 @@ class TradingStateFailureTest {
         val f = twoMakers()
         val state = f.state
         val rejectedInput = order("rejected", buyer, Side.BUY, 100, 1).copy(orderType = OrderType.MARKET)
-        assertIs<OrderAdmissionState.Result.Rejected>(state.admit("rejected-request", rejectedInput, market, zeroPolicy, "unused", time))
-        val admission = read(state, "admission")
+        assertIs<AdmissionDecision.Rejected>(state.admit("rejected-request", rejectedInput, market, zeroPolicy, "unused", time))
+        val admission = admissionBook(state)
         val engine = read(state, "engine")
         val balancesBefore = map(admission, "balances").toMap()
         val ledgerCountBefore = (read(admission, "ledgerTransactions") as List<*>).size
@@ -480,7 +485,7 @@ class TradingStateFailureTest {
         assertTrue(state.isBlocked, label)
     }
 
-    private fun reservationMap(state: TradingState) = map(read(state, "admission"), "currentReservations")
+    private fun reservationMap(state: TradingState) = map(admissionBook(state), "currentReservations")
 
     private fun changeReservation(
         state: TradingState,
@@ -504,7 +509,7 @@ class TradingStateFailureTest {
         if (secondSellerQuote != null) fund(state, secondSeller, usdt, secondSellerQuote)
         val firstInput = order("S1-order", firstSeller, Side.SELL, 90, 1)
         val first =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 state.admit("request-S1-order", firstInput, market, zeroPolicy, firstReserveId, time),
             )
         state.executePending(first.record.sequence, time)
@@ -516,8 +521,8 @@ class TradingStateFailureTest {
 
     private data class Fixture(
         val state: TradingState,
-        val firstMaker: OrderAdmissionState.Result.Accepted,
-        val taker: OrderAdmissionState.Result.Accepted,
+        val firstMaker: AdmissionDecision.Accepted,
+        val taker: AdmissionDecision.Accepted,
     )
 
     private enum class WriteTarget {

@@ -18,7 +18,7 @@ object ProductionScope {
             "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.balance.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),
-            "domain-trading" to setOf("com.exchange.core.trading.OrderAdmissionCalculator"),
+            "domain-trading" to setOf("com.exchange.core.trading.admission.OrderAdmissionCalculator"),
             "app-api" to setOf("com.exchange.core.ExchangeCoreApplication"),
         )
     val roles =
@@ -31,7 +31,7 @@ object ProductionScope {
                     "com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore",
                     "com.exchange.core.api.ledger.application.port.LedgerTransactionStore",
                     "com.exchange.core.api.ledger.application.port.LedgerReconciliationStore",
-                    "com.exchange.core.trading.TradingHistoryStore",
+                    "com.exchange.core.trading.history.TradingHistoryStore",
                     "com.exchange.core.api.matching.application.port.MatchingEventStore",
                     "com.exchange.core.api.matching.application.port.MatchingEventPublisher",
                     "com.exchange.core.api.market.application.port.MarketConfigurationStore",
@@ -45,17 +45,20 @@ object ProductionScope {
                     "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor",
                     "com.exchange.core.matching.processor.MarketWorker",
                     // 상태 소유자는 이력 저장 확인·cold 조회를 조율한다. 계산기는 순수 역할을 유지한다.
-                    "com.exchange.core.trading.OrderAdmissionState",
-                    "com.exchange.core.trading.TradingState",
+                    "com.exchange.core.trading.runtime.AdmissionBook",
+                    "com.exchange.core.trading.runtime.AdmissionHistoryKt",
+                    "com.exchange.core.trading.runtime.AdmissionCheckpointKt",
                 ),
             reviewedPureInterfaces =
                 setOf(
                     "com.exchange.core.matching.command.MatchingCommand",
                     "com.exchange.core.matching.event.MatchingEvent",
+                    "com.exchange.core.trading.settlement.SettlementBalanceLookup",
+                    "com.exchange.core.trading.settlement.SingleFillProofRecorder",
                     // 도메인은 시계나 계측 라이브러리 없이 실행 단계만 알린다.
-                    "com.exchange.core.trading.TradingExecutionObserver",
+                    "com.exchange.core.trading.runtime.TradingExecutionObserver",
                     // 자금 상태는 기록 장치에 의존하지 않고 적용한 금융 효과만 알린다.
-                    "com.exchange.core.trading.FundsArchiveFacts",
+                    "com.exchange.core.trading.funding.state.FundsArchiveFacts",
                 ),
         )
 

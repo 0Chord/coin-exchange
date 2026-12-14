@@ -19,8 +19,8 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.common.TopicPartition

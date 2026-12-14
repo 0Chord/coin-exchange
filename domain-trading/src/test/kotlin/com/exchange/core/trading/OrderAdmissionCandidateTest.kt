@@ -26,6 +26,8 @@ import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservedLimitBuy
 import com.exchange.core.order.reservation.ReservedLimitSell
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.admission.OrderAdmissionInput
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

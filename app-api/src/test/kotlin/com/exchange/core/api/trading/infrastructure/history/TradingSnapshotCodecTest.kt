@@ -1,8 +1,8 @@
 package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.TradingSnapshot
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
@@ -39,10 +39,10 @@ class TradingSnapshotCodecTest {
             val original = TradingHistoryFixture(originalStore)
             original.funding("seller", "BTC", 10)
             original.funding("buyer", "KRW", 100_000)
-            original.execute(assertIs<OrderAdmissionState.Result.Accepted>(original.admit("maker", "seller", Side.SELL, 3)).record)
-            original.execute(assertIs<OrderAdmissionState.Result.Accepted>(original.admit("first", "buyer", Side.BUY, 1)).record)
-            assertIs<OrderAdmissionState.Result.Rejected>(original.admit("rejected", "unfunded", Side.BUY))
-            val pending = assertIs<OrderAdmissionState.Result.Accepted>(original.admit("pending", "buyer", Side.BUY, 1)).record
+            original.execute(assertIs<AdmissionDecision.Accepted>(original.admit("maker", "seller", Side.SELL, 3)).record)
+            original.execute(assertIs<AdmissionDecision.Accepted>(original.admit("first", "buyer", Side.BUY, 1)).record)
+            assertIs<AdmissionDecision.Rejected>(original.admit("rejected", "unfunded", Side.BUY))
+            val pending = assertIs<AdmissionDecision.Accepted>(original.admit("pending", "buyer", Side.BUY, 1)).record
             val expectedPrefix = original.state.snapshot()
             val expectedBook = original.state.book(original.market.marketId)
             val bytes = ByteArrayOutputStream()
@@ -78,7 +78,7 @@ class TradingSnapshotCodecTest {
                         "new-ledger-not-used",
                         restored.time.plusSeconds(1),
                     )
-                assertIs<OrderAdmissionState.Result.Rejected>(rejected)
+                assertIs<AdmissionDecision.Rejected>(rejected)
                 assertSnapshot(beforeRetry, restored.state.snapshot())
                 assertNotNull(restoredStore.findAdmission(pending.sequence))
                 assertFalse(restored.state.isBlocked)
@@ -90,7 +90,7 @@ class TradingSnapshotCodecTest {
     fun `empty snapshot and completed history both restore without using the source database`() {
         for (withHistory in listOf(false, true)) {
             val bytes = ByteArrayOutputStream()
-            lateinit var expected: TradingState.Snapshot
+            lateinit var expected: TradingSnapshot
             RocksDbTradingHistoryStore.create(directory.resolve("source-$withHistory"), limits).use { store ->
                 val fixture = TradingHistoryFixture(store)
                 if (withHistory) fixture.completedTrade()
@@ -137,8 +137,8 @@ class TradingSnapshotCodecTest {
     }
 
     private fun assertSnapshot(
-        expected: TradingState.Snapshot,
-        actual: TradingState.Snapshot,
+        expected: TradingSnapshot,
+        actual: TradingSnapshot,
     ) {
         assertEquals(expected.balances, actual.balances)
         assertEquals(expected.reservations, actual.reservations)

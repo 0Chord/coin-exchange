@@ -5,8 +5,8 @@ import com.exchange.core.api.trading.application.port.LedgerPublicationEntry
 import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
 import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
 import com.exchange.core.api.trading.application.port.PreencodedLedgerPublicationFrame
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService

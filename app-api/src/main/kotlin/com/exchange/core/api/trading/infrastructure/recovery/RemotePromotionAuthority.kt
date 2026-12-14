@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.recovery
 import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingRun
 import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

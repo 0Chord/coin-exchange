@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.application
 
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionResult
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
 import java.util.concurrent.CompletableFuture
 
 /** HTTP 재전송에서도 같은 사용자·요청 ID와 주문 원본을 유지한다. */

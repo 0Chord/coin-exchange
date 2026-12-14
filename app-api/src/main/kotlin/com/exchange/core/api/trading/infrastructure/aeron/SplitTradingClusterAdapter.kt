@@ -23,27 +23,27 @@ import com.exchange.core.ledger.opening.OpeningBalanceConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionReply
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.FundsArchiveFacts
-import com.exchange.core.trading.FundsDispatchRead
-import com.exchange.core.trading.FundsDispatchStream
-import com.exchange.core.trading.FundsMatchingAppliedAck
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.FundsResultStatus
-import com.exchange.core.trading.MatchingFundsSettledAck
-import com.exchange.core.trading.MatchingIntakeReply
-import com.exchange.core.trading.MatchingIntakeStatus
-import com.exchange.core.trading.MatchingResultAckStatus
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.MatchingResultRead
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.ReservedMatchingState
-import com.exchange.core.trading.SettlementFact
-import com.exchange.core.trading.TradingCapacityException
-import com.exchange.core.trading.TradingFundingInputException
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.state.FundsArchiveFacts
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeReply
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchRead
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultRead
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.protocol.result.SettlementFact
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.TradingCapacityException
+import com.exchange.core.trading.request.TradingFundingInputException
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.Publication
@@ -543,11 +543,11 @@ internal class SplitTradingClusterAdapter(
 
                             else -> {
                                 when (val recorded = checkNotNull(funds).admitCancel(command.token, command.intent)) {
-                                    is com.exchange.core.trading.CancelReply.Refused -> {
+                                    is com.exchange.core.trading.request.CancelReply.Refused -> {
                                         response(envelope.correlationId, recorded.reason)
                                     }
 
-                                    is com.exchange.core.trading.CancelReply.Recorded -> {
+                                    is com.exchange.core.trading.request.CancelReply.Recorded -> {
                                         response(envelope.correlationId, recorded.receipt.code.name).copy(cancellation = recorded.receipt)
                                     }
                                 }

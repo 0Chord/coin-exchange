@@ -6,9 +6,9 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.common.UserId
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.driver.MediaDriver

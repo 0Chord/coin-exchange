@@ -136,7 +136,7 @@ class NamingPlacementRuleTest {
         // 패키지를 같게 두어 Resolver의 추가 허용 여부를 실제 모듈 소속으로만 확인한다.
         val result =
             namingInspect(
-                namingPolicy("domain-trading" to namingPkg, "domain-order" to namingPkg),
+                namingPolicy("domain-trading-admission" to namingPkg, "domain-order" to namingPkg),
                 TradingFeeCalculator::class.java,
                 RuleCalculator::class.java,
                 FeeTierResolver::class.java,
@@ -153,7 +153,7 @@ class NamingPlacementRuleTest {
     @Test fun `trading Calculator 허용이 app의 계산기 위치까지 열지 않는다`() {
         val result =
             namingInspect(
-                namingPolicy("order-application" to namingPkg, "domain-trading" to namingPkg),
+                namingPolicy("order-application" to namingPkg, "domain-trading-admission" to namingPkg),
                 TradingFeeCalculator::class.java,
             )
 

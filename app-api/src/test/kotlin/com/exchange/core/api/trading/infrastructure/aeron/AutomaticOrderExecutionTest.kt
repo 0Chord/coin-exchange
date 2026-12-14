@@ -21,8 +21,8 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.client.ClusterException
@@ -455,7 +455,7 @@ class AutomaticOrderExecutionTest {
         admit(f, command(f, "B1", "buyer", Side.BUY, 100, 1))
         val before = rawStateValues(f.state)
         val failure = IllegalStateException("실제 잔고 쓰기 직후 실패")
-        val admission = readPrivate(f.state, "admission")
+        val admission = f.state.admissionOwnerForTest().admissionBookForTest()
         val balancesField = admission.javaClass.getDeclaredField("balances").apply { isAccessible = true }
         val balances = mutableMap(admission, "balances")
         var writes = 0
@@ -714,7 +714,7 @@ class AutomaticOrderExecutionTest {
 
     /** 실패 뒤 정상 조회가 금지되므로 테스트 안에서만 실제 저장 필드를 복사해 대조한다. */
     private fun rawStateValues(state: TradingState): List<Any> {
-        val admission = readPrivate(state, "admission")
+        val admission = state.admissionOwnerForTest().admissionBookForTest()
         val engine = readPrivate(state, "engine") as MatchingEngine
         return listOf(
             mutableMap(admission, "balances").toMap(),

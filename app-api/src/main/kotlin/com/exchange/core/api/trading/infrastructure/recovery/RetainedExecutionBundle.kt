@@ -2,7 +2,7 @@ package com.exchange.core.api.trading.infrastructure.recovery
 
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedExecutionIdentity
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

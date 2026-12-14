@@ -14,8 +14,8 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test

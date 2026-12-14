@@ -1,6 +1,9 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.MarketId
+import com.exchange.core.trading.funding.state.BoundedTradingData
+import com.exchange.core.trading.request.execution.TradingWriteGuard
+import com.exchange.core.trading.runtime.TradingState
 import java.lang.reflect.Modifier
 import java.time.Instant
 
@@ -17,7 +20,8 @@ internal object TradingStateFailureTestSupport {
     ): Any = checkNotNull(field(owner, name).get(owner))
 
     /** 손상 주입 대상은 새 자금 소유자의 실제 현재 상태다. 제품에 관찰 입구를 만들지 않는다. */
-    fun boundedData(owner: TradingState): BoundedTradingData = read(read(owner, "funding"), "bounded") as BoundedTradingData
+    fun boundedData(owner: TradingState): BoundedTradingData =
+        read(read(read(owner, "funding"), "session"), "bounded") as BoundedTradingData
 
     fun write(
         owner: Any,
@@ -153,7 +157,8 @@ internal object TradingStateFailureTestSupport {
                     value.javaClass.declaredFields
                         .filterNot {
                             Modifier.isStatic(it.modifiers) || it.isSynthetic ||
-                                it.name in setOf("isBlocked", "calculator", "admissionCalculator", "settlementCalculator", "planToken")
+                                it.type == TradingWriteGuard::class.java ||
+                                it.name in setOf("calculator", "admissionCalculator", "settlementCalculator", "planToken")
                         }.associate {
                             it.isAccessible = true
                             it.name to freeze(it.get(value))

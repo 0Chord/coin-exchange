@@ -9,8 +9,8 @@ import com.exchange.core.api.trading.infrastructure.kafka.KafkaPreencodedLedgerR
 import com.exchange.core.common.AssetId
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransactionType
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
@@ -105,8 +105,7 @@ fun main() {
 
     val cachePostings = environment["KAFKA_BENCH_CACHE_POSTINGS"]?.toBooleanStrict() ?: false
     val cachePostingLengths = System.getProperty("exchange.benchmark.ledger-cache-posting-lengths")?.toBooleanStrict() ?: false
-    require(!cachePostings || topics.grouped)
-    require(cachePostingLengths == cachePostings) { "Kafka posting caches must be enabled or disabled together" }
+    validatePostingCaches(topics.grouped, cachePostings, cachePostingLengths)
     writeBoundedHttpArtifact(control.resolve("kafka-cache-postings"), cachePostings.toString().toByteArray(), replaceExisting = false)
     writeBoundedHttpArtifact(
         control.resolve("kafka-cache-posting-lengths"),
@@ -1026,3 +1025,12 @@ private fun benchmarkConsumer(
 }
 
 private fun ClusterLineage.sourceKey(): String = "$high:$low"
+
+internal fun validatePostingCaches(
+    grouped: Boolean,
+    cachePostings: Boolean,
+    cachePostingLengths: Boolean,
+) {
+    require(!cachePostings || grouped)
+    require(cachePostingLengths == cachePostings) { "Kafka posting caches must be enabled or disabled together" }
+}

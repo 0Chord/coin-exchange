@@ -28,6 +28,19 @@ import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.TradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryStore
+import com.exchange.core.trading.history.TradingHistoryValues
+import com.exchange.core.trading.history.TradingHistoryWatermarks
+import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
+import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -122,7 +135,7 @@ class TradingCheckpointTest {
         val original = state(history)
         val rejectedOrder = order("arbitrary:거절🚀", buyer, Side.BUY, 51, 1)
         val rejected = original.admit("retry:거절🚀", rejectedOrder, market, zeroPolicy, "rejected-ledger", time)
-        assertIs<OrderAdmissionState.Result.Rejected>(rejected)
+        assertIs<AdmissionDecision.Rejected>(rejected)
         val nextSeller = UserId("S2")
         val policy = zeroPolicy.copy(feeRates = MakerTakerFeeRates(FeeRate(5_000), FeeRate(10_000)))
         fund(original, buyer, usdt, 1_000)
@@ -160,7 +173,7 @@ class TradingCheckpointTest {
         assertEquals(rejected, recovered.admit("retry:거절🚀", rejectedOrder, market, policy, "changed-ledger", time.plusSeconds(9)))
         assertEquals(
             OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 recovered.admit("retry:거절🚀", rejectedOrder.copy(quantity = Quantity(2)), market, policy, "other-ledger", time),
             ).reason,
         )
@@ -192,7 +205,7 @@ class TradingCheckpointTest {
             recovered.executePending(firstBuy.record.sequence, time.plusSeconds(99)).matchingResult,
         )
         val duplicate = recovered.admit("another-request", initialSell.record.candidate.order, market, policy, "another-ledger", time)
-        assertEquals(OrderAdmissionResult.Reason.DUPLICATE_ORDER, assertIs<OrderAdmissionState.Result.Rejected>(duplicate).reason)
+        assertEquals(OrderAdmissionResult.Reason.DUPLICATE_ORDER, assertIs<AdmissionDecision.Rejected>(duplicate).reason)
     }
 
     @Test
@@ -431,7 +444,7 @@ class TradingCheckpointTest {
         admissionList.clear()
         assertEquals(1, checkpoint.admissions.size)
         assertNotSame(checkpoint.admissions.single(), checkpoint.completions.single().admission)
-        assertFailsWith<UnsupportedOperationException> { (checkpoint.admissions as MutableList<OrderAdmissionState.Record>).clear() }
+        assertFailsWith<UnsupportedOperationException> { (checkpoint.admissions as MutableList<AdmissionRecord>).clear() }
         val restoredHistory = CheckpointHistory()
         val restored = state(restoredHistory)
         restoredHistory.load(history)
@@ -477,7 +490,7 @@ class TradingCheckpointTest {
         return PartialMakerCheckpoint(original, history, checkpoint, current)
     }
 
-    private fun completePartialSeller(owner: TradingState): TradingState.Completion {
+    private fun completePartialSeller(owner: TradingState): TradingCompletion {
         val policy = zeroPolicy.copy(feeRates = MakerTakerFeeRates(FeeRate(10_000), FeeRate(10_000)))
         val taker = admit(owner, order("second-taker", buyer, Side.BUY, 51, 1), policy = policy)
         return owner.executePending(taker.record.sequence, time.plusSeconds(2))
@@ -540,28 +553,16 @@ class TradingCheckpointTest {
         assertFailsWith<IllegalStateException> { recovered.snapshot() }
     }
 
-    private fun installedBalanceCount(state: TradingState): Int {
-        val owner =
-            TradingState::class.java
-                .getDeclaredField("admission")
-                .apply { isAccessible = true }
-                .get(state)
-        return (
-            owner.javaClass
-                .getDeclaredField("balances")
-                .apply { isAccessible = true }
-                .get(owner) as Map<*, *>
-        ).size
-    }
+    private fun installedBalanceCount(state: TradingState): Int = admissionBook(state).installedBalances().size
 
     private fun copy(
         checkpoint: TradingCheckpoint,
         balances: List<Balance> = checkpoint.balances,
         usedBalances: List<TradingBalanceKey> = checkpoint.usedBalances,
-        admissions: List<OrderAdmissionState.Record> = checkpoint.admissions,
+        admissions: List<AdmissionRecord> = checkpoint.admissions,
         reservations: List<OrderReservation> = checkpoint.reservations,
         pending: List<Long> = checkpoint.pendingAdmissionSequences,
-        completions: List<TradingState.Completion> = checkpoint.completions,
+        completions: List<TradingCompletion> = checkpoint.completions,
         matching: MatchingCheckpoint = checkpoint.matching,
         lastSequence: Long = checkpoint.lastAdmissionSequence,
     ) = TradingCheckpoint(
@@ -580,11 +581,11 @@ class TradingCheckpointTest {
 /** 외부에서 복사한 영속 세대를 모델링하고 전체 이력 순회를 금지하는 도메인 테스트다. */
 private class CheckpointHistory : TradingHistoryStore {
     private val batches = mutableListOf<TradingHistoryBatch>()
-    private val requests = linkedMapOf<Pair<UserId, String>, OrderAdmissionState.RequestRecord>()
-    private val admissions = linkedMapOf<Long, OrderAdmissionState.Record>()
+    private val requests = linkedMapOf<Pair<UserId, String>, AdmissionRequestRecord>()
+    private val admissions = linkedMapOf<Long, AdmissionRecord>()
     private val orderIndex = hashMapOf<Pair<MarketId, OrderId>, Long>()
-    private val completions = linkedMapOf<Long, TradingState.Completion>()
-    private val preparations = linkedMapOf<String, OrderAdmissionState.PreparationRecord>()
+    private val completions = linkedMapOf<Long, TradingCompletion>()
+    private val preparations = linkedMapOf<String, BalancePreparationRecord>()
     private val reservations = linkedMapOf<Pair<MarketId, OrderId>, OrderReservation>()
     private val activeReservations = linkedMapOf<Pair<MarketId, OrderId>, OrderReservation>()
     private val transactions = linkedMapOf<String, LedgerTransaction>()
@@ -683,7 +684,7 @@ private class CheckpointHistory : TradingHistoryStore {
     }
 
     companion object {
-        fun copyAdmission(record: OrderAdmissionState.Record): OrderAdmissionState.Record {
+        fun copyAdmission(record: AdmissionRecord): AdmissionRecord {
             val value = record.candidate
             return TradingHistoryValues.admissionRecord(
                 record.sequence,

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.trading.TradingExecutionObserver
-import com.exchange.core.trading.TradingExecutionPhase
+import com.exchange.core.trading.request.execution.TradingExecutionPhase
+import com.exchange.core.trading.runtime.TradingExecutionObserver
 import io.aeron.Publication
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Gauge

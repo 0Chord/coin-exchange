@@ -12,7 +12,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.SplitFundsGatewayTrans
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ApplicationContext

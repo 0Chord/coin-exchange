@@ -44,7 +44,7 @@ class ProductionOutputWiringTest {
                 "domain-order" to "com.exchange.core.order.reservation.OrderReservation",
                 "domain-ledger" to "com.exchange.core.ledger.balance.Balance",
                 "domain-matching" to "com.exchange.core.matching.engine.MatchingEngine",
-                "domain-trading" to "com.exchange.core.trading.OrderAdmissionCalculator",
+                "domain-trading" to "com.exchange.core.trading.admission.OrderAdmissionCalculator",
                 "app-api" to "com.exchange.core.ExchangeCoreApplication",
             )
         val passedModules =

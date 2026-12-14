@@ -123,7 +123,7 @@ ledger/application **정확한 폴더 하나**를 허용했다. UseCase는 주�
 | 제품 실행 · 개시 종류 | [LedgerTransactionType.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransactionType.kt#L1) |
 | 제품 실행 · 명시적 진입점 | [PrepareDevelopmentBalanceUseCase.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/application/PrepareDevelopmentBalanceUseCase.kt#L1) |
 | 제품 실행 · 잠금·원본 재조회·커밋·오류 | [PostgresDevelopmentBalanceStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt#L1) |
-| 제품 실행 · 기존 config의 새 Bean 연결 | [LedgerPersistenceConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt#L143) |
+| 개발용 잔고 저장소 연결 (현재 테스트 구성) | [LedgerPersistenceConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt#L141) |
 | DB 이행 · 기존 데이터 보존 | [V7__allow_opening_ledger_transactions.sql](../app-api/src/main/resources/db/migration/V7__allow_opening_ledger_transactions.sql#L1) |
 | 검증 도구 · 정확한 ledger 폴더 | [ProjectLayoutPolicy.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt#L1) |
 | 검증 도구 · UseCase 허용 위치 | [NamingRules.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/NamingRules.kt#L79) |
@@ -133,7 +133,7 @@ ledger/application **정확한 폴더 하나**를 허용했다. UseCase는 주�
 | 테스트 · 입력 거절과 저장 계약 전달 | [PrepareDevelopmentBalanceUseCaseTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/ledger/application/PrepareDevelopmentBalanceUseCaseTest.kt#L1) |
 | 테스트 · 실제 DB 정상·충돌·실패·동시성·이행 | [PostgresDevelopmentBalanceStoreTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStoreTest.kt#L1) |
 | 테스트 · 설정 true/false와 생성 시 SQL 없음 | [LedgerPersistenceConfigurationTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfigurationTest.kt#L1) |
-| 테스트 · 새 실제 경계와 반례 | [ProductionBoundaryInputsTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L50) |
+| 테스트 · 새 실제 경계와 반례 | [ProductionBoundaryInputsTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L51) |
 | 테스트 · 코어 UseCase 금지 유지 | [NamingPlacementRuleTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementRuleTest.kt#L23) |
 | 테스트 · 위치 검사 예제의 명시적 정책 | [NamingPlacementIntegrationTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementIntegrationTest.kt#L1) |
 | 검증 예제 · 허용 폴더 목록 확인 | [NamingPlacementScopeTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementScopeTest.kt#L1) |

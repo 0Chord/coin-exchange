@@ -6,8 +6,8 @@ import com.exchange.core.api.trading.application.port.OrderQueryUnavailableExcep
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingIdentifiers
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

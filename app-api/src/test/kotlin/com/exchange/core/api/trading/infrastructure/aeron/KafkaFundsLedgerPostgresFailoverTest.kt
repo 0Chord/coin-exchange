@@ -31,8 +31,8 @@ import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngest
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.order.Side
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.RequestToken
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

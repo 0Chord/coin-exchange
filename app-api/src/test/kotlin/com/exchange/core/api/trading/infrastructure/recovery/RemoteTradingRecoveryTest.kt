@@ -14,10 +14,10 @@ import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -162,7 +162,7 @@ class RemoteTradingRecoveryTest {
             val originals = (0..2).map { launchNode(it, roots[it], base + it * 16, members, false, classpath) }
             originals.forEachIndexed(::waitReady)
             val fence = PrimaryProcessFence.capture(originals.zip(roots))
-            var originalReceipt: com.exchange.core.trading.AdmissionReceipt? = null
+            var originalReceipt: com.exchange.core.trading.request.AdmissionReceipt? = null
             BoundedAeronClient(clientSettings).use { client ->
                 assertEquals("INITIALIZED", client.initialize(manifest).code)
                 assertEquals(
