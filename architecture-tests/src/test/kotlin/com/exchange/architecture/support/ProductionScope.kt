@@ -16,7 +16,7 @@ object ProductionScope {
             "domain-common" to setOf("com.exchange.core.common.Amount"),
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
             "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
-            "domain-ledger" to setOf("com.exchange.core.ledger.Balance"),
+            "domain-ledger" to setOf("com.exchange.core.ledger.balance.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),
             "domain-trading" to setOf("com.exchange.core.trading.OrderAdmissionCalculator"),
             "app-api" to setOf("com.exchange.core.ExchangeCoreApplication"),
@@ -27,10 +27,10 @@ object ProductionScope {
             externalPorts =
                 setOf(
                     "com.exchange.core.api.order.application.port.OrderReservationStore",
-                    "com.exchange.core.ledger.BalanceStore",
-                    "com.exchange.core.ledger.DevelopmentBalanceStore",
-                    "com.exchange.core.ledger.LedgerTransactionStore",
-                    "com.exchange.core.ledger.LedgerReconciliationStore",
+                    "com.exchange.core.api.ledger.application.port.BalanceStore",
+                    "com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore",
+                    "com.exchange.core.api.ledger.application.port.LedgerTransactionStore",
+                    "com.exchange.core.api.ledger.application.port.LedgerReconciliationStore",
                     "com.exchange.core.trading.TradingHistoryStore",
                     "com.exchange.core.api.matching.application.port.MatchingEventStore",
                     "com.exchange.core.api.matching.application.port.MatchingEventPublisher",

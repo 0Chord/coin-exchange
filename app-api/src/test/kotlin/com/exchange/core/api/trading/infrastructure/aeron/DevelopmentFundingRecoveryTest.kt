@@ -9,7 +9,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingState

@@ -1,10 +1,11 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.MarketId
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.matching.event.LimitFokTerminated
 import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.LimitOrderTerminated
@@ -463,13 +464,13 @@ internal fun fundsResultReleaseTransaction(
         appliedAt,
         listOf(
             LedgerPosting(
-                "USER:${reservation.userId.value}:${reservation.assetId.value}:HOLD",
+                LedgerAccounts.hold(reservation.userId, reservation.assetId),
                 reservation.assetId,
                 LedgerPostingSide.DEBIT,
                 reservation.remainingAmount,
             ),
             LedgerPosting(
-                "USER:${reservation.userId.value}:${reservation.assetId.value}:AVAILABLE",
+                LedgerAccounts.available(reservation.userId, reservation.assetId),
                 reservation.assetId,
                 LedgerPostingSide.CREDIT,
                 reservation.remainingAmount,

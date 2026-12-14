@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.codec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.trading.OrderAdmissionResult
 import com.exchange.core.trading.OrderAdmissionState
 import org.junit.jupiter.api.Test

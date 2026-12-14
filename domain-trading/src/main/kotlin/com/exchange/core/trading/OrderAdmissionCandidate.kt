@@ -3,10 +3,11 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 
@@ -68,18 +69,19 @@ class OrderAdmissionCandidate internal constructor(
         amount: Amount,
     ) {
         // 원장의 자산별 균형만으로는 잘못된 사용자·계정·방향을 찾을 수 없다.
-        val account = "USER:${order.userId.value}:${expectedAssetId.value}"
         require(reserveTransaction.transactionType == LedgerTransactionType.RESERVE)
         val postings = reserveTransaction.postings
         require(postings.size == 2)
         val debit = postings[0]
         val credit = postings[1]
         require(
-            debit.accountId == "$account:AVAILABLE" && debit.assetId == expectedAssetId && debit.side == LedgerPostingSide.DEBIT &&
+            debit.accountId == LedgerAccounts.available(order.userId, expectedAssetId) && debit.assetId == expectedAssetId &&
+                debit.side == LedgerPostingSide.DEBIT &&
                 debit.amount == amount,
         )
         require(
-            credit.accountId == "$account:HOLD" && credit.assetId == expectedAssetId && credit.side == LedgerPostingSide.CREDIT &&
+            credit.accountId == LedgerAccounts.hold(order.userId, expectedAssetId) && credit.assetId == expectedAssetId &&
+                credit.side == LedgerPostingSide.CREDIT &&
                 credit.amount == amount,
         )
     }

@@ -97,7 +97,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 거래소 관점에서 사용자 잔고는 부채다. hold 소비·반환은 사용자 HOLD 계정의 DEBIT, 반환금·체결 자산 지급은 AVAILABLE 계정의 CREDIT으로 기록한다. 실제 수수료는 `SYSTEM:{자산}:FEE_REVENUE`의 CREDIT이다. 분개 생성은 계획을 기록으로 변환할 뿐 잔고를 추가 변경하지 않으며, 금액이 0인 분개는 제외한다.
 
-한 주문만으로 자산별 균형이 맞는 것은 아니다. 양쪽 분개를 합친 [LedgerTransaction](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/LedgerTransaction.kt)이 각 자산의 차변·대변 합계를 검증한다. KRW 차이를 BTC로 상쇄할 수 없다. `sourceEventId`는 마켓 ID와 엔진 순번이며 `occurredAt`은 매칭 시각이 아닌 정산 처리 시각이다.
+한 주문만으로 자산별 균형이 맞는 것은 아니다. 양쪽 분개를 합친 [LedgerTransaction](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransaction.kt)이 각 자산의 차변·대변 합계를 검증한다. KRW 차이를 BTC로 상쇄할 수 없다. `sourceEventId`는 마켓 ID와 엔진 순번이며 `occurredAt`은 매칭 시각이 아닌 정산 처리 시각이다.
 
 뒤쪽 지급이 실패하면 먼저 저장한 원장과 양쪽 예약·잔고도 그 체결의 트랜잭션에서 롤백된다. 앞선 체결의 커밋·이벤트 저장·메모리 주문장까지 되돌리는 것은 아니다. [정산 테스트](../app-api/src/test/kotlin/com/exchange/core/api/order/application/TradeSettlementServiceTest.kt)는 뒤쪽 지급 실패와 hold 부족 시 롤백을 확인한다.
 
@@ -142,7 +142,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 ## 저장과 상태 판단의 경계
 
-[Balance](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt)와 [OrderReservation](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt)의 도메인 전이는 불변식을 확인하고 새 상태를 반환한다. 도메인 객체의 불변성과 DB에서의 동시 갱신은 같은 검증이 아니다.
+[Balance](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt)와 [OrderReservation](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt)의 도메인 전이는 불변식을 확인하고 새 상태를 반환한다. 도메인 객체의 불변성과 DB에서의 동시 갱신은 같은 검증이 아니다.
 
 [PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt)는 잔고 조건을 만족한 행만 변경하고 PostgreSQL `RETURNING`으로 변경 후 값을 받는다. [PostgresOrderReservationStore](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt)는 예약 잠금·생성·갱신을 수행한다. 이 저장 계약은 #21~22에서 보존·검증한다.
 
@@ -185,7 +185,7 @@ asks: 102 → order-d
 | 검증 수준 | 확인하는 것 | 이것만으로 확인하지 못하는 것 | 근거 |
 | --- | --- | --- | --- |
 | 구조 | 기술·직접 의존·포트 타입·테스트 역의존·Bean 선언 | 금액, 호출 순서, DB 원자성, 실제 DI 성공 | [운영 구조 검사](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt), [현재 적용표](architecture-check-spec.md) |
-| 순수 도메인 | 값·계산·불변 상태 전이·원본 유지 | SQL 경쟁·Spring 프록시 | [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/BalanceTest.kt), [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/reservation/OrderReservationTest.kt) |
+| 순수 도메인 | 값·계산·불변 상태 전이·원본 유지 | SQL 경쟁·Spring 프록시 | [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/balance/BalanceTest.kt), [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/reservation/OrderReservationTest.kt) |
 | DB 통합 | 실제 SQL/JPA·잠금·트랜잭션 안의 원자성 | HTTP 전체 연결·요청 전체 롤백 | 아래 예약·정산·해제 테스트 |
 | 실행기·콜백 | 순서·호출/미호출·실패 후 진행 | 재시작 복구 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), 저장 실패 테스트 |
 | API 연결 | HTTP→실제 Bean→도메인→DB의 대표 흐름 | 모든 금액·실패 조합 | [OrderLifecycleE2ETest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt) |

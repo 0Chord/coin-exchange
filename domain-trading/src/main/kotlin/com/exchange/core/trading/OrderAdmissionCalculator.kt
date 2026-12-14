@@ -3,12 +3,13 @@ package com.exchange.core.trading
 import com.exchange.core.common.Amount
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.InsufficientBalanceException
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.InsufficientBalanceException
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -60,7 +61,6 @@ class OrderAdmissionCalculator(
     ): LedgerTransaction {
         val requirementAsset = reservation.assetId
         val requirementAmount = reservation.reservedAmount
-        val account = "USER:${order.userId.value}:${requirementAsset.value}"
         return LedgerTransaction(
             ledgerTransactionId = ledgerTransactionId,
             sourceEventId = reserveSourceId(order),
@@ -68,8 +68,18 @@ class OrderAdmissionCalculator(
             occurredAt = occurredAt,
             postings =
                 listOf(
-                    LedgerPosting("$account:AVAILABLE", requirementAsset, LedgerPostingSide.DEBIT, requirementAmount),
-                    LedgerPosting("$account:HOLD", requirementAsset, LedgerPostingSide.CREDIT, requirementAmount),
+                    LedgerPosting(
+                        LedgerAccounts.available(order.userId, requirementAsset),
+                        requirementAsset,
+                        LedgerPostingSide.DEBIT,
+                        requirementAmount,
+                    ),
+                    LedgerPosting(
+                        LedgerAccounts.hold(order.userId, requirementAsset),
+                        requirementAsset,
+                        LedgerPostingSide.CREDIT,
+                        requirementAmount,
+                    ),
                 ),
         )
     }

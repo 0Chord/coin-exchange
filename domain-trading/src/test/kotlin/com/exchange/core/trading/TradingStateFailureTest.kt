@@ -7,9 +7,9 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition

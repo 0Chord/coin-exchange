@@ -1,6 +1,6 @@
 package com.exchange.core.trading
 
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransaction
 
 /** 객체 동일성은 소유자 안에서만 유효하다. 복구 시 과거 값을 정확히 비교한 뒤 복원한 레코드 하나를 공유한다. */
 internal fun requireSameAdmission(

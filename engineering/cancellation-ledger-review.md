@@ -1743,7 +1743,7 @@ HTTP 취소 → 매칭 엔진에서 주문 제거 → 취소 이벤트 저장 �
 | 파일 | 종류·연결된 흐름 |
 | --- | --- |
 | [OrderReservation.kt](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt) | 제품의 순수 도메인: 반환액 보관·불변 전이 |
-| [LedgerTransactionStore.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/LedgerTransactionStore.kt) | 제품의 순수 포트: 원장 조회 계약 |
+| [LedgerTransactionStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/application/port/LedgerTransactionStore.kt) | 제품의 순수 포트: 원장 조회 계약 |
 | [OrderReservationReleaseService.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 제품: 최초 반환·반복 대조·트랜잭션 |
 | [PostgresOrderReservationStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt) | 제품 SQL: 새 필드 insert/select/update |
 | [PostgresLedgerTransactionStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt) | 제품 SQL: 원본 ID의 헤더·항목 한 번 조회 |

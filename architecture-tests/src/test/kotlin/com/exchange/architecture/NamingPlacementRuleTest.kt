@@ -93,8 +93,8 @@ class NamingPlacementRuleTest {
     }
 
     @Test fun `코어 모듈의 UseCase는 허용하지 않는다`() {
-        for (module in listOf("domain-order", "domain-ledger")) {
-            val r = namingInspect(namingPolicy(module to namingPkg), CancelOrderUseCase::class.java, module = module)
+        for ((module, folder) in listOf("domain-order" to "domain-order", "domain-ledger" to "ledger-balance")) {
+            val r = namingInspect(namingPolicy(folder to namingPkg), CancelOrderUseCase::class.java, module = module)
             r.assertReady()
             assertTrue("module" in r.items(CancelOrderUseCase::class.java))
         }
@@ -122,7 +122,7 @@ class NamingPlacementRuleTest {
         }
         val r =
             namingInspect(
-                namingPolicy("domain-ledger" to namingPkg),
+                namingPolicy("ledger-balance" to namingPkg),
                 TradingFeeCalculator::class.java,
                 EnumResolver::class.java,
                 module = "domain-ledger",

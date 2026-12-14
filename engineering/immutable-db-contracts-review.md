@@ -21,7 +21,7 @@
 
 원장은 생성 시 자산별 차대 균형을 확인한다. 원장에 넘긴 mutable 목록을 나중에 바꿔도 이미 검증한 분개가 달라지면 안 된다. 입력 목록 복사와 반환 목록 변경 금지를 실제 목록 변경 요청으로 확인한다.
 
-근거: [잔고](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt), [주문 예약](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt), [원장](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/LedgerTransaction.kt). 도메인은 DB를 호출하지 않는다.
+근거: [잔고](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt), [주문 예약](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt), [원장](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransaction.kt). 도메인은 DB를 호출하지 않는다.
 
 
 <details markdown="1">
@@ -191,8 +191,8 @@ JAVA_HOME=/Users/0chord/Library/Java/JavaVirtualMachines/corretto-25.0.2/Content
 
 | 변경 파일 | 성격·읽을 목적 | 신규/보강 |
 | --- | --- | --- |
-| [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/BalanceTest.kt) | 제품 동작 테스트 · 새 잔고와 원본/식별자를 따로 확인 | 신규5개, 기존 정상·부족·credit overflow 보강 |
-| [LedgerTransactionTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/LedgerTransactionTest.kt) | 제품 동작 테스트 · 입력/노출 목록을 실제 변경하려고 시도 | 기존 생성 사례 보강 |
+| [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/balance/BalanceTest.kt) | 제품 동작 테스트 · 새 잔고와 원본/식별자를 따로 확인 | 신규5개, 기존 정상·부족·credit overflow 보강 |
+| [LedgerTransactionTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/transaction/LedgerTransactionTest.kt) | 제품 동작 테스트 · 입력/노출 목록을 실제 변경하려고 시도 | 기존 생성 사례 보강 |
 | [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/reservation/OrderReservationTest.kt) | 제품 동작 테스트 · 별도 거래/수수료 한도와 고정 정보/원본 보존 | 신규2개, 기존 상태 전이/거절 보강 |
 | [OrderFillSettlementCalculatorTest](../domain-order/src/test/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculatorTest.kt) | 제품 동작 테스트 · 계산에 넣은 최초/중간 예약 보존 | 기존 분할 수수료3개 사례 보강 |
 | [PostgresBalanceStoreTest](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStoreTest.kt) | 실제 DB 테스트 · 반환 객체와 실제 행, 산술 오류의 정확한 원인 | 신규3개, 기존 행 확인의 식별자 보강 |

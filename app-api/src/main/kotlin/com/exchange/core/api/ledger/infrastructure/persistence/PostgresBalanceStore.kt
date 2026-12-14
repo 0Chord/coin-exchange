@@ -1,13 +1,13 @@
 package com.exchange.core.api.ledger.infrastructure.persistence
 
+import com.exchange.core.api.ledger.application.port.BalanceNotFoundException
+import com.exchange.core.api.ledger.application.port.BalanceStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.BalanceNotFoundException
-import com.exchange.core.ledger.BalanceStore
-import com.exchange.core.ledger.InsufficientBalanceException
-import com.exchange.core.ledger.InsufficientHoldException
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.InsufficientBalanceException
+import com.exchange.core.ledger.balance.InsufficientHoldException
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.annotation.Transactional

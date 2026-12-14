@@ -1,9 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.ledger.OpeningBalanceRequestConflictException
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceResult
 
 enum class DevelopmentBalanceRejectionReason {
     REQUEST_CONTENT_CONFLICT,

@@ -10,7 +10,7 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.Side
 import com.exchange.core.trading.OrderAdmissionResult
 import com.exchange.core.trading.OrderAdmissionState

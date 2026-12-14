@@ -15,8 +15,8 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.BoundedFundingState
@@ -50,6 +50,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.Properties
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
@@ -496,7 +497,7 @@ class MultiMarketOrderQueryHttpTest {
 
     private fun availablePorts(): Int {
         repeat(100) {
-            val base = DatagramSocket(0).use { it.localPort }.coerceIn(1024, 65472)
+            val base = ThreadLocalRandom.current().nextInt(16_000, 30_000)
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 for (offset in (0..10) + (16..26) + (32..42) + 48) sockets.add(DatagramSocket(base + offset))

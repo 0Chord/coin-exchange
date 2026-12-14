@@ -17,7 +17,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.TradingClusterManifest
 import com.exchange.core.trading.TradingServiceRole

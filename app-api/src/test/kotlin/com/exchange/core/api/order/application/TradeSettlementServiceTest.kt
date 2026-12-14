@@ -1,6 +1,7 @@
 package com.exchange.core.api.order.application
 
 import com.exchange.core.api.config.LedgerPersistenceConfig
+import com.exchange.core.api.ledger.application.port.BalanceNotFoundException
 import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -15,8 +16,7 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.BalanceNotFoundException
-import com.exchange.core.ledger.InsufficientHoldException
+import com.exchange.core.ledger.balance.InsufficientHoldException
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side

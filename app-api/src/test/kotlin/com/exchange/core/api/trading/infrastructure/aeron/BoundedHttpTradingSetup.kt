@@ -8,7 +8,7 @@ import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateC
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant

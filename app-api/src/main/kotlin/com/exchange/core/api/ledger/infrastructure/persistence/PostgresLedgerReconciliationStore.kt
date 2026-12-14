@@ -1,22 +1,22 @@
 package com.exchange.core.api.ledger.infrastructure.persistence
 
+import com.exchange.core.api.ledger.application.port.LedgerReconciliationStore
+import com.exchange.core.api.ledger.application.port.LedgerReconciliationUnavailableException
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerReconciliation
-import com.exchange.core.ledger.LedgerReconciliationScope
-import com.exchange.core.ledger.LedgerReconciliationSnapshot
-import com.exchange.core.ledger.LedgerReconciliationStore
-import com.exchange.core.ledger.LedgerReconciliationUnavailableException
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.ReconciliationDifference
-import com.exchange.core.ledger.ReconciliationFailure
-import com.exchange.core.ledger.ReconciliationItem
-import com.exchange.core.ledger.ReservationHold
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.reconciliation.LedgerReconciliationScope
+import com.exchange.core.ledger.reconciliation.LedgerReconciliationSnapshot
+import com.exchange.core.ledger.reconciliation.ReconciliationDifference
+import com.exchange.core.ledger.reconciliation.ReconciliationFailure
+import com.exchange.core.ledger.reconciliation.ReconciliationItem
+import com.exchange.core.ledger.reconciliation.ReservationHold
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.PlatformTransactionManager
@@ -62,7 +62,7 @@ class PostgresLedgerReconciliationStore(
                                     .mapNotNull { entry ->
                                         val asset = entry.asset?.takeIf { it.isNotBlank() }?.let(::AssetId) ?: return@mapNotNull null
                                         val user =
-                                            entry.account?.let { LedgerReconciliation.parseUserAccount(it, asset)?.first }
+                                            entry.account?.let { LedgerAccounts.parseUserAccount(it, asset)?.userId }
                                                 ?: return@mapNotNull null
                                         user to asset
                                     }.distinct()

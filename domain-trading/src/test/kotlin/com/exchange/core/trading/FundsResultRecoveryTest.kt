@@ -2,7 +2,7 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.Side
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -11,7 +11,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.trading.OrderAdmissionState
 import com.exchange.core.trading.TradingState
 import io.aeron.cluster.client.AeronCluster

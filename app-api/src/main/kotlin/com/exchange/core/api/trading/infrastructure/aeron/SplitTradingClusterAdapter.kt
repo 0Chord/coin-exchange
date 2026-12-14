@@ -19,8 +19,8 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryRep
 import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCodec
 import com.exchange.core.api.trading.infrastructure.history.MatchingRoleSnapshotCodec
 import com.exchange.core.common.MarketId
-import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.ledger.OpeningBalanceRequestConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.AdmissionReply

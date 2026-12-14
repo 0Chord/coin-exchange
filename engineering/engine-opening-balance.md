@@ -24,8 +24,8 @@
 | --- | --- |
 | [OrderAdmissionState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L115) · 제품 실행 코드 | `prepareDevelopmentBalance`: 차단 확인 → 기존 준비 대조 → 미사용 계정·원장 ID 확인 → 계산 → 반영. `snapshot`: 준비 원본과 실제 원장을 복사한 목록으로 관찰한다. |
 | [OrderAdmissionFundingTest.kt](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionFundingTest.kt) · 순수 상태 테스트 | 아래 17개 테스트. 실제 계산기와 도메인 객체를 실행한다. DB·HTTP·Aeron은 사용하지 않는다. |
-| [OpeningBalance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/OpeningBalance.kt) · 기존 코드 재사용 | `requireUnused`로 재지급을 막고 `transaction`으로 기존 OPENING 분개를 만든다. |
-| [Balance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt) · 기존 코드 재사용 | `credit`으로 다음 잔고를 계산한다. 상태 밖의 별도 자금 저장소를 만들지 않았다. |
+| [OpeningBalance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/opening/OpeningBalance.kt) · 기존 코드 재사용 | `requireUnused`로 재지급을 막고 `transaction`으로 기존 OPENING 분개를 만든다. |
+| [Balance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt) · 기존 코드 재사용 | `credit`으로 다음 잔고를 계산한다. 상태 밖의 별도 자금 저장소를 만들지 않았다. |
 | 이 문서·합의 명세·작업 순서 | 구현 설명과 계약. 실행 기능이 아니다. 작업 순서 문서는 설계 단계에서 이미 작성한 초안이며 이번에 다른 기능을 구현한 것이 아니다. |
 
 준비 결과와 현재 잔고를 구분하는 이유: 지급 당시의 `OpeningBalanceResult`는 ‘얼마를 언제 어떤 원장 ID로 지급했는가’다. 주문에 돈을 묶어도 이 과거 사실은 바뀌지 않는다. 현재 쓸 수 있는 돈은 `snapshot().balances`에서 따로 관찰한다. 이 둘을 섞으면 재전송할 때 돈을 다시 채우는 오류가 생길 수 있다.

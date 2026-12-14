@@ -37,7 +37,7 @@ import com.exchange.core.api.trading.infrastructure.persistence.PostgresFundsLed
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.common.OrderId
-import com.exchange.core.ledger.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.order.Side
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.CancelIntent

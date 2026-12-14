@@ -1,7 +1,7 @@
 package com.exchange.core.trading
 
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementPlan

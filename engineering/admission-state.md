@@ -31,7 +31,7 @@
 | [OrderAdmissionStateTest.kt](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L38) | 새 순수 도메인 테스트. 실제 계산기와 값 객체를 연결한다. 내부 한계·실패 상태는 테스트에서만 private 필드 접근으로 준비한다. |
 | [admission-state.md](admission-state.md) | 이 문서. 제품 실행에는 참여하지 않으며 소스와 테스트의 읽기 순서를 제공한다. |
 
-기존 협력자도 그대로 사용한다. [OrderAdmissionCalculator.calculate](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCalculator.kt#L32)는 입력 검증·예약 후보·정상 거절을 맡고, [OrderAdmissionCandidate](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCandidate.kt#L19)는 원본·잔고·예약·원장을 연결한다. [Balance.reserve](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt#L39)는 불변 잔고 계산을, [LedgerTransaction](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/LedgerTransaction.kt#L24)은 자산별 분개 균형과 분개 목록 보호를 맡는다. 새 상태가 금액·수수료·사건 ID 공식을 다시 만들지 않는다.
+기존 협력자도 그대로 사용한다. [OrderAdmissionCalculator.calculate](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCalculator.kt#L32)는 입력 검증·예약 후보·정상 거절을 맡고, [OrderAdmissionCandidate](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCandidate.kt#L19)는 원본·잔고·예약·원장을 연결한다. [Balance.reserve](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt#L14)는 불변 잔고 계산을, [LedgerTransaction](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransaction.kt#L18)은 자산별 분개 균형과 분개 목록 보호를 맡는다. 새 상태가 금액·수수료·사건 ID 공식을 다시 만들지 않는다.
 
 읽은 파일 내용의 SHA-256은 아래와 같다. 소스가 바뀌면 이 값과 줄 링크·설명을 다시 맞춰야 한다.
 

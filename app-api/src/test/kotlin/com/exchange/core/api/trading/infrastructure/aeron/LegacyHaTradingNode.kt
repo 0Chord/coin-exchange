@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.ledger.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.order.OrderReservationStatus
 import tools.jackson.module.kotlin.jacksonObjectMapper
 

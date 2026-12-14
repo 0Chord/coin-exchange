@@ -5,8 +5,8 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.DevelopmentB
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceResult
 import java.time.Instant
 
 /** 성공은 처음 준비한 원본, 거절은 지금 제출한 원본을 담는다. 현재 잔고는 담지 않는다. */

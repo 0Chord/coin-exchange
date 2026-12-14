@@ -5,6 +5,7 @@ import com.exchange.core.trading.ClusterLineage
 import com.exchange.core.trading.TradingClusterManifest
 import com.exchange.core.trading.TradingMarketContext
 import com.exchange.core.trading.TradingResourceLimits
+import io.aeron.cluster.service.ClusteredServiceContainer
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
@@ -223,7 +224,8 @@ internal class MultiMatchingRun(
     private var latestStates = emptyMap<String, JsonNode>()
     private var sourceHashes = emptyMap<String, String>()
     private var temporaryDataPeak = 0L
-    private val stoppedServices = linkedSetOf<String>()
+    private val stoppedAtNanos = linkedMapOf<String, Long>()
+    private val stoppedServices: Set<String> get() = stoppedAtNanos.keys
     private val stoppedService: String? get() = stoppedServices.singleOrNull()
     private val recoveredServices = linkedSetOf<String>()
     private var activeQuorumClient: Pair<JsonNode, Long>? = null
@@ -390,7 +392,7 @@ internal class MultiMatchingRun(
             val actual = mapper.readTree(command(listOf("docker", "inspect", id), 10_000).stdout).path(0)
             check(!actual.path("State").path("Running").asBoolean())
             check(actual.path("State").path("ExitCode").asInt() == 137 && !actual.path("State").path("OOMKilled").asBoolean())
-            stoppedServices.add(service)
+            stoppedAtNanos[service] = System.nanoTime()
             rows[service] = mapOf("before" to before, "terminated" to actual)
         }
         verifyLiveNodes()
@@ -1465,7 +1467,7 @@ internal class MultiMatchingRun(
         val inspected = mapper.readTree(command(listOf("docker", "inspect", containers.getValue(target)), 10_000).stdout).path(0)
         val state = inspected.path("State")
         check(!state.path("Running").asBoolean() && state.path("ExitCode").asInt() == 137 && !state.path("OOMKilled").asBoolean())
-        stoppedServices.add(target)
+        stoppedAtNanos[target] = System.nanoTime()
         mark("killConfirmed")
         lifecycle["stopped"] =
             mapOf(
@@ -1498,6 +1500,21 @@ internal class MultiMatchingRun(
 
     fun rejoinLeader() = rejoinService(checkNotNull(stoppedService))
 
+    /** SIGKILL은 마지막 heartbeat를 지우지 않는다. 종료 확인 이후 경과한 시간만큼 대기를 줄인다. */
+    private fun awaitMarkExpiry(
+        target: String,
+        deadlineNanos: Long,
+    ) {
+        val archiveTimeoutMs = TimeUnit.SECONDS.toMillis(10) // Aeron 1.53.3 Archive.Configuration.LIVENESS_TIMEOUT_MS
+        val timeoutMs = maxOf(archiveTimeoutMs, ClusteredServiceContainer.Configuration.LIVENESS_TIMEOUT_MS)
+        val now = System.nanoTime()
+        val elapsed = now - stoppedAtNanos.getValue(target)
+        val remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMs + 1) - elapsed
+        if (remaining <= 0) return
+        check(remaining < deadlineNanos - now) { "$target 재합류 기한 안에 이전 노드의 heartbeat가 만료되지 않습니다" }
+        TimeUnit.NANOSECONDS.sleep(remaining)
+    }
+
     /** 종료한 대상별로 원래 기록을 다시 열며 생존한 다른 노드는 재생성하지 않는다. */
     fun rejoinService(target: String) {
         check(target in stoppedServices)
@@ -1506,6 +1523,7 @@ internal class MultiMatchingRun(
         val until = minOf(workDeadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(90))
         val previous = runtimes.getValue(target)
         val volume = recordVolume(previous)
+        awaitMarkExpiry(target, until)
         val beforeFiles = recoveryFiles(target)
         lifecycle["recoveryBefore"] =
             mapOf(
@@ -1527,7 +1545,7 @@ internal class MultiMatchingRun(
         Files.delete(control.resolve("runtime-$target.json"))
         compose(listOf("up", "-d", "--no-deps", "--force-recreate", target), TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime()))
         while (!Files.isRegularFile(control.resolve("runtime-$target.json"))) {
-            check(System.nanoTime() < until) { "구 $failoverOwner 리더의 새 runtime 미관측" }
+            check(System.nanoTime() < until) { "$target 재기동 후 새 runtime 미관측" }
             Thread.sleep(100)
         }
         val runtime = read(control.resolve("runtime-$target.json")) as ObjectNode
@@ -1589,7 +1607,7 @@ internal class MultiMatchingRun(
         check(recordVolume(runtime) == volume)
         runtimes[target] = runtime
         containers[target] = id
-        stoppedServices.remove(target)
+        stoppedAtNanos.remove(target)
         if (quorumCase != null &&
             quorumNetworkControl != null
         ) {

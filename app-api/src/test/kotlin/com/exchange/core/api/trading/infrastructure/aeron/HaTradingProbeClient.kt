@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.Side
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster

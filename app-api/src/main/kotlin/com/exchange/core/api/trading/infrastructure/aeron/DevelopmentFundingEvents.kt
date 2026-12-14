@@ -3,8 +3,8 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerTransaction
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.OrderAdmissionInput

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.common.MarketId
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.engine.RestingOrderSnapshot
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderEnteredBook
