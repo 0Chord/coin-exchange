@@ -35,17 +35,17 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
           cache-provider: basic
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: true
 
       - name: Run architecture tests without Docker
         id: tests
-        run: ./gradlew :architecture-tests:test --no-daemon --console=plain --rerun-tasks
+        run: ./gradlew :architecture-tests:test --console=plain --rerun-tasks
 
       # Gradle이 실패했으면 이 단계는 실행하지 않아 원래 실패를 유지한다.
       - name: Verify required operating checks ran
         id: report-check
         # 직전 단계에서 테스트를 재실행했다. 여기서는 그 결과를 읽으며 테스트는 UP-TO-DATE로 재사용한다.
-        run: ./gradlew :architecture-tests:verifyArchitectureReport --no-daemon --console=plain
+        run: ./gradlew :architecture-tests:verifyArchitectureReport --console=plain
 
       - name: Upload architecture test reports
         id: reports
@@ -82,9 +82,9 @@ jobs:
             echo "- 실제 이유: 해당 단계의 오류 메시지를 먼저 읽으세요. 구조 검사 실패라면 HTML의 실패 테스트와 XML 메시지를 대조하세요."
             echo "- 실행 상태: 구조 검사=$CI_TESTS_OUTCOME / 필수 운영 검사 실행 확인=$CI_REPORT_CHECK_OUTCOME / 보고서 업로드=$CI_REPORTS_OUTCOME"
             echo "- 기준 커밋: $GITHUB_SHA"
-            echo '- 명령: `./gradlew :architecture-tests:test --no-daemon --console=plain --rerun-tasks`'
-            echo '- 실행 확인: `./gradlew :architecture-tests:verifyArchitectureReport --no-daemon --console=plain`'
-            echo '- 보고서: `architecture-test-reports` · HTML과 XML · 7일 보관. 생성 전 실패하면 보고서가 없을 수 있습니다.'
+            echo "- 명령: \`./gradlew :architecture-tests:test --console=plain --rerun-tasks\`"
+            echo "- 실행 확인: \`./gradlew :architecture-tests:verifyArchitectureReport --console=plain\`"
+            echo "- 보고서: \`architecture-test-reports\` · HTML과 XML · 7일 보관. 생성 전 실패하면 보고서가 없을 수 있습니다."
             echo '- 준비 오류·미평가라면 입력/출력을, 규칙 위반이라면 오류에 나온 운영 타입/의존을 확인하세요. 예제 기대값 실패는 검사기 테스트를 확인하세요.'
             echo '- 범위: 구조만 검사합니다. 제품·DB 결과는 **Build and test**에서 별도로 확인하세요.'
             echo '- 읽는 절차: 저장소 README의 **CI 실패 이유와 보고서 읽기** 항목'
@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: ${{ matrix.group == 'general' && 45 || 30 }}
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 10
       matrix: ${{ fromJSON(needs.test-plan.outputs.matrix) }}
     env:
       CI_TEST_GROUP: ${{ matrix.group }}
@@ -132,7 +132,8 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
           cache-provider: basic
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          # basic은 모든 그룹이 같은 키를 사용하므로 전체 빌드를 수행한 general만 저장한다.
+          cache-read-only: ${{ matrix.group != 'general' || github.event.pull_request.head.repo.full_name != github.repository }}
       - name: Resolve Gradle dependencies
         shell: bash
         run: |
@@ -142,7 +143,7 @@ jobs:
           for retry_delay in 15 35 0
           do
             gradle_status=0
-            ./gradlew help --no-daemon --console=plain > "$gradle_log" 2>&1 || gradle_status=$?
+            ./gradlew help --console=plain > "$gradle_log" 2>&1 || gradle_status=$?
             cat "$gradle_log"
             if (( gradle_status == 0 )); then
               break
@@ -154,19 +155,18 @@ jobs:
             echo "Gradle repository returned HTTP 429. Retrying in ${wait_seconds}s."
             sleep "$wait_seconds"
           done
-      - name: Check Kotlin formatting
-        if: matrix.group == 'general'
-        run: ./gradlew ktlintCheck --no-daemon --console=plain --continue
       - name: Verify Docker for integration tests
         run: docker info
-      - name: Build and run general and database tests
+      - name: Check Kotlin formatting, build and run general tests
         if: matrix.group == 'general'
         id: general
-        run: ./gradlew build test --rerun -x :architecture-tests:test -PciTestGroup="$CI_TEST_GROUP" --no-daemon --continue --stacktrace --console=plain
-      - name: Run cluster test group
+        run: |
+          ./gradlew ktlintCheck build test --rerun -x :architecture-tests:test -PciTestGroup="$CI_TEST_GROUP" --continue --stacktrace --console=plain
+          ./gradlew --stop
+      - name: Run integration test group
         if: matrix.group != 'general'
-        id: cluster
-        run: ./gradlew :app-api:test --rerun -PciTestGroup="$CI_TEST_GROUP" --no-daemon --stacktrace --console=plain
+        id: integration
+        run: ./gradlew :app-api:test --rerun -PciTestGroup="$CI_TEST_GROUP" --stacktrace --console=plain
       - name: Record completed test reports
         run: python3 .github/scripts/ci_test_groups.py record --reports . --group "$CI_TEST_GROUP"
       - name: Upload group test reports
@@ -187,11 +187,11 @@ jobs:
         if: ${{ always() }}
         env:
           GENERAL_OUTCOME: ${{ steps.general.outcome }}
-          CLUSTER_OUTCOME: ${{ steps.cluster.outcome }}
+          INTEGRATION_OUTCOME: ${{ steps.integration.outcome }}
         run: |
           {
             echo "### 제품 검사 그룹: $CI_TEST_GROUP"
-            echo "- 일반·DB 검사=$GENERAL_OUTCOME / 클러스터 검사=$CLUSTER_OUTCOME"
+            echo "- 포맷·빌드·일반 검사=$GENERAL_OUTCOME / 분리한 통합 검사=$INTEGRATION_OUTCOME"
             echo "- 기준 커밋: $GITHUB_SHA"
             echo "- 보고서: test-reports-$CI_TEST_GROUP"
             echo '- skip·취소·보고서 부재를 통과로 세지 않습니다. Build and test에서 모든 그룹과 후보 합집합을 확인합니다.'
