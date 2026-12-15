@@ -104,7 +104,7 @@ class ReservedMatchingState(
                 require(input.admissionSequence <= progress.lastSourceAdmissionSequence) { "cancellation precedes its admission" }
                 require(input.marketAdmissionSequence <= progress.lastSourceMarketAdmissionSequence)
                 val target = requireNotNull(input.cancel).targetInputSequence
-                val known = state.active[input.stream.marketId to input.order.orderId] ?: progress.resultForDispatch(target)?.input
+                val known = state.active[input.stream.marketId, input.order.orderId] ?: progress.resultForDispatch(target)?.input
                 known?.let { MatchingInputValidation.requireCancellationOrigin(input, it) }
             } else {
                 require(input.admissionSequence > progress.lastSourceAdmissionSequence) { "source admission does not advance" }
@@ -342,7 +342,7 @@ class ReservedMatchingState(
             configuration,
             TradingLifecycle.RUNNING,
             state.engine.activeCheckpoint(),
-            state.active.values.toList(),
+            state.active.snapshot(),
             configuration.markets.map { context ->
                 val progress = state.markets.getValue(context.market.marketId)
                 MatchingStreamRecovery(

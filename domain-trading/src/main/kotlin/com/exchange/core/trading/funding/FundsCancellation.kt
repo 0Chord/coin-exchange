@@ -9,6 +9,7 @@ import com.exchange.core.trading.request.CancelReceipt
 import com.exchange.core.trading.request.CancelReply
 import com.exchange.core.trading.request.RequestToken
 import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.inbox.CancelInboxLookup
 
 internal class FundsCancellation(
@@ -31,7 +32,7 @@ internal class FundsCancellation(
         if (context == null || intent.expectedConfigurationVersion != current.manifest.configurationVersion) {
             return CancelReply.Refused("EXECUTION_CONTEXT_MISMATCH")
         }
-        val key = intent.marketId to intent.targetOrderId
+        val key = TradingOrderKey(intent.marketId, intent.targetOrderId)
 
         fun reject(reason: String): CancelReply {
             val receipt = CancelReceipt(CancelCode.REJECTED, targetOrderId = intent.targetOrderId, reason = reason)

@@ -8,8 +8,12 @@ data class RequestToken(
     val epoch: Long,
     val sequence: Long,
 ) {
+    @get:JvmSynthetic
+    internal val userIdBytes: Int
+
     init {
         require(channel >= 0 && epoch > 0 && sequence > 0) { "invalid request token" }
-        require(tradingTextBytes(userId.value) in 1..MAX_TRADING_TEXT_BYTES && ':' !in userId.value)
+        userIdBytes = tradingTextBytes(userId.value)
+        require(userIdBytes in 1..MAX_TRADING_TEXT_BYTES && ':' !in userId.value)
     }
 }

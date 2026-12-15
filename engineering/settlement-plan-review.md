@@ -18,9 +18,9 @@
 
 <details markdown="1" id="flow-continue"><summary>1. 첫 체결 뒤의 잔고와 예약에서 계속 계산한다</summary>
 
-이번 입구는 [OrderSettlementCalculator.calculate](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L31)입니다. 호출자가 주문 원본, 마켓, 순서 있는 체결, 현재 예약·잔고를 넘깁니다. 각 체결에는 원장 ID와 시각도 있어 계산 중 새 ID·현재 시간을 만들지 않습니다.
+[OrderSettlementCalculator.calculate](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L28)는 주문과 마켓, 체결 목록, 현재 예약과 잔고를 받습니다. 각 체결에는 원장 ID와 시각이 들어 있어 재실행해도 같은 값으로 계산합니다.
 
-함수는 전달된 목록을 읽고 작업용 map을 만듭니다. map은 주문 예약을 `(마켓, 주문)`, 잔고를 `(사용자, 자산)`으로 찾는 함수 내부의 표입니다. 실제 `OrderAdmissionState`가 소유한 map을 받거나 바꾸지 않습니다.
+목록을 받는 공개 함수는 중복 키를 검사하고 색인을 만듭니다. 자금 엔진은 [calculateForParticipants](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L43)에 참여 주문과 기존 잔고 색인을 넘깁니다. 이때 계좌 전체를 복사하거나 순회하지 않습니다. 두 경로 모두 이번 계산에서 바뀐 잔고와 예약만 작업용 맵에 기록합니다.
 
 ```mermaid
 flowchart TD
@@ -37,18 +37,17 @@ maker는 먼저 기다리던 상대 주문이고, taker는 이번에 들어온 �
 
 실제 금액 규칙은 기존 [한 체결 계산기](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt#L17)에 있습니다. 잔고의 [예약 소비](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt#L32)·[반환](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt#L23)·[지급](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt#L34)도 원본을 고치는 대신 새 값을 반환합니다. 이번 계산기는 이 값들을 다음 계산의 출발점으로 보관합니다.
 
-다음 짧은 실제 코드에서 `workingReservations`를 읽는 위치가 중요합니다. [같은 함수의 체결 반복문](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L105)은 매번 최신 예약을 읽습니다.
+[MultiFillSettlement.settle](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/MultiFillSettlement.kt#L66)은 매 체결 직전에 최신 예약을 읽습니다. 같은 매수 주문이 두 번 체결되면 두 번째 계산은 첫 체결에서 줄어든 예약액과 이월한 수수료 나머지에서 시작합니다.
 
 ```kotlin
-val maker = workingReservations.getValue(OrderKey(market.marketId, trade.makerOrderId))
-val taker = workingReservations.getValue(OrderKey(market.marketId, trade.takerOrderId))
+val maker = reservations.getValue(makerKey)
+val taker = reservations.getValue(takerKey)
 ```
 
-`accumulate`는 먼저 계산한 계획의 hold 소비 → 남은 금액 반환 → 반대 자산 지급을 작업용 잔고에 누적하고 갱신 예약을 넣습니다. [갱신 위치](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L87)를 보면 각 변경 때 `workingBalances`의 최신 값에서 시작합니다.
+[accumulate](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/MultiFillSettlement.kt#L92)는 예약금을 사용하고 남은 금액을 반환한 뒤 반대 자산을 지급합니다. 각 계좌를 처음 읽을 때는 원래 잔고를, 이후에는 이번 정산에서 갱신한 값을 사용합니다.
 
 ```kotlin
-val previous = balanceAt(workingBalances, key)
-workingBalances[key] = update(previous)
+private fun currentBalance(key: TradingBalanceKey): Balance = balances[key] ?: balanceAt(initialBalances, key)
 ```
 
 이 때문에 같은 판매자의 주문 두 개는 90+95=185를 받습니다. 같은 사용자가 매수·매도 양쪽인 경우도 앞 소비·지급을 다음 변경이 덮어쓰지 않습니다. 없는 수취 잔고는 0에서 시작하되 입력 목록에 새 잔고를 삽입하지 않습니다.
@@ -84,9 +83,9 @@ workingBalances[key] = update(previous)
 
 <details markdown="1" id="flow-input"><summary>2. 한 번의 소비가 가능해도 전체 예약이 맞지 않으면 거절한다</summary>
 
-BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 수는 있습니다. 하지만 성공으로 반환하면 남은 주문 예약 200을 뒷받침할 hold가 0이 됩니다. 따라서 [대상 예약 합과 초기 hold](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L61)를 먼저 대조합니다.
+매수 예약이 300인데 실제 USDT 예약 잔고가 100이면 90을 쓰고 10을 반환할 수는 있습니다. 하지만 그러면 남은 주문의 예약 200을 뒷받침할 잔고가 0이 됩니다. 따라서 [해당 계좌의 예약 합과 초기 잔고](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementHold.kt#L15)를 먼저 대조합니다.
 
-검사하는 것은 이번 체결에서 쓰는 고유 예약뿐입니다. 대상 예약 300·hold350이면 나머지 50을 다른 주문의 hold로 보고 보존합니다. 전 사용자의 모든 예약을 읽거나 전체 엔진을 스캔하지 않습니다. [체결 뒤 같은 차이를 보존하는 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L100)도 있습니다.
+이번 정산에 참여한 주문의 예약 합이 300이고 실제 예약 잔고가 350이면 차액 50은 다른 주문에 묶인 돈입니다. [SettlementHold.reduce](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementHold.kt#L20)는 체결할 때마다 그 차이가 50으로 유지되는지 검사합니다.
 
 그 밖의 입력 검사는 다음 세 갈래로 읽으면 됩니다.
 
@@ -106,7 +105,7 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 둘째 판매자의 USDT 사용 가능 금액이 `Long.MAX_VALUE`라 95를 더할 수 없다고 해보겠습니다. 예약과 hold는 정상이라 첫 체결만 계산하면 구매자 710·예약 200이라는 후보가 나옵니다. 두 체결을 모두 계산하면 둘째 지급에서 정확한 정수 덧셈이 overflow를 발견해 예외를 냅니다.
 
-이때 첫 체결의 잔고를 되돌리는 SQL 롤백을 하는 것이 아닙니다. 처음부터 [작업용 map만 변경](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L78)했고, 전체 반복이 끝나야 [후보를 반환](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L127)합니다. 예외를 잡아 부분 후보를 돌려주는 경로·callback·외부 저장 호출은 없습니다.
+[작업용 맵](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/MultiFillSettlement.kt#L92)에만 변경분을 기록하고, 모든 체결에 성공한 뒤 [최종 후보를 반환](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/MultiFillSettlement.kt#L27)합니다. 둘째 지급이 실패하면 예외가 전파되고 첫 체결의 변경도 원본에 남지 않습니다.
 
 실제 [C21](#test-C21)은 다음을 각각 확인합니다.
 
@@ -142,7 +141,9 @@ BUY 예약 300인데 실제 USDT hold가 100이면 90을 쓰고 10을 반환할 
 
 | 파일 | 이번 역할 |
 | --- | --- |
-| [OrderSettlementCalculator](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt) | 입력 검사와 함수 안의 순차 누적, 성공 때 최종 후보 반환 |
+| [OrderSettlementCalculator](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt) | 입력을 검사하고 체결 건수에 따라 계산 경로 선택 |
+| [MultiFillSettlement](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/MultiFillSettlement.kt) | 여러 체결의 예약 변경과 자산 이동을 순서대로 누적 |
+| [SettlementHold](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementHold.kt) | 같은 계좌에서 다른 주문에 묶인 돈이 보존되는지 검사 |
 | [SettlementExecution](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementExecution.kt) | 원본 체결·정책 계산에 필요한 주문 연결·ID·시각 값. 새 통신 DTO가 아님 |
 | [OrderSettlementCandidate](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCandidate.kt) | 체결별 계획·원장과 잔고/예약의 전후 값. 목록 방어 복사 |
 | [SettlementLedgerTransactions](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementLedgerTransactions.kt) | 양쪽 계획의 순수 원장 생성. 새 계산기와 기존 DB 서비스가 공유 |

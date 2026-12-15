@@ -17,6 +17,7 @@ import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionResult.Reason
+import com.exchange.core.trading.encoding.TradingDigest
 import java.time.Instant
 import java.util.HexFormat
 
@@ -267,15 +268,13 @@ class OrderAdmissionCalculator(
 
     /** 기존 RESERVE와 같은 원본 바이트 계약. market/order의 콜론이나 다국어를 그대로 구분한다. */
     private fun reserveSourceId(order: OrderAdmissionInput): String {
-        val marketBytes = order.marketId.value.toByteArray(Charsets.UTF_8)
-        val orderBytes = order.orderId.value.toByteArray(Charsets.UTF_8)
-        val source = ByteArray(Int.SIZE_BYTES * 2 + marketBytes.size + orderBytes.size)
-        writeTradingIdentifierInt(source, 0, marketBytes.size)
-        marketBytes.copyInto(source, Int.SIZE_BYTES)
-        val orderOffset = Int.SIZE_BYTES + marketBytes.size
-        writeTradingIdentifierInt(source, orderOffset, orderBytes.size)
-        orderBytes.copyInto(source, orderOffset + Int.SIZE_BYTES)
-        val digest = tradingIdentifierSha256(source)
-        return "RESERVE:v1:${HexFormat.of().formatHex(digest)}"
+        val digest =
+            TradingDigest.sha256 { output ->
+                output.writeText(order.marketId.value)
+                output.writeText(order.orderId.value)
+            }
+        return "RESERVE:v1:${reserveHex.formatHex(digest)}"
     }
 }
+
+private val reserveHex = HexFormat.of()

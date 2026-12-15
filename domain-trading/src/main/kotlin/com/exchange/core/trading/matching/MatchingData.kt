@@ -1,11 +1,9 @@
 package com.exchange.core.trading.matching
 
-import com.exchange.core.common.MarketId
-import com.exchange.core.common.OrderId
 import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.trading.history.query.QueryFactRetention
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
-import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.ValidatedRestingOrders
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 
 internal class MatchingData(
@@ -14,7 +12,7 @@ internal class MatchingData(
 ) {
     val engine = MatchingEngine()
     val markets = configuration.markets.associate { it.market.marketId to MatchingProgress(ringCapacity) }
-    val active = linkedMapOf<Pair<MarketId, OrderId>, FundsOrderDispatch>()
+    val active = ValidatedRestingOrders(configuration)
     val queryResults =
         configuration.queryRetention?.let {
             QueryFactRetention(

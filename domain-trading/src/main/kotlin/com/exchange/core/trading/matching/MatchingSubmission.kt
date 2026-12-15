@@ -77,7 +77,7 @@ internal class MatchingSubmission(
         }
         val bytes = result.canonicalBytes
         if (!writer.canRetain(state, progress, result)) return MatchingIntakeReply(MatchingIntakeStatus.BUSY)
-        MatchingResultValidation.requirePrepared(validated, result)
+        MatchingResultValidation.requirePrepared(validated, result, state.active)
         val newResultBytes = Math.addExact(state.resultBytes, bytes)
         val newLocalResultBytes = Math.addExact(progress.resultBytes, bytes)
         val newResultCount = Math.addExact(state.resultEntries, 1)
@@ -87,11 +87,11 @@ internal class MatchingSubmission(
                 for (index in 1 until result.effects.size) {
                     val effect = result.effects[index]
                     if (effect.disposition != MatchingOrderDisposition.TERMINAL) continue
-                    check(state.active.remove(input.stream.marketId to effect.orderId) == effect.origin)
+                    state.active.remove(effect.origin)
                     progress.forgetExpiration(effect.origin)
                 }
                 if (add) {
-                    check(state.active.put(input.stream.marketId to input.order.orderId, input) == null)
+                    state.active.add(validated)
                     progress.trackExpiration(input)
                 }
             }
@@ -139,7 +139,7 @@ internal class MatchingSubmission(
             before,
             plan.lastEngineSequence,
             plan.events,
-            effects(input, plan) { orderId -> state.active[input.stream.marketId to orderId] },
+            effects(input, plan) { orderId -> state.active[input.stream.marketId, orderId] },
         )
 
     private fun rejected(

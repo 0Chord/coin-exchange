@@ -8,8 +8,10 @@ import com.exchange.core.trading.funding.state.FundingSession
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.execution.ExecuteAdmission
 import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.settlement.orderKeyOf
 import java.math.BigInteger
 
 internal class IntegratedFundsExecution(
@@ -34,7 +36,7 @@ internal class IntegratedFundsExecution(
     fun liveOrder(
         marketId: MarketId,
         orderId: OrderId,
-    ): TradingLiveOrderSnapshot? = session.runningBounded().liveByOrder[marketId to orderId]?.snapshot()
+    ): TradingLiveOrderSnapshot? = session.runningBounded().liveByOrder[TradingOrderKey(marketId, orderId)]?.snapshot()
 
     fun applyExecution(
         input: BoundedFundingExecution,
@@ -55,18 +57,18 @@ internal class IntegratedFundsExecution(
                 current.balances[TradingBalanceKey(change.next.userId, change.next.assetId)] = change.next
             }
             for (change in settlement.reservationChanges) {
-                current.liveByOrder.getValue(change.next.marketId to change.next.orderId).reservation = change.next
+                current.liveByOrder.getValue(orderKeyOf(change.next)).reservation = change.next
             }
             nextFeeRevenue?.let { current.feeRevenue[input.context.market.quoteAssetId] = it }
             if (resting) live.phase = LiveOrderPhase.RESTING
             val terminal =
                 settlement.reservationChanges.mapNotNull { change ->
                     current.liveByOrder
-                        .getValue(change.next.marketId to change.next.orderId)
+                        .getValue(orderKeyOf(change.next))
                         .takeIf { it.reservation.status != OrderReservationStatus.ACTIVE }
                 }
             for (finished in terminal) {
-                current.removeActive(finished.order.marketId to finished.order.orderId, finished, progress)
+                current.removeActive(finished, progress)
             }
             current.finishPending(progress, live)
             terminal.map { it.order }

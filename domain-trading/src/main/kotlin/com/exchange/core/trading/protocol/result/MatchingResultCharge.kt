@@ -14,9 +14,4 @@ object MatchingResultCharge {
     fun event(event: MatchingEvent): Long = matchingEventBytes(event)
 
     fun result(result: MatchingResultEnvelope): Long = result.canonicalBytes
-
-    internal fun result(
-        result: MatchingResultEnvelope,
-        sizeResultIdWithoutString: Boolean,
-    ): Long = result.measureCanonicalBytes(sizeResultIdWithoutString)
 }

@@ -17,6 +17,7 @@ import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.orderKeyOf
 import java.time.Instant
 
 internal class FundsResultApplication(
@@ -184,18 +185,17 @@ internal class FundsResultApplication(
             candidate.taker.reservation = reservationChanges[1].next
         } else {
             for (change in reservationChanges) {
-                current.liveByOrder.getValue(change.next.marketId to change.next.orderId).reservation = change.next
+                current.liveByOrder.getValue(orderKeyOf(change.next)).reservation = change.next
             }
         }
         candidate.nextFeeRevenue?.let { current.feeRevenue[context.market.quoteAssetId] = it }
         if (result.effects.first().disposition == MatchingOrderDisposition.RESTING) candidate.taker.phase = LiveOrderPhase.RESTING
         for (live in candidate.participants) {
             if (live.reservation.status != OrderReservationStatus.ACTIVE) {
-                val key = live.order.marketId to live.order.orderId
-                current.removeActive(key, live, progress)
+                current.removeActive(live, progress)
                 checkNotNull(session.dispatch).finish(live.order.marketId, live.activeDispatchBytes)
                 session.finishApproval(live.admissionSequence)
-                session.cancellations.retainTerminal(key, live.reservation, result)
+                session.cancellations.retainTerminal(live.key, live.reservation, result)
             }
         }
         current.finishPending(progress, candidate.taker)

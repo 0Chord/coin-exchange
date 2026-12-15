@@ -39,10 +39,10 @@ class TradingRequestInboxTest {
 
     @Test
     fun `식별자의 UTF-8 크기를 그대로 계산하고 빈 문자열과 잘못된 유니코드를 거절한다`() {
-        for (value in listOf("user-1", " 한글🚀", "é", "\u0001x")) {
+        for (value in listOf("user-1", " 한글🚀", "é", "\u0001x", "id-\u007f\u0080\u07ff\u0800", "A".repeat(255) + "가😀a")) {
             assertEquals(value.encodeToByteArray().size, tradingTextBytes(value))
         }
-        for (value in listOf("", " \t\u00a0", "user\u0000", "\uD800", "\uDC00", "\uD800x")) {
+        for (value in listOf("", " \t\u00a0", "user\u0000", "\uD800", "\uDC00", "\uD800x", "id-\uD800", "id-\uDC00", "x가\uD800y")) {
             assertFailsWith<IllegalArgumentException> { tradingTextBytes(value) }
         }
     }
@@ -154,6 +154,25 @@ class TradingRequestInboxTest {
         assertEquals(InboxLookup.Rejected(InboxRejection.RETRYABLE_CAPACITY), inbox.lookup(token(2), intent))
         inbox.acknowledge(user, 0, 1, 1)
         assertEquals(InboxLookup.Ready, inbox.lookup(token(2), intent))
+    }
+
+    @Test
+    fun `조회 직후 한도가 차거나 세대가 교체되면 앞서 조회한 요청도 기록할 수 없다`() {
+        val inbox = opened(limits.copy(maxInboxEntries = 1))
+        val pending = token(2)
+        assertEquals(InboxLookup.Ready, inbox.lookup(pending, intent))
+        inbox.remember(token(1), intent, receipt)
+        assertFailsWith<IllegalStateException> { inbox.remember(pending, intent, receipt) }
+        assertEquals(1, inbox.entryCount)
+        assertEquals(TradingRequestInbox.canonicalEntryBytes(user, intent), inbox.canonicalBytes)
+
+        inbox.acknowledge(user, 0, 1, 1)
+        assertEquals(InboxLookup.Ready, inbox.lookup(pending, intent))
+        inbox.rotateEpoch(user, 0, 1)
+        assertFailsWith<IllegalStateException> { inbox.remember(pending, intent, receipt) }
+        assertEquals(0, inbox.entryCount)
+        assertEquals(0L, inbox.canonicalBytes)
+        assertEquals(InboxLookup.Ready, inbox.lookup(token(1, epoch = 2), intent))
     }
 
     @Test

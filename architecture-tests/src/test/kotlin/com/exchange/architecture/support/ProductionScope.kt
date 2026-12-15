@@ -53,6 +53,7 @@ object ProductionScope {
                 setOf(
                     "com.exchange.core.matching.command.MatchingCommand",
                     "com.exchange.core.matching.event.MatchingEvent",
+                    "com.exchange.core.trading.history.checkpoint.LiveOrderView",
                     "com.exchange.core.trading.settlement.SettlementBalanceLookup",
                     "com.exchange.core.trading.settlement.SingleFillProofRecorder",
                     // 도메인은 시계나 계측 라이브러리 없이 실행 단계만 알린다.

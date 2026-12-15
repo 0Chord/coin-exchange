@@ -5,11 +5,6 @@ import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.trading.protocol.result.postingTextBytes
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.tradingTextBytes
-import java.io.DataOutputStream
-import java.io.OutputStream
-import java.security.DigestOutputStream
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /** 한 자금 명령 또는 정산 결과의 분개다. 원장 순번과 원본 로그 위치를 함께 보존한다. */
 class FundsLedgerBatch(
@@ -56,48 +51,13 @@ class FundsLedgerBatch(
     }
 
     /** 저장소에서도 재계산할 수 있도록 값의 순서와 인코딩을 고정한다. */
-    fun digestAfter(previous: String): String {
-        require(validDigest(previous))
-        val digest = MessageDigest.getInstance("SHA-256")
-        DataOutputStream(DigestOutputStream(OutputStream.nullOutputStream(), digest)).use { output ->
-            output.writeByte(1)
-            output.write(HEX.parseHex(previous))
-            output.writeLong(lineage.high)
-            output.writeLong(lineage.low)
-            output.writeLong(sequence)
-            output.writeLong(logPosition)
-            output.writeInt(transactions.size)
-            for (transaction in transactions) {
-                writeText(output, transaction.ledgerTransactionId)
-                writeText(output, transaction.sourceEventId)
-                writeText(output, transaction.transactionType.name)
-                output.writeLong(transaction.occurredAt.epochSecond)
-                output.writeInt(transaction.occurredAt.nano)
-                output.writeInt(transaction.postings.size)
-                for (posting in transaction.postings) {
-                    writeText(output, posting.accountId)
-                    writeText(output, posting.assetId.value)
-                    writeText(output, posting.side.name)
-                    output.writeLong(posting.amount.value)
-                }
-            }
-        }
-        return HEX.formatHex(digest.digest())
-    }
+    fun digestAfter(previous: String): String = digestAfter(FundsLedgerDigest.fromHex(previous)).hex()
 
-    private fun writeText(
-        output: DataOutputStream,
-        value: String,
-    ) {
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        output.writeInt(bytes.size)
-        output.write(bytes)
-    }
+    internal fun digestAfter(previous: FundsLedgerDigest): FundsLedgerDigest = previous.append(lineage, sequence, logPosition, transactions)
 
     companion object {
         const val MAX_CANONICAL_BYTES = 2L * 1024 * 1024 - 64
         const val GENESIS_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
-        private val HEX = HexFormat.of()
         private val SUPPORTED_TYPES =
             setOf(
                 LedgerTransactionType.OPENING,
@@ -105,7 +65,5 @@ class FundsLedgerBatch(
                 LedgerTransactionType.SETTLEMENT,
                 LedgerTransactionType.RELEASE,
             )
-
-        internal fun validDigest(value: String): Boolean = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
     }
 }

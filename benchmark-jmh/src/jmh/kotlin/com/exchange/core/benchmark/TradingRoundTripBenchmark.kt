@@ -23,6 +23,8 @@ import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.history.query.QueryRetentionConfiguration
+import com.exchange.core.trading.history.query.QueryRetentionLimits
 import com.exchange.core.trading.matching.ReservedMatchingState
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.MatchingIntakeStatus
@@ -61,6 +63,9 @@ open class TradingRoundTripBenchmark {
     @Param("1", "8")
     var makers: Int = 1
 
+    @Param("false", "true")
+    var recoveryLedger: Boolean = false
+
     private val at = Instant.parse("2026-11-02T00:00:00Z")
     private val buyer = UserId("buyer")
     private val seller = UserId("seller")
@@ -77,6 +82,14 @@ open class TradingRoundTripBenchmark {
     private val intake = MatchingIntakeConfiguration(topology, matchingRole)
     private val limits = FundsDispatchLimits.defaults(manifest)
     private val stream = FundsDispatchConfiguration(topology, limits).stream(market.marketId)
+    private val retention =
+        QueryRetentionConfiguration(
+            "benchmark",
+            mapOf(market.marketId to QueryRetentionLimits(64, 262_144)),
+            maxEntries = 64,
+            maxBytes = 262_144,
+            capabilityVersion = 2,
+        )
     private val reserve = TradingFeeReserveCalculator()
     private val admission = OrderAdmissionCalculator(OrderReservationCalculator(reserve))
     private val settlement =
@@ -89,12 +102,20 @@ open class TradingRoundTripBenchmark {
 
     @Benchmark
     fun settleMarketBuy(): BoundedFundingState {
-        val funds = TradingRoleAssembly.funds(topology, fundsRole, admission, dispatchLimits = limits)
+        val funds =
+            TradingRoleAssembly.funds(
+                topology,
+                fundsRole,
+                admission,
+                dispatchLimits = limits,
+                queryRetention = if (recoveryLedger) retention else null,
+                persistRecoveryLedger = recoveryLedger,
+            )
         val matching = ReservedMatchingState(intake)
         funds.initialize(manifest)
         matching.initialize()
-        funds.prepareDevelopmentBalance(OpeningBalance("seller-base", seller, market.baseAssetId, Amount(makers.toLong())), at)
-        funds.prepareDevelopmentBalance(OpeningBalance("buyer-quote", buyer, market.quoteAssetId, Amount(1000)), at)
+        funds.prepareDevelopmentBalance(OpeningBalance("seller-base", seller, market.baseAssetId, Amount(makers.toLong())), at, 1)
+        funds.prepareDevelopmentBalance(OpeningBalance("buyer-quote", buyer, market.quoteAssetId, Amount(1000)), at, 2)
         funds.rotateEpoch(seller, 0, 0)
         funds.rotateEpoch(buyer, 0, 0)
         for (sequence in 1L..makers.toLong()) {
@@ -103,6 +124,7 @@ open class TradingRoundTripBenchmark {
                 matching,
                 RequestToken(seller, 0, 1, sequence),
                 OrderIntent(market.marketId, 7, Side.SELL, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1)),
+                logPosition = 2 * sequence + 1,
             )
         }
         execute(
@@ -119,11 +141,17 @@ open class TradingRoundTripBenchmark {
                 null,
                 quoteBudget = Amount(101L * makers + 1),
             ),
+            logPosition = 2L * makers + 3,
         )
         val balance = funds.currentBalance(buyer, market.quoteAssetId)
         check(balance.available == Amount(1000 - 101L * makers) && balance.hold == Amount(0))
         check(funds.currentBalance(buyer, market.baseAssetId).available == Amount(makers.toLong()))
         check(funds.currentBalance(seller, market.quoteAssetId).available == Amount(100L * makers))
+        if (recoveryLedger) {
+            val issued = checkNotNull(funds.ledgerProgress()).issued
+            check(issued == makers + 4L)
+            check(checkNotNull(funds.readLedgerBatch(issued)).transactions.size == makers + 1)
+        }
         return funds
     }
 
@@ -132,13 +160,15 @@ open class TradingRoundTripBenchmark {
         matching: ReservedMatchingState,
         token: RequestToken,
         intent: OrderIntent,
+        logPosition: Long,
     ) {
-        val reply = funds.admit(token, intent, at)
+        val reply = funds.admit(token, intent, at, logPosition)
         check(reply is AdmissionReply.Recorded && reply.receipt.code == AdmissionCode.ACCEPTED)
         val sequence = checkNotNull(reply.receipt.marketAdmissionSequence)
         val dispatch = funds.pendingDispatch(stream, sequence, 1, 1_048_576).entries.single()
         val intake = matching.apply(dispatch)
         check(intake.status == MatchingIntakeStatus.APPLIED)
-        check(funds.applyMatchingResult(checkNotNull(intake.result), at, settlement).status == FundsResultStatus.APPLIED)
+        val result = checkNotNull(intake.result)
+        check(funds.applyMatchingResult(result, at, settlement, logPosition + 1).status == FundsResultStatus.APPLIED)
     }
 }

@@ -9,9 +9,17 @@ data class CancelIntent(
     val targetOrderId: OrderId,
     val expectedConfigurationVersion: Long,
 ) {
+    @get:JvmSynthetic
+    internal val marketIdBytes: Int
+
+    @get:JvmSynthetic
+    internal val targetOrderIdBytes: Int
+
     init {
         require(expectedConfigurationVersion > 0)
-        require(tradingTextBytes(marketId.value) in 1..MAX_TRADING_TEXT_BYTES)
-        require(tradingTextBytes(targetOrderId.value) in 1..MAX_TRADING_TEXT_BYTES)
+        marketIdBytes = tradingTextBytes(marketId.value)
+        require(marketIdBytes in 1..MAX_TRADING_TEXT_BYTES)
+        targetOrderIdBytes = tradingTextBytes(targetOrderId.value)
+        require(targetOrderIdBytes in 1..MAX_TRADING_TEXT_BYTES)
     }
 }

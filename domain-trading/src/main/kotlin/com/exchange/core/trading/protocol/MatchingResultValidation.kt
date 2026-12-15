@@ -31,9 +31,11 @@ internal object MatchingResultValidation {
     fun requirePrepared(
         validated: ValidatedDispatch,
         result: MatchingResultEnvelope,
+        active: ValidatedRestingOrders,
     ) {
         check(result.input === validated.input) { "prepared result belongs to another dispatch" }
         val configuration = validated.configuration
+        check(active.configuration === configuration)
         require(configuration.matches(result.stream))
         validateResult(
             configuration.manifest,
@@ -44,7 +46,7 @@ internal object MatchingResultValidation {
             configuration.limits.maxSingleResultBytes,
             result,
             configuration.inputContractVersion,
-            validated,
+            active,
         )
     }
 
@@ -97,18 +99,16 @@ internal object MatchingResultValidation {
         maxSingleResultBytes: Long,
         result: MatchingResultEnvelope,
         inputContractVersion: Int,
-        validated: ValidatedDispatch?,
+        active: ValidatedRestingOrders?,
     ): Int {
         require(result.formatVersion == inputContractVersion)
         require(result.stream == expectedStream)
         require(result.eventCount <= maxResultEvents && result.effects.size <= maxResultEvents.toLong() + 1L)
-        if (validated == null) MatchingInputValidation.requireValid(manifest, context, inputStream, result.input, inputContractVersion)
+        if (active == null) MatchingInputValidation.requireValid(manifest, context, inputStream, result.input, inputContractVersion)
         require(result.resultSequence >= result.input.dispatchSequence)
         if (inputContractVersion == 1) require(result.resultSequence == result.input.dispatchSequence)
         require(result.engineSequenceBefore in 0 until Long.MAX_VALUE && result.engineSequenceAfter >= result.engineSequenceBefore)
-        require(
-            result.eventCount <= maxResultEvents && result.canonicalBytes <= maxSingleResultBytes,
-        )
+        require(result.canonicalBytes <= maxSingleResultBytes)
         val isExpiration = result.outcome == MatchingOutcome.EXPIRED || result.reason == MatchingNotExecutedReason.EXPIRED
         if (isExpiration) {
             val deadline = requireNotNull(result.input.order.expiresAtEpochMillis)
@@ -125,7 +125,7 @@ internal object MatchingResultValidation {
             return 0
         }
         require(result.outcome == MatchingOutcome.MATCHED || result.outcome == MatchingOutcome.NOT_EXECUTED)
-        validateEffects(manifest, context, inputStream, result, inputContractVersion)
+        validateEffects(manifest, context, inputStream, result, inputContractVersion, active)
         val taker = result.effects.first()
         require(taker.beforeQuantity == result.input.order.quantity)
         return when (result.outcome) {
@@ -150,31 +150,59 @@ internal object MatchingResultValidation {
         inputStream: FundsDispatchStream,
         result: MatchingResultEnvelope,
         inputContractVersion: Int,
+        active: ValidatedRestingOrders?,
     ) {
-        require(result.effects.isNotEmpty() && result.effects.first().origin == result.input) { "result taker effect differs" }
         val effects = result.effects
+        require(effects.isNotEmpty()) { "missing taker effect" }
+        val taker = effects.first().origin
+        if (active == null) {
+            require(taker == result.input) { "result taker effect differs" }
+        } else {
+            check(taker === result.input) { "prepared taker origin differs" }
+        }
+        requireDistinctOrders(effects)
+        for (index in effects.indices) {
+            val effect = effects[index]
+            val origin = effect.origin
+            require(!origin.isCancellation) { "submit effect must contain an admission origin" }
+            if (index > 0 && active != null) {
+                check(active[inputStream.marketId, effect.orderId] === origin) { "prepared maker origin differs" }
+            } else if (index > 0) {
+                MatchingInputValidation.requireValid(manifest, context, inputStream, origin, inputContractVersion)
+            }
+            require(origin.stream == result.input.stream)
+            validateEffectQuantity(context, effect)
+        }
+    }
+
+    private fun requireDistinctOrders(effects: List<MatchingOrderEffect>) {
+        if (effects.size == 1) return
         if (effects.size == 2) {
             require(effects[0].orderId != effects[1].orderId) { "duplicate result effect" }
-        } else if (effects.size > 2) {
-            require(effects.mapTo(HashSet(effects.size)) { it.orderId }.size == effects.size) { "duplicate result effect" }
+            return
         }
+        val seen = HashSet.newHashSet<String>(effects.size)
         for (effect in effects) {
-            require(!effect.origin.isCancellation) { "submit effect must contain an admission origin" }
-            if (effect.origin != result.input) {
-                MatchingInputValidation.requireValid(manifest, context, inputStream, effect.origin, inputContractVersion)
-            }
-            require(effect.origin.stream == result.input.stream)
-            val before = effect.beforeQuantity
-            val after = effect.afterQuantity
-            if (effect.origin.order.quantity == null) {
-                require(before == null && after == null && effect.origin.order.side == Side.BUY)
-            } else {
-                require(before != null && after != null && before.value > 0 && before <= requireNotNull(effect.origin.order.quantity))
-                require(after <= before)
-                context.market.requireQuantityUnits(before)
-                context.market.requireQuantityUnits(after)
-            }
+            if (!seen.add(effect.orderId.value)) throw IllegalArgumentException("duplicate result effect")
         }
+    }
+
+    private fun validateEffectQuantity(
+        context: TradingMarketContext,
+        effect: MatchingOrderEffect,
+    ) {
+        val before = effect.beforeQuantity
+        val after = effect.afterQuantity
+        val order = effect.origin.order
+        val quantity = order.quantity
+        if (quantity == null) {
+            require(before == null && after == null && order.side == Side.BUY)
+            return
+        }
+        require(before != null && after != null && before.value > 0 && before <= quantity)
+        require(after <= before)
+        context.market.requireQuantityUnits(before)
+        context.market.requireQuantityUnits(after)
     }
 
     private fun validateMatched(

@@ -1,5 +1,6 @@
 package com.exchange.core.trading.funding
 
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
@@ -62,7 +63,7 @@ internal class FundsSettlementPreparation(
         val settlement: OrderSettlementCandidate
         if (tradeCount == 0 && lastEvent is OrderEnteredBook) {
             calculation = null
-            current.settlementChecks.validateNoFillBalances(taker.order, taker.reservation, context)
+            current.settlementChecks.validateParticipantBalances(taker.order, taker.reservation, context)
             settlement = settlementCalculator.calculateEmpty(taker.order, context.market)
         } else {
             calculation =
@@ -106,10 +107,7 @@ internal class FundsSettlementPreparation(
                 null
             }
         val ledgerTransactions =
-            when {
-                ledger == null && archiveFacts == null -> emptyList()
-                else -> settlement.settlements.map { it.transaction } + listOfNotNull(releaseTransaction)
-            }
+            if (ledger == null && archiveFacts == null) emptyList() else collectTransactions(settlement, releaseTransaction)
         val ledgerBatch =
             ledger?.let { journal ->
                 if (ledgerTransactions.isEmpty()) {
@@ -132,6 +130,18 @@ internal class FundsSettlementPreparation(
             ledgerTransactions,
             provedLedger,
         )
+    }
+
+    private fun collectTransactions(
+        settlement: OrderSettlementCandidate,
+        release: LedgerTransaction?,
+    ): List<LedgerTransaction> {
+        val fills = settlement.settlements
+        if (fills.isEmpty()) return listOfNotNull(release)
+        if (release == null && fills.size == 1) return java.util.List.of(fills.first().transaction)
+        val transactions = fills.mapTo(ArrayList(fills.size + if (release == null) 0 else 1)) { it.transaction }
+        if (release != null) transactions.add(release)
+        return transactions
     }
 
     private fun validatedParticipants(

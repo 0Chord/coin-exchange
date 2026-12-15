@@ -59,7 +59,7 @@ internal object MatchingInputValidation {
         val maxIdentifierBytes = manifest.limits.maxIdentifierBytes
         require(
             tradingTextBytes(order.marketId.value) <= maxIdentifierBytes &&
-                tradingTextBytes(order.orderId.value) <= maxIdentifierBytes &&
+                order.orderId.value.length <= maxIdentifierBytes &&
                 tradingTextBytes(order.userId.value) <= maxIdentifierBytes,
         ) { "matching identifier exceeds limit" }
         require(':' !in order.userId.value) { "matching user identifier differs from admission contract" }

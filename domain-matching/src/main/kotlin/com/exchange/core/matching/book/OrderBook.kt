@@ -41,9 +41,9 @@ internal class OrderBook {
         return removeFromPriceLevel(orderRef)
     }
 
-    fun bestBid(): Price? = bids.firstEntry()?.key
+    fun bestBid(): Price? = if (bids.isEmpty()) null else bids.firstKey()
 
-    fun bestAsk(): Price? = asks.firstEntry()?.key
+    fun bestAsk(): Price? = if (asks.isEmpty()) null else asks.firstKey()
 
     /** 가격 레벨에 들어 있는 같은 가변 주문 참조를 반환한다. */
     fun find(orderId: OrderId): BookOrder? = orderIndex[orderId]?.order

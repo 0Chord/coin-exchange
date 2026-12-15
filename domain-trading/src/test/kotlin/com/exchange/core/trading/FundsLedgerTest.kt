@@ -42,6 +42,32 @@ class FundsLedgerTest {
     }
 
     @Test
+    fun `긴 계정명과 다국어를 섞은 정산 묶음도 기존 바이트 순서로 해시를 연결한다`() {
+        val asset = AssetId("USDT")
+        val accounts = listOf("user:" + "A".repeat(1015), "user:" + "B".repeat(1016), "abc" + "한🧾".repeat(400), "판매자")
+        val entries =
+            accounts.mapIndexed { index, account ->
+                LedgerTransaction(
+                    "fill-$index",
+                    "T:$index",
+                    LedgerTransactionType.SETTLEMENT,
+                    Instant.ofEpochSecond(-2, 987654321),
+                    listOf(
+                        LedgerPosting(account, asset, LedgerPostingSide.DEBIT, Amount(1234)),
+                        LedgerPosting("user:2", asset, LedgerPostingSide.CREDIT, Amount(1234)),
+                    ),
+                )
+            }
+        val batch = FundsLedgerBatch(ClusterLineage(-7, 3), 42, Long.MAX_VALUE, entries)
+        val first = batch.digestAfter("01ab".repeat(16))
+
+        assertEquals("218eec63a29b51c393475b06c14cf0511f5a1c2721a6b2f046fd86c7d71790bb", first)
+        assertEquals("d14cac29b25be218763b2d7b4375657b023eb1b67a8831545f74a8312b7bc2f5", batch.digestAfter(first))
+        assertFailsWith<IllegalArgumentException> { batch.digestAfter(first.uppercase()) }
+        assertEquals(first, batch.digestAfter("01ab".repeat(16)))
+    }
+
+    @Test
     fun `같은 분개 항목을 다시 써도 원장과 정산 크기는 정확한 UTF-8 값이다`() {
         val funds = ClusterLineage(1, 2)
         val market = MarketId("원화-BTC")
@@ -208,6 +234,15 @@ class FundsLedgerTest {
         val remaining = assertNotNull(restored.read(2L))
         assertEquals(64L, remaining.logPosition)
         assertEquals(second.transactions, remaining.transactions)
+        assertEquals(first.digestAfter(FundsLedgerBatch.GENESIS_DIGEST), saved.retiredDigest)
+        val third = assertNotNull(restored.prepare(65L, listOf(reserve("third"))))
+        restored.record(third)
+        assertTrue(restored.acknowledge(3L))
+        val final = restored.snapshot()
+        assertEquals(third.digestAfter(saved.digest), final.digest)
+        assertEquals(final.digest, final.retiredDigest)
+        assertTrue(final.batches.isEmpty())
+        assertEquals(saved.digest, ledger.progress().digest)
     }
 
     @Test

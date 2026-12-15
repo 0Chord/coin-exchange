@@ -1,22 +1,21 @@
 package com.exchange.core.trading.funding.state
 
-import com.exchange.core.common.MarketId
-import com.exchange.core.common.OrderId
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.execution.TradingWriteGuard
 
 internal class PendingCancellations(
     private val writes: TradingWriteGuard,
 ) {
-    private val pending = linkedMapOf<Pair<MarketId, OrderId>, FundsCancellationSnapshot>()
+    private val pending = linkedMapOf<TradingOrderKey, FundsCancellationSnapshot>()
     private var totalBytes = 0L
     var lastSequence = 0L
         private set
 
-    operator fun get(key: Pair<MarketId, OrderId>): FundsCancellationSnapshot? = pending[key]
+    operator fun get(key: TradingOrderKey): FundsCancellationSnapshot? = pending[key]
 
     fun snapshot(): List<FundsCancellationSnapshot> = pending.values.toList()
 
@@ -28,7 +27,7 @@ internal class PendingCancellations(
         check(pending.isEmpty() && this.lastSequence == 0L)
         for (obligation in obligations) {
             val order = obligation.input.order
-            add(order.marketId to order.orderId, obligation)
+            add(TradingOrderKey(order.marketId, order.orderId), obligation)
         }
         this.lastSequence = lastSequence
     }
@@ -55,7 +54,7 @@ internal class PendingCancellations(
     }
 
     fun record(
-        key: Pair<MarketId, OrderId>,
+        key: TradingOrderKey,
         obligation: FundsCancellationSnapshot,
     ) {
         writes.checkActive()
@@ -64,7 +63,7 @@ internal class PendingCancellations(
     }
 
     fun finish(
-        key: Pair<MarketId, OrderId>,
+        key: TradingOrderKey,
         obligation: FundsCancellationSnapshot,
     ) {
         writes.checkActive()
@@ -73,7 +72,7 @@ internal class PendingCancellations(
     }
 
     fun retainTerminal(
-        key: Pair<MarketId, OrderId>,
+        key: TradingOrderKey,
         reservation: OrderReservation,
         result: MatchingResultEnvelope,
     ) {
@@ -88,7 +87,7 @@ internal class PendingCancellations(
     }
 
     private fun add(
-        key: Pair<MarketId, OrderId>,
+        key: TradingOrderKey,
         obligation: FundsCancellationSnapshot,
     ) {
         check(pending.put(key, obligation) == null)

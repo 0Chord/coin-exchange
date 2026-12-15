@@ -101,7 +101,7 @@ internal class SettlementValidation(
         order: OrderAdmissionInput,
         executions: List<SettlementExecution>,
     ) {
-        val ledgerIds = if (executions.size > 1) hashSetOf<String>() else null
+        val ledgerIds = if (executions.size > 1) HashSet.newHashSet<String>(executions.size) else null
         executions.forEachIndexed { index, trade ->
             validateExecution(order, trade, ledgerIds)
             if (index > 0) {

@@ -1,8 +1,6 @@
 package com.exchange.core.trading.funding.state
 
 import com.exchange.core.common.AssetId
-import com.exchange.core.common.MarketId
-import com.exchange.core.common.OrderId
 import com.exchange.core.ledger.account.LedgerAccounts
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerPostingSide
@@ -11,16 +9,18 @@ import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.execution.TradingExecutionPhase
 import com.exchange.core.trading.request.execution.TradingInvariantReason
 import com.exchange.core.trading.request.execution.validateBoundedStage
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.settlement.orderKeyOf
 import java.math.BigInteger
 
 internal class FundsBalanceValidation(
     private val balances: Map<TradingBalanceKey, Balance>,
-    private val liveByOrder: Map<Pair<MarketId, OrderId>, BoundedLiveOrder>,
+    private val liveByOrder: Map<TradingOrderKey, BoundedLiveOrder>,
     private val feeRevenue: Map<AssetId, BigInteger>,
     private val feeRevenueBitLimit: Int,
 ) {
@@ -41,11 +41,11 @@ internal class FundsBalanceValidation(
             check(balances[TradingBalanceKey(change.previous.userId, change.previous.assetId)] == change.previous)
         }
         for (change in settlement.reservationChanges) {
-            check(liveByOrder[change.previous.marketId to change.previous.orderId]?.reservation == change.previous)
+            check(liveByOrder[orderKeyOf(change.previous)]?.reservation == change.previous)
         }
     }
 
-    fun validateNoFillBalances(
+    fun validateParticipantBalances(
         order: OrderAdmissionInput,
         reservation: OrderReservation,
         context: TradingMarketContext,
@@ -65,8 +65,8 @@ internal class FundsBalanceValidation(
         feeAsset: AssetId,
     ): BigInteger? {
         val fills = settlement.settlements
-        val transactionIds = if (fills.size > 1) hashSetOf<String>() else null
-        val eventIds = if (fills.size > 1) hashSetOf<String>() else null
+        val transactionIds = if (fills.size > 1) HashSet.newHashSet<String>(fills.size) else null
+        val eventIds = if (fills.size > 1) HashSet.newHashSet<String>(fills.size) else null
         return validateBoundedStage(TradingInvariantReason.FEE_REVENUE_INVALID, TradingExecutionPhase.RESULT_VALIDATION) {
             var feeDelta = BigInteger.ZERO
             var ledgerRevenue = BigInteger.ZERO

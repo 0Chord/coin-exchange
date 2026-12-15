@@ -1,6 +1,5 @@
 package com.exchange.core.trading.matching
 
-import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.engine.BoundedSubmitPreparation
@@ -11,6 +10,7 @@ import com.exchange.core.order.Side
 import com.exchange.core.trading.protocol.MatchingInputValidation
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.ValidatedRestingOrders
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
@@ -25,10 +25,10 @@ internal class MatchingSuffixReplay(
     fun validateSuffix(
         row: MatchingStreamRecovery,
         book: List<RestingOrderSnapshot>,
-        active: Map<Pair<MarketId, OrderId>, FundsOrderDispatch>,
+        active: ValidatedRestingOrders,
     ) {
         val remaining = book.associate { it.orderId to it.remainingQuantity }.toMutableMap()
-        val origins = active.filterKeys { it.first == row.stream.marketId }.mapKeys { it.key.second }.toMutableMap()
+        val origins = active.copyForReplay(row.stream.marketId)
         rewind(row, remaining, origins)
         val engine = restoreSettledBook(row, remaining, origins)
         replay(row, engine, origins)

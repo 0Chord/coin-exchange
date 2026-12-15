@@ -10,15 +10,15 @@ internal class FundsLedger(
 ) {
     private data class Retained(
         val batch: FundsLedgerBatch,
-        val digest: String,
+        val digest: FundsLedgerDigest,
     )
 
     private var retiredThrough = 0L
     private var retiredLogPosition = 0L
-    private var retiredDigest = FundsLedgerBatch.GENESIS_DIGEST
+    private var retiredDigest = FundsLedgerDigest.GENESIS
     private var issued = 0L
     private var lastLogPosition = 0L
-    private var digest = FundsLedgerBatch.GENESIS_DIGEST
+    private var digest = retiredDigest
     private var retainedBytes = 0L
     private val retained = linkedMapOf<Long, Retained>()
 
@@ -51,7 +51,7 @@ internal class FundsLedger(
 
     fun read(sequence: Long): FundsLedgerBatch? = retained[sequence]?.batch
 
-    fun progress(): FundsLedgerProgress = FundsLedgerProgress(issued, retiredThrough, completeFromGenesis, digest)
+    fun progress(): FundsLedgerProgress = FundsLedgerProgress(issued, retiredThrough, completeFromGenesis, digest.hex())
 
     fun acknowledge(through: Long): Boolean {
         if (through !in 0..issued) return false
@@ -73,15 +73,16 @@ internal class FundsLedger(
             completeFromGenesis,
             retiredThrough,
             retiredLogPosition,
-            retiredDigest,
-            digest,
+            retiredDigest.hex(),
+            digest.hex(),
             retained.values.map { it.batch },
         )
 
     fun restore(saved: FundsLedgerRecovery) {
         require(issued == 0L && saved.completeFromGenesis == completeFromGenesis)
         require(saved.retiredThrough >= 0 && saved.retiredLogPosition >= 0)
-        require(FundsLedgerBatch.validDigest(saved.retiredDigest) && FundsLedgerBatch.validDigest(saved.digest))
+        val restoredDigest = FundsLedgerDigest.fromHex(saved.retiredDigest)
+        require(FundsLedgerDigest.validHex(saved.digest))
         if (saved.retiredThrough == 0L) {
             require(saved.retiredLogPosition == 0L && saved.retiredDigest == FundsLedgerBatch.GENESIS_DIGEST)
         } else {
@@ -89,11 +90,11 @@ internal class FundsLedger(
         }
         retiredThrough = saved.retiredThrough
         retiredLogPosition = saved.retiredLogPosition
-        retiredDigest = saved.retiredDigest
+        retiredDigest = restoredDigest
         issued = retiredThrough
         lastLogPosition = retiredLogPosition
         digest = retiredDigest
         for (batch in saved.batches) record(batch)
-        require(digest == saved.digest) { "자금 원장 복구 검증값이 다릅니다" }
+        require(digest.hex() == saved.digest) { "자금 원장 복구 검증값이 다릅니다" }
     }
 }

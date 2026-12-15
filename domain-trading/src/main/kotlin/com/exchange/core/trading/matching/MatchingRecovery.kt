@@ -6,6 +6,7 @@ import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.MatchingResultValidation
 import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
 import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.ValidatedDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingResultCharge
 
@@ -254,12 +255,12 @@ internal class MatchingRecovery(
         restored: MatchingData,
     ) {
         for (input in saved.active) {
-            MatchingInputValidation.requireValid(configuration, input)
+            val validated = ValidatedDispatch.from(configuration, input)
             require(!input.isCancellation) { "active matching origin cannot be a cancellation" }
             val progress = restored.markets.getValue(input.stream.marketId)
             require(input.dispatchSequence <= progress.appliedThrough && input.admissionSequence <= progress.lastSourceAdmissionSequence)
             require(input.marketAdmissionSequence <= progress.lastSourceMarketAdmissionSequence)
-            require(restored.active.put(input.stream.marketId to input.order.orderId, input) == null)
+            restored.active.add(validated)
             progress.resultForDispatch(input.dispatchSequence)?.let { require(it.input == input) }
             progress.trackExpiration(input)
             val charge = MatchingResultCharge.active(input)
@@ -276,12 +277,12 @@ internal class MatchingRecovery(
             require(book.size == progress.activeOrders)
             var previous: RestingOrderSnapshot? = null
             for (order in book) {
-                val original = requireNotNull(restored.active[row.stream.marketId to order.orderId]) { "missing matching active origin" }
+                val original = requireNotNull(restored.active[row.stream.marketId, order.orderId]) { "missing matching active origin" }
                 requireBookOrigin(order, original)
                 previous?.let { prior ->
                     if (prior.side == order.side && prior.price == order.price) {
                         require(
-                            restored.active.getValue(row.stream.marketId to prior.orderId).marketAdmissionSequence <
+                            requireNotNull(restored.active[row.stream.marketId, prior.orderId]).marketAdmissionSequence <
                                 original.marketAdmissionSequence,
                         ) { "matching recovery FIFO differs" }
                     }

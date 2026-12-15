@@ -22,11 +22,15 @@ data class OrderIntent(
     val quoteBudget: Amount? = null,
     val expiresAtEpochMillis: Long? = null,
 ) {
+    @get:JvmSynthetic
+    internal val marketIdBytes: Int
+
     init {
         require(expectedConfigurationVersion > 0)
         require((timeInForce == TimeInForce.GTD) == (expiresAtEpochMillis != null)) { "GTD expiration differs from order policy" }
         require(expiresAtEpochMillis == null || orderType == OrderType.LIMIT) { "GTD requires a limit order" }
-        require(tradingTextBytes(marketId.value) in 1..MAX_TRADING_TEXT_BYTES)
+        marketIdBytes = tradingTextBytes(marketId.value)
+        require(marketIdBytes in 1..MAX_TRADING_TEXT_BYTES)
     }
 
     internal fun toAdmission(

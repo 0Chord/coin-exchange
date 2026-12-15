@@ -2,6 +2,7 @@ package com.exchange.core.trading.funding.dispatch
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.history.checkpoint.LiveOrderView
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
 import com.exchange.core.trading.protocol.dispatch.DispatchAdmission
@@ -81,7 +82,7 @@ internal class FundsDispatchData(
 
     /** 모든 할당/검사는 금융 쓰기 전에 끝낸다. 실제 반영은 record가 같은 mutation에서 한다. */
     fun prepare(
-        live: TradingLiveOrderSnapshot,
+        live: LiveOrderView,
         admission: DispatchAdmission? = null,
     ): FundsOrderDispatch {
         val marketId = live.order.marketId

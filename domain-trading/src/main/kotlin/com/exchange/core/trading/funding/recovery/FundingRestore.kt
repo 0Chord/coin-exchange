@@ -125,7 +125,7 @@ internal class FundingRestore(
                 )
             settlementCalculator.validateReservation(context.market, live.reservation)
             require(candidate.liveBySequence.put(order.admissionSequence, live) == null)
-            require(candidate.liveByOrder.put(order.order.marketId to order.order.orderId, live) == null)
+            require(candidate.liveByOrder.put(live.key, live) == null)
             require(TradingBalanceKey(order.order.userId, context.market.baseAssetId) in candidate.balances)
             require(TradingBalanceKey(order.order.userId, context.market.quoteAssetId) in candidate.balances)
             candidate.markets.getValue(order.order.marketId).activeCount++

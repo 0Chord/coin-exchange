@@ -1,16 +1,13 @@
 package com.exchange.core.trading.settlement
 
 import com.exchange.core.common.Amount
-import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
-import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
-import com.exchange.core.order.settlement.OrderFillSettlementPlan
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.TradingOrderKey
@@ -34,112 +31,39 @@ class OrderSettlementCalculator(
         executions: List<SettlementExecution>,
         reservations: List<OrderReservation>,
         balances: List<Balance>,
-    ): OrderSettlementCandidate = calculate(order, market, executions, reservations, balances, allowedImmediateLimit = null)
+    ): OrderSettlementCandidate {
+        validation.validateOrder(order, market, allowedImmediateLimit = null)
+        val trades = executions.toList()
+        val initialReservations = uniqueIndex(reservations, ::orderKeyOf)
+        val initialBalances = uniqueIndex(balances) { TradingBalanceKey(it.userId, it.assetId) }
+        return settle(order, market, trades, initialReservations, initialBalances)
+    }
 
-    internal fun calculate(
+    /** 자금 소유 스레드가 만든 체결 목록과 주문 색인이다. 전체 잔고에서 참여자만 읽는다. */
+    internal fun calculateForParticipants(
         order: OrderAdmissionInput,
         market: MarketDefinition,
         executions: List<SettlementExecution>,
-        reservations: List<OrderReservation>,
-        balances: List<Balance>,
+        reservations: Map<TradingOrderKey, OrderReservation>,
+        balances: Map<TradingBalanceKey, Balance>,
         allowedImmediateLimit: TimeInForce?,
     ): OrderSettlementCandidate {
         validation.validateOrder(order, market, allowedImmediateLimit)
-        val trades = executions.toList()
-        val initialReservations = uniqueIndex(reservations) { orderKeyOf(it) }
-        val initialBalances = uniqueIndex(balances) { TradingBalanceKey(it.userId, it.assetId) }
+        return settle(order, market, executions, reservations, balances)
+    }
+
+    private fun settle(
+        order: OrderAdmissionInput,
+        market: MarketDefinition,
+        trades: List<SettlementExecution>,
+        initialReservations: Map<TradingOrderKey, OrderReservation>,
+        initialBalances: Map<TradingBalanceKey, Balance>,
+    ): OrderSettlementCandidate {
         validation.validateExecutions(order, trades)
         if (trades.isEmpty()) return emptyCandidate(order, market)
         if (trades.size == 1) return singleFill.calculateSingle(order, market, trades.single(), initialReservations, initialBalances)
-
-        val orderKeys = linkedSetOf<TradingOrderKey>()
-        trades.forEach {
-            orderKeys.add(TradingOrderKey(market.marketId, it.makerOrderId))
-            orderKeys.add(TradingOrderKey(market.marketId, it.takerOrderId))
-        }
-        val workingReservations = linkedMapOf<TradingOrderKey, OrderReservation>()
-        val outstanding = linkedMapOf<TradingBalanceKey, Long>()
-        for (key in orderKeys) {
-            val reservation = requireNotNull(initialReservations[key]) { "settlement reservation is missing" }
-            validation.validateInitialReservation(market, reservation)
-            require(reservation.status == OrderReservationStatus.ACTIVE) { "settlement reservation must be active" }
-            workingReservations[key] = reservation
-            val balanceKey = balanceKeyOf(reservation)
-            outstanding[balanceKey] = Math.addExact(outstanding[balanceKey] ?: 0, reservation.remainingAmount.value)
-        }
-        validation.validateOriginal(order, workingReservations.getValue(TradingOrderKey(market.marketId, order.orderId)))
-        val workingBalances = initialBalances.toMutableMap()
-        val unrelatedHold =
-            outstanding.mapValues { (key, amount) ->
-                validation.unrelatedHoldAt(balanceAt(initialBalances, key), amount)
-            }
-        val changedBalances = linkedSetOf<TradingBalanceKey>()
-
-        fun updateBalance(
-            key: TradingBalanceKey,
-            update: (Balance) -> Balance,
-        ) {
-            val previous = balanceAt(workingBalances, key)
-            workingBalances[key] = update(previous)
-            changedBalances.add(key)
-        }
-
-        fun accumulate(
-            reservation: OrderReservation,
-            plan: OrderFillSettlementPlan,
-        ) {
-            val next = validation.validatePlan(market, reservation, plan)
-            val key = balanceKeyOf(reservation)
-            updateBalance(key) { applySettlementHold(it, plan) }
-            if (!plan.creditAmount.isZero()) {
-                updateBalance(TradingBalanceKey(reservation.userId, plan.creditAssetId)) { it.credit(plan.creditAmount) }
-            }
-            workingReservations[orderKeyOf(reservation)] = next
-            val remaining = Math.subtractExact(outstanding.getValue(key), plan.reservedAmountToReduce.value)
-            outstanding[key] = remaining
-            require(balanceAt(workingBalances, key).hold.value == Math.addExact(remaining, unrelatedHold.getValue(key))) {
-                "settlement must preserve unrelated hold"
-            }
-        }
-
-        val settlements = mutableListOf<FillSettlement>()
-        for (trade in trades) {
-            val maker = workingReservations.getValue(TradingOrderKey(market.marketId, trade.makerOrderId))
-            val taker = workingReservations.getValue(TradingOrderKey(market.marketId, trade.takerOrderId))
-            validation.validateTrade(trade, maker, taker)
-            val makerPlan = fillCalculator.calculate(market, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
-            val takerPlan = fillCalculator.calculate(market, taker, trade.price, trade.quantity, LiquidityRole.TAKER)
-            accumulate(maker, makerPlan)
-            accumulate(taker, takerPlan)
-            val transaction =
-                ledgerTransactions.create(
-                    market,
-                    trade.engineSequence,
-                    maker,
-                    makerPlan,
-                    taker,
-                    takerPlan,
-                    trade.ledgerTransactionId,
-                    trade.occurredAt,
-                )
-            settlements += FillSettlement(trade, makerPlan, takerPlan, transaction)
-        }
-        return OrderSettlementCandidate(
-            order,
-            market,
-            settlements,
-            changedBalances.mapNotNull { key ->
-                val previous = balanceAt(initialBalances, key)
-                val next = workingBalances.getValue(key)
-                if (previous == next) null else BalanceChange(previous, next)
-            },
-            orderKeys.map {
-                ReservationChange(
-                    initialReservations.getValue(it),
-                    workingReservations.getValue(it),
-                )
-            },
-        )
+        val settlement = MultiFillSettlement(market, initialReservations, initialBalances, validation, fillCalculator, ledgerTransactions)
+        return settlement.calculate(order, trades)
     }
 
     /** bounded 소유자가 해당 예약 하나와 현재 잔고 키 두 개를 이미 검사한 상태다. */
@@ -190,7 +114,7 @@ class OrderSettlementCalculator(
         values: List<V>,
         key: (V) -> K,
     ): Map<K, V> {
-        val result = linkedMapOf<K, V>()
+        val result = HashMap.newHashMap<K, V>(values.size)
         for (value in values) {
             val previous = result.put(key(value), value)
             require(previous == null) { "duplicate settlement input key" }

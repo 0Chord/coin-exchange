@@ -84,6 +84,7 @@ object ProjectLayoutPolicy {
                 trading("request/inbox", "요청 중복 검사와 응답 확인, 채널 관리"),
                 trading("request/topology", "클러스터 역할과 마켓 배치"),
                 trading("request/execution", "실행 단계와 응답, 상태 위반"),
+                trading("encoding", "예약과 체결 식별자 및 복구 원장의 해시 인코딩"),
                 trading("admission", "주문 접수와 예약 계산"),
                 trading("settlement", "체결 정산과 분개 생성"),
                 trading("history", "거래 이력 값과 저장 계약"),

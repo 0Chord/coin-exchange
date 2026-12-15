@@ -19,6 +19,7 @@ import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.settlement.BalanceChange
 import com.exchange.core.trading.settlement.OrderSettlementCandidate
@@ -37,7 +38,7 @@ internal class FundsOrderRelease(
         val archiveFacts = session.archiveFacts
         val current = session.runningBounded()
         val currentResults = checkNotNull(session.results)
-        val key = result.input.order.marketId to result.input.order.orderId
+        val key = TradingOrderKey(result.input.order.marketId, result.input.order.orderId)
         val automaticExpiration = result.outcome == MatchingOutcome.EXPIRED
         val obligation = session.cancellations[key]
         if (!automaticExpiration && obligation == null) return FundsResultReply(FundsResultStatus.INVALID_RESULT)
@@ -53,10 +54,10 @@ internal class FundsOrderRelease(
             }
         try {
             currentResults.requireResult(result)
-            require(result.engineSequenceBefore == currentResults.engine(key.first))
+            require(result.engineSequenceBefore == currentResults.engine(key.marketId))
             if (!automaticExpiration) require(obligation?.input == result.input) { "cancellation input differs from recorded obligation" }
             settlementFact?.let {
-                if (session.querySettlements?.canRecord(key.first, it.canonicalBytes) == false) {
+                if (session.querySettlements?.canRecord(key.marketId, it.canonicalBytes) == false) {
                     return FundsResultReply(FundsResultStatus.RETRYABLE_CAPACITY)
                 }
             }
@@ -108,7 +109,7 @@ internal class FundsOrderRelease(
                 val order = checkNotNull(live)
                 current.balances[TradingBalanceKey(released.userId, released.assetId)] = checkNotNull(nextBalance)
                 order.reservation = released
-                current.removeActive(key, order, current.markets.getValue(key.first))
+                current.removeActive(order, current.markets.getValue(key.marketId))
                 checkNotNull(session.dispatch).finish(order.order.marketId, order.activeDispatchBytes)
                 session.finishApproval(order.admissionSequence)
             }
@@ -122,7 +123,7 @@ internal class FundsOrderRelease(
             currentResults.record(receipt)
             settlementFact?.let { session.querySettlements?.record(it) }
             ledgerBatch?.let { checkNotNull(session.ledger).record(it) }
-            if (!automaticExpiration) checkNotNull(session.dispatch).acknowledgeSettled(key.first, result.input.dispatchSequence)
+            if (!automaticExpiration) checkNotNull(session.dispatch).acknowledgeSettled(key.marketId, result.input.dispatchSequence)
         }
         if (archiveFacts != null) {
             archiveFacts.settlement(checkNotNull(settlementFact), atLogPosition, listOfNotNull(releaseTransaction))

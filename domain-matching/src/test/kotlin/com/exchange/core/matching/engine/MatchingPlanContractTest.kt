@@ -391,6 +391,26 @@ class MatchingPlanContractTest {
     }
 
     @Test
+    fun `지정가 미체결 후보를 만든 뒤 같은 가격의 상대 주문이 생기면 매수와 매도 모두 거절한다`() {
+        for (timeInForce in listOf(TimeInForce.GTC, TimeInForce.IOC)) {
+            for (side in listOf(Side.BUY, Side.SELL)) {
+                val engine = MatchingEngine()
+                val opposite = if (side == Side.BUY) Side.SELL else Side.BUY
+                val outside = if (side == Side.BUY) 101L else 99L
+                engine.process(submit("far", opposite, outside, 1))
+                val command = submit("taker", side, 100, 1).copy(timeInForce = timeInForce)
+                val plan = engine.prepareSubmit(command)
+                engine.validate(plan)
+
+                engineBooks(engine).getValue(market).addRestingOrder(
+                    BookOrder(OrderId("near"), UserId("user-near"), opposite, Price(100), Quantity(1), Quantity(1)),
+                )
+                assertRejectedWithoutChanges(engine, plan, snapshot(engine))
+            }
+        }
+    }
+
+    @Test
     fun `FOK 미체결 후보를 만든 뒤 같은 순번에서 전량 체결이 가능해지면 적용을 거절한다`() {
         val engine = MatchingEngine()
         engine.process(submit("S1", Side.SELL, 90, 2))

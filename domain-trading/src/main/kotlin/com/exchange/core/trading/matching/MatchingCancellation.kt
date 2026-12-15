@@ -32,7 +32,7 @@ internal class MatchingCancellation(
         val command =
             if (expiredAt == null) MatchingInputValidation.cancelCommand(input) else MatchingInputValidation.expirationCommand(input)
         val plan = state.engine.prepareCancel(command)
-        val origin = state.active[input.stream.marketId to input.order.orderId]
+        val origin = state.active[input.stream.marketId, input.order.orderId]
         val event = plan.event
         check(event !is OrderCancelRejected || (expiredAt == null && event.reason == "order not found")) {
             "matching cancellation owner differs"
@@ -78,8 +78,8 @@ internal class MatchingCancellation(
         writer.mutate {
             state.engine.apply(plan)
             if (effects.isNotEmpty()) {
-                check(state.active.remove(input.stream.marketId to input.order.orderId) == origin)
-                progress.forgetExpiration(checkNotNull(origin))
+                state.active.remove(checkNotNull(origin))
+                progress.forgetExpiration(origin)
                 progress.activeOrders--
                 state.engine.releaseTerminalOrderIdentity(input.stream.marketId, input.order.orderId)
             }

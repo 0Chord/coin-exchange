@@ -325,7 +325,7 @@ private fun comparisonNode() {
                             "driverThreadingMode" to node.driverThreadingMode.name,
                             "compactGtcResultProof" to node.fixtureCompactGtcResultProofEnabled,
                             "reuseSettlementPostings" to (capture?.facts?.reusesSettlementPostings == true),
-                            "resultIdSizeWithoutString" to java.lang.Boolean.getBoolean("exchange.benchmark.result-id-size-without-string"),
+                            "resultIdSizeWithoutString" to true,
                             "jdk" to System.getProperty("java.version"),
                             "members" to settings.transport.members,
                             "artifactSha256" to BoundedExecutionIdentity.artifactSha256,

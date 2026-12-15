@@ -9,7 +9,6 @@ import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.funding.state.BoundedTradingData
 import com.exchange.core.trading.funding.state.FundingSession
 import com.exchange.core.trading.protocol.dispatch.DispatchAdmission
-import com.exchange.core.trading.protocol.dispatch.FundsDispatchCharge
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.AdmissionCode
 import com.exchange.core.trading.request.AdmissionReceipt
@@ -54,12 +53,12 @@ internal class FundsAdmission(
         val identifiers =
             if (session.ledger != null || session.archiveFacts != null) TradingIdentifiers.admission(lineage, slot.sequence) else null
         val input = intent.toAdmission(identifiers?.orderId ?: TradingIdentifiers.order(lineage, slot.sequence), token.userId)
-        if (session.queryAdmissions?.canRecord(input.marketId, FundsDispatchCharge.dispatch(input, context)) == false) {
-            return AdmissionReply.Refused("RETRYABLE_CAPACITY")
-        }
         val dispatch = session.dispatch
         val dispatchAdmission = dispatch?.admission(input)
         if (dispatch != null && dispatchAdmission == null) return AdmissionReply.Refused("RETRYABLE_CAPACITY")
+        if (dispatchAdmission != null && session.queryAdmissions?.canRecord(input.marketId, dispatchAdmission.dispatchBytes) == false) {
+            return AdmissionReply.Refused("RETRYABLE_CAPACITY")
+        }
 
         val candidate = calculateAdmission(input, context, slot.balance, allowLimitIoc, allowLimitFok)
         if (candidate is AdmissionTransitionResult.Rejected) {
@@ -80,7 +79,7 @@ internal class FundsAdmission(
 
         val live = slot.pendingOrder(input, candidate.reservation, dispatchAdmission?.activeBytes ?: 0L)
         val receipt = AdmissionReceipt(AdmissionCode.ACCEPTED, input.orderId, slot.sequence, slot.marketSequence)
-        val delivery = dispatch?.prepare(live.snapshot(), dispatchAdmission)
+        val delivery = dispatch?.prepare(live, dispatchAdmission)
         session.boundedMutation {
             current.recordAdmission(slot, live, candidate.nextBalance)
             current.inbox.remember(token, intent, receipt)

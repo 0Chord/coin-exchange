@@ -60,10 +60,9 @@ class TradingRequestInbox(
         state: Channel?,
         onReady: (Channel, Long) -> InboxLookup,
     ): InboxLookup {
-        val userIdBytes = tradingTextBytes(token.userId.value)
-        if (userIdBytes > limits.maxIdentifierBytes) return rejected(InboxRejection.INVALID_IDENTIFIER)
-        val marketIdBytes = tradingTextBytes(intent.marketId.value)
-        if (marketIdBytes > limits.maxIdentifierBytes) return rejected(InboxRejection.INVALID_IDENTIFIER)
+        if (token.userIdBytes > limits.maxIdentifierBytes || intent.marketIdBytes > limits.maxIdentifierBytes) {
+            return rejected(InboxRejection.INVALID_IDENTIFIER)
+        }
         if (state == null) return rejected(InboxRejection.UNKNOWN_CHANNEL)
         if (token.epoch < state.epoch) return rejected(InboxRejection.FENCED_EPOCH)
         if (token.epoch > state.epoch) return rejected(InboxRejection.UNISSUED_EPOCH)
@@ -73,7 +72,7 @@ class TradingRequestInbox(
             return if (it.intent == intent) InboxLookup.Repeated(it.receipt) else rejected(InboxRejection.REQUEST_CONTENT_CONFLICT)
         }
         if (token.sequence - state.retiredThrough > limits.requestWindow) return rejected(InboxRejection.RETRYABLE_CAPACITY)
-        return onReady(state, canonicalEntryBytes(userIdBytes, marketIdBytes, intent))
+        return onReady(state, canonicalEntryBytes(token.userIdBytes, intent))
     }
 
     private fun hasReceiptCapacity(bytes: Long): Boolean =
@@ -106,9 +105,9 @@ class TradingRequestInbox(
         intent: CancelIntent,
     ): CancelInboxLookup {
         fun rejected(reason: InboxRejection) = CancelInboxLookup.Rejected(reason)
-        if (tradingTextBytes(token.userId.value) > limits.maxIdentifierBytes ||
-            tradingTextBytes(intent.marketId.value) > limits.maxIdentifierBytes ||
-            tradingTextBytes(intent.targetOrderId.value) > limits.maxIdentifierBytes
+        if (token.userIdBytes > limits.maxIdentifierBytes ||
+            intent.marketIdBytes > limits.maxIdentifierBytes ||
+            intent.targetOrderIdBytes > limits.maxIdentifierBytes
         ) {
             return rejected(InboxRejection.INVALID_IDENTIFIER)
         }
@@ -126,7 +125,7 @@ class TradingRequestInbox(
         }
         if (token.sequence - state.retiredThrough > limits.requestWindow) return rejected(InboxRejection.RETRYABLE_CAPACITY)
         if (entryCount >= limits.maxInboxEntries ||
-            canonicalCancelEntryBytes(token.userId, intent) > limits.maxInboxBytes - canonicalBytes
+            canonicalCancelEntryBytes(token.userIdBytes, intent) > limits.maxInboxBytes - canonicalBytes
         ) {
             return rejected(InboxRejection.RETRYABLE_CAPACITY)
         }
@@ -155,7 +154,7 @@ class TradingRequestInbox(
         val state = channels.getValue(ChannelKey(token.userId, token.channel))
         state.cancelEntries[token.sequence] = TradingCancelInboxEntrySnapshot(token.sequence, intent, receipt)
         entryCount = Math.addExact(entryCount, 1)
-        canonicalBytes = Math.addExact(canonicalBytes, canonicalCancelEntryBytes(token.userId, intent))
+        canonicalBytes = Math.addExact(canonicalBytes, canonicalCancelEntryBytes(token.userIdBytes, intent))
         state.advanceProcessedThrough()
     }
 
@@ -307,20 +306,23 @@ class TradingRequestInbox(
         fun canonicalCancelEntryBytes(
             userId: UserId,
             intent: CancelIntent,
-        ): Long =
-            464L + tradingTextBytes(userId.value) + tradingTextBytes(intent.marketId.value) + tradingTextBytes(intent.targetOrderId.value)
+        ): Long = canonicalCancelEntryBytes(tradingTextBytes(userId.value), intent)
+
+        private fun canonicalCancelEntryBytes(
+            userIdBytes: Int,
+            intent: CancelIntent,
+        ): Long = 464L + userIdBytes + intent.marketIdBytes + intent.targetOrderIdBytes
 
         fun canonicalEntryBytes(
             userId: UserId,
             intent: OrderIntent,
-        ): Long = canonicalEntryBytes(tradingTextBytes(userId.value), tradingTextBytes(intent.marketId.value), intent)
+        ): Long = canonicalEntryBytes(tradingTextBytes(userId.value), intent)
 
         private fun canonicalEntryBytes(
             userIdBytes: Int,
-            marketIdBytes: Int,
             intent: OrderIntent,
         ): Long =
-            64L + Int.SIZE_BYTES * 2 + userIdBytes + marketIdBytes + 384L +
+            64L + Int.SIZE_BYTES * 2 + userIdBytes + intent.marketIdBytes + 384L +
                 (if (intent.quoteBudget == null) 0L else Long.SIZE_BYTES.toLong()) +
                 (if (intent.expiresAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong())
     }

@@ -6,12 +6,14 @@ import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.funding.state.BoundedLiveOrder
 import com.exchange.core.trading.funding.state.BoundedTradingData
 import com.exchange.core.trading.protocol.result.MatchingOutcome
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.settlement.BalanceChange
 import com.exchange.core.trading.settlement.OrderSettlementCalculator
@@ -63,7 +65,7 @@ internal class FundsFillCalculation(
                 }
 
                 tradeCount == 0 -> {
-                    current.settlementChecks.validateNoFillBalances(taker.order, taker.reservation, context)
+                    current.settlementChecks.validateParticipantBalances(taker.order, taker.reservation, context)
                     settlementCalculator.calculateEmpty(
                         taker.order,
                         context.market,
@@ -126,14 +128,19 @@ internal class FundsFillCalculation(
 
     private fun settleAll(tradeCount: Int): OrderSettlementCandidate {
         val executions = List(tradeCount) { execution(it) }
-        current.settlementChecks.validateNoFillBalances(taker.order, taker.reservation, context)
-        val reservations = participants.map { it.reservation }
-        return settlementCalculator.calculate(
+        val reservations = HashMap.newHashMap<TradingOrderKey, OrderReservation>(participants.size)
+        for (live in participants) {
+            require(live.reservation.marketId == live.key.marketId && live.reservation.orderId == live.key.orderId)
+            current.settlementChecks.validateParticipantBalances(live.order, live.reservation, context)
+            val previous = reservations.put(live.key, live.reservation)
+            require(previous == null) { "duplicate settlement input key" }
+        }
+        return settlementCalculator.calculateForParticipants(
             taker.order,
             context.market,
             executions,
             reservations,
-            current.settlementChecks.participantBalances(reservations, context.market),
+            current.balances,
             allowedImmediateLimit = limitTermination?.timeInForce,
         )
     }

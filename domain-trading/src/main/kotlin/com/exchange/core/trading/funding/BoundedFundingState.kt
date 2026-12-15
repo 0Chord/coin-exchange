@@ -308,7 +308,7 @@ class BoundedFundingState(
     internal fun validateNoFillBalances(
         live: TradingLiveOrderSnapshot,
         context: TradingMarketContext,
-    ) = session.runningBounded().settlementChecks.validateNoFillBalances(live.order, live.reservation, context)
+    ) = session.runningBounded().settlementChecks.validateParticipantBalances(live.order, live.reservation, context)
 
     internal fun prepareFeeRevenue(
         settlement: OrderSettlementCandidate,

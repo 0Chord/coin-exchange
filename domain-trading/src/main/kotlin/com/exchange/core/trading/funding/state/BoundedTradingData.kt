@@ -2,8 +2,6 @@ package com.exchange.core.trading.funding.state
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
-import com.exchange.core.common.MarketId
-import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
@@ -11,6 +9,7 @@ import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.order.Side
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.inbox.TradingRequestInbox
@@ -37,7 +36,7 @@ internal class BoundedTradingData(
             .multiply(BigInteger.valueOf(Long.MAX_VALUE))
             .bitLength()
     val liveBySequence = linkedMapOf<Long, BoundedLiveOrder>()
-    val liveByOrder = hashMapOf<Pair<MarketId, OrderId>, BoundedLiveOrder>()
+    val liveByOrder = hashMapOf<TradingOrderKey, BoundedLiveOrder>()
     val markets = manifest.markets.associate { it.market.marketId to BoundedMarketProgress() }
     val inbox = TradingRequestInbox(manifest.limits)
     val settlementChecks = FundsBalanceValidation(balances, liveByOrder, feeRevenue, feeRevenueBitLimit)
@@ -97,7 +96,7 @@ internal class BoundedTradingData(
         slot.newCreditKey?.let { balances[it] = Balance(it.userId, it.assetId, Amount.ZERO, Amount.ZERO) }
         balances[slot.reservedKey] = nextBalance
         liveBySequence[live.admissionSequence] = live
-        liveByOrder[live.order.marketId to live.order.orderId] = live
+        liveByOrder[live.key] = live
         progress.pending.addLast(live)
         progress.activeCount++
         pendingCount++
@@ -115,11 +114,10 @@ internal class BoundedTradingData(
     }
 
     fun removeActive(
-        key: Pair<MarketId, OrderId>,
         live: BoundedLiveOrder,
         progress: BoundedMarketProgress,
     ) {
-        check(liveByOrder.remove(key) === live)
+        check(liveByOrder.remove(live.key) === live)
         check(liveBySequence.remove(live.admissionSequence) === live)
         progress.activeCount--
     }

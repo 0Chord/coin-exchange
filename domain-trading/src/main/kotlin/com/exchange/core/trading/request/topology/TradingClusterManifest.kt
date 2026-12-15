@@ -73,16 +73,15 @@ class TradingClusterManifest(
             configurationVersion == other.configurationVersion && markets == other.markets && limits == other.limits &&
             configurationMarkets == other.configurationMarkets && configuredAssetScales == other.configuredAssetScales
 
-    override fun hashCode(): Int =
-        listOf(
-            lineage,
-            algorithmId,
-            executionArtifactSha256,
-            schemaSha256,
-            configurationVersion,
-            markets,
-            limits,
-            configurationMarkets,
-            configuredAssetScales,
-        ).hashCode()
+    override fun hashCode(): Int {
+        var hash = 31 + lineage.hashCode()
+        hash = 31 * hash + algorithmId.hashCode()
+        hash = 31 * hash + executionArtifactSha256.hashCode()
+        hash = 31 * hash + schemaSha256.hashCode()
+        hash = 31 * hash + configurationVersion.hashCode()
+        hash = 31 * hash + markets.hashCode()
+        hash = 31 * hash + limits.hashCode()
+        hash = 31 * hash + configurationMarkets.hashCode()
+        return 31 * hash + configuredAssetScales.hashCode()
+    }
 }
