@@ -1,4 +1,20 @@
 {
+  "quorum-partition": [
+    "com.exchange.core.api.trading.infrastructure.aeron.DockerFundsQuorumPartitionTest"
+  ],
+  "split-http": [
+    "com.exchange.core.api.trading.infrastructure.aeron.SplitFundsTradingHttpTest"
+  ],
+  "gtc-restart": [
+    "com.exchange.core.api.trading.infrastructure.aeron.GtcServerRestartTest"
+  ],
+  "kafka-ledger": [
+    "com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerBrokerRecoveryTest",
+    "com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerCutoverTest",
+    "com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerPostgresFailoverTest",
+    "com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerPostgresTest",
+    "com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerPublicationTest"
+  ],
   "transport": [
     "com.exchange.core.api.trading.infrastructure.aeron.DockerFundingReplicationTest",
     "com.exchange.core.api.trading.infrastructure.aeron.DockerOrderReplicationTest",
@@ -20,8 +36,5 @@
   ],
   "quorum-loss": [
     "com.exchange.core.api.trading.infrastructure.aeron.DockerFundsQuorumLossTest"
-  ],
-  "quorum-partition": [
-    "com.exchange.core.api.trading.infrastructure.aeron.DockerFundsQuorumPartitionTest"
   ]
 }
