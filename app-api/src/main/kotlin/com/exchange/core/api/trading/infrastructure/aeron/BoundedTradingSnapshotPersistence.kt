@@ -2,11 +2,11 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
 import com.exchange.core.matching.engine.MatchingCheckpoint
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingInboxSnapshot
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingRecoveryState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.inbox.TradingInboxSnapshot
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.cluster.service.Cluster

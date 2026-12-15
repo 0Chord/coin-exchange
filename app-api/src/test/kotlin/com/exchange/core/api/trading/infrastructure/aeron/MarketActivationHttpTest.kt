@@ -18,11 +18,11 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.driver.MediaDriver
 import io.aeron.driver.ThreadingMode
 import org.junit.jupiter.api.Test

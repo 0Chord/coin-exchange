@@ -17,6 +17,22 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 
 /** 잔고 소유자를 만들지 않고, 예약 요구량 계산으로 승인 원본만 만드는 테스트 준비다. */
 internal class MatchingIntakeTestFixture(

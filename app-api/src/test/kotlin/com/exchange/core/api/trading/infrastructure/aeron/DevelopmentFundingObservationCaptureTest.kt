@@ -135,8 +135,12 @@ class DevelopmentFundingObservationCaptureTest {
         val f = Fixture()
         f.fund()
         val previous = f.service.observation
-        val blocked = com.exchange.core.trading.TradingState::class.java.getDeclaredField("isBlocked").apply { isAccessible = true }
-        blocked.setBoolean(f.state, true)
+        val execution =
+            f.state.javaClass
+                .getDeclaredField("execution")
+                .apply { isAccessible = true }
+                .get(f.state)
+        execution.javaClass.getDeclaredMethod("block").invoke(execution)
 
         val failure = assertFailsWith<ExecutionException> { f.service.captureObservation().get(1, TimeUnit.SECONDS) }
 

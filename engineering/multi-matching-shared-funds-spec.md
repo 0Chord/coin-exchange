@@ -77,7 +77,7 @@ A가 설정 객체만 만드는 PR이 되지 않도록 노드의 실제 전송 �
 
 | 현재 코드 | 확인한 사실 | A의 변경 책임 |
 | --- | --- | --- |
-| [TradingRoleAssembly.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRoleAssembly.kt) | `TradingRoleTopology`는 마켓별 lineage/epoch, matching 선언은 자기 마켓만 검증 | 기존 도메인 배치·상태 소유 재사용. 새 자금 엔진을 만들지 않음 |
+| [TradingRoleAssembly.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt) | `TradingRoleTopology`는 마켓별 lineage/epoch, matching 선언은 자기 마켓만 검증 | 기존 도메인 배치·상태 소유 재사용. 새 자금 엔진을 만들지 않음 |
 | [FundsDispatchAdmissionTest.kt](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsDispatchAdmissionTest.kt) | 138줄 부근에 공유1,000/예약600·500의 두 순서가 이미 있음 | 단순 도메인 사례만 다시 실행해 복수 실제 연결을 검증했다고 하지 않음 |
 | [SplitTradingConfiguration.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingConfiguration.kt) | 98~103줄은 한 matching lineage만 허용. 115줄 이후 지문은 단일 matching 구성 포함 | 전체 담당 구성과 노드 자기 담당을 분리. 전체 구성을 공통 지문으로 결속 |
 | [DevelopmentSplitTradingMain.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt) | 22~39줄은 모든 마켓을 한 담당에 배치 | 명시적 고정 배치·연결 설정을 읽고 자기 선언 선택 |

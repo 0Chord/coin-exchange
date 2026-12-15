@@ -7,11 +7,12 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingServiceRole
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.runtime.TradingSnapshot
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Path
 import java.time.Instant
@@ -190,7 +191,7 @@ internal fun admissionResultFields(payload: AdmissionResultPayload): Map<String,
             }
         }
 
-private fun admissionStateFields(state: TradingState.Snapshot): Map<String, Any?> =
+private fun admissionStateFields(state: TradingSnapshot): Map<String, Any?> =
     mapOf(
         "balances" to state.balances.map(::balanceFields),
         "preparationCount" to state.preparations.size,
@@ -215,7 +216,7 @@ private fun admissionStateFields(state: TradingState.Snapshot): Map<String, Any?
         "transactions" to state.ledgerTransactions.map(::transactionFields),
     )
 
-private fun admissionRecordFields(record: OrderAdmissionState.Record): Map<String, Any?> =
+private fun admissionRecordFields(record: AdmissionRecord): Map<String, Any?> =
     mapOf(
         "sequence" to record.sequence,
         "candidate" to
@@ -232,13 +233,13 @@ private fun admissionRecordFields(record: OrderAdmissionState.Record): Map<Strin
             },
     )
 
-private fun storedAdmissionResultFields(result: OrderAdmissionState.Result): Map<String, Any?> =
+private fun storedAdmissionResultFields(result: AdmissionDecision): Map<String, Any?> =
     when (result) {
-        is OrderAdmissionState.Result.Accepted -> {
+        is AdmissionDecision.Accepted -> {
             mapOf("outcome" to "ACCEPTED", "record" to admissionRecordFields(result.record))
         }
 
-        is OrderAdmissionState.Result.Rejected -> {
+        is AdmissionDecision.Rejected -> {
             mapOf(
                 "outcome" to "REJECTED",
                 "reason" to result.reason.name,

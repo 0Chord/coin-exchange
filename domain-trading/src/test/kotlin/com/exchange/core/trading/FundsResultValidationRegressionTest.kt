@@ -3,6 +3,12 @@ package com.exchange.core.trading
 import com.exchange.core.common.Quantity
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -52,7 +58,6 @@ class FundsResultValidationRegressionTest {
         assertEquals(FundsResultStatus.INVALID_RESULT, reply.status)
         assertNull(reply.ack)
         f.assertSame(before, owner.fundsRecoveryState())
-        // taker가 먼저 소진되어 마지막 maker에 잔량을 남기는 정상 부분 체결은 허용한다.
         val partial = FundsResultTestFixture()
         val partialOwner = partial.owner()
         val partialMatching = partial.matching()

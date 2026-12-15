@@ -19,9 +19,10 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.OrderAdmissionCalculator
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Instant
@@ -66,7 +67,7 @@ internal fun admissionCalculator(): OrderAdmissionCalculator =
 internal fun admit(
     state: OrderAdmissionState,
     command: AdmissionCommandPayload,
-): OrderAdmissionState.Result =
+): AdmissionDecision =
     state.admit(
         command.requestId,
         command.order,

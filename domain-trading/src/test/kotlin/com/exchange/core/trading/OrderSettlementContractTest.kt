@@ -28,6 +28,14 @@ import com.exchange.core.order.reservation.ReservedLimitBuy
 import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.settlement.InitialReservationValidationFailure
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.settlement.SettlementExecution
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.settlement.orderKeyOf
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,7 +80,6 @@ class OrderSettlementContractTest {
         val buyer = f.reservations.first()
         val seller = f.reservations.last()
 
-        // 현재 잔량과 예약은 맞아도 최초 예약 금액만 손상되면 거절한다.
         assertInvalid(f.copy(reservations = listOf(buyer.copy(reservedAmount = Amount(301))) + f.reservations.drop(1)))
         assertInvalid(f.copy(reservations = f.reservations.dropLast(1) + seller.copy(reservedAmount = Amount(2))))
         assertInvalid(f.copy(reservations = listOf(buyer.copy(remainingAmount = Amount(299))) + f.reservations.drop(1)))
@@ -378,12 +385,74 @@ class OrderSettlementContractTest {
     }
 
     @Test
+    fun `묶음 정산과 한 건씩 정산한 결과가 수수료 이월과 공유 잔고를 포함해 같다`() {
+        val rates = policy(5_000, 10_000)
+        for (count in listOf(2, 8, 32)) {
+            val size = count.toLong()
+            val order = order("buy", "buyer", Side.BUY, 100, size)
+            val buyer = reservation("buy", "buyer", Side.BUY, 100, size, rates, feeReserve = size)
+            val makers = List(count) { reservation("offer-$it", "seller", Side.SELL, 80L + it / 2, 1, rates) }
+            val executions = makers.mapIndexed { i, maker -> execution(i + 1L, maker, buyer, 80L + i / 2) }
+            val initial = listOf(balance("buyer", usdt, 100, size * 101 + 7), balance("seller", btc, 0, size + 3))
+            val batch = calculator.calculate(order, market, executions, makers + buyer, initial)
+
+            val reservations = (makers + buyer).associateBy { it.orderId }.toMutableMap()
+            val balances = initial.associateBy { TradingBalanceKey(it.userId, it.assetId) }.toMutableMap()
+            for ((index, trade) in executions.withIndex()) {
+                val single = calculator.calculate(order, market, listOf(trade), reservations.values.toList(), balances.values.toList())
+                val fill = single.settlements.single()
+                assertEquals(fill.makerPlan, batch.settlements[index].makerPlan)
+                assertEquals(fill.takerPlan, batch.settlements[index].takerPlan)
+                assertEquals(fill.transaction.postings, batch.settlements[index].transaction.postings)
+                for (change in single.balanceChanges) balances[TradingBalanceKey(change.next.userId, change.next.assetId)] = change.next
+                for (change in single.reservationChanges) reservations[change.next.orderId] = change.next
+            }
+            assertEquals(balances.values.toSet(), batch.balanceChanges.map { it.next }.toSet())
+            assertEquals(reservations.values.toSet(), batch.reservationChanges.map { it.next }.toSet())
+            assertEquals(Amount(7), balances.getValue(TradingBalanceKey(buyer.userId, usdt)).hold)
+            assertEquals(Amount(3), balances.getValue(TradingBalanceKey(makers.first().userId, btc)).hold)
+            assertEquals(makers.take(1) + buyer + makers.drop(1), batch.reservationChanges.map { it.previous })
+        }
+    }
+
+    @Test
+    fun `자금 엔진에서 여러 건을 정산할 때 잔고 전체를 순회하지 않고 같은 변경 순서와 분개를 만든다`() {
+        for (sameSeller in listOf(false, true)) {
+            val f = fixture(sameSeller)
+            val initial = f.balances.associateBy { TradingBalanceKey(it.userId, it.assetId) }
+            val balances =
+                object : AbstractMap<TradingBalanceKey, Balance>() {
+                    override val entries: Set<Map.Entry<TradingBalanceKey, Balance>>
+                        get() = error("참여하지 않은 계정까지 읽음")
+
+                    override fun get(key: TradingBalanceKey): Balance? = initial[key]
+                }
+            val actual =
+                calculator.calculateForParticipants(
+                    f.order,
+                    market,
+                    f.executions,
+                    f.reservations.associateBy(::orderKeyOf),
+                    balances,
+                    allowedImmediateLimit = null,
+                )
+            assertSameSettlement(calculate(f), actual)
+            assertInputsUnchanged(f)
+        }
+    }
+
+    @Test
     fun `같은 입력은 원장 객체의 참조와 무관하게 같은 필드의 후보를 만든다`() {
         val f = fixture()
 
-        val first = calculate(f)
-        val repeated = calculate(f)
+        assertSameSettlement(calculate(f), calculate(f))
+        assertInputsUnchanged(f)
+    }
 
+    private fun assertSameSettlement(
+        first: OrderSettlementCandidate,
+        repeated: OrderSettlementCandidate,
+    ) {
         assertEquals(first.order, repeated.order)
         assertEquals(first.market, repeated.market)
         assertEquals(first.balanceChanges, repeated.balanceChanges)
@@ -398,7 +467,6 @@ class OrderSettlementContractTest {
             assertEquals(a.transaction.occurredAt, b.transaction.occurredAt)
             assertEquals(a.transaction.postings, b.transaction.postings)
         }
-        assertInputsUnchanged(f)
     }
 
     @Test
@@ -555,8 +623,6 @@ class OrderSettlementContractTest {
         assertInvalid(
             f.copy(reservations = listOf(buyer.copy(remainingAmount = Amount(103), remainingFeeReserveAmount = Amount(1)), seller)),
         )
-        // 최초 5개 주문의 수수료 예약 3은 정상이다. 현재 잔량 2개에는 2만 필요하므로
-        // 최초 예약 검증이 아니라 현재 수수료 예약의 의미가 틀린 사례다.
         val initialBuyer = reservation("buy", "buyer", Side.BUY, 51, 5, paid, feeReserve = 3)
         val reservedOrder = assertIs<ReservedLimitBuy>(initialBuyer.order)
         val overReserved =
@@ -757,7 +823,10 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = { fees.add(it) },
+                    proof = { amount, ledger ->
+                        assertNull(ledger)
+                        fees.add(amount)
+                    },
                 ) { user, asset ->
                     balances.getValue(user to asset)
                 }
@@ -819,7 +888,6 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = null,
                     expectedTakerFee = expectedTakerFee,
                 ) { user, asset ->
                     byKey.getValue(user to asset)
@@ -838,7 +906,10 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = { fee = it },
+                    proof = { amount, ledger ->
+                        assertNull(ledger)
+                        fee = amount
+                    },
                     expectedTakerFee = expectedTakerFee,
                 ) { user, asset ->
                     byKey.getValue(user to asset)
@@ -854,7 +925,7 @@ class OrderSettlementContractTest {
                     trade,
                     maker,
                     taker,
-                    recordFeeProof = { error("invalid taker fee reached financial proof") },
+                    proof = { _, _ -> error("invalid taker fee reached financial proof") },
                     expectedTakerFee = Amount(expectedTakerFee.value + 1),
                 ) { user, asset -> byKey.getValue(user to asset) }
             }
@@ -876,7 +947,6 @@ class OrderSettlementContractTest {
     @Test
     fun `단일 체결 분개 합산이 Long을 넘으면 기존 원장의 정확한 검증을 사용한다`() {
         val ledger = SettlementLedgerTransactions()
-        // 개별 계획은 Long 범위 안에 두고, 두 차변이 같은 자산에 합산될 때만 범위를 넘게 한다.
         val sell = reservation("sell", "seller", Side.SELL, 1, Long.MAX_VALUE).copy(assetId = usdt)
         val buy = reservation("buy", "buyer", Side.BUY, 3, 1)
         val sellPlan =

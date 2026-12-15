@@ -24,7 +24,7 @@
 1. [DevelopmentFundingClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClient.kt)의 개발용 `main`이 명시한 값으로 준비 요청을 만든다. `send`는 기존 #96 코덱으로 바이트를 만들고 `AeronCluster.offer`에 전달한다. 양수면 전송 수용이다.
 2. [DevelopmentFundingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt)의 개발용 `main`은 실제 Driver·Archive·Consensus·서비스와 **빈 OrderAdmissionState 하나**를 만든다. 기본 Spring HTTP 실행은 이 코드를 호출하지 않는다.
 3. [DevelopmentFundingAdapter.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt)의 `onSessionMessage`는 확정 callback의 정확한 바이트 구간을 복사하고 기존 코덱으로 읽는다. 손상되거나 미지원인 메시지는 여기서 제외한다. #98부터 정상 주문 종류는 같은 상태의 주문 접수로 연결한다.
-4. `prepare`가 **같은** [OrderAdmissionState.prepareDevelopmentBalance](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt)를 호출한다. 돈이 바뀌는 곳은 여기다. 첫 요청이면 잔고·준비 기록·OPENING을 반영하고, 같은 요청이면 이미 저장한 첫 결과만 반환한다.
+4. `prepare`가 **같은** [OrderAdmissionState.prepareDevelopmentBalance](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/OrderAdmissionState.kt#L52)를 호출한다. 돈이 바뀌는 곳은 여기다. 첫 요청이면 잔고·준비 기록·OPENING을 반영하고, 같은 요청이면 이미 저장한 첫 결과만 반환한다.
 5. 어댑터는 결과를 바이트로 만들고, 같은 서비스 스레드에서 완성한 불변 관찰값과 적용 위치를 공개한다. 외부 관찰자가 가변 엔진을 직접 읽지 않는다. 이 관찰값은 디스크 Snapshot이 아니다.
 6. 리더·유효 세션일 때만 이미 만든 결과 바이트를 보낸다. 전달이 밀려도 돈을 다시 준비하지 않는다. 역할·세션이 없는 경우에도 확정된 업무 적용을 건너뛰지 않는다.
 7. 클라이언트의 `awaitResult`가 응답을 읽어 준비 원본과 대조한다. 기한이 지나거나 연결이 끊기면 미지급 대신 **결과 미확인**을 표시한다.

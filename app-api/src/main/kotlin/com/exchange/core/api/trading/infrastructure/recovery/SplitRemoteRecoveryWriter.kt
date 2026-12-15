@@ -6,9 +6,9 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCode
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.FileVisitResult

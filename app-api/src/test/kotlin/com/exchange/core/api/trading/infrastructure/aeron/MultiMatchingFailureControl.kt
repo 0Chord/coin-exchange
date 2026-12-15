@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCode
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import io.aeron.Publication
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files

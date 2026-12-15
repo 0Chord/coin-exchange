@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.application.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource

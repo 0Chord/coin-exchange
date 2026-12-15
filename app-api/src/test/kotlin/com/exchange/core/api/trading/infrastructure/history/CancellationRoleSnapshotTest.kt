@@ -21,33 +21,34 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
-import com.exchange.core.trading.AdmissionReply
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.CancelCode
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.CancelReply
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsDispatchConfiguration
-import com.exchange.core.trading.FundsDispatchLimits
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.FundsResultLimits
-import com.exchange.core.trading.FundsResultStatus
-import com.exchange.core.trading.MarketFundsDispatchLimits
-import com.exchange.core.trading.MatchingIntakeConfiguration
-import com.exchange.core.trading.MatchingIntakeStatus
-import com.exchange.core.trading.OrderAdmissionCalculator
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.OrderSettlementCalculator
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.ReservedMatchingState
-import com.exchange.core.trading.SettlementLedgerTransactions
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketAssignment
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingRoleDeclaration
-import com.exchange.core.trading.TradingRoleTopology
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.CancelCode
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.CancelReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -209,7 +210,7 @@ class CancellationRoleSnapshotTest {
         assertEquals(1, offsets.size)
         val offset = offsets.single()
         val corrupted = bytes.copyOf()
-        com.exchange.core.trading.TradingIdentifiers
+        com.exchange.core.trading.request.TradingIdentifiers
             .cancel(manifest.lineage, 2)
             .toByteArray()
             .copyInto(corrupted, offset)
@@ -338,7 +339,7 @@ class CancellationRoleSnapshotTest {
             inputs: List<FundsOrderDispatch>,
             stage: Stage,
         ) {
-            var acknowledgement: com.exchange.core.trading.MatchingFundsSettledAck? = null
+            var acknowledgement: MatchingFundsSettledAck? = null
             for (input in inputs) {
                 val applied = matching.apply(input)
                 assertTrue(applied.status == MatchingIntakeStatus.APPLIED || applied.status == MatchingIntakeStatus.DUPLICATE)

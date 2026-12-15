@@ -9,7 +9,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionInput
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size

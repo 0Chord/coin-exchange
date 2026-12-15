@@ -5,9 +5,9 @@ import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.InboxRejection
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.inbox.InboxRejection
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Publication
 import io.aeron.cluster.ConsensusModule.Configuration.SESSION_LIMIT_MSG
 import io.aeron.cluster.client.ClusterException

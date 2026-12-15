@@ -2,7 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistoryStore
 import com.exchange.core.api.trading.infrastructure.history.TradingSnapshotCodec
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.cluster.service.Cluster

@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionAcc
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionRejected
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
-import com.exchange.core.trading.OrderAdmissionResult
+import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.api.trading.infrastructure.codec.generated.InsufficientBalance as WireInsufficientBalance
 
 /** 접수 확인에 필요한 값만 변환한다. 거절 사유와 부족 상세가 모순되면 응답을 신뢰하지 않는다. */

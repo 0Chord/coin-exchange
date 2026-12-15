@@ -498,15 +498,15 @@ class DevelopmentFundingNodeTest {
             val adapterGetter = DevelopmentFundingNode::class.java.getDeclaredMethod("getService").apply { isAccessible = true }
             val adapter = adapterGetter.invoke(node)
             val stateField = DevelopmentFundingAdapter::class.java.getDeclaredField("state").apply { isAccessible = true }
-            val trading = stateField.get(adapter) as com.exchange.core.trading.TradingState
-            val admission = trading.javaClass.getDeclaredField("admission").apply { isAccessible = true }
-            val state = admission.get(trading) as com.exchange.core.trading.OrderAdmissionState
-            val preparations = state.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
+            val trading = stateField.get(adapter) as com.exchange.core.trading.runtime.TradingState
+            val state = trading.admissionOwnerForTest()
+            val book = state.admissionBookForTest()
+            val preparations = book.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
 
             @Suppress("UNCHECKED_CAST")
-            val original = preparations.get(state) as MutableMap<Any, Any>
+            val original = preparations.get(book) as MutableMap<Any, Any>
             preparations.set(
-                state,
+                book,
                 object : MutableMap<Any, Any> by original {
                     override fun put(
                         key: Any,

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
 
 /** 호출자에게 보내는 접수 확인 값. 내부 잔고·예약·원장 객체를 노출하지 않는다. */
 sealed interface AdmissionResultPayload {
@@ -42,10 +42,10 @@ sealed interface AdmissionResultPayload {
     companion object {
         fun from(
             command: AdmissionCommandPayload,
-            result: OrderAdmissionState.Result,
+            result: AdmissionDecision,
         ): AdmissionResultPayload =
             when (result) {
-                is OrderAdmissionState.Result.Accepted -> {
+                is AdmissionDecision.Accepted -> {
                     check(result.record.candidate.order == command.order) { "승인 결과가 현재 주문과 다릅니다" }
                     Accepted(
                         command.order.userId.value,
@@ -57,7 +57,7 @@ sealed interface AdmissionResultPayload {
                 }
 
                 // 충돌 응답도 지금 제출한 주문을 가리킨다. 과거 요청 이력을 다시 조회하지 않는다.
-                is OrderAdmissionState.Result.Rejected -> {
+                is AdmissionDecision.Rejected -> {
                     Rejected(
                         command.order.userId.value,
                         command.requestId,

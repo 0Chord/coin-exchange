@@ -19,6 +19,16 @@ import com.exchange.core.trading.TradingStateFixtures.seller
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.settlement.BalanceChange
+import com.exchange.core.trading.settlement.CompactSettlementBalanceHistory
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.settlement.SettlementExecution
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.lang.reflect.Modifier
 import java.util.RandomAccess
 import kotlin.test.Test
@@ -115,7 +125,7 @@ class CompactSettlementBalanceHistoryTest {
                 empty.order,
                 empty.market,
                 emptyList(),
-                listOf(OrderSettlementCandidate.BalanceChange(balance(buyer, usdt, 123, 456), balance(seller, btc, 789, 0))),
+                listOf(BalanceChange(balance(buyer, usdt, 123, 456), balance(seller, btc, 789, 0))),
                 emptyList(),
             )
 

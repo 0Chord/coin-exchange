@@ -7,9 +7,9 @@ import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryComm
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.MatchingResultReadStatus
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.protocol.result.MatchingResultReadStatus
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Publication
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.ClusteredService

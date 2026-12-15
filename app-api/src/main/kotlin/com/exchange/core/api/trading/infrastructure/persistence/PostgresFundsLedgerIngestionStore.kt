@@ -7,7 +7,7 @@ import com.exchange.core.api.trading.application.port.LedgerIngestionRecord
 import com.exchange.core.api.trading.application.port.LedgerIngestionSource
 import com.exchange.core.api.trading.application.port.LedgerIngestionStoreUnavailableException
 import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
-import com.exchange.core.trading.FundsLedgerRecovery
+import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.TransactionException

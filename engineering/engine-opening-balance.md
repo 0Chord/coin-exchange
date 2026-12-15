@@ -22,7 +22,7 @@
 
 | 파일·역할 | 읽을 판단 |
 | --- | --- |
-| [OrderAdmissionState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L115) · 제품 실행 코드 | `prepareDevelopmentBalance`: 차단 확인 → 기존 준비 대조 → 미사용 계정·원장 ID 확인 → 계산 → 반영. `snapshot`: 준비 원본과 실제 원장을 복사한 목록으로 관찰한다. |
+| [OrderAdmissionState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/OrderAdmissionState.kt) · 제품 실행 코드 | `prepareDevelopmentBalance`: 차단 확인 → 기존 준비 대조 → 미사용 계정·원장 ID 확인 → 계산 → 반영. `snapshot`: 준비 원본과 실제 원장을 복사한 목록으로 관찰한다. |
 | [OrderAdmissionFundingTest.kt](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionFundingTest.kt) · 순수 상태 테스트 | 아래 17개 테스트. 실제 계산기와 도메인 객체를 실행한다. DB·HTTP·Aeron은 사용하지 않는다. |
 | [OpeningBalance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/opening/OpeningBalance.kt) · 기존 코드 재사용 | `requireUnused`로 재지급을 막고 `transaction`으로 기존 OPENING 분개를 만든다. |
 | [Balance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt) · 기존 코드 재사용 | `credit`으로 다음 잔고를 계산한다. 상태 밖의 별도 자금 저장소를 만들지 않았다. |
@@ -32,7 +32,7 @@
 
 OPENING 두 분개는 기존 규칙 그대로다. 1,000 USDT 사례는 시스템의 개발 자금 계정 차변 1,000 / 사용자의 사용 가능 계정 대변 1,000이다. 사용자 예약 계정은 이때 바꾸지 않는다. 이후 주문 예약은 별도의 RESERVE 기록이다.
 
-[실제 반영 구간](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L144)은 잔고·준비 기록·원장 ID 사용 이력 쓰기 앞에서 차단 표시를 켠다. 쓰기를 모두 마친 경우에만 끈다. 중간 오류를 잡아 성공으로 바꾸거나 `finally`에서 무조건 해제하지 않는다. 차단 뒤에는 신규·반복 지급, 두 주문 입구와 정상 조회를 거절하며 `isBlocked` 진단만 가능하다.
+[실제 반영 구간](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135)은 잔고·준비 기록·원장 ID 사용 이력 쓰기 앞에서 차단 표시를 켠다. 쓰기를 모두 마친 경우에만 끈다. 중간 오류를 잡아 성공으로 바꾸거나 `finally`에서 무조건 해제하지 않는다. 차단 뒤에는 신규·반복 지급, 두 주문 입구와 정상 조회를 거절하며 `isBlocked` 진단만 가능하다.
 
 </details>
 

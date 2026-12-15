@@ -11,7 +11,7 @@ import com.exchange.core.api.trading.application.PublicMarketAccess
 import com.exchange.core.api.trading.application.PublicMarketCatalog
 import com.exchange.core.api.trading.application.PublicMarketCatalogRead
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import io.lettuce.core.ClientOptions
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException

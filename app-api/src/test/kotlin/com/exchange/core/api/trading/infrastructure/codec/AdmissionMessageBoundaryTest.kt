@@ -14,8 +14,9 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import com.google.protobuf.Message
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
@@ -404,7 +405,7 @@ class AdmissionMessageBoundaryTest {
         // 요청 ID 없는 내부 접수 경계로 확인하므로 거절 요청 기록도 추가하지 않는다.
         val before = state.snapshot()
         val rejected =
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit(
                     decoded.order,
                     decoded.market,
@@ -418,7 +419,7 @@ class AdmissionMessageBoundaryTest {
 
         // 가격 1이면 quote 대금도 MAX이므로 최대 base 수량의 예약을 승인할 수 있다.
         val representable = zeroScale.copy(order = zeroScale.order.copy(price = Price(1)))
-        val accepted = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, commands.decode(commands.encode(representable))))
+        val accepted = assertIs<AdmissionDecision.Accepted>(admit(state, commands.decode(commands.encode(representable))))
         assertEquals(representable.order, accepted.record.candidate.order)
         assertEquals(Amount(Long.MAX_VALUE), accepted.record.candidate.reservation.reservedAmount)
         assertEquals(
@@ -477,7 +478,7 @@ class AdmissionMessageBoundaryTest {
             val before = state.snapshot()
             val decoded = commands.decode(commands.encode(scenario.command))
             assertEquals(scenario.command, decoded, scenario.label)
-            val rejected = assertIs<OrderAdmissionState.Result.Rejected>(admit(state, decoded), scenario.label)
+            val rejected = assertIs<AdmissionDecision.Rejected>(admit(state, decoded), scenario.label)
             assertEquals(scenario.reason, rejected.reason, scenario.label)
             val after = state.snapshot()
             assertEquals(before.balances, after.balances, scenario.label)
@@ -707,7 +708,7 @@ class AdmissionMessageBoundaryTest {
         read: () -> AdmissionCommandPayload,
     ) {
         val state = admissionState()
-        assertIs<OrderAdmissionState.Result.Accepted>(admit(state, admissionCommand("seed-request", "seed-order")))
+        assertIs<AdmissionDecision.Accepted>(admit(state, admissionCommand("seed-request", "seed-order")))
         val before = state.snapshot()
         var coreEntries = 0
         assertFailsWith<AdmissionMessageException>(label) {

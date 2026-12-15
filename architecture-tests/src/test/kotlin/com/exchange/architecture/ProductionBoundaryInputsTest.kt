@@ -11,6 +11,7 @@ import com.exchange.architecture.support.MainSourceRoot
 import com.exchange.architecture.support.ProductionBoundaryInputs
 import com.exchange.architecture.support.ProductionScope
 import com.exchange.architecture.support.ProductionScopeImporter
+import com.exchange.architecture.support.RoleClassifier
 import com.exchange.architecture.support.ScopeImportResult
 import com.exchange.architecture.support.ScopeProblem
 import com.exchange.architecture.support.ScopeProblemCode
@@ -216,6 +217,35 @@ class ProductionBoundaryInputsTest {
         )
     }
 
+    @Test fun `거래 유즈케이스는 계산기를 참조할 수 있지만 실행 상태를 직접 소유할 수 없다`() {
+        val origin = "$tradingApp.DirectTradingStateUseCase"
+        val runtime = "com.exchange.core.trading.runtime"
+        val input =
+            scope(
+                origin to
+                    """
+                    public class DirectTradingStateUseCase {
+                        private $runtime.TradingState trading;
+                        private $runtime.OrderAdmissionState admission;
+                        private com.exchange.core.trading.admission.OrderAdmissionCalculator calculator;
+                    }
+                    """.trimIndent(),
+            )
+        val stateOwners = setOf("$runtime.TradingState", "$runtime.OrderAdmissionState")
+        val classified = RoleClassifier.classify(input.classesByModule, ProductionScope.roles)
+        assertTrue(classified.roles.pureDomain.containsAll(stateOwners))
+        val result = ApplicationImplementationIndependence.inspect(input, ProductionBoundaryInputs.application(input))
+        assertTrue(result.evaluated, result.problems.toString())
+        assertTrue(origin in result.applicationTypes)
+        assertEquals(
+            stateOwners,
+            result.violations
+                .filter { it.originType == origin }
+                .map { it.targetType }
+                .toSet(),
+        )
+    }
+
     @Test fun `HTTP 공개 거래 원본 안에 숨긴 JDBC 의존도 application 검사에서 거절한다`() {
         val contract = "$tradingApp.TradingOrderSubmission"
         val input =
@@ -225,7 +255,7 @@ class ProductionBoundaryInputsTest {
                     public class TradingOrderSubmission {
                         private java.sql.Connection connection;
                         public String getRequestId() { return "R1"; }
-                        public com.exchange.core.trading.OrderAdmissionInput getOrder() { return null; }
+                        public com.exchange.core.trading.admission.OrderAdmissionInput getOrder() { return null; }
                     }
                     """.trimIndent(),
                 replacedTypes = setOf(contract),

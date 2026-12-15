@@ -12,8 +12,8 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.ledger.opening.OpeningBalance
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.service.Cluster
 import io.aeron.logbuffer.Header
@@ -63,7 +63,7 @@ class DevelopmentFundingContextRetentionTest {
             assertEquals(original.order, request.order)
             assertEquals(original.ledgerTransactionId, request.ledgerTransactionId)
             assertEquals(original.occurredAt, request.occurredAt)
-            val record = assertIs<OrderAdmissionState.Result.Accepted>(request.result).record
+            val record = assertIs<AdmissionDecision.Accepted>(request.result).record
             assertSame(context.market, record.candidate.market)
             assertSame(context.feePolicySnapshot, record.candidate.feePolicySnapshot)
             assertSame(context.feePolicySnapshot, record.candidate.reservation.feePolicySnapshot)

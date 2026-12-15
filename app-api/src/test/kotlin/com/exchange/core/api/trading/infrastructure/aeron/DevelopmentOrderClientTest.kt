@@ -15,7 +15,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingSnapshot
 import io.aeron.CommonContext
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
@@ -619,7 +619,7 @@ class DevelopmentOrderClientTest {
         }
     }
 
-    private fun snapshot(node: DevelopmentFundingNode): TradingState.Snapshot {
+    private fun snapshot(node: DevelopmentFundingNode): TradingSnapshot {
         val started = System.nanoTime()
         while (true) {
             assertNull(node.error, "자동 실행 중 노드가 실패했습니다")
@@ -633,7 +633,7 @@ class DevelopmentOrderClientTest {
     }
 
     private fun recordedResult(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         command: AdmissionCommandPayload,
     ): AdmissionResultPayload =
         AdmissionResultPayload.from(

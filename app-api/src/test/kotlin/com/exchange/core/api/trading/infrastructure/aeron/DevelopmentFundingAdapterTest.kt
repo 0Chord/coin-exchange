@@ -16,8 +16,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.Publication
@@ -1009,12 +1008,8 @@ class DevelopmentFundingAdapterTest {
         fieldName: String,
         failure: Throwable,
     ) {
-        val admission =
-            TradingState::class.java
-                .getDeclaredField("admission")
-                .apply { isAccessible = true }
-                .get(state)
-        val field = OrderAdmissionState::class.java.getDeclaredField(fieldName).apply { isAccessible = true }
+        val admission = state.admissionOwnerForTest().admissionBookForTest()
+        val field = admission.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
 
         @Suppress("UNCHECKED_CAST")
         val original = field.get(admission) as MutableMap<Any, Any>

@@ -17,27 +17,28 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
-import com.exchange.core.trading.BoundedFundingRecoveryState
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.FundsCancellationSnapshot
-import com.exchange.core.trading.FundsDispatchConfiguration
-import com.exchange.core.trading.FundsDispatchSnapshot
-import com.exchange.core.trading.FundsDispatchStreamSnapshot
-import com.exchange.core.trading.FundsLedgerRecovery
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.FundsResultLimits
-import com.exchange.core.trading.FundsResultReceipt
-import com.exchange.core.trading.FundsResultRecoveryState
-import com.exchange.core.trading.FundsResultStreamRecovery
-import com.exchange.core.trading.FundsRoleRecoveryState
-import com.exchange.core.trading.MarketFundsDispatchLimits
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.OrderAdmissionCalculator
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderSettlementCalculator
-import com.exchange.core.trading.SettlementFact
-import com.exchange.core.trading.SettlementLedgerTransactions
-import com.exchange.core.trading.TradingRecoveryState
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
+import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultReceipt
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultStreamRecovery
+import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.protocol.result.SettlementFact
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -66,7 +67,7 @@ internal class FundsRoleSnapshotCodec {
         val saved = validatedState(state)
         require(saved.financial.manifest == saved.configuration.manifest) { "funds financial manifest differs" }
         require(
-            saved.financial.lifecycle != com.exchange.core.trading.TradingLifecycle.UNINITIALIZED,
+            saved.financial.lifecycle != TradingLifecycle.UNINITIALIZED,
         ) { "funds snapshot is not initialized" }
         val configuration = configurationBytes(saved.configuration)
         val base =
@@ -155,7 +156,7 @@ internal class FundsRoleSnapshotCodec {
         }
         val saved = financial.read(ByteArrayInputStream(input.blob(MAX_SNAPSHOT_BYTES.toInt())), expected.manifest, expectedPosition)
         require(saved.matching.markets.isEmpty()) { "funds snapshot must not contain a matching checkpoint" }
-        require(saved.lifecycle != com.exchange.core.trading.TradingLifecycle.UNINITIALIZED) { "funds snapshot is not initialized" }
+        require(saved.lifecycle != TradingLifecycle.UNINITIALIZED) { "funds snapshot is not initialized" }
         val assets =
             expected.manifest.markets
                 .flatMap { listOf(it.market.baseAssetId, it.market.quoteAssetId) }

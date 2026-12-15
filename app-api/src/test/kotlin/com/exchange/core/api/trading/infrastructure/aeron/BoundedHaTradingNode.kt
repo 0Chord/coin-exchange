@@ -3,10 +3,11 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
 import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.archive.status.RecordingPos
@@ -106,7 +107,7 @@ private fun boundedFaultDecorator(
     return object : ClusteredService by delegate {
         private lateinit var cluster: Cluster
         private var admissionBeingApplied: BoundedTradingCommand.Admit? = null
-        private val executionOfferDelegations = mutableMapOf<com.exchange.core.trading.ExecuteAdmission, Int>()
+        private val executionOfferDelegations = mutableMapOf<ExecuteAdmission, Int>()
 
         override fun onStart(
             cluster: Cluster,
@@ -140,7 +141,7 @@ private fun boundedFaultDecorator(
                                     .single { it.sequence == admission.token.sequence }
                                     .receipt
                             val pending = current.liveOrders.single { it.admissionSequence == receipt.admissionSequence }
-                            check(pending.phase == com.exchange.core.trading.LiveOrderPhase.PENDING)
+                            check(pending.phase == com.exchange.core.trading.request.LiveOrderPhase.PENDING)
                             check(
                                 execution.command.admissionSequence == pending.admissionSequence &&
                                     execution.command.marketAdmissionSequence == pending.marketAdmissionSequence &&
@@ -236,7 +237,7 @@ private fun boundedFaultDecorator(
                                 check(replyDelegations == 0) { "the target admission reply was already forwarded" }
                                 val response = codec.decodeResponse(ByteArray(length).also { buffer.getBytes(offset, it) })
                                 val receipt = checkNotNull(response.admission)
-                                check(receipt.code == com.exchange.core.trading.AdmissionCode.ACCEPTED)
+                                check(receipt.code == com.exchange.core.trading.request.AdmissionCode.ACCEPTED)
                                 val submitted =
                                     executionOfferDelegations.entries.single {
                                         it.key.admissionSequence == receipt.admissionSequence

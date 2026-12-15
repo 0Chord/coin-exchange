@@ -10,6 +10,16 @@ import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -196,6 +206,38 @@ class FundsResultMarketOrderValidationTest {
         f.assertBalance(funds, f.buyer, f.quote, 798)
         f.assertBalance(funds, f.buyer, f.a.baseAssetId, 2)
         f.assertBalance(funds, f.seller, f.a.baseAssetId, 0, 3)
+        f.assertConserved(funds)
+    }
+
+    @Test
+    fun `두 호가에서 마지막 maker 일부만 체결한 매수는 대금을 바꾸면 정산을 거절한다`() {
+        val f = FundsResultTestFixture(takerPpm = 10_000, marketProtectionBps = 1_000)
+        val funds = f.owner()
+        val matching = f.matching()
+        f.fund(funds, f.buyer, f.quote, 1_000)
+        f.fund(funds, f.seller, f.a.baseAssetId, 3)
+        f.apply(funds, f.match(matching, f.admit(funds, 1, f.seller, Side.SELL, price = 100)))
+        f.apply(funds, f.match(matching, f.admit(funds, 2, f.seller, Side.SELL, price = 110, quantity = 2)))
+        val result = f.match(matching, marketAdmission(f, funds, f.buyer, Side.BUY, budget = 322))
+        val ended = assertIs<MarketOrderTerminated>(result.events.last())
+        assertEquals(MarketOrderTerminationReason.BUDGET_EXHAUSTED, ended.reason)
+        assertEquals(Amount(210), ended.executedQuoteAmount)
+        assertEquals(Amount(2), ended.actualFee)
+        assertEquals(Amount(110), ended.unusedQuoteBudget)
+        assertEquals(Quantity(1), result.effects.last().afterQuantity)
+
+        val before = funds.fundsRecoveryState()
+        val forged = ended.copy(executedQuoteAmount = Amount(211), unusedQuoteBudget = Amount(109))
+        val rejected = f.apply(funds, f.changed(result, events = result.events.dropLast(1) + forged))
+        assertEquals(FundsResultStatus.INVALID_RESULT, rejected.status)
+        assertNull(rejected.ack)
+        f.assertSame(before, funds.fundsRecoveryState())
+
+        assertEquals(FundsResultStatus.APPLIED, f.apply(funds, result).status)
+        assertEquals(FundsResultStatus.DUPLICATE, f.apply(funds, result).status)
+        f.assertBalance(funds, f.buyer, f.quote, 788)
+        f.assertBalance(funds, f.seller, f.quote, 210)
+        f.assertBalance(funds, f.seller, f.a.baseAssetId, 0, 1)
         f.assertConserved(funds)
     }
 

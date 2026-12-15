@@ -22,10 +22,11 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.TradingSnapshot
 import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -103,7 +104,7 @@ class DevelopmentMultiMarketOrderNodeTest {
             assertEquals(fundingValues(afterBtc), fundingValues(afterShortage))
             assertEquals(listOf("R-BTC", "R-SUI"), afterShortage.requests.map { it.requestId })
             assertRequest(afterShortage, suiLarge)
-            val recordedShortage = assertIs<OrderAdmissionState.Result.Rejected>(afterShortage.requests.last().result)
+            val recordedShortage = assertIs<AdmissionDecision.Rejected>(afterShortage.requests.last().result)
             assertEquals(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE, recordedShortage.reason)
             assertEquals(shortage.insufficientBalance, recordedShortage.insufficientBalance)
 
@@ -127,8 +128,8 @@ class DevelopmentMultiMarketOrderNodeTest {
             assertReservation(completed, suiSmall, amount = 400_000_000, sequence = 2, sourceEventId = SUI_RESERVE_SOURCE)
             assertRequest(completed, btc)
             assertRequest(completed, suiSmall)
-            assertEquals(1L, assertIs<OrderAdmissionState.Result.Accepted>(completed.requests[0].result).record.sequence)
-            assertEquals(2L, assertIs<OrderAdmissionState.Result.Accepted>(completed.requests[2].result).record.sequence)
+            assertEquals(1L, assertIs<AdmissionDecision.Accepted>(completed.requests[0].result).record.sequence)
+            assertEquals(2L, assertIs<AdmissionDecision.Accepted>(completed.requests[2].result).record.sequence)
 
             val replayAfterBalanceChanged = request(node, suiLarge)
             assertEquals(shortage, replayAfterBalanceChanged.admissionResult)
@@ -493,7 +494,7 @@ class DevelopmentMultiMarketOrderNodeTest {
         asset: String = "USDT",
         amount: Long = 1_000_000_000,
         ledger: String = "OPENING-1",
-    ): TradingState.Snapshot {
+    ): TradingSnapshot {
         val previousPosition = node.observation?.position ?: 0
         val opening = OpeningBalance(preparation, UserId(user), AssetId(asset), Amount(amount))
         val response =
@@ -548,7 +549,7 @@ class DevelopmentMultiMarketOrderNodeTest {
     }
 
     private fun assertBalance(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         available: Long,
         hold: Long,
         user: String = "U1",
@@ -575,7 +576,7 @@ class DevelopmentMultiMarketOrderNodeTest {
     }
 
     private fun approvedOrders(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         context: DevelopmentMarketContext,
     ): List<String> =
         originalApprovalRecords(snapshot)
@@ -583,7 +584,7 @@ class DevelopmentMultiMarketOrderNodeTest {
             .map { it.candidate.order.orderId.value }
 
     private fun assertReservation(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         command: AdmissionCommandPayload,
         amount: Long,
         sequence: Long,
@@ -619,7 +620,7 @@ class DevelopmentMultiMarketOrderNodeTest {
     }
 
     private fun assertRequest(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         command: AdmissionCommandPayload,
     ) {
         val request = snapshot.requests.single { it.requestId == command.requestId && it.order.userId == command.order.userId }
@@ -630,7 +631,7 @@ class DevelopmentMultiMarketOrderNodeTest {
         assertEquals(command.occurredAt, request.occurredAt)
     }
 
-    private fun fundingValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun fundingValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
             snapshot.balances,
             snapshot.lastAdmissionSequence,
@@ -640,7 +641,7 @@ class DevelopmentMultiMarketOrderNodeTest {
             snapshot.preparations.map { listOf(it.result, transactionValues(it.transaction)) },
         )
 
-    private fun snapshotValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun snapshotValues(snapshot: TradingSnapshot): List<Any?> =
         fundingValues(snapshot) +
             listOf(
                 snapshot.pendingOrders.map(::recordValues),
@@ -658,7 +659,7 @@ class DevelopmentMultiMarketOrderNodeTest {
                 },
             )
 
-    private fun recordValues(record: OrderAdmissionState.Record): List<Any?> =
+    private fun recordValues(record: AdmissionRecord): List<Any?> =
         record.candidate.let {
             listOf(
                 record.sequence,
@@ -672,10 +673,10 @@ class DevelopmentMultiMarketOrderNodeTest {
             )
         }
 
-    private fun resultValues(result: OrderAdmissionState.Result): List<Any?> =
+    private fun resultValues(result: AdmissionDecision): List<Any?> =
         when (result) {
-            is OrderAdmissionState.Result.Accepted -> listOf("승인", recordValues(result.record))
-            is OrderAdmissionState.Result.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
+            is AdmissionDecision.Accepted -> listOf("승인", recordValues(result.record))
+            is AdmissionDecision.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
         }
 
     private fun transactionValues(transaction: LedgerTransaction): List<Any?> =

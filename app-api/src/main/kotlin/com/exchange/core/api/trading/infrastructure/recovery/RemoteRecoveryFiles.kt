@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

@@ -2,8 +2,8 @@ package com.exchange.core.api.trading.infrastructure.recovery
 
 import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.haBoundedProbeManifest
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

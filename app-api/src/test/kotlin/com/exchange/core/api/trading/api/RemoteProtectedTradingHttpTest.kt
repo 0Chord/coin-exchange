@@ -16,8 +16,8 @@ import com.exchange.core.api.trading.infrastructure.recovery.FileRecoveryDurabil
 import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
 import com.exchange.core.api.trading.infrastructure.recovery.remoteTestProof
 import com.exchange.core.common.OrderId
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration

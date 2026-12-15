@@ -487,7 +487,7 @@ Protobuf Gradle 플러그인 `0.9.5`와 `protoc`·전체 Java 런타임 `4.33.2`
 | 제품 동작 테스트 | [AdmissionProtocolFlowTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionProtocolFlowTest.kt#L1) | `8e4b643736b5` |
 | 제품 동작 테스트 | [AdmissionMessageBoundaryTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionMessageBoundaryTest.kt#L1) | `fc5ffca5866c` |
 | 테스트 공통 준비·독립 프레임 생성 | [AdmissionCodecFixtures.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionCodecFixtures.kt#L1) | `be92adbf2f67` |
-| 기존 제품 코어·변경하지 않은 호출 대상 | [OrderAdmissionState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L1) | `7125b28235f3` |
+| 기존 제품 코어·변경하지 않은 호출 대상 | [OrderAdmissionState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/OrderAdmissionState.kt) | `7125b28235f3` |
 
 비교 기준은 통합 브랜치의 `0cf852318e4173f06160fd5bafd4b846b5efdf88`이다. 표의 소스 해시는 실행 검증과 독립 리뷰를 받은 구현과 일치한다. 문서는 흐름·계약·실제 테스트 근거의 읽기 안내다.
 

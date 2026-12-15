@@ -18,6 +18,31 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.AdmissionTransitionResult
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.funding.dispatch.FundsDispatchData
+import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
+import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
+import com.exchange.core.trading.protocol.dispatch.DispatchAdmission
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchCharge
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchReadStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleTopology
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -36,11 +61,6 @@ class FundsDispatchDataTest {
     @Test
     fun `logical charge v1 has independently counted fixed slots and UTF8 strings`() {
         val original = live(1, 1, a)
-        // order: 28 + 5(A) + 38(ID) + 5(u) = 76.
-        // reservation: 81 + 5 + 38 + 5 + 7(USD) = 136.
-        // context: 56 + 5(A) + 7(BTC) + 7(USD) = 75.
-        // active: 24 + 76 + 136 + 75 = 311.
-        // dispatch: 80 + 5(route) + 38(reserve ID) + 287 = 410.
         assertEquals(311L, FundsDispatchCharge.active(original.order, a))
         assertEquals(410L, FundsDispatchCharge.dispatch(original.order, a))
         val korean = original.order.copy(userId = UserId("한"))
@@ -54,7 +74,6 @@ class FundsDispatchDataTest {
         val context = a.copy(market = a.market.copy(marketId = MarketId("시장"), quoteAssetId = AssetId("USD🌐")))
         val buy = live(1, 1, a).order.copy(side = Side.BUY)
         val sell = buy.copy(side = Side.SELL)
-        // 기존 주문과 같은 ID이며, context market이 5byte, quote asset이 4byte 길다.
         assertEquals(324L, FundsDispatchCharge.active(buy, context))
         assertEquals(423L, FundsDispatchCharge.dispatch(buy, context))
         assertEquals(320L, FundsDispatchCharge.active(sell, context))
@@ -86,7 +105,7 @@ class FundsDispatchDataTest {
         val other = live(1, 1, a)
         val admission = checkNotNull(data.admission(original.order))
         val foreignContext = a.copy(market = a.market.copy(quoteAssetId = AssetId("Q")))
-        val foreign = FundsDispatchData.Admission(original.order, foreignContext)
+        val foreign = DispatchAdmission(original.order, foreignContext)
         val before = data.snapshot()
         assertFailsWith<IllegalArgumentException> { data.prepare(other, admission) }
         assertFailsWith<IllegalArgumentException> { data.prepare(original, foreign) }

@@ -8,8 +8,8 @@ import com.exchange.core.api.market.application.MarketConfigurationRelease
 import com.exchange.core.api.market.application.MarketConfigurationStage
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.TradingServiceRole
 
 /** 기존 복구 설정으로 기동한 매칭 담당을 먼저 확정하고, 공통 자금의 확정은 마지막에 요청한다. */
 internal class AeronMarketConfigurationActivation(

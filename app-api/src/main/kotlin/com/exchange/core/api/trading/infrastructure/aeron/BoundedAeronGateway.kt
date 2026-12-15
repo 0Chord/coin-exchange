@@ -18,11 +18,11 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingLifecycle
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
 import io.aeron.Publication
 import org.agrona.concurrent.SleepingMillisIdleStrategy
 import org.agrona.concurrent.UnsafeBuffer

@@ -10,9 +10,9 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.Side
-import com.exchange.core.trading.TradingBalanceKey
-import com.exchange.core.trading.TradingCheckpoint
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
+import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.runtime.TradingState
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.InputStream

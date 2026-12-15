@@ -13,7 +13,7 @@ import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
-import com.exchange.core.trading.SettlementLedgerTransactions
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.util.UUID

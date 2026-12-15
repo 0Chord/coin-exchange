@@ -5,7 +5,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import com.google.protobuf.Descriptors
 import com.google.protobuf.Message
 import org.junit.jupiter.api.Test

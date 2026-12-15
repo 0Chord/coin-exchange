@@ -5,11 +5,14 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.PreparedTradingHistoryBatch
-import com.exchange.core.trading.TradingHistoryBatch
-import com.exchange.core.trading.TradingHistoryStore
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.TradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryStore
+import com.exchange.core.trading.history.TradingHistoryStore.PreparedTradingHistoryBatch
 import org.rocksdb.BlockBasedTableConfig
 import org.rocksdb.BloomFilter
 import org.rocksdb.LRUCache
@@ -109,7 +112,7 @@ class RocksDbTradingHistoryStore private constructor(
     private val admissionIndexes = LinkedHashMap<Key, ByteArray>(16, 0.75f, true)
 
     // 동일 객체가 적중하면 활성 승인 객체 그래프를 붙잡지 않고도 재인코딩을 생략한다.
-    private val admissionIdentities = LinkedHashMap<Long, WeakReference<OrderAdmissionState.Record>>(16, 0.75f, true)
+    private val admissionIdentities = LinkedHashMap<Long, WeakReference<AdmissionRecord>>(16, 0.75f, true)
     private var admissionIndexBytes = 0L
     private var pendingBytes = 0L
 
@@ -403,7 +406,7 @@ class RocksDbTradingHistoryStore private constructor(
             check(database.get(index)?.contentEquals(rowKey) == true) { "history snapshot data/index mismatch" }
         }
 
-        fun admission(sequence: Long): OrderAdmissionState.Record =
+        fun admission(sequence: Long): AdmissionRecord =
             codec.decodeAdmission(
                 checkNotNull(database.get(numberKey(ADMISSION_DATA, sequence))) { "history snapshot admission is missing" },
             )
@@ -523,7 +526,7 @@ class RocksDbTradingHistoryStore private constructor(
     override fun findRequest(
         userId: UserId,
         requestId: String,
-    ): OrderAdmissionState.RequestRecord? =
+    ): AdmissionRequestRecord? =
         guarded {
             indexed(key(REQUEST_INDEX, userId.value, requestId), REQUEST_DATA)?.let(::decodeRequest)?.also {
                 check(it.order.userId == userId && it.requestId == requestId) { "history request index mismatch" }
@@ -533,14 +536,14 @@ class RocksDbTradingHistoryStore private constructor(
     override fun findAdmission(
         marketId: MarketId,
         orderId: OrderId,
-    ): OrderAdmissionState.Record? =
+    ): AdmissionRecord? =
         guarded {
             indexed(key(ADMISSION_INDEX, marketId.value, orderId.value), ADMISSION_DATA)?.let(codec::decodeAdmission)?.also {
                 check(it.candidate.order.marketId == marketId && it.candidate.order.orderId == orderId) { "history order index mismatch" }
             }
         }
 
-    override fun findAdmission(sequence: Long): OrderAdmissionState.Record? =
+    override fun findAdmission(sequence: Long): AdmissionRecord? =
         guarded {
             synchronized(monitor) { checkOperational() }
             if (sequence <= 0) {
@@ -552,7 +555,7 @@ class RocksDbTradingHistoryStore private constructor(
             }
         }
 
-    override fun findCompletion(sequence: Long): TradingState.Completion? =
+    override fun findCompletion(sequence: Long): TradingCompletion? =
         guarded {
             synchronized(monitor) { checkOperational() }
             if (sequence <= 0) {
@@ -564,7 +567,7 @@ class RocksDbTradingHistoryStore private constructor(
             }
         }
 
-    override fun findPreparation(preparationId: String): OrderAdmissionState.PreparationRecord? =
+    override fun findPreparation(preparationId: String): BalancePreparationRecord? =
         guarded {
             indexed(key(PREPARATION_INDEX, preparationId), PREPARATION_DATA)?.let(codec::decodePreparation)?.also {
                 check(it.result.opening.preparationId == preparationId) { "history preparation index mismatch" }
@@ -585,13 +588,13 @@ class RocksDbTradingHistoryStore private constructor(
             } != null
         }
 
-    override fun requests(): Sequence<OrderAdmissionState.RequestRecord> = scan(REQUEST_DATA, ::decodeRequest)
+    override fun requests(): Sequence<AdmissionRequestRecord> = scan(REQUEST_DATA, ::decodeRequest)
 
-    override fun admissions(): Sequence<OrderAdmissionState.Record> = scan(ADMISSION_DATA, codec::decodeAdmission)
+    override fun admissions(): Sequence<AdmissionRecord> = scan(ADMISSION_DATA, codec::decodeAdmission)
 
-    override fun completions(): Sequence<TradingState.Completion> = scan(COMPLETION_DATA, ::decodeCompletion)
+    override fun completions(): Sequence<TradingCompletion> = scan(COMPLETION_DATA, ::decodeCompletion)
 
-    override fun preparations(): Sequence<OrderAdmissionState.PreparationRecord> = scan(PREPARATION_DATA, codec::decodePreparation)
+    override fun preparations(): Sequence<BalancePreparationRecord> = scan(PREPARATION_DATA, codec::decodePreparation)
 
     override fun reservations(): Sequence<OrderReservation> = scan(RESERVATION_DATA, codec::decodeReservation)
 
@@ -614,7 +617,7 @@ class RocksDbTradingHistoryStore private constructor(
         }
         batch.request?.let {
             val target = numberKey(REQUEST_DATA, batch.ordinal)
-            val accepted = it.result as? OrderAdmissionState.Result.Accepted
+            val accepted = it.result as? AdmissionDecision.Accepted
             val value =
                 if (accepted != null && accepted.record === batch.admission) {
                     codec.encodeReferencedRequest(it)
@@ -640,7 +643,7 @@ class RocksDbTradingHistoryStore private constructor(
             put(target, value)
             put(key(ADMISSION_INDEX, it.candidate.order.marketId.value, it.candidate.order.orderId.value), target)
         }
-        var referencedCompletion: TradingState.Completion? = null
+        var referencedCompletion: TradingCompletion? = null
         batch.completion?.let {
             val target = numberKey(COMPLETION_DATA, batch.ordinal)
             val value =
@@ -686,7 +689,7 @@ class RocksDbTradingHistoryStore private constructor(
         return EncodedTransition(puts, encodedBytes)
     }
 
-    private fun canReferenceAdmission(record: OrderAdmissionState.Record): Boolean {
+    private fun canReferenceAdmission(record: AdmissionRecord): Boolean {
         synchronized(monitor) {
             checkUsable()
             if (admissionIdentities[record.sequence]?.get() === record) return true
@@ -701,7 +704,7 @@ class RocksDbTradingHistoryStore private constructor(
         return true
     }
 
-    private fun cacheAdmissionIdentity(record: OrderAdmissionState.Record) {
+    private fun cacheAdmissionIdentity(record: AdmissionRecord) {
         if (limits.maximumCachedAdmissionIndexes == 0) return
         admissionIdentities[record.sequence] = WeakReference(record)
         while (admissionIdentities.size > limits.maximumCachedAdmissionIndexes) {
@@ -711,9 +714,9 @@ class RocksDbTradingHistoryStore private constructor(
         }
     }
 
-    private fun decodeRequest(bytes: ByteArray): OrderAdmissionState.RequestRecord = codec.decodeStoredRequest(bytes) { findAdmission(it) }
+    private fun decodeRequest(bytes: ByteArray): AdmissionRequestRecord = codec.decodeStoredRequest(bytes) { findAdmission(it) }
 
-    private fun decodeCompletion(bytes: ByteArray): TradingState.Completion = codec.decodeStoredCompletion(bytes) { findAdmission(it) }
+    private fun decodeCompletion(bytes: ByteArray): TradingCompletion = codec.decodeStoredCompletion(bytes) { findAdmission(it) }
 
     private fun indexed(
         index: ByteArray,

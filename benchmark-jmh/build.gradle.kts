@@ -24,6 +24,7 @@ dependencies {
     add("jmh", project(":domain-ledger"))
     add("jmh", project(":domain-order"))
     add("jmh", project(":domain-matching"))
+    add("jmh", project(":domain-trading"))
 }
 
 // 빠른 실행 확인용 기본값이다. 운영 성능을 검증하는 설정은 아니다.

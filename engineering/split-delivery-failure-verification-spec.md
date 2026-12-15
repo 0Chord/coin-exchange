@@ -60,7 +60,7 @@ flowchart TD
 | [MatchingResultVerificationTool.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultVerificationTool.kt)의 `resultVerificationNode`, `resultOrderConnections`, `resultConnections` | 실제 제품 노드/두 Agent를 실행하고 test wrapper에서 응답 폐기와 offer 보류를 한다. 현재 BACK_PRESSURED 보류는 물리 네트워크 단절의 증거가 아니다. |
 | [DockerFundsOrderDeliveryTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsOrderDeliveryTest.kt)의 `restartResults`, `verifyFundsProgressWhileMatchingStopped` | 전자는 6노드 동시 재시작, 후자는 신규 전용 매칭 3노드 중단/복구다. 취소에도 쓸 작은 역할별 helper와 상대 역할의 boot/container 유지 검사를 추가할 필요가 있다. |
 | 같은 실행기의 fixture 환경 | 현재 `cap`은 결과1칸, `cancellation`은 wire2라 동시에 선택할 수 없다. 시험 profile을 조립하도록 확장하되 각 실행 시작 전에 고정하고 복구 중 바꾸지 않는다. |
-| [BoundedFundingState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt)의 `admit`, `cancel` | 신규 pending 한도와 취소 의무 한도는 별개다. `RETRYABLE_CAPACITY`는 신규 순번/예약/최초 응답을 추가하지 않는다. |
+| [BoundedFundingState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)의 `admit`, `cancel` | 신규 pending 한도와 취소 의무 한도는 별개다. `RETRYABLE_CAPACITY`는 신규 순번/예약/최초 응답을 추가하지 않는다. |
 | [FundsOrderDeliveryAgent.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt)의 `doWork` / [MatchingResultDeliveryAgent.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt)의 `doWork` | 신규 전송보다 기존 ACK/진행 확인을 먼저 시도하고 재연결 후 소유자 기록에서 다시 읽는다. 이 실제 경로의 진행을 관찰한다. |
 
 ## 3. 공통 입력과 독립 기대값

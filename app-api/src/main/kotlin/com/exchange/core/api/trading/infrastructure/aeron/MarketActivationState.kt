@@ -1,15 +1,15 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.trading.BoundedFundingRecoveryState
-import com.exchange.core.trading.FundsDispatchSnapshot
-import com.exchange.core.trading.FundsDispatchStreamSnapshot
-import com.exchange.core.trading.FundsResultRecoveryState
-import com.exchange.core.trading.FundsResultStreamRecovery
-import com.exchange.core.trading.FundsRoleRecoveryState
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.MatchingRoleRecoveryState
-import com.exchange.core.trading.MatchingStreamRecovery
-import com.exchange.core.trading.TradingMarketProgressSnapshot
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultStreamRecovery
+import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
+import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
+import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.protocol.result.MatchingResultStream
 
 /** 확정 전이에는 새 마켓의 빈 상태만 추가한다. 모든 기존 상태는 일반 복구 검사를 다시 거친다. */
 internal fun FundsRoleRecoveryState.appendMarkets(next: SplitTradingConfiguration): FundsRoleRecoveryState {

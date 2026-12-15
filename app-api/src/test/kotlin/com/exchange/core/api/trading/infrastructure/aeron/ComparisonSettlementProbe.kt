@@ -3,8 +3,9 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
-import com.exchange.core.trading.MatchingResultRead
-import com.exchange.core.trading.MatchingResultStream
+import com.exchange.core.trading.protocol.result.MatchingResultRead
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
@@ -119,7 +120,7 @@ internal class ComparisonSettlementProbe {
                             flight.fundsReplyAt = now
                         }
                         ackSent.remove(reply.correlationId)?.let { ackReplies.record(now - it) }
-                        if (reply.role == com.exchange.core.trading.TradingServiceRole.MATCHING && reply.ack != null) {
+                        if (reply.role == TradingServiceRole.MATCHING && reply.ack != null) {
                             val completed = flights.filterValues { it.through <= reply.ack.through }
                             completed.forEach { (id, sent) ->
                                 creditRoundTrip.record(now - sent.sentAt)

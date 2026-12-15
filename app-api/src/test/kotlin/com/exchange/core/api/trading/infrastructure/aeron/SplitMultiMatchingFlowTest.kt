@@ -31,20 +31,22 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.MatchingOrderDisposition
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.ReservedMatchingState
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.Publication
@@ -1345,8 +1347,8 @@ class SplitMultiMatchingFlowTest {
 
     private fun matchingResult(
         result: MatchingResultEnvelope,
-        stream: com.exchange.core.trading.MatchingResultStream = result.stream,
-        effects: List<com.exchange.core.trading.MatchingOrderEffect> = result.effects,
+        stream: MatchingResultStream = result.stream,
+        effects: List<MatchingOrderEffect> = result.effects,
     ) = MatchingResultEnvelope(
         stream,
         result.resultSequence,

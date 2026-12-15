@@ -10,6 +10,22 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -128,7 +144,7 @@ class FundsResultSettlementTest {
         )
         assertEquals(
             f.at,
-            before.results!!
+            before.results
                 .receipts
                 .last()
                 .appliedAt,
@@ -175,7 +191,7 @@ class FundsResultSettlementTest {
         )
         assertEquals(
             5L,
-            saved.results!!
+            saved.results
                 .streams
                 .first()
                 .settledEngineSequence,
@@ -274,7 +290,6 @@ class FundsResultSettlementTest {
         val lastInput = f.admit(original, 2, f.seller, Side.SELL, 51)
         assertEquals(lastInput, f.admit(restored, 2, f.seller, Side.SELL, 51))
         val result = f.match(matching, lastInput)
-        // 메시지의 승인 원본은 나머지0이다. 금융 상태의 현재 나머지510000을 덮어쓰면 안 된다.
         assertEquals(
             FeeRemainder.ZERO,
             result.effects[1]
@@ -358,7 +373,7 @@ class FundsResultSettlementTest {
             )
             assertEquals(
                 0L,
-                saved.results!!
+                saved.results
                     .streams
                     .first()
                     .settledEngineSequence,
@@ -368,7 +383,7 @@ class FundsResultSettlementTest {
             assertTrue(saved.financial.liveOrders.isEmpty())
             assertEquals(FundsResultStatus.DUPLICATE, f.apply(funds, result).status)
             f.assertSame(saved, funds.fundsRecoveryState())
-            val original = funds.admit(RequestToken(f.buyer, 0, 1, 1), input.intent(), f.at)
+            val original = funds.admit(RequestToken(f.buyer, 0, 1, 1), intentOf(input), f.at)
             assertEquals(AdmissionCode.ACCEPTED, assertIs<AdmissionReply.Recorded>(original).receipt.code)
             assertFalse(original.newlyRecorded)
             f.assertConserved(funds)
@@ -564,9 +579,7 @@ class FundsResultSettlementTest {
         f.apply(owner, f.match(matching, f.admit(owner, 1, f.seller, Side.SELL, 90)))
         f.apply(owner, f.match(matching, f.admit(owner, 1, seller2, Side.SELL, 95)))
         val result = f.match(matching, f.admit(owner, 1, quantity = 3))
-        // 정상 승인·총량 상한으로는 만들 수 없는 손상을 테스트 내부에서만 주입한다.
-        // 첫 maker 지급은 계산 가능하고 둘째 maker의 credit에서만 Long 범위를 넘는다.
-        val data = field(owner, "bounded")!!
+        val data = field(field(owner, "session")!!, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")
         val balances = field(data, "balances") as MutableMap<TradingBalanceKey, Balance>
@@ -594,7 +607,7 @@ class FundsResultSettlementTest {
         f.apply(owner, f.match(matching, f.admit(owner, 1, f.seller, Side.SELL)))
         val result = f.match(matching, f.admit(owner, 1))
         val before = owner.fundsRecoveryState()
-        val data = field(owner, "bounded")!!
+        val data = field(field(owner, "session")!!, "bounded")!!
 
         @Suppress("UNCHECKED_CAST")
         val old = field(data, "balances") as Map<TradingBalanceKey, Balance>
@@ -636,14 +649,14 @@ class FundsResultSettlementTest {
             .also { it.isAccessible = true }
             .get(target)
 
-    private fun FundsOrderDispatch.intent() =
+    private fun intentOf(input: FundsOrderDispatch) =
         OrderIntent(
-            order.marketId,
-            stream.configurationVersion,
-            order.side,
-            order.orderType,
-            order.timeInForce,
-            order.price,
-            order.quantity,
+            input.order.marketId,
+            input.stream.configurationVersion,
+            input.order.side,
+            input.order.orderType,
+            input.order.timeInForce,
+            input.order.price,
+            input.order.quantity,
         )
 }

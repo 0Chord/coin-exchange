@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.application.OrderQueryCode
 import com.exchange.core.api.trading.application.PublicOrderBook
 import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.slf4j.LoggerFactory
 import java.nio.ByteBuffer
 import java.security.MessageDigest

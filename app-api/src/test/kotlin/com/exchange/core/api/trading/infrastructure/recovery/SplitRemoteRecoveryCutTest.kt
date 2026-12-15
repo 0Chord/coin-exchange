@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

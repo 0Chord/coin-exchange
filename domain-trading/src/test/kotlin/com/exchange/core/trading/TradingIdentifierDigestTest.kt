@@ -19,6 +19,11 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.encoding.TradingDigest
+import com.exchange.core.trading.settlement.settlementTransactionId
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.security.MessageDigest
@@ -30,6 +35,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -69,6 +75,26 @@ class TradingIdentifierDigestTest {
         }
         assertNotEquals(reserveId(cases[1]), reserveId(cases[2]), "콜론이 있는 튜플은 길이 구간으로 구별한다")
         assertEquals(first, reserveId(cases.first()), "뒤 호출이 앞선 결과나 해시 상태를 바꾸지 않는다")
+    }
+
+    @Test
+    fun `해시 기록이 중간에 실패하거나 중첩되어도 다음 예약과 체결 식별자는 오염되지 않는다`() {
+        assertFailsWith<IllegalArgumentException> {
+            TradingDigest.sha256 { output ->
+                output.writeText("a".repeat(2048))
+                output.writeLong(7)
+                throw IllegalArgumentException("incomplete record")
+            }
+        }
+        val input = cases.first()
+        assertEquals(referenceReserve(input), reserveId(input))
+        assertFailsWith<IllegalStateException> {
+            TradingDigest.sha256 { output ->
+                output.writeInt(27)
+                settlementId(input)
+            }
+        }
+        assertEquals(referenceSettlement(input), settlementId(input))
     }
 
     @Test

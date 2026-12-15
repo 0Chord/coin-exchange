@@ -21,6 +21,35 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.state.FundingSession
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.request.execution.InitializationReceipt
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.inbox.EpochReceipt
+import com.exchange.core.trading.request.inbox.EpochStatus
+import com.exchange.core.trading.request.inbox.InboxRejection
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.runtime.TradingRoleAssembly
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementExecution
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,6 +57,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class BoundedFundingStateTest {
     private val btc = AssetId("BTC")
@@ -41,6 +71,18 @@ class BoundedFundingStateTest {
     private val lineage = ClusterLineage(101, 202)
     private val feePolicy =
         TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO))
+
+    @Test
+    fun `자금 변경 중 차단된 상태는 후속 변경과 초기화를 거절한다`() {
+        val reservation = OrderReservationCalculator(TradingFeeReserveCalculator())
+        val session = FundingSession(OrderAdmissionCalculator(reservation))
+
+        assertFailsWith<IllegalStateException> { session.boundedMutation { session.block() } }
+
+        assertTrue(session.isBlocked)
+        assertFailsWith<IllegalStateException> { session.boundedMutation {} }
+        assertFailsWith<IllegalStateException> { session.initialize(manifest()) }
+    }
 
     @Test
     fun `매칭 엔진 없이 접수한 예약과 최초 receipt를 한 번만 반영한다`() {
@@ -181,7 +223,6 @@ class BoundedFundingStateTest {
             assertEquals(Balance(buyer, usdt, Amount.ZERO, Amount.ZERO), initializing.currentBalance(buyer, usdt), label)
             assertEquals(0, initializing.boundedRetention().liveOrders, label)
 
-            // 다른 설정 자체는 유효하고 자금을 가진다. 거절 대상은 설정과 소유자의 결속이다.
             val foreign = assembled(foreignManifest).also { it.initialize(foreignManifest) }
             fund(foreign, buyer, usdt, 1_000)
             val restoring = assembled()
@@ -227,7 +268,6 @@ class BoundedFundingStateTest {
         val buyReceipt = assertIs<AdmissionReply.Recorded>(state.admit(RequestToken(buyer, 0, 1, 1), buy(marketA, 100, 1), at)).receipt
         val buyInput = requireNotNull(state.executionInput(execute(buyReceipt)))
         val reservations = listOf(sellInput.live.reservation, buyInput.live.reservation)
-        // 매칭 객체 대신 이미 분리된 금융 입력으로 기존 계산기를 사용한다.
         val execution =
             SettlementExecution(
                 marketA.marketId,

@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import java.util.TreeMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage

@@ -51,7 +51,7 @@ flowchart TD
 | 신규 승인 연결 | 같은 파일의 `admit` → `submitExecution` | 최초 결과가 없고 새로 승인한 때만 내부 메시지를 제출한다. 최초 결과 재전송·거절에는 제출하지 않는다. |
 | 내부 바이트 | [ExecuteAdmissionCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/ExecuteAdmissionCodec.kt) | 기존 8바이트 외부 헤더의 kind 7과 Protobuf 승인 순번 한 개를 쓴다. 주문·돈·정책을 다시 복사하지 않는다. |
 | 확정 실행 | 같은 어댑터의 `Command.Execution` 분기 | `state.executePending(sequence, Instant.ofEpochMilli(timestamp))`를 호출한다. 현재 시각·난수를 새로 만들지 않는다. |
-| 실제 돈과 주문장 | [TradingState.executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingState.kt) | 기존 매칭·정산 계산, 전체 검증, 실제 반영, 완료 기록을 재사용한다. 이번에 계산기를 다시 만들지 않는다. |
+| 실제 돈과 주문장 | [TradingState.executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L128) | 기존 매칭·정산 계산, 전체 검증, 실제 반영, 완료 기록을 재사용한다. 이번에 계산기를 다시 만들지 않는다. |
 
 어댑터의 핵심 연결은 다음과 같다. 전체 소스가 아니라 읽을 순서를 보여주는 짧은 발췌다.
 
@@ -65,7 +65,7 @@ val result =
         command.ledgerTransactionId,
         command.occurredAt,
     )
-if (!knownRequest && result is OrderAdmissionState.Result.Accepted) {
+if (!knownRequest && result is AdmissionDecision.Accepted) {
     submitExecution(result.record.sequence)
 }
 // submitExecution이 수용된 뒤 기존 작은 접수 결과를 응답한다.

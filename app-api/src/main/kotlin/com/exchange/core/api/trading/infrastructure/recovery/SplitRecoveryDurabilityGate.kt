@@ -6,7 +6,7 @@ import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
 import com.exchange.core.api.trading.infrastructure.aeron.HttpOrderRecoveryGate
 import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveRead
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

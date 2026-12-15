@@ -40,9 +40,9 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.order.Side
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.RequestToken
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.OffsetSpec

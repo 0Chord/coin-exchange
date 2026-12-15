@@ -31,7 +31,7 @@ object NamingRules {
     private const val ENTITY = "jakarta.persistence.Entity"
     private const val REPOSITORY = "org.springframework.data.repository.Repository"
     private val storePortAreaIds =
-        listOf("order-ports", "ledger-ports", "domain-trading", "matching-ports", "market-ports", "trading-ports")
+        listOf("order-ports", "ledger-ports", "domain-trading-history", "matching-ports", "market-ports", "trading-ports")
 
     // 컴파일러의 운반 타입만 제외한다. Kt·달러 문자는 직접 선언한 이름에도 쓰일 수 있다.
     fun namedDeclaration(type: JavaClass): Boolean =
@@ -312,7 +312,14 @@ object NamingRules {
         input,
         policy,
         "Calculator",
-        listOf("domain-fee", "domain-order", "order-reservation", "order-settlement", "domain-trading"),
+        listOf(
+            "domain-fee",
+            "domain-order",
+            "order-reservation",
+            "order-settlement",
+            "domain-trading-admission",
+            "domain-trading-settlement",
+        ),
     )
 
     fun resolvers(

@@ -2,7 +2,7 @@ package com.exchange.core.api.trading.infrastructure.recovery
 
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
 import com.exchange.core.api.trading.infrastructure.aeron.splitTradingSettings
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties

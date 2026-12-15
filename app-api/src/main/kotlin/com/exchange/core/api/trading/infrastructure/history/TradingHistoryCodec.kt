@@ -41,14 +41,20 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
-import com.exchange.core.trading.OrderAdmissionCandidate
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.OrderSettlementCandidate
-import com.exchange.core.trading.SettlementExecution
-import com.exchange.core.trading.TradingHistoryValues
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.TradingHistoryValues
+import com.exchange.core.trading.settlement.BalanceChange
+import com.exchange.core.trading.settlement.FillSettlement
+import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.settlement.ReservationChange
+import com.exchange.core.trading.settlement.SettlementExecution
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -65,13 +71,13 @@ internal class TradingHistoryCodec(
         require(maximumValueBytes in 1_024..64 * 1_024 * 1_024)
     }
 
-    fun encodeRequest(value: OrderAdmissionState.RequestRecord): ByteArray = encode(1) { request(value) }
+    fun encodeRequest(value: AdmissionRequestRecord): ByteArray = encode(1) { request(value) }
 
-    fun decodeRequest(bytes: ByteArray): OrderAdmissionState.RequestRecord = decode(bytes, 1) { request() }
+    fun decodeRequest(bytes: ByteArray): AdmissionRequestRecord = decode(bytes, 1) { request() }
 
-    fun encodeReferencedRequest(value: OrderAdmissionState.RequestRecord): ByteArray =
+    fun encodeReferencedRequest(value: AdmissionRequestRecord): ByteArray =
         encode(7, 1) {
-            val accepted = value.result as? OrderAdmissionState.Result.Accepted ?: error("referenced request must be accepted")
+            val accepted = value.result as? AdmissionDecision.Accepted ?: error("referenced request must be accepted")
             val candidate = accepted.record.candidate
             check(accepted.record.sequence > 0)
             check(
@@ -87,8 +93,8 @@ internal class TradingHistoryCodec(
 
     fun decodeStoredRequest(
         bytes: ByteArray,
-        admission: (Long) -> OrderAdmissionState.Record?,
-    ): OrderAdmissionState.RequestRecord =
+        admission: (Long) -> AdmissionRecord?,
+    ): AdmissionRequestRecord =
         when (frameKind(bytes)) {
             1 -> {
                 decodeRequest(bytes)
@@ -106,7 +112,7 @@ internal class TradingHistoryCodec(
                         candidate.feePolicySnapshot,
                         candidate.reserveTransaction.ledgerTransactionId,
                         candidate.reserveTransaction.occurredAt,
-                        OrderAdmissionState.Result.Accepted(record),
+                        AdmissionDecision.Accepted(record),
                     )
                 }
             }
@@ -116,15 +122,15 @@ internal class TradingHistoryCodec(
             }
         }
 
-    fun encodeAdmission(value: OrderAdmissionState.Record): ByteArray = encode(2) { record(value) }
+    fun encodeAdmission(value: AdmissionRecord): ByteArray = encode(2) { record(value) }
 
-    fun decodeAdmission(bytes: ByteArray): OrderAdmissionState.Record = decode(bytes, 2) { record() }
+    fun decodeAdmission(bytes: ByteArray): AdmissionRecord = decode(bytes, 2) { record() }
 
-    fun encodeCompletion(value: TradingState.Completion): ByteArray = encode(3) { completion(value) }
+    fun encodeCompletion(value: TradingCompletion): ByteArray = encode(3) { completion(value) }
 
-    fun decodeCompletion(bytes: ByteArray): TradingState.Completion = decode(bytes, 3) { completion() }
+    fun decodeCompletion(bytes: ByteArray): TradingCompletion = decode(bytes, 3) { completion() }
 
-    fun encodeReferencedCompletion(value: TradingState.Completion): ByteArray =
+    fun encodeReferencedCompletion(value: TradingCompletion): ByteArray =
         encode(8) {
             check(value.admission.sequence > 0)
             out.writeLong(value.admission.sequence)
@@ -133,17 +139,17 @@ internal class TradingHistoryCodec(
 
     fun decodeStoredCompletion(
         bytes: ByteArray,
-        admission: (Long) -> OrderAdmissionState.Record?,
-    ): TradingState.Completion =
+        admission: (Long) -> AdmissionRecord?,
+    ): TradingCompletion =
         when (frameKind(bytes)) {
             3 -> decodeCompletion(bytes)
             8 -> decode(bytes, 8) { completion(referencedAdmission(admission)) }
             else -> error("unsupported stored completion frame")
         }
 
-    fun encodePreparation(value: OrderAdmissionState.PreparationRecord): ByteArray = encode(4, 1) { preparation(value) }
+    fun encodePreparation(value: BalancePreparationRecord): ByteArray = encode(4, 1) { preparation(value) }
 
-    fun decodePreparation(bytes: ByteArray): OrderAdmissionState.PreparationRecord = decode(bytes, 4) { preparation() }
+    fun decodePreparation(bytes: ByteArray): BalancePreparationRecord = decode(bytes, 4) { preparation() }
 
     fun encodeReservation(value: OrderReservation): ByteArray =
         encode(5, if (value.orderType == OrderType.LIMIT) 1 else VERSION) { reservation(value) }
@@ -396,20 +402,20 @@ internal class TradingHistoryCodec(
             transaction(value.reserveTransaction)
         }
 
-        fun record(value: OrderAdmissionState.Record) {
+        fun record(value: AdmissionRecord) {
             check(value.sequence > 0) { "history admission sequence must be positive" }
             out.writeLong(value.sequence)
             candidate(value.candidate)
         }
 
-        fun result(value: OrderAdmissionState.Result) {
+        fun result(value: AdmissionDecision) {
             when (value) {
-                is OrderAdmissionState.Result.Accepted -> {
+                is AdmissionDecision.Accepted -> {
                     out.writeByte(1)
                     record(value.record)
                 }
 
-                is OrderAdmissionState.Result.Rejected -> {
+                is AdmissionDecision.Rejected -> {
                     out.writeByte(2)
                     enum(value.reason)
                     out.writeBoolean(value.insufficientBalance != null)
@@ -423,7 +429,7 @@ internal class TradingHistoryCodec(
             }
         }
 
-        fun request(value: OrderAdmissionState.RequestRecord) {
+        fun request(value: AdmissionRequestRecord) {
             text(value.requestId)
             order(value.order)
             market(value.market)
@@ -433,7 +439,7 @@ internal class TradingHistoryCodec(
             result(value.result)
         }
 
-        fun preparation(value: OrderAdmissionState.PreparationRecord) {
+        fun preparation(value: BalancePreparationRecord) {
             val original = value.result
             text(original.opening.preparationId)
             text(original.opening.userId.value)
@@ -597,12 +603,12 @@ internal class TradingHistoryCodec(
             list(value.events, ::event)
         }
 
-        fun completion(value: TradingState.Completion) {
+        fun completion(value: TradingCompletion) {
             record(value.admission)
             completionDetails(value)
         }
 
-        fun completionDetails(value: TradingState.Completion) {
+        fun completionDetails(value: TradingCompletion) {
             text(value.executionId)
             time(value.occurredAt)
             matching(value.matchingResult)
@@ -720,14 +726,14 @@ internal class TradingHistoryCodec(
 
         fun record() = TradingHistoryValues.admissionRecord(input.readLong(), candidate())
 
-        fun result(): OrderAdmissionState.Result =
+        fun result(): AdmissionDecision =
             when (input.readUnsignedByte()) {
                 1 -> {
-                    OrderAdmissionState.Result.Accepted(record())
+                    AdmissionDecision.Accepted(record())
                 }
 
                 2 -> {
-                    OrderAdmissionState.Result.Rejected(
+                    AdmissionDecision.Rejected(
                         enum<OrderAdmissionResult.Reason>(),
                         if (flag()) OrderAdmissionResult.InsufficientBalance(AssetId(text()), amount(), amount(), amount()) else null,
                     )
@@ -740,7 +746,7 @@ internal class TradingHistoryCodec(
 
         fun request() = TradingHistoryValues.requestRecord(text(), order(), market(), policy(), text(), time(), result())
 
-        fun preparation(): OrderAdmissionState.PreparationRecord {
+        fun preparation(): BalancePreparationRecord {
             val result = OpeningBalanceResult(OpeningBalance(text(), UserId(text()), AssetId(text()), amount()), text(), time(), flag())
             return TradingHistoryValues.preparationRecord(result, transaction())
         }
@@ -767,9 +773,9 @@ internal class TradingHistoryCodec(
             TradingHistoryValues.settlementCandidate(
                 order(),
                 market(),
-                list { OrderSettlementCandidate.Settlement(execution(), plan(), plan(), transaction()) },
-                list { OrderSettlementCandidate.BalanceChange(balance(), balance()) },
-                list { OrderSettlementCandidate.ReservationChange(reservation(), reservation()) },
+                list { FillSettlement(execution(), plan(), plan(), transaction()) },
+                list { BalanceChange(balance(), balance()) },
+                list { ReservationChange(reservation(), reservation()) },
             )
 
         fun command(): MatchingCommand =
@@ -879,7 +885,7 @@ internal class TradingHistoryCodec(
         fun matching() =
             TradingHistoryValues.matchingResult(text(), command(), input.readInt(), input.readLong(), input.readLong(), list(::event))
 
-        fun referencedAdmission(lookup: (Long) -> OrderAdmissionState.Record?): OrderAdmissionState.Record {
+        fun referencedAdmission(lookup: (Long) -> AdmissionRecord?): AdmissionRecord {
             val sequence = input.readLong()
             check(sequence > 0) { "invalid history admission reference" }
             val record = checkNotNull(lookup(sequence)) { "history admission reference is missing" }
@@ -887,7 +893,7 @@ internal class TradingHistoryCodec(
             return record
         }
 
-        fun completion(admission: OrderAdmissionState.Record = record()) =
+        fun completion(admission: AdmissionRecord = record()) =
             TradingHistoryValues.completion(admission, text(), time(), matching(), settlement())
     }
 

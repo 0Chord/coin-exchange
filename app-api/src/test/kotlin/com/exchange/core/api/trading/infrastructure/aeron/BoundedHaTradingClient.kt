@@ -7,9 +7,9 @@ import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateC
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
 
 private class BoundedHaProbeWire : HaProbeWire {
     override val mode = "bounded-wire3-no-history-index"

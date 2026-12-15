@@ -1,6 +1,7 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.MarketId
+import com.exchange.core.trading.settlement.settlementTransactionId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

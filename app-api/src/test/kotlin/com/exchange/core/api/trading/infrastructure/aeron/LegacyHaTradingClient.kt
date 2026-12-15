@@ -13,7 +13,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionInput
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

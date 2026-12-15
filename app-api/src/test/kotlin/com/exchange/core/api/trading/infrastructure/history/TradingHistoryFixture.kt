@@ -21,14 +21,16 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
-import com.exchange.core.trading.OrderAdmissionCalculator
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.OrderSettlementCalculator
-import com.exchange.core.trading.SettlementLedgerTransactions
-import com.exchange.core.trading.TradingHistoryBatch
-import com.exchange.core.trading.TradingHistoryStore
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.TradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryStore
+import com.exchange.core.trading.runtime.TradingState
+import com.exchange.core.trading.settlement.OrderSettlementCalculator
+import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.time.Instant
 
 internal class TradingHistoryFixture(
@@ -69,10 +71,10 @@ internal class TradingHistoryFixture(
         user: String,
         side: Side,
         quantity: Long = 2,
-    ): OrderAdmissionState.Result {
+    ): AdmissionDecision {
         val input = order(id, user, side, quantity)
         val result = state.admit("request-$id", input, market, policy, "reserve-$id", time)
-        val record = (result as? OrderAdmissionState.Result.Accepted)?.record
+        val record = (result as? AdmissionDecision.Accepted)?.record
         batches.add(
             TradingHistoryBatch(
                 nextOrdinal(),
@@ -85,7 +87,7 @@ internal class TradingHistoryFixture(
         return result
     }
 
-    fun execute(record: OrderAdmissionState.Record): TradingState.Completion {
+    fun execute(record: AdmissionRecord): TradingCompletion {
         val completion = state.executePending(record.sequence, time.plusNanos(789))
         batches.add(
             TradingHistoryBatch(
@@ -101,8 +103,8 @@ internal class TradingHistoryFixture(
     fun completedTrade() {
         funding("seller", "BTC", 100)
         funding("buyer", "KRW", 100_000)
-        execute((admit("sell", "seller", Side.SELL) as OrderAdmissionState.Result.Accepted).record)
-        execute((admit("buy", "buyer", Side.BUY) as OrderAdmissionState.Result.Accepted).record)
+        execute((admit("sell", "seller", Side.SELL) as AdmissionDecision.Accepted).record)
+        execute((admit("buy", "buyer", Side.BUY) as AdmissionDecision.Accepted).record)
         admit("rejected", "unfunded", Side.BUY)
     }
 
@@ -124,3 +126,9 @@ internal class TradingHistoryFixture(
 
     private fun nextOrdinal(): Long = batches.size.toLong() + 1
 }
+
+/** 정상 생성과 복사 경로를 통과할 수 없는 손상 레코드로 저장 직전의 방어를 검사한다. */
+internal fun AdmissionRecord.withInvalidSequence(): AdmissionRecord =
+    AdmissionRecord::class.java
+        .getDeclaredConstructor(Long::class.javaPrimitiveType, candidate.javaClass)
+        .newInstance(0L, candidate)

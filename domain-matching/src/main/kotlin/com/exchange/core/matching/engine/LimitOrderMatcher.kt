@@ -12,6 +12,7 @@ import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.Side
 
 /** 주문장을 읽어 GTC·IOC·FOK 지정가 후보를 만들고 적용 직전에 가격·FIFO 순서와 잔량을 대조한다. */
 internal class LimitOrderMatcher {
@@ -92,6 +93,12 @@ internal class LimitOrderMatcher {
     ) {
         val hasEndEvent = limitOrder.isImmediate || !plan.restingQuantity.isZero()
         check(plan.events.size == plan.fills.size + if (hasEndEvent) 1 else 0) { "invalid matching plan event count" }
+        if (plan.fills.isEmpty() && !limitOrder.isFillOrKill) {
+            val bestPrice = if (plan.command.side == Side.BUY) book?.bestAsk() else book?.bestBid()
+            check(bestPrice == null || !limitOrder.allowsExecutionPrice(bestPrice)) { "matching plan leaves a matchable maker" }
+            validateEndEvent(plan, limitOrder, Quantity.ZERO, limitOrder.quantity)
+            return
+        }
         val makerCursor = (book?.oppositeOrders(plan.command.side) ?: emptySequence()).iterator()
         val filled = validateFills(plan, limitOrder, book, makerCursor)
         val remaining = limitOrder.quantity - filled

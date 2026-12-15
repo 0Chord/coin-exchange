@@ -14,8 +14,8 @@ import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronGateway
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedGatewayTransport
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingIdentifiers
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
 import jakarta.persistence.EntityManagerFactory
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test

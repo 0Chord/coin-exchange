@@ -5,7 +5,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
-import com.exchange.core.trading.TradingLifecycle
+import com.exchange.core.trading.request.execution.TradingLifecycle
 import io.aeron.Image
 import io.aeron.cluster.ClusterControl
 import io.aeron.cluster.ConsensusModule

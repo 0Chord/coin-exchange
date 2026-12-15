@@ -10,7 +10,7 @@
 
 ## 기존 저장 근거
 
-- #55가 `order_query.settlement_transaction`에 양쪽 주문 ID, `maker_fee`, `taker_fee`, `quote_asset_id`, 정산 ID, 결과·체결 순번을 저장한다. 양수와 0 모두 같은 행에 영속화된다. 이 SPOT 경로에서 매수·매도 양쪽 수수료 자산은 그 시장의 결제 자산(`quote`)이다. 양수 수수료에는 수익 분개가 생긴다. 0의 근거는 커밋된 정산 행의 `0`이다. [기존 PostgreSQL 정산 행](../app-api/src/main/resources/db/migration/V12__create_order_query_settlement_ledger.sql#L5) · [SPOT 수수료 자산 규칙](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt#L1312) · [분개 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/SettlementLedgerTransactions.kt#L96)
+- #55가 `order_query.settlement_transaction`에 양쪽 주문 ID, `maker_fee`, `taker_fee`, `quote_asset_id`, 정산 ID, 결과·체결 순번을 저장한다. 양수와 0 모두 같은 행에 영속화된다. 이 SPOT 경로에서 매수·매도 양쪽 수수료 자산은 그 시장의 결제 자산(`quote`)이다. 양수 수수료에는 수익 분개가 생긴다. 0의 근거는 커밋된 정산 행의 `0`이다. [기존 PostgreSQL 정산 행](../app-api/src/main/resources/db/migration/V12__create_order_query_settlement_ledger.sql#L5) · [SPOT 수수료 자산 규칙](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsBalanceValidation.kt#L63) · [분개 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementLedgerTransactions.kt#L164)
 - 기존 원본에는 주문이 접수될 때의 요율·정책 버전이 남는다. 감사 근거가 필요하면 V11의 접수 원문과 정산 ID로 연관되는 기록을 사용한다. 이 조회에서 청구액은 V12의 확정 값에서 읽는다. 최대 예약액·미사용 예약 반환은 별도 자금 기록이다. [접수 원본 저장](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L167) · [원본 정책 필드](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitOrderDeliveryCodec.kt#L489) · [확정 금액 저장](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt#L279)
 
 ## 응답 계약

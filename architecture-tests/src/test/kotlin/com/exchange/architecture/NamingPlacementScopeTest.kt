@@ -133,7 +133,7 @@ class NamingPlacementScopeTest {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(47, p.folders.size)
+        assertEquals(66, p.folders.size)
         assertEquals("com.exchange.core.order.market", p.folders.single { it.id == "order-market" }.packageName)
         assertEquals("com.exchange.core.order.reservation", p.folders.single { it.id == "order-reservation" }.packageName)
         assertEquals("com.exchange.core.order.settlement", p.folders.single { it.id == "order-settlement" }.packageName)
@@ -163,7 +163,37 @@ class NamingPlacementScopeTest {
         assertEquals("com.exchange.core.api.ledger.application.port", p.folders.single { it.id == "ledger-ports" }.packageName)
         assertEquals("ledger-persistence", p.naming.storeTargets["ledger-ports"])
         assertFalse(ledgerFolders.keys.any { it in p.naming.storeTargets })
-        assertEquals("com.exchange.core.trading", p.folders.single { it.id == "domain-trading" }.packageName)
+        val tradingFolders =
+            p.folders
+                .filter { it.module == "domain-trading" }
+                .map { it.packageName }
+                .toSet()
+        assertEquals(
+            setOf(
+                "request",
+                "request.inbox",
+                "request.topology",
+                "request.execution",
+                "encoding",
+                "admission",
+                "settlement",
+                "matching",
+                "runtime",
+                "protocol",
+                "protocol.dispatch",
+                "protocol.result",
+                "funding",
+                "funding.state",
+                "funding.dispatch",
+                "funding.ledger",
+                "funding.recovery",
+                "history",
+                "history.query",
+                "history.checkpoint",
+            ).map { "com.exchange.core.trading.$it" }.toSet(),
+            tradingFolders,
+        )
+        assertEquals("com.exchange.core.trading.history", p.folders.single { it.id == "domain-trading-history" }.packageName)
         assertEquals("com.exchange.core.api.ledger.application", p.folders.single { it.id == "ledger-application" }.packageName)
         assertEquals("com.exchange.core.api.order.application.port", p.folders.single { it.id == "order-ports" }.packageName)
         assertEquals("order-persistence", p.naming.storeTargets["order-ports"])
@@ -181,7 +211,7 @@ class NamingPlacementScopeTest {
         assertEquals("com.exchange.core.api.trading.infrastructure.kafka", p.folders.single { it.id == "trading-kafka" }.packageName)
         assertEquals("com.exchange.core.api.trading.infrastructure.redis", p.folders.single { it.id == "trading-redis" }.packageName)
         assertEquals("trading-persistence", p.naming.storeTargets["trading-ports"])
-        assertEquals("trading-history", p.naming.storeTargets["domain-trading"])
+        assertEquals("trading-history", p.naming.storeTargets["domain-trading-history"])
         assertEquals("com.exchange.core.api.trading.infrastructure.history", p.folders.single { it.id == "trading-history" }.packageName)
         assertEquals("com.exchange.core.api.trading.infrastructure.recovery", p.folders.single { it.id == "trading-recovery" }.packageName)
         assertEquals("com.exchange.core.api.matching.application.port", p.folders.single { it.id == "matching-ports" }.packageName)

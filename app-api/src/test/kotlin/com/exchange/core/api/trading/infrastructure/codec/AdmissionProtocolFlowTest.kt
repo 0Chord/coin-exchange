@@ -12,8 +12,9 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -46,7 +47,7 @@ class AdmissionProtocolFlowTest {
             )
         val decoded = commands.decode(commands.encode(command))
         assertEquals(command, decoded)
-        val accepted = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, decoded))
+        val accepted = assertIs<AdmissionDecision.Accepted>(admit(state, decoded))
         assertEquals(command.feePolicySnapshot, accepted.record.candidate.feePolicySnapshot)
         assertEquals(Amount(200_000_000), accepted.record.candidate.reservation.reservedAmount)
         assertEquals(Amount.ZERO, accepted.record.candidate.reservation.initialFeeReserveAmount)

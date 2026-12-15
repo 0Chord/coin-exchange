@@ -18,20 +18,24 @@ object ProductionBoundaryInputs {
     private val apiPackages = setOf("$BASE.api.order.api", "$BASE.api.market.api", "$BASE.api.trading.api", "$BASE.api.common")
     private const val CONFIGURATION_PACKAGE = "$BASE.api.config"
     private const val EXECUTOR_CONTRACT = "$BASE.matching.processor.MarketCommandProcessor"
+
+    // ARCH-01은 두 상태의 기술 의존을 검사하고, ARCH-04는 유즈케이스가 실행 상태를 직접 참조하지 못하게 한다.
+    private val tradingStateOwners = setOf("$BASE.trading.runtime.TradingState", "$BASE.trading.runtime.OrderAdmissionState")
+    private val executorImplementations = (ProductionScope.roles.executors - EXECUTOR_CONTRACT) + tradingStateOwners
     private val httpContracts =
         setOf(
             "$BASE.matching.command.MatchingCommand",
             "$BASE.matching.event.MatchingEvent",
-            "$BASE.trading.OrderAdmissionInput",
-            "$BASE.trading.ClusterLineage",
-            "$BASE.trading.MatchingResultStream",
+            "$BASE.trading.admission.OrderAdmissionInput",
+            "$BASE.trading.request.topology.ClusterLineage",
+            "$BASE.trading.protocol.result.MatchingResultStream",
         )
     private val httpEnums =
         setOf(
             "$BASE.order.Side",
             "$BASE.order.OrderType",
             "$BASE.order.TimeInForce",
-            "$BASE.trading.MatchingResultDirection",
+            "$BASE.trading.protocol.result.MatchingResultDirection",
             "$BASE.matching.event.MarketOrderTerminationReason",
         )
 
@@ -98,7 +102,8 @@ object ProductionBoundaryInputs {
             it.copy(
                 requiredTypesByModule =
                     it.requiredTypesByModule +
-                        ("app-api" to (it.requiredTypesByModule.getValue("app-api") + requiredTypes)),
+                        ("app-api" to (it.requiredTypesByModule.getValue("app-api") + requiredTypes)) +
+                        ("domain-trading" to (it.requiredTypesByModule.getValue("domain-trading") + tradingStateOwners)),
             )
         }
 
@@ -215,7 +220,7 @@ object ProductionBoundaryInputs {
             if (!type.isAnnotation && tagged(type, "org.springframework.context.annotation.Configuration")) add(HttpRole.CONFIGURATION)
             if (type.isAnnotatedWith("jakarta.persistence.Entity")) add(HttpRole.ENTITY)
             val implementation = !type.isInterface && type.allRawInterfaces.any { it.name in ProductionScope.roles.externalPorts }
-            val executorImplementation = type.name in (ProductionScope.roles.executors - EXECUTOR_CONTRACT)
+            val executorImplementation = type.name in executorImplementations
             val technologyFolder = listOf(".persistence", ".publish", ".infrastructure").any { type.packageName.contains(it) }
             if (implementation || executorImplementation || (
                     technologyFolder && !type.enclosingClass.isPresent &&

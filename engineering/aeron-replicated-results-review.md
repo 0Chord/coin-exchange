@@ -25,9 +25,9 @@
 | R1 / O1 처음 전송 | L=768 | 1 | 700 USDT | 300 USDT |
 | 같은 R1 / O1 재전송 | L=1184 | 처음의 1 | 700 USDT | 300 USDT |
 
-**클러스터 적용 위치 `position`**은 Aeron 입력 로그의 바이트 위치다. 각 노드가 어떤 입력까지 적용했는지 맞춰 볼 때 사용한다. 자금 준비와 거절도 입력이므로 위치는 전진할 수 있다. 연속된 입력이라고 1씩 늘어나는 번호는 아니다. 노드는 [현재 입력의 `cluster.logPosition()`과 처리 후 상태](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L133)를 함께 관찰로 남긴다.
+**클러스터 적용 위치 `position`**은 Aeron 입력 로그의 바이트 위치다. 각 노드가 어떤 입력까지 적용했는지 맞춰 볼 때 사용한다. 자금 준비와 거절도 입력이므로 위치는 전진할 수 있다. 연속된 입력이라고 1씩 늘어나는 번호는 아니다. 노드는 [현재 입력의 `cluster.logPosition()`과 처리 후 상태](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L284)를 함께 관찰로 남긴다.
 
-**주문 승인 순번 `sequence`**은 우리 도메인이 새 주문을 승인할 때 부여하는 `Long` 값이다. [새 승인 후보를 만들 때만 `lastSequence + 1`](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L234)을 계산한다. 같은 요청의 재전송은 [저장된 첫 결과를 먼저 반환](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L178)하므로 이 계산에 다시 들어가지 않는다.
+**주문 승인 순번 `sequence`**은 우리 도메인이 새 주문을 승인할 때 부여하는 `Long` 값이다. [새 승인 후보를 만들 때만 `lastSequence + 1`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L132)을 계산한다. 같은 요청의 재전송은 [저장된 첫 결과를 먼저 반환](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L71)하므로 이 계산에 다시 들어가지 않는다.
 
 전송 프로그램의 `offer`가 반환하는 양수 위치도 있다. 그것은 그 프로그램의 전송 수용 근거이며, 세 노드가 같은 업무 입력을 적용했다는 근거로 대신 쓰지 않는다. 테스트는 별도로 세 노드의 `cluster.logPosition()`을 확인한다.
 
@@ -86,9 +86,9 @@ R1/O1과 R2/O1은 **서로 다른 요청으로 같은 주문을 제출한 것**�
 ## 주문 바이트가 돈 예약으로 이어지는 곳
 
 1. [개발 주문 프로그램](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt#L219)이 주문·마켓·정책·원장 ID·업무 시각을 명령에 담는다. 기존 Protobuf 변환기를 사용한다.
-2. Aeron이 전달한 바이트를 [기존 `onSessionMessage`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L92)가 읽어 주문 명령을 구분한다.
-3. [Adapter의 `admit`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L179)은 기존 요청인지 먼저 확인한다. 처음 보는 요청만 현재 노드의 마켓·수수료 설정과 맞는지 검사한다.
-4. [상태 객체의 `admit`](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L166)은 같은 사용자·요청 ID의 첫 결과가 있으면 주문 원본을 비교한다. 같으면 첫 결과, 다르면 내용 충돌이다.
+2. Aeron이 전달한 바이트를 [기존 `onSessionMessage`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L171)가 읽어 주문 명령을 구분한다.
+3. [Adapter의 `admit`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L743)은 기존 요청인지 먼저 확인한다. 처음 보는 요청만 현재 노드의 마켓·수수료 설정과 맞는지 검사한다.
+4. [상태 객체의 `admit`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L20)은 같은 사용자·요청 ID의 첫 결과가 있으면 주문 원본을 비교한다. 같으면 첫 결과, 다르면 내용 충돌이다.
 5. 새 요청이면 현재 잔고로 계산한다. 새 승인은 잔고·대기 주문·예약 원장·최초 결과를 함께 상태에 반영한다. 정상 거절은 돈을 바꾸지 않고 최초 거절만 기억한다.
 6. Adapter는 처리 후 불변 관찰을 남긴다. [기존 출력 코드](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingEvents.kt#L112)가 결과와 상태를 읽을 수 있는 형태로 펼친다. 리더는 작은 접수 응답을 전송하고, 팔로워도 같은 업무 처리를 적용한다.
 7. 테스트는 이번 전송의 응답과 세 노드 관찰을 각각 대조한다. 그 단계가 확인돼야 다음 입력을 보낸다.

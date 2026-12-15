@@ -8,6 +8,24 @@ import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.inbox.AckStatus
+import com.exchange.core.trading.request.inbox.EpochReceipt
+import com.exchange.core.trading.request.inbox.EpochStatus
+import com.exchange.core.trading.request.inbox.InboxLookup
+import com.exchange.core.trading.request.inbox.InboxRejection
+import com.exchange.core.trading.request.inbox.TradingInboxChannelSnapshot
+import com.exchange.core.trading.request.inbox.TradingInboxEntrySnapshot
+import com.exchange.core.trading.request.inbox.TradingInboxSnapshot
+import com.exchange.core.trading.request.inbox.TradingRequestInbox
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.tradingTextBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -21,10 +39,10 @@ class TradingRequestInboxTest {
 
     @Test
     fun `식별자의 UTF-8 크기를 그대로 계산하고 빈 문자열과 잘못된 유니코드를 거절한다`() {
-        for (value in listOf("user-1", " 한글🚀", "é", "\u0001x")) {
+        for (value in listOf("user-1", " 한글🚀", "é", "\u0001x", "id-\u007f\u0080\u07ff\u0800", "A".repeat(255) + "가😀a")) {
             assertEquals(value.encodeToByteArray().size, tradingTextBytes(value))
         }
-        for (value in listOf("", " \t\u00a0", "user\u0000", "\uD800", "\uDC00", "\uD800x")) {
+        for (value in listOf("", " \t\u00a0", "user\u0000", "\uD800", "\uDC00", "\uD800x", "id-\uD800", "id-\uDC00", "x가\uD800y")) {
             assertFailsWith<IllegalArgumentException> { tradingTextBytes(value) }
         }
     }
@@ -136,6 +154,25 @@ class TradingRequestInboxTest {
         assertEquals(InboxLookup.Rejected(InboxRejection.RETRYABLE_CAPACITY), inbox.lookup(token(2), intent))
         inbox.acknowledge(user, 0, 1, 1)
         assertEquals(InboxLookup.Ready, inbox.lookup(token(2), intent))
+    }
+
+    @Test
+    fun `조회 직후 한도가 차거나 세대가 교체되면 앞서 조회한 요청도 기록할 수 없다`() {
+        val inbox = opened(limits.copy(maxInboxEntries = 1))
+        val pending = token(2)
+        assertEquals(InboxLookup.Ready, inbox.lookup(pending, intent))
+        inbox.remember(token(1), intent, receipt)
+        assertFailsWith<IllegalStateException> { inbox.remember(pending, intent, receipt) }
+        assertEquals(1, inbox.entryCount)
+        assertEquals(TradingRequestInbox.canonicalEntryBytes(user, intent), inbox.canonicalBytes)
+
+        inbox.acknowledge(user, 0, 1, 1)
+        assertEquals(InboxLookup.Ready, inbox.lookup(pending, intent))
+        inbox.rotateEpoch(user, 0, 1)
+        assertFailsWith<IllegalStateException> { inbox.remember(pending, intent, receipt) }
+        assertEquals(0, inbox.entryCount)
+        assertEquals(0L, inbox.canonicalBytes)
+        assertEquals(InboxLookup.Ready, inbox.lookup(token(1, epoch = 2), intent))
     }
 
     @Test

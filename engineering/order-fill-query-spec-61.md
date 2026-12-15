@@ -18,7 +18,7 @@
 | 작은 조회 경로는 어디에 둘까? | **구현 제안.** 기존 WAS 주문 조회 아래에 `GET /api/trading/v3/markets/{marketId}/orders/{orderId}/fills` 한 경로를 추가한다. 기존 주문 응답과 공용 DB를 재사용한다. |
 | 어떤 시각을 응답할까? | **구현 제안.** 첫 응답은 체결 순서만 제공한다. 보관 중인 매칭 이벤트에는 체결 시각 필드가 없고, V12의 시각은 자금 정산 시각이다. |
 
-[기존 정산 ID 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRequest.kt#L149) · [매칭 이벤트의 체결 필드](../domain-matching/src/main/kotlin/com/exchange/core/matching/event/TradeExecuted.kt#L11) · [V12 정산 거래](../app-api/src/main/resources/db/migration/V12__create_order_query_settlement_ledger.sql#L5)
+[기존 정산 ID 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/TradingIdentifiers.kt#L104) · [매칭 이벤트의 체결 필드](../domain-matching/src/main/kotlin/com/exchange/core/matching/event/TradeExecuted.kt#L11) · [V12 정산 거래](../app-api/src/main/resources/db/migration/V12__create_order_query_settlement_ledger.sql#L5)
 
 ## GET의 응답과 완료 기준
 
@@ -83,7 +83,7 @@ cd "$(git rev-parse --show-toplevel)"
 ## 구현 기록
 
 - `feat/order-fill-query/61`에 기존 주문 조회 컨트롤러의 `/fills`와 V13 주문 후보 인덱스를 추가했다. 기존 WAS의 DB 연결에서 읽기 전용 `REPEATABLE READ`로 주문·매칭 원문·정산 상태를 같이 본다. V11 원문을 저장 당시 형식으로 읽으므로 과거 주문을 다시 실행하거나 정산을 다시 보낼 필요가 없다. [HTTP 읽기 경로](../app-api/src/main/kotlin/com/exchange/core/api/trading/api/OrderQueryController.kt#L44) · [DB 읽기 경로](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderFillReader.kt#L17)
-- 체결 가격과 양수 수량은 기존 매칭 원문 해석기의 검증을 거친다. 조회한 주문과 원문의 주문 ID·소유자·방향을 대조해 역할을 정하고, 첫 페이지에서 전체를 반환할 때는 체결 합계를 주문의 체결 수량과도 확인한다. 정산 완료는 V12의 저장 순번과 행이 모두 일치할 때만 판정한다. 손상 검사는 체결·정산 식별 값의 일치까지 다루며 전체 원장 대사는 #58 범위다. [매칭 원문 해석기의 검증](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodec.kt#L518) · [기존 정산 원본 사건 ID](../domain-trading/src/main/kotlin/com/exchange/core/trading/SettlementLedgerTransactions.kt#L42)
+- 체결 가격과 양수 수량은 기존 매칭 원문 해석기의 검증을 거친다. 조회한 주문과 원문의 주문 ID·소유자·방향을 대조해 역할을 정하고, 첫 페이지에서 전체를 반환할 때는 체결 합계를 주문의 체결 수량과도 확인한다. 정산 완료는 V12의 저장 순번과 행이 모두 일치할 때만 판정한다. 손상 검사는 체결·정산 식별 값의 일치까지 다루며 전체 원장 대사는 #58 범위다. [매칭 원문 해석기의 검증](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodec.kt#L518) · [기존 정산 원본 사건 ID](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementLedgerTransactions.kt#L58)
 - 신규 HTTP 시험을 먼저 실행해 구현 전 `/fills`가 404를 반환하고 알려진 미체결 주문의 기대값인 200을 충족하지 않는 것을 확인했다. 실제 HTTP·PostgreSQL 시험의 다음 단계에서는 #44의 결과 2·3을 V12 저장 트랜잭션을 열기 직전에 각각 멈춰, `APPLIED`인 주문과 `PENDING`인 체결을 동시에 관찰했다. 저장을 재개한 뒤 양쪽 주문이 같은 ID와 반대 역할을 유지하며 `COMPLETED`가 되는지 읽었다. [실제 HTTP 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L570)
 - 독립 리뷰에서 빈 페이지 순번이 생략으로 처리되는 반례와 기존 정산 원본 사건 ID의 대조 누락을 확인했다. HTTP 입력 원문에서 순번을 검증하고 DB의 `source_event_id`를 매칭 원문과 대조했다. 회귀에는 빈 값·빠진 순번, 다른 사건 ID, 정산 순번과 행이 서로 앞서는 경우를 포함했다. [HTTP 입력 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/api/OrderQueryHttpTest.kt#L211) · [실제 DB 손상 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt#L247)
 

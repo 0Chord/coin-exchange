@@ -15,8 +15,8 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.MatchingResultStream
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll

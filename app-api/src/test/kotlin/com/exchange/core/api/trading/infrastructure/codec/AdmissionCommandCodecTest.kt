@@ -15,7 +15,7 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.OrderAdmissionInput
+import com.exchange.core.trading.admission.OrderAdmissionInput
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.concurrent.Callable

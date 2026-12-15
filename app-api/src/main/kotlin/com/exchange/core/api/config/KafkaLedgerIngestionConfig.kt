@@ -5,7 +5,7 @@ import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngest
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresFundsLedgerIngestionStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

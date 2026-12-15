@@ -3,9 +3,9 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Image
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.Cluster

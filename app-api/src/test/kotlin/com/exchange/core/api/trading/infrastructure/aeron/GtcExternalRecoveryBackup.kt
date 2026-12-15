@@ -5,7 +5,7 @@ import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryCut
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
 import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryWriter
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files

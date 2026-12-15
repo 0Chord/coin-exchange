@@ -8,9 +8,9 @@ import com.exchange.core.api.trading.application.port.LedgerIngestionSource
 import com.exchange.core.api.trading.application.port.LedgerIngestionStoreUnavailableException
 import com.exchange.core.api.trading.application.port.MAX_LEDGER_PAGE_ENTRIES
 import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.FundsLedgerRecovery
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.ListOffsetsOptions

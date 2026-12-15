@@ -14,7 +14,30 @@ import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.MatchingResultValidation
+import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
+import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.ValidatedDispatch
+import com.exchange.core.trading.protocol.ValidatedRestingOrders
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.protocol.result.MatchingResultCharge
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultReadStatus
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +50,107 @@ import kotlin.test.assertTrue
 
 class ReservedMatchingStateTest {
     private val f = MatchingIntakeTestFixture()
+
+    @Test
+    fun `최초 예약을 검사한 입력만 같은 호출의 매칭 결과 검증에서 재사용한다`() {
+        val configuration = f.configuration()
+        val owner = ReservedMatchingState(configuration).also { it.initialize() }
+        val input = f.input(1)
+        val original = ValidatedDispatch.from(configuration, input)
+        val result = assertNotNull(owner.apply(input).result)
+        val active = ValidatedRestingOrders(configuration)
+        MatchingResultValidation.requirePrepared(original, result, active)
+
+        val copy = ValidatedDispatch.from(configuration, input.copy())
+        assertFailsWith<IllegalStateException> { MatchingResultValidation.requirePrepared(copy, result, active) }
+        val damaged = input.copy(reservation = input.reservation.copy(remainingAmount = Amount(299)))
+        assertFailsWith<IllegalArgumentException> { ValidatedDispatch.from(configuration, damaged) }
+        MatchingResultValidation.requireResult(configuration, result)
+    }
+
+    @Test
+    fun `직접 만든 체결은 검사한 대기 주문 원본만 쓰고 수신 결과는 복사된 예약도 검증한다`() {
+        val configuration = f.configuration()
+        val owner = ReservedMatchingState(configuration).also { it.initialize() }
+        val maker = f.input(1, Side.SELL, user = "seller")
+        val taker = f.input(2)
+        owner.apply(maker)
+        val result = assertNotNull(owner.apply(taker).result)
+        val active = ValidatedRestingOrders(configuration)
+        val validated = ValidatedDispatch.from(configuration, taker)
+        assertFailsWith<IllegalStateException> { MatchingResultValidation.requirePrepared(validated, result, active) }
+        assertFailsWith<IllegalArgumentException> { active.add(ValidatedDispatch.from(f.configuration(), maker)) }
+        active.add(ValidatedDispatch.from(configuration, maker))
+        MatchingResultValidation.requirePrepared(validated, result, active)
+
+        fun withMakerReservation(reservation: OrderReservation): MatchingResultEnvelope {
+            val copy = maker.copy(reservation = reservation)
+            return MatchingResultEnvelope(
+                result.stream,
+                result.resultSequence,
+                result.input,
+                result.outcome,
+                result.reason,
+                result.engineSequenceBefore,
+                result.engineSequenceAfter,
+                result.events,
+                listOf(result.effects.first(), result.effects.last().copy(origin = copy)),
+            )
+        }
+
+        val copied = withMakerReservation(maker.reservation.copy())
+        assertFailsWith<IllegalStateException> { MatchingResultValidation.requirePrepared(validated, copied, active) }
+        MatchingResultValidation.requireResult(configuration, copied)
+        val altered = withMakerReservation(maker.reservation.copy(remainingAmount = Amount(2)))
+        assertFailsWith<IllegalStateException> { MatchingResultValidation.requirePrepared(validated, altered, active) }
+        assertFailsWith<IllegalArgumentException> { MatchingResultValidation.requireResult(configuration, altered) }
+        active.remove(maker)
+        assertFailsWith<IllegalStateException> { MatchingResultValidation.requirePrepared(validated, result, active) }
+    }
+
+    @Test
+    fun `서로 다른 마켓의 같은 주문 ID를 분리하고 복구 뒤에도 등록 순서대로 보존한다`() {
+        val owner = f.owner()
+        val first = f.input(1, Side.SELL, market = f.b)
+        val second = f.input(1, Side.SELL, market = f.a)
+        val third = f.input(2, Side.SELL, market = f.b)
+        for (input in listOf(first, second, third)) {
+            assertEquals(MatchingIntakeStatus.APPLIED, owner.apply(input).status)
+        }
+        val saved = owner.recoveryState()
+        assertEquals(listOf(first, second, third), saved.active)
+        val resumed = ReservedMatchingState(f.configuration())
+        resumed.restore(saved)
+        assertEquals(saved.active, resumed.recoveryState().active)
+        val result = assertNotNull(resumed.apply(f.input(2, market = f.a)).result)
+        assertEquals(second, result.effects.last().origin)
+        assertEquals(listOf(first, third), resumed.recoveryState().active)
+    }
+
+    @Test
+    fun `결과를 만든 뒤 생산자가 목록을 비워도 전송할 사건과 주문별 효과는 변하지 않는다`() {
+        val original = assertNotNull(f.owner().apply(f.input(1)).result)
+        val events = original.events.toMutableList()
+        val effects = original.effects.toMutableList()
+        val message =
+            MatchingResultEnvelope(
+                original.stream,
+                original.resultSequence,
+                original.input,
+                original.outcome,
+                original.reason,
+                original.engineSequenceBefore,
+                original.engineSequenceAfter,
+                events,
+                effects,
+            )
+        events.clear()
+        effects.clear()
+        assertEquals(original, message)
+        assertEquals(original.canonicalBytes, message.canonicalBytes)
+        assertFailsWith<UnsupportedOperationException> { (message.events as MutableList<*>).clear() }
+        assertFailsWith<UnsupportedOperationException> { (message.effects as MutableList<*>).clear() }
+    }
 
     @Test
     fun `빈 주문장에 대기 결과를 남기고 같은 입력은 최초 결과를 돌려준다`() {
@@ -515,8 +639,15 @@ class ReservedMatchingStateTest {
                             versionOne.events,
                             versionOne.effects.map { it.copy(origin = original) },
                         )
-                    val originalBytes = MatchingResultCharge.result(result, sizeResultIdWithoutString = false)
-                    assertEquals(originalBytes, MatchingResultCharge.result(result, sizeResultIdWithoutString = true), result.resultId)
+                    val originalBytes =
+                        104L + 2 * Int.SIZE_BYTES +
+                            stream.marketId.value
+                                .encodeToByteArray()
+                                .size +
+                            result.resultId.encodeToByteArray().size + original.dispatchCanonicalBytes +
+                            result.events.sumOf(MatchingResultCharge::event) + result.effects.sumOf(MatchingResultCharge::effect)
+                    assertEquals(originalBytes, MatchingResultCharge.result(result), result.resultId)
+                    assertEquals(originalBytes, result.canonicalBytes, result.resultId)
                 }
             }
         }
@@ -533,16 +664,13 @@ class ReservedMatchingStateTest {
                     versionOne.events,
                     versionOne.effects,
                 )
-            assertFailsWith<IllegalArgumentException> { MatchingResultCharge.result(result, sizeResultIdWithoutString = false) }
-            assertFailsWith<IllegalArgumentException> { MatchingResultCharge.result(result, sizeResultIdWithoutString = true) }
+            assertFailsWith<IllegalArgumentException> { MatchingResultCharge.result(result) }
         }
     }
 
     @Test
     fun `수기 논리 byte와 한 byte 부족 경계를 검사한다`() {
         val small = MatchingIntakeTestFixture(identifierBytes = 34)
-        // user34: 원본502 + effect522 + book119 + 고정104 + market11 + resultId28 = 1286.
-        // 최대 순번의 거절도 원본502 + effect522 + 고정104 + market11 + resultId46 = 1185로 들어간다.
         for (budget in listOf(2_572L, 2_571L)) {
             val owner = small.owner(small.limits(resultBytes = budget, maxSingleResultBytes = 1_286))
             val first = assertNotNull(owner.apply(small.input(1, user = "u".repeat(34))).result)
@@ -560,7 +688,6 @@ class ReservedMatchingStateTest {
         }
         val owner = small.owner()
         val unicode = assertNotNull(owner.apply(small.input(1, user = "매수")).result)
-        // 두 한글은 UTF-8 6byte다. buyer5보다 원본 두 곳/effect 두 곳/book 한 곳에서 총5byte 증가한다.
         assertEquals(1_146L, unicode.canonicalBytes)
         assertEquals(446L, owner.recoveryState().activeBytes)
     }
@@ -601,7 +728,6 @@ class ReservedMatchingStateTest {
         assertEquals(MatchingIntakeStatus.INVALID_INPUT, owner.apply(f.input(65, admission = 1)).status)
         assertStateSame(before, owner.recoveryState())
         assertEquals(MatchingIntakeStatus.PRUNED, owner.apply(f.input(1)).status)
-        // 메모리 안의 엔진 보유 ID 수를 직접 대조해 완료 원본을 숨은 seen 집합에 남기지 않음을 확인한다.
         val data = TradingStateFailureTestSupport.read(owner, "data")
         val engine = TradingStateFailureTestSupport.read(data, "engine")
         assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
@@ -648,7 +774,6 @@ class ReservedMatchingStateTest {
                 ?.engineSequence,
         )
         val before = owner.recoveryState()
-        // 활성 한도를 넘어서 event0 거절이 가능한 입력이어도 engine MAX가 우선한다.
         val exhausted = owner.apply(f.input(Long.MAX_VALUE, quantity = 1))
         assertEquals(MatchingIntakeStatus.SEQUENCE_EXHAUSTED, exhausted.status)
         assertNull(exhausted.result)

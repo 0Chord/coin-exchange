@@ -4,7 +4,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.ArchiveFundsLedgerPubl
 import com.exchange.core.api.trading.infrastructure.aeron.PreencodedArchiveLedger
 import com.exchange.core.api.trading.infrastructure.aeron.SplitArchiveSource
 import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingConfiguration
-import com.exchange.core.trading.FundsLedgerBatch
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.ConsumerGroupMetadata

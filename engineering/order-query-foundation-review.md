@@ -31,7 +31,7 @@ flowchart LR
 
 ## 원본에서 DB 저장 확인까지
 
-1. [자금 접수](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt)는 새 예약 전에 조회 보관 여유를 검사한다. [매칭 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt)은 계산된 후보의 실제 크기를 업무·조회 보관 양쪽과 대조한 뒤 주문장을 바꾼다. 검증된 불변 원문을 공유한다.
+1. [자금 접수](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsAdmission.kt)는 새 예약 전에 조회 보관 여유를 검사한다. [매칭 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt)은 계산된 후보의 실제 크기를 업무·조회 보관 양쪽과 대조한 뒤 주문장을 바꾼다. 검증된 불변 원문을 공유한다.
 2. [소스 프로토콜](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/OrderQuerySourceCodec.kt)은 schema 90의 Describe/Read/누적 ACK를 사용한다. 큰 접수·매칭 원문 응답은 기존 schema 88/89 단일 Apply frame을 재사용한다. Read는 한 번에 원문 하나를 돌려주며 원문을 잘라 보내지 않는다.
 3. [같은 WAS의 수집 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderQueryFeedWorker.kt)은 전용 스레드에서 bounded 연결·요청을 수행한다. 입력 계약 2·역할·consumer·lineage·topology 지문·마켓 배치·정책을 검증하고 같은 ingress의 여러 마켓은 같은 연결과 Describe를 공유한다. 각 반복에서 접수와 각 마켓 결과·금융 반영을 각각 최대 32건까지 진행한다. 엔진 서비스 스레드에서 네트워크나 DB 완료를 기다리지 않는다.
 4. [원자 저장소](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStore.kt)는 원본 ID/정규 원문 중복부터 판정한다. **원문 영수증, 모든 maker/taker 주문 행, 최초 처리 revision, 소스별 cursor, 전역 covered 접수 위치**를 같은 공용 DB 트랜잭션에 넣는다. 동일 원문은 최초 revision을 반환하고, 같은 ID의 다른 원문은 차단한다. 매칭에 필요한 접수가 없으면 주문을 추정해 만들지 않고 해당 접수부터 가져온다.
@@ -42,7 +42,7 @@ flowchart LR
 
 ## 한도, 복구와 조회 응답
 
-[QueryFactRetention](../domain-trading/src/main/kotlin/com/exchange/core/trading/QueryFactRetention.kt)은 전체·마켓별 건수와 논리 직렬화 bytes를 함께 제한한다. 접수가 포화되면 예약 전에 `RETRYABLE_CAPACITY`, 매칭이 포화되면 주문장·결과 순번을 바꾸기 전에 `BUSY`다. 같은 요청의 최초 응답 재사용, 이미 확정된 체결의 정산·반환, 업무 ACK, 조회 Read·ACK와 정산 위치 조회는 계속 허용한다. 개별 마켓 한도와 전체 한도를 구별하며 전체 예산을 소진했을 때 무제한 독립 처리를 보장하지 않는다.
+[QueryFactRetention](../domain-trading/src/main/kotlin/com/exchange/core/trading/history/query/QueryFactRetention.kt)은 전체·마켓별 건수와 논리 직렬화 bytes를 함께 제한한다. 접수가 포화되면 예약 전에 `RETRYABLE_CAPACITY`, 매칭이 포화되면 주문장·결과 순번을 바꾸기 전에 `BUSY`다. 같은 요청의 최초 응답 재사용, 이미 확정된 체결의 정산·반환, 업무 ACK, 조회 Read·ACK와 정산 위치 조회는 계속 허용한다. 개별 마켓 한도와 전체 한도를 구별하며 전체 예산을 소진했을 때 무제한 독립 처리를 보장하지 않는다.
 
 소비자·capability version·전체/마켓별 한도는 역할 구성 바이트와 topology 지문에 들어간다. 조회 활성 snapshot은 [자금 v4](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodec.kt), [매칭 v3](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodec.kt)이며 issued/retired prefix, 미확인 원문과 bytes를 같은 snapshot 위치에 넣는다. 조회 비활성 구성의 기존 바이트·golden은 유지한다. 원본이 없는 구형 snapshot을 조회 활성 형식으로 읽거나 전체 과거 조회로 승격하지 않는다.
 
