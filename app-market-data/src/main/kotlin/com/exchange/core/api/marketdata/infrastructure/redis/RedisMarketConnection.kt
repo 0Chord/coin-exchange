@@ -13,9 +13,10 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 internal class RedisMarketConnection(
-    url: String,
+    private val client: RedisClient,
 ) : AutoCloseable {
-    private val client = RedisClient.create(RedisURI.create(url).apply { timeout = COMMAND_TIMEOUT })
+    constructor(url: String) : this(RedisClient.create(RedisURI.create(url).apply { timeout = COMMAND_TIMEOUT }))
+
     private val lock = ReentrantLock()
 
     @Volatile
@@ -53,10 +54,11 @@ internal class RedisMarketConnection(
 
     override fun close() {
         lock.withLock {
+            if (closed) return
             closed = true
-            connection?.close()
+            val current = connection
             connection = null
-            client.shutdown()
+            client.use { current?.close() }
         }
     }
 

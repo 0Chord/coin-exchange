@@ -5,6 +5,8 @@ import com.exchange.core.api.trading.application.model.market.Candle
 import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
+import com.exchange.core.api.trading.application.model.market.PublicOrderBook
+import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import java.time.DateTimeException
 import java.time.Instant
@@ -22,24 +24,51 @@ internal object MarketSnapshotValidator {
         market: String,
         book: PublicOrderBookQueryResult,
     ): Boolean {
-        if (book.code in SOURCE_STATUS_CODES) return true
-        return book.code == OrderQueryCode.ORDER_BOOK_FOUND &&
-            book.marketId == market &&
-            (book.asOfMatchingResultSequence ?: -1) >= 0 &&
-            book.bids != null && book.asks != null
+        if (book.code in SOURCE_STATUS_CODES) {
+            return book.bids == null && book.asks == null && book.asOfMatchingResultSequence == null &&
+                (book.marketId == null || book.marketId == market)
+        }
+        if (book.code != OrderQueryCode.ORDER_BOOK_FOUND || book.marketId != market) return false
+        val through = book.asOfMatchingResultSequence ?: return false
+        val bids = book.bids ?: return false
+        val asks = book.asks ?: return false
+        if (through < 0 || (through == 0L && (bids.isNotEmpty() || asks.isNotEmpty()))) return false
+        if (!validLevels(bids, descending = true) || !validLevels(asks, descending = false)) return false
+        return bids.isEmpty() || asks.isEmpty() || bids.first().price < asks.first().price
+    }
+
+    private fun validLevels(
+        levels: List<PublicOrderBookLevel?>,
+        descending: Boolean,
+    ): Boolean {
+        if (levels.size > PublicOrderBook.DEPTH) return false
+        var previous: Long? = null
+        for (level in levels) {
+            if (level == null || level.price <= 0) return false
+            if (previous != null) {
+                if (descending && level.price >= previous) return false
+                if (!descending && level.price <= previous) return false
+            }
+            val quantity = level.quantity
+            if (quantity.isEmpty() || quantity.first() !in '1'..'9' || quantity.any { it !in '0'..'9' }) return false
+            previous = level.price
+        }
+        return true
     }
 
     fun validTrade(
         market: String,
         result: LatestSettledTradeQueryResult,
     ): Boolean {
-        if (result.code in SOURCE_STATUS_CODES) return true
-        if (result.marketId != market || (result.asOfSettlementResultSequence ?: -1) < 0) return false
-        return when (result.code) {
-            OrderQueryCode.LATEST_SETTLED_TRADE -> result.trade != null
-            OrderQueryCode.NO_SETTLED_TRADE_AS_OF -> result.trade == null
-            else -> false
+        if (result.code in SOURCE_STATUS_CODES) {
+            return result.trade == null && result.asOfSettlementResultSequence == null &&
+                (result.marketId == null || result.marketId == market)
         }
+        val through = result.asOfSettlementResultSequence ?: return false
+        if (result.marketId != market || through < 0) return false
+        if (result.code == OrderQueryCode.NO_SETTLED_TRADE_AS_OF) return result.trade == null
+        val trade = result.trade ?: return false
+        return result.code == OrderQueryCode.LATEST_SETTLED_TRADE && through > 0 && trade.price > 0 && trade.quantity > 0
     }
 
     fun validCandleWindow(

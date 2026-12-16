@@ -67,6 +67,7 @@ internal class RedisMarketCatalog(
         val publicationKeys =
             buildList {
                 add(keys.catalogKey)
+                add(keys.progress(version))
                 for (market in catalog.markets) {
                     add(keys.key(market.marketId, "book", version))
                     add(keys.key(market.marketId, "ticker", version))

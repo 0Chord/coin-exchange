@@ -38,24 +38,16 @@ internal object MarketDataScripts {
                 end
             end
         end
-        for i = 2, #KEYS do
+        for i = 3, #KEYS do
             local value = redis.call('GET', KEYS[i])
-            if not value then return 0 end
-            local decoded, frame = pcall(cjson.decode, value)
-            if not decoded or type(frame) ~= 'table' then return 0 end
-            local key = KEYS[i]
-            if string.sub(key, -5) == ':book' then
-                if frame.code ~= 'ORDER_BOOK_FOUND' then return 0 end
-            elseif string.sub(key, -7) == ':ticker' then
-                if frame.code ~= 'LATEST_SETTLED_TRADE' and frame.code ~= 'NO_SETTLED_TRADE_AS_OF' then return 0 end
-            elseif type(frame.result) ~= 'table' or frame.result.code ~= 'CANDLES_FOUND' then
-                return 0
-            end
+            local verified = redis.call('HGET', KEYS[2], 'verified:' .. KEYS[i])
+            if not value or not verified or redis.sha1hex(value) ~= verified then return 0 end
         end
         redis.call('SET', KEYS[1], ARGV[2])
         return 1
         """.trimIndent()
 
+    /** 순번은 후퇴를 막고, 지문은 공개 시점까지 검사한 시세 원문이 유지됐는지 확인한다. */
     val WRITE_NEWER_SNAPSHOT =
         """
         local function lower(next, previous)
@@ -73,7 +65,11 @@ internal object MarketDataScripts {
                 local priorSequence, priorSource = string.match(previous, '^([0-9]+):([0-9]*)$')
                 if not priorSequence or lower(sequence, priorSequence) or lower(source, priorSource) then return 0 end
             end
-            redis.call('HSET', KEYS[2], KEYS[1], sequence .. ':' .. source)
+        end
+        if sequence ~= '' and ARGV[5] == '1' then
+            redis.call('HSET', KEYS[2], KEYS[1], sequence .. ':' .. source, 'verified:' .. KEYS[1], redis.sha1hex(ARGV[1]))
+        else
+            redis.call('HDEL', KEYS[2], 'verified:' .. KEYS[1])
         end
         redis.call('SET', KEYS[1], ARGV[1], 'PXAT', ARGV[2])
         return 1

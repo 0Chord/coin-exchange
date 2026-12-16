@@ -18,6 +18,7 @@ dependencies {
 
     testImplementation(project(":domain-fee"))
     testImplementation("org.junit.jupiter:junit-jupiter-api")
+    testImplementation("org.mockito:mockito-core")
     testImplementation("org.testcontainers:testcontainers")
     testImplementation("tools.jackson.module:jackson-module-kotlin")
 

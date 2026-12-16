@@ -81,7 +81,8 @@ class RedisMarketDataCache(
         book,
         observedAtMillis,
         version,
-        book.asOfMatchingResultSequence.takeIf { book.code == OrderQueryCode.ORDER_BOOK_FOUND },
+        sequence = book.asOfMatchingResultSequence.takeIf { book.code == OrderQueryCode.ORDER_BOOK_FOUND },
+        verified = version != null && MarketSnapshotValidator.validBook(market, book),
     )
 
     fun writeLatestTrade(
@@ -95,10 +96,11 @@ class RedisMarketDataCache(
         trade,
         observedAtMillis,
         version,
-        trade.asOfSettlementResultSequence.takeIf {
-            trade.code == OrderQueryCode.LATEST_SETTLED_TRADE ||
-                trade.code == OrderQueryCode.NO_SETTLED_TRADE_AS_OF
-        },
+        sequence =
+            trade.asOfSettlementResultSequence.takeIf {
+                trade.code == OrderQueryCode.LATEST_SETTLED_TRADE || trade.code == OrderQueryCode.NO_SETTLED_TRADE_AS_OF
+            },
+        verified = version != null && MarketSnapshotValidator.validTrade(market, trade),
     )
 
     fun writeCandles(
@@ -117,6 +119,7 @@ class RedisMarketDataCache(
             observedAtMillis,
             version,
             sequence = result.asOfSettlementResultSequence.takeIf { ready },
+            verified = version != null && ready && MarketSnapshotValidator.validCandleWindow(market, interval, window),
             sourceSequence = result.sourceSettlementResultSequence.takeIf { ready },
         )
     }
@@ -144,6 +147,7 @@ class RedisMarketDataCache(
         observedAtMillis: Long,
         version: String?,
         sequence: Long?,
+        verified: Boolean,
         sourceSequence: Long? = null,
     ) {
         val expiresAtMillis = observedAtMillis + CACHE_TTL_MS
@@ -161,6 +165,7 @@ class RedisMarketDataCache(
                 expiresAtMillis.toString(),
                 sequence?.toString().orEmpty(),
                 sourceSequence?.toString().orEmpty(),
+                if (verified) "1" else "0",
             )
         }
     }

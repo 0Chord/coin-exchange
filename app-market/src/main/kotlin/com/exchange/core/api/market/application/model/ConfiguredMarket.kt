@@ -25,6 +25,12 @@ data class ConfiguredMarket(
         require(':' !in market.baseAssetId.value && ':' !in market.quoteAssetId.value) { "개발 자산 식별자에는 콜론을 쓸 수 없습니다" }
     }
 
+    internal fun hasQueryableIdentifiers(): Boolean {
+        val id = market.marketId.value
+        return id == id.trim() && ',' !in id && id.none(Char::isISOControl) &&
+            market.baseAssetId.value.none(Char::isISOControl) && market.quoteAssetId.value.none(Char::isISOControl)
+    }
+
     companion object {
         val BTC_USDT =
             ConfiguredMarket(

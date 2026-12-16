@@ -9,6 +9,7 @@ import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
+import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import com.exchange.core.trading.request.topology.ClusterLineage
 import org.junit.jupiter.api.Test
@@ -22,6 +23,48 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RedisPublicMarketCatalogTest {
+    @Test
+    fun `새 마켓 시세가 저장 전이나 공개 직전에 손상되면 기존 목록을 유지한다`() {
+        CatalogRedis().use { redis ->
+            redis.start()
+            val url = "redis://${redis.host}:${redis.getMappedPort(6379)}"
+            val lineage = ClusterLineage(41, 42)
+            val json = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
+            val btc = PublicMarket("BTC-USDT", "BTC", "USDT", 8, 6, "100", "1000000", true)
+            val previous = PublicMarketCatalog("1", listOf(btc))
+            val next = PublicMarketCatalog("2", listOf(btc))
+            val market = btc.marketId
+            RedisMarketDataCache(url, lineage, json).use { cache ->
+                publishEmptyMarket(cache, market, "1")
+                assertTrue(cache.publishCatalog(previous))
+                publishEmptyMarket(cache, market, "2", sequence = 1)
+                val bids = listOf(PublicOrderBookLevel(-1, "1"))
+                val brokenBook = PublicOrderBookQueryResult(OrderQueryCode.ORDER_BOOK_FOUND, market, 1, bids, emptyList())
+                val key = MarketDataKeys(lineage).key(market, "book", "2")
+                val raw = json.writeValueAsString(brokenBook)
+                assertEquals(0, redis.execInContainer("redis-cli", "SET", key, raw, "PX", "3000").exitCode)
+                assertFalse(cache.publishCatalog(next))
+                assertEquals(PublicMarketCatalogRead.Ready(previous), cache.catalog())
+
+                cache.writeBook(market, brokenBook, System.currentTimeMillis(), "2")
+                assertFalse(cache.publishCatalog(next))
+                publishEmptyMarket(cache, market, "2", sequence = 1)
+                val wrongTicker = LatestSettledTradeQueryResult(OrderQueryCode.NO_SETTLED_TRADE_AS_OF, "SUI-KRW", 0)
+                cache.writeLatestTrade(market, wrongTicker, System.currentTimeMillis(), "2")
+                assertFalse(cache.publishCatalog(next))
+                publishEmptyMarket(cache, market, "2", sequence = 1)
+                val interval = CandleInterval.ONE_MINUTE
+                val brokenWindow = candleWindow(market, interval, sequence = 2, source = 1)
+                cache.writeCandles(market, interval, brokenWindow, System.currentTimeMillis(), "2")
+                assertFalse(cache.publishCatalog(next))
+                assertEquals(PublicMarketCatalogRead.Ready(previous), cache.catalog())
+                publishEmptyMarket(cache, market, "2", sequence = 1)
+                assertTrue(cache.publishCatalog(next))
+                assertEquals(PublicMarketCatalogRead.Ready(next), cache.catalog())
+            }
+        }
+    }
+
     @Test
     fun `활성 목록은 준비된 같은 버전의 시세만 열고 이전 버전으로 돌아가지 않는다`() {
         CatalogRedis().use { redis ->
@@ -110,6 +153,9 @@ class RedisPublicMarketCatalogTest {
         val staleBook = emptyBook.copy(asOfMatchingResultSequence = Long.MAX_VALUE - 1L)
         publisher.writeBook(sui.marketId, staleBook, later + 1L, next.configurationVersion)
         assertEquals(lastBook, reader.orderBook(sui.marketId))
+        val brokenStale = staleBook.copy(bids = listOf(PublicOrderBookLevel(-1, "1")))
+        publisher.writeBook(sui.marketId, brokenStale, later + 1L, next.configurationVersion)
+        assertEquals(lastBook, reader.orderBook(sui.marketId))
         val unavailable = PublicOrderBookQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
         publisher.writeBook(sui.marketId, unavailable, later + 2L, next.configurationVersion)
         publisher.writeBook(sui.marketId, staleBook, later + 3L, next.configurationVersion)
@@ -120,6 +166,9 @@ class RedisPublicMarketCatalogTest {
         publisher.writeCandles(sui.marketId, interval, latest, later, next.configurationVersion)
         val staleWindow = candleWindow(sui.marketId, interval, sequence = 11L, source = 14L)
         publisher.writeCandles(sui.marketId, interval, staleWindow, later + 1L, next.configurationVersion)
+        assertEquals(latest, reader.candles(sui.marketId, interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT))
+        val brokenStaleWindow = candleWindow(sui.marketId, interval, sequence = 16L, source = 13L)
+        publisher.writeCandles(sui.marketId, interval, brokenStaleWindow, later + 2L, next.configurationVersion)
         assertEquals(latest, reader.candles(sui.marketId, interval, RedisMarketDataCache.CANDLE_HISTORY_COUNT))
 
         assertEquals(0, redis.execInContainer("redis-cli", "FLUSHDB").exitCode)

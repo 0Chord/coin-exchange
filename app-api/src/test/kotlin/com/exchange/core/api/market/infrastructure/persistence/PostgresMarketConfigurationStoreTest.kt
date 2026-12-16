@@ -77,6 +77,42 @@ class PostgresMarketConfigurationStoreTest {
     }
 
     @Test
+    fun `조회 목록에서 달라지는 ID는 새로 등록하지 않고 기존 버전의 원문은 보존한다`() {
+        val store = store()
+        for (id in listOf("BTC,USDT", " BTC-USDT", "BTC-USDT ", "BTC\\tUSDT")) {
+            val version = versions.incrementAndGet()
+            val document = DOCUMENT.replace("BTC-USDT", id)
+            val error = assertFailsWith<MarketConfigurationException> { store.register(version, document.toByteArray()) }
+            assertEquals(MarketConfigurationError.INVALID_INPUT, error.code)
+            assertEquals("document", error.stage)
+            assertEquals(0, rowCount(version))
+        }
+        val legacy = DOCUMENT.replace("BTC-USDT", "BTC,USDT")
+        val version = versions.incrementAndGet()
+        database.connection().use { insert(it, version, legacy) }
+        val release = checkNotNull(store.find(version))
+        assertEquals(legacy, release.document)
+        assertEquals(sha256(legacy), release.sha256)
+        assertEquals(release.sha256, store.register(version, " $legacy".toByteArray()).sha256)
+        val changed = legacy.replace("BTC,USDT", "BTC,USDC")
+        val conflict = assertFailsWith<MarketConfigurationException> { store.register(version, changed.toByteArray()) }
+        assertEquals(MarketConfigurationError.CONTENT_CONFLICT, conflict.code)
+        assertEquals(1, rowCount(version))
+    }
+
+    @Test
+    fun `공개 마켓에서 사용할 수 없는 자산 ID는 신규 등록에서 막는다`() {
+        val store = store()
+        val version = versions.incrementAndGet()
+        for (asset in listOf("BTC", "USDT")) {
+            val invalid = DOCUMENT.replace("\"$asset\"", "\"$asset\\t\"")
+            val error = assertFailsWith<MarketConfigurationException> { store.register(version, invalid.toByteArray()) }
+            assertEquals(MarketConfigurationError.INVALID_INPUT, error.code)
+            assertEquals(0, rowCount(version))
+        }
+    }
+
+    @Test
     fun `가격 수량 단위의 누락 null 잘못된 형식과 정산 불가능한 조합은 DB에 등록하지 않는다`() {
         val store = store()
         val invalidUnits =

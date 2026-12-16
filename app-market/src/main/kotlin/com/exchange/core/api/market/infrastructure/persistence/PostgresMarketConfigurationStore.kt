@@ -28,6 +28,13 @@ class PostgresMarketConfigurationStore(
         val bytes = document.copyOf()
         val raw = validateDocument(bytes, MarketConfigurationError.INVALID_INPUT, "document", version)
         val requestedMarkets = MarketConfigurationDocument.parse(raw).all()
+        if (requestedMarkets.any { !it.hasQueryableIdentifiers() }) {
+            val existing = find(version) ?: throw MarketConfigurationException(MarketConfigurationError.INVALID_INPUT, "document", version)
+            if (MarketConfigurationDocument.parse(existing.document).all() != requestedMarkets) {
+                throw MarketConfigurationException(MarketConfigurationError.CONTENT_CONFLICT, "compare", version)
+            }
+            return MarketConfigurationRegistration(version, existing.sha256)
+        }
         var registration = MarketConfigurationRegistration(version, sha256(bytes))
         var connection: Connection? = null
         var writeAttempted = false

@@ -93,7 +93,7 @@ class PublicOrderBook(
         return Collections.unmodifiableList(best)
     }
 
-    private companion object {
+    companion object {
         const val DEPTH = 10
     }
 }
