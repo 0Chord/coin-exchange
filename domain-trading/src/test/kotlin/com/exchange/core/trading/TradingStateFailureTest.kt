@@ -184,7 +184,7 @@ class TradingStateFailureTest {
                 "예약 누락" to
                     { state -> reservationMap(state).entries.removeIf { (it.value as OrderReservation).orderId == OrderId("unmatched") } },
                 "hold 부족" to { state ->
-                    val balances = map(admissionBook(state), "balances")
+                    val balances = map(admissionLedger(admissionBook(state)), "balances")
                     val entry = balances.entries.single { (it.value as Balance).userId == buyer }
                     balances[entry.key] = (entry.value as Balance).copy(hold = Amount(99))
                 },
@@ -278,7 +278,7 @@ class TradingStateFailureTest {
     @Test
     fun `새 SETTLEMENT의 실제 체결 사건 ID가 사용 이력과 충돌하면 쓰기 전에 차단한다`() {
         val f = twoMakers()
-        TradingStateFailureTestSupport.set(admissionBook(f.state), "sourceEventIds").add("MATCHING:BTC-USDT:3")
+        TradingStateFailureTestSupport.set(admissionLedger(admissionBook(f.state)), "sourceEventIds").add("MATCHING:BTC-USDT:3")
 
         assertPreWriteFailure(f.state, f.taker.record.sequence)
     }
@@ -353,7 +353,7 @@ class TradingStateFailureTest {
         val state = f.state
         val rejectedInput = order("rejected", buyer, Side.BUY, 100, 1).copy(orderType = OrderType.MARKET)
         assertIs<AdmissionDecision.Rejected>(state.admit("rejected-request", rejectedInput, market, zeroPolicy, "unused", time))
-        val admission = admissionBook(state)
+        val admission = admissionLedger(admissionBook(state))
         val engine = read(state, "engine")
         val balancesBefore = map(admission, "balances").toMap()
         val ledgerCountBefore = (read(admission, "ledgerTransactions") as List<*>).size
@@ -485,7 +485,7 @@ class TradingStateFailureTest {
         assertTrue(state.isBlocked, label)
     }
 
-    private fun reservationMap(state: TradingState) = map(admissionBook(state), "currentReservations")
+    private fun reservationMap(state: TradingState) = map(admissionOrders(admissionBook(state)), "currentReservations")
 
     private fun changeReservation(
         state: TradingState,

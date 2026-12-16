@@ -230,7 +230,7 @@ class OrderAdmissionSequenceIndexTest {
     private fun setLastSequence(
         state: OrderAdmissionState,
         sequence: Long,
-    ) = admissionField("lastSequence").setLong(admissionBook(state), sequence)
+    ) = setLastAdmissionSequence(state, sequence)
 
     /** 공개 장애 API 없이 실제 구간 map put 또는 실제 참조 set 한 지점만 통제한다. */
     private fun failSequenceWrite(
@@ -239,7 +239,7 @@ class OrderAdmissionSequenceIndexTest {
         afterWrite: Boolean,
         failure: Throwable,
     ) {
-        val index = TradingStateFailureTestSupport.read(admissionBook(state), "recordsBySequence")
+        val index = TradingStateFailureTestSupport.read(admissionOrders(admissionBook(state)), "recordsBySequence")
         val segments = TradingStateFailureTestSupport.field(index, "segments")
 
         @Suppress("UNCHECKED_CAST")

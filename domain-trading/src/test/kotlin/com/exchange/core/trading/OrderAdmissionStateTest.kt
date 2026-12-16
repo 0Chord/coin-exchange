@@ -382,7 +382,7 @@ class OrderAdmissionStateTest {
     @Test
     fun `승인 순번 Long 최대값 다음에는 변경 전에 중단하며 순번이 되돌아가지 않는다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-        admissionField("lastSequence").setLong(admissionBook(state), Long.MAX_VALUE - 1)
+        setLastAdmissionSequence(state, Long.MAX_VALUE - 1)
         assertEquals(Long.MAX_VALUE, assertIs<AdmissionDecision.Accepted>(admit(state)).record.sequence)
         val before = state.snapshot()
 
@@ -401,7 +401,7 @@ class OrderAdmissionStateTest {
             ).candidate
 
         @Suppress("UNCHECKED_CAST")
-        val sourceIds = admissionField("sourceEventIds").get(admissionBook(state)) as MutableSet<String>
+        val sourceIds = admissionLedgerField("sourceEventIds").get(admissionLedger(admissionBook(state))) as MutableSet<String>
         sourceIds.add(candidate.reserveTransaction.sourceEventId)
         val before = state.snapshot()
 
@@ -559,7 +559,7 @@ class OrderAdmissionStateTest {
         failure: Throwable,
     ) {
         @Suppress("UNCHECKED_CAST")
-        val original = admissionField("balances").get(admissionBook(state)) as MutableMap<Any, Balance>
+        val original = admissionLedgerField("balances").get(admissionLedger(admissionBook(state))) as MutableMap<Any, Balance>
         val failing =
             object : MutableMap<Any, Balance> by original {
                 override fun put(
@@ -570,7 +570,7 @@ class OrderAdmissionStateTest {
                     throw failure
                 }
             }
-        admissionField("balances").set(admissionBook(state), failing)
+        admissionLedgerField("balances").set(admissionLedger(admissionBook(state)), failing)
     }
 
     private fun order(

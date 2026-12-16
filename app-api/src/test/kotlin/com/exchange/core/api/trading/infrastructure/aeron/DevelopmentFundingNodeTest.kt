@@ -508,21 +508,8 @@ class DevelopmentFundingNodeTest {
                 service
             }
         node.use {
-            val state = verificationTradingState(adapter).admissionOwnerForTest()
-            val book = state.admissionBookForTest()
-            val preparations = book.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
-
-            @Suppress("UNCHECKED_CAST")
-            val original = preparations.get(book) as MutableMap<Any, Any>
-            preparations.set(
-                book,
-                object : MutableMap<Any, Any> by original {
-                    override fun put(
-                        key: Any,
-                        value: Any,
-                    ): Any? = error("준비 쓰기 중단")
-                },
-            )
+            val state = TradingStateTestAccess.admissionOwner(verificationTradingState(adapter))
+            TradingStateTestAccess.failOnPreparationWrite(state, IllegalStateException("준비 쓰기 중단"))
             DevelopmentFundingClient(config).use { client ->
                 assertIs<FundingRequestOutcome.Unconfirmed>(client.request(command()))
                 assertTrue(node.awaitClosed(5_000))

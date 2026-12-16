@@ -20,7 +20,6 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -439,13 +438,14 @@ class AutomaticOrderExecutionTest {
         fund(f, "buyer", "USDT", 1_000)
         admitAndExecute(f, command(f, "S1", "seller", Side.SELL, 100, 1))
         admit(f, command(f, "B1", "buyer", Side.BUY, 100, 1))
-        val before = rawStateValues(f.state)
+        val before = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
 
         val fatal = assertFailsWith<AgentTerminationException> { execute(f, 1) }
 
         assertIs<ArithmeticException>(fatal.cause)
         assertSame(fatal.cause, f.failures.single())
-        assertEquals(before, rawStateValues(f.state), "계산 오류는 실제 잔고·예약·원장·주문장 반영 전이다")
+        val after = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
+        assertEquals(before, after, "계산 오류는 실제 잔고·예약·원장·주문장 반영 전이다")
         assertBlocked(f)
     }
 
@@ -456,32 +456,21 @@ class AutomaticOrderExecutionTest {
         fund(f, "buyer", "USDT", 1_000)
         admitAndExecute(f, command(f, "S1", "seller", Side.SELL, 100, 1))
         admit(f, command(f, "B1", "buyer", Side.BUY, 100, 1))
-        val before = rawStateValues(f.state)
+        val before = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
         val failure = IllegalStateException("실제 잔고 쓰기 직후 실패")
-        val admission = f.state.admissionOwnerForTest().admissionBookForTest()
-        val balancesField = admission.javaClass.getDeclaredField("balances").apply { isAccessible = true }
-        val balances = mutableMap(admission, "balances")
         var writes = 0
-        balancesField.set(
-            admission,
-            object : MutableMap<Any, Any> by balances {
-                override fun put(
-                    key: Any,
-                    value: Any,
-                ): Any? {
-                    balances[key] = value
-                    writes++
-                    throw failure
-                }
-            },
-        )
+        TradingStateTestAccess.failAfterBalanceWrite(f.state) {
+            writes++
+            throw failure
+        }
 
         val fatal = assertFailsWith<AgentTerminationException> { execute(f, 1) }
 
         assertSame(failure, fatal.cause)
         assertSame(failure, f.failures.single())
         assertEquals(1, writes)
-        assertNotEquals(before, rawStateValues(f.state), "실제 쓰기를 마친 오류를 원상복구됐다고 취급하지 않는다")
+        val after = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
+        assertNotEquals(before, after, "실제 쓰기를 마친 오류를 원상복구됐다고 취급하지 않는다")
         assertBlocked(f)
     }
 
@@ -714,38 +703,6 @@ class AutomaticOrderExecutionTest {
         assertFailsWith<AgentTerminationException> { dispatch(f, f.offers.last(), true) }
         assertEquals(1, f.failures.size)
     }
-
-    /** 실패 뒤 정상 조회가 금지되므로 테스트 안에서만 실제 저장 필드를 복사해 대조한다. */
-    private fun rawStateValues(state: TradingState): List<Any> {
-        val admission = state.admissionOwnerForTest().admissionBookForTest()
-        val engine = readPrivate(state, "engine") as MatchingEngine
-        return listOf(
-            mutableMap(admission, "balances").toMap(),
-            mutableMap(admission, "currentReservations").toMap(),
-            (readPrivate(admission, "ledgerTransactions") as List<*>).toList(),
-            mutableMap(state, "completions").toMap(),
-            mutableMap(admission, "pendingByMarket").mapValues { (_, pending) -> (pending as Collection<*>).toList() },
-            engine.restingOrders(MarketId("BTC-USDT")),
-            engine.lastEngineSequence(MarketId("BTC-USDT")),
-        )
-    }
-
-    private fun readPrivate(
-        owner: Any,
-        name: String,
-    ): Any =
-        assertNotNull(
-            owner.javaClass
-                .getDeclaredField(name)
-                .apply { isAccessible = true }
-                .get(owner),
-        )
-
-    @Suppress("UNCHECKED_CAST")
-    private fun mutableMap(
-        owner: Any,
-        name: String,
-    ): MutableMap<Any, Any> = readPrivate(owner, name) as MutableMap<Any, Any>
 
     private data class Fixture(
         val state: TradingState,

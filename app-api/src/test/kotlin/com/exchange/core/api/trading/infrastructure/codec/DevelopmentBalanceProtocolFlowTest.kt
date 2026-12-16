@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
-import com.exchange.core.api.trading.infrastructure.aeron.admissionBookForTest
+import com.exchange.core.api.trading.infrastructure.aeron.TradingStateTestAccess
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
@@ -245,7 +245,7 @@ class DevelopmentBalanceProtocolFlowTest {
             send(state, original)
             val observed = state.snapshot()
             val observedValues = snapshotValues(observed)
-            failOnPreparationWrite(state, failure)
+            TradingStateTestAccess.failOnPreparationWrite(state, failure)
             val next =
                 original
                     .copy(opening = original.opening.copy(preparationId = "P2", userId = UserId("other-user")))
@@ -501,25 +501,4 @@ class DevelopmentBalanceProtocolFlowTest {
             transaction.occurredAt,
             transaction.postings,
         )
-
-    // 코어의 기존 장애 테스트처럼 실제 collection 쓰기 한 곳만 실패시킨다.
-    private fun failOnPreparationWrite(
-        state: OrderAdmissionState,
-        failure: Throwable,
-    ) {
-        val book = state.admissionBookForTest()
-        val field = book.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
-
-        @Suppress("UNCHECKED_CAST")
-        val original = field.get(book) as MutableMap<Any, Any>
-        field.set(
-            book,
-            object : MutableMap<Any, Any> by original {
-                override fun put(
-                    key: Any,
-                    value: Any,
-                ): Any? = throw failure
-            },
-        )
-    }
 }

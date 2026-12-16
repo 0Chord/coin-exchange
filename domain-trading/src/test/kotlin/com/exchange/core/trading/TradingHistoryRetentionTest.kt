@@ -377,8 +377,8 @@ class TradingHistoryRetentionTest {
             assertTrue(state.isBlocked)
             assertEquals(1L, backend.lastOrdinal)
             assertEquals(0L, backend.durableOrdinal)
-            assertEquals(1, retainedCollectionSize(state, "admission", "historyBatches"))
-            assertEquals(1, retainedMapSize(state, "admission", "preparations"))
+            assertEquals(1, admissionHistoryBuffer(admissionBook(state)).size)
+            assertEquals(1, admissionLedger(admissionBook(state)).preparationCount)
         }
     }
 
@@ -577,7 +577,7 @@ class TradingHistoryRetentionTest {
         owner: String,
         field: String,
     ): Any {
-        val target = if (owner == "admission") admissionBook(state) else TradingStateFailureTestSupport.read(state, owner)
+        val target = TradingStateFailureTestSupport.read(state, owner)
         return TradingStateFailureTestSupport.read(target, field)
     }
 }

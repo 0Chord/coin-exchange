@@ -638,7 +638,7 @@ class DevelopmentFundingAdapterTest {
             val fixture = fixture()
             sendBytes(fixture, commands.encode(command()), null)
             val order = admissionCommand().let { it.copy(order = it.order.copy(userId = UserId("U1"))) }
-            if (failDuringWrite) failOnWrite(fixture.state, "records", IllegalStateException("주문 저장 실패"))
+            if (failDuringWrite) TradingStateTestAccess.failOnOrderWrite(fixture.state, IllegalStateException("주문 저장 실패"))
             val bad = if (failDuringWrite) order else order.copy(ledgerTransactionId = "")
 
             val fatal = assertFailsWith<AgentTerminationException> { sendBytes(fixture, AdmissionCommandCodec().encode(bad)) }
@@ -826,7 +826,8 @@ class DevelopmentFundingAdapterTest {
     fun `반영 중 Exception과 Error는 blocked 상태의 정상 snapshot을 읽지 않고 중단한다`() {
         listOf(IllegalStateException("쓰기 실패"), AssertionError("쓰기 Error")).forEach { failure ->
             val fixture = fixture()
-            failOnPreparationWrite(fixture.state, failure)
+            val admission = TradingStateTestAccess.admissionOwner(fixture.state)
+            TradingStateTestAccess.failOnPreparationWrite(admission, failure)
 
             val fatal = assertFailsWith<AgentTerminationException> { send(fixture, command()) }
 
@@ -998,31 +999,4 @@ class DevelopmentFundingAdapterTest {
     )
 
     private fun <T : Any> matchedEq(value: T): T = eq(value) ?: value
-
-    /** 기존 코어 오류 검증처럼 실제 쓰기 한 지점만 실패시킨다. */
-    private fun failOnPreparationWrite(
-        state: TradingState,
-        failure: Throwable,
-    ) = failOnWrite(state, "preparations", failure)
-
-    private fun failOnWrite(
-        state: TradingState,
-        fieldName: String,
-        failure: Throwable,
-    ) {
-        val admission = state.admissionOwnerForTest().admissionBookForTest()
-        val field = admission.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
-
-        @Suppress("UNCHECKED_CAST")
-        val original = field.get(admission) as MutableMap<Any, Any>
-        field.set(
-            admission,
-            object : MutableMap<Any, Any> by original {
-                override fun put(
-                    key: Any,
-                    value: Any,
-                ): Any? = throw failure
-            },
-        )
-    }
 }
