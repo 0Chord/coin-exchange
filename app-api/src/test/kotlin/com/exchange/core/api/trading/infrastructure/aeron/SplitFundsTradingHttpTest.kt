@@ -7,6 +7,7 @@ import com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher
 import com.exchange.core.api.marketdata.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.api.trading.application.CandleQueryUseCase
 import com.exchange.core.api.trading.application.model.OrderQueryCode
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryStatus
@@ -472,6 +473,47 @@ class SplitFundsTradingHttpTest {
                 "--exchange.order-query.supported-markets=BTC-USDT",
                 *extraArgs,
             )
+
+    @Test
+    fun `공개 WAS는 잘못된 Redis 가격을 HTTP와 구독에 노출하지 않고 다음 정상 호가로 복구한다`() {
+        MarketDataRedis().use { redis ->
+            redis.start()
+            val redisUrl = "redis://${redis.host}:${redis.getMappedPort(6379)}/0"
+            val jdbcAttempts = AtomicInteger()
+            val key = "exchange:market-data:v1:${lineage.high}:${lineage.low}:BTC-USDT"
+
+            fun publish(
+                channel: String,
+                value: String,
+            ) {
+                val reply = redis.execInContainer("redis-cli", "SET", "$key:$channel", value)
+                assertEquals("OK", reply.stdout.trim(), reply.stderr)
+            }
+
+            val book = """"code":"ORDER_BOOK_FOUND","marketId":"BTC-USDT","asOfMatchingResultSequence":42"""
+            val ticker = """"code":"LATEST_SETTLED_TRADE","marketId":"BTC-USDT","asOfSettlementResultSequence":42"""
+            publish("book", """{$book,"bids":[{"price":-1,"quantity":"1"}],"asks":[]}""")
+            publish("ticker", """{$ticker,"trade":{"price":-1,"quantity":1,"settledAt":"2026-10-01T00:00:00Z"}}""")
+            publicMarketDataWas(redisUrl, jdbcAttempts).use { context ->
+                val url = wasUrl(context)
+                HttpClient.newHttpClient().use { http ->
+                    val request = HttpRequest.newBuilder(URI.create("$url/api/trading/v3/markets/BTC-USDT/order-book")).GET().build()
+                    val orders = http.send(request, HttpResponse.BodyHandlers.ofString())
+                    for (response in listOf(orders, getLatestSettledTrade(http, url))) {
+                        assertEquals(503, response.statusCode(), response.body())
+                        assertEquals("QUERY_INCONSISTENT", json.readTree(response.body()).path("code").asString())
+                    }
+                    MarketDataSocketProbe(http, url, json).use { socket ->
+                        socket.subscribe("s1")
+                        assertMarketDataStatus(socket, "s1", "orderBook", "inconsistent")
+                        publish("book", """{$book,"bids":[],"asks":[{"price":100,"quantity":"2"}]}""")
+                        assertWebSocketBook(http, url, socket, through = 42, askQuantity = 2)
+                    }
+                }
+            }
+            assertEquals(0, jdbcAttempts.get())
+        }
+    }
 
     @Test
     fun `Redis 시세는 만료된 지연 쓰기와 손상된 값에서 복구한다`() {
@@ -3884,7 +3926,13 @@ class SplitFundsTradingHttpTest {
                 actualStore.set(store)
                 object : OrderQueryFeedStore by store {
                     // 이 시험은 한 정산 결과의 커밋 전후를 직접 관측한다.
-                    override fun applySettlementPage(facts: List<SettlementFact>): Long = facts.map(::applySettlement).last()
+                    override fun applySettlementPage(
+                        facts: List<SettlementFact>,
+                        expected: ArchiveWritePosition?,
+                    ): Long {
+                        check(expected == null)
+                        return facts.map(::applySettlement).last()
+                    }
 
                     override fun applySettlement(fact: SettlementFact): Long {
                         val through = store.applySettlement(fact)
@@ -4160,7 +4208,13 @@ class SplitFundsTradingHttpTest {
             queryWas(harness, decorate = { store ->
                 object : OrderQueryFeedStore by store {
                     // 이 시험은 한 정산 결과의 커밋 전후를 직접 관측한다.
-                    override fun applySettlementPage(facts: List<SettlementFact>): Long = facts.map(::applySettlement).last()
+                    override fun applySettlementPage(
+                        facts: List<SettlementFact>,
+                        expected: ArchiveWritePosition?,
+                    ): Long {
+                        check(expected == null)
+                        return facts.map(::applySettlement).last()
+                    }
 
                     override fun applySettlement(fact: SettlementFact): Long {
                         // 매칭 및 자금 반영 뒤, 실제 PostgreSQL 트랜잭션 시작 전에 정산 저장만 기다린다.
@@ -5907,6 +5961,32 @@ class SplitFundsTradingHttpTest {
     }
 
     @Test
+    fun `빈 생성을 지연해도 실시간 복구 대사가 끝나면 HTTP 주문을 받는다`() {
+        withTradingNodes("query-test", persistSettlements = true) { harness ->
+            val rotate = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Rotate(UserId("seller"), 0, 0))
+            assertEquals("ISSUED", harness.funds.request(rotate).code)
+            val arguments = wasArguments(harness, queryEnabled = true, requireRecoveryReady = true)
+            SpringApplicationBuilder(ExchangeCoreApplication::class.java)
+                .run(*arguments, "--spring.main.lazy-initialization=true")
+                .use { context ->
+                    HttpClient.newHttpClient().use { http ->
+                        val url = wasUrl(context)
+                        var response = postRecoverySell(http, url)
+                        await("실시간 대사 뒤 주문 접수", { response.body() }) {
+                            if (response.statusCode() == 503) {
+                                assertEquals("RECOVERY_IN_PROGRESS", json.readTree(response.body()).path("reason").asString())
+                                response = postRecoverySell(http, url)
+                            }
+                            response.statusCode() != 503
+                        }
+                        assertEquals(202, response.statusCode(), response.body())
+                        assertEquals(1L, json.readTree(response.body()).path("admissionSequence").longValue())
+                    }
+                }
+        }
+    }
+
+    @Test
     fun `복구 보호에는 수집기가 필요하고 원본이 복구를 지원하지 않으면 HTTP 주문을 막는다`() {
         withTradingNodes("query-test") { harness ->
             val failure =
@@ -6182,9 +6262,10 @@ class SplitFundsTradingHttpTest {
                         matching: Map<String, OrderQuerySourceBounds>,
                         financial: Map<String, Long>,
                         expectedBeforeRead: OrderQueryFeedProgress?,
+                        expected: ArchiveWritePosition?,
                     ): OrderQueryFeedProgress {
                         sourcesVerified.set(true)
-                        return actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                        return actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                     }
 
                     override fun block(reason: String) {
@@ -6240,9 +6321,10 @@ class SplitFundsTradingHttpTest {
                         matching: Map<String, OrderQuerySourceBounds>,
                         financial: Map<String, Long>,
                         expectedBeforeRead: OrderQueryFeedProgress?,
+                        expected: ArchiveWritePosition?,
                     ): OrderQueryFeedProgress {
                         sourcesVerified.set(true)
-                        return actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                        return actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                     }
 
                     override fun block(reason: String) {
@@ -6455,8 +6537,9 @@ class SplitFundsTradingHttpTest {
                             matching: Map<String, OrderQuerySourceBounds>,
                             financial: Map<String, Long>,
                             expectedBeforeRead: OrderQueryFeedProgress?,
+                            expected: ArchiveWritePosition?,
                         ): OrderQueryFeedProgress {
-                            val checked = actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                            val checked = actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                             if (admission.issued == 1L && checked.admissionThrough == 0L) armed.set(true)
                             return checked
                         }
@@ -7039,9 +7122,10 @@ class SplitFundsTradingHttpTest {
                         matching: Map<String, OrderQuerySourceBounds>,
                         financial: Map<String, Long>,
                         expectedBeforeRead: OrderQueryFeedProgress?,
+                        expected: ArchiveWritePosition?,
                     ): OrderQueryFeedProgress {
                         if (pauseOnce.compareAndSet(true, false)) beforeSourceRead.pause()
-                        return actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                        return actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                     }
                 }
             }).use { context ->

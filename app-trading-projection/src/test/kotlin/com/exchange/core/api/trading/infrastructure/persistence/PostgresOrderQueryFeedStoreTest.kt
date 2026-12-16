@@ -10,6 +10,7 @@ import com.exchange.core.api.trading.application.OrderQueryUseCaseImpl
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.OrderQueryFreshness
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryMarketActivation
 import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
@@ -21,6 +22,7 @@ import com.exchange.core.api.trading.application.model.fill.OrderFillSettlementS
 import com.exchange.core.api.trading.application.model.order.OrderQueryFinancialStatus
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.model.order.OrderQueryOrderState
+import com.exchange.core.api.trading.application.port.ArchivePositionRegressedException
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
 import com.exchange.core.api.trading.application.port.OrderQueryOriginsPendingException
@@ -558,6 +560,75 @@ class PostgresOrderQueryFeedStoreTest {
         )
         assertContentEquals(f.resultBytes(partial), f.raw("MATCHING", f.a.market.marketId.value, 2))
         assertContentEquals(f.admissionBytes(maker), f.raw("ADMISSION", "funds", 1))
+    }
+
+    @Test
+    fun `Archive 페이지를 잠근 시점에 어느 한 원본이라도 후퇴하면 해당 페이지 전체를 보류한다`() {
+        val source = "a".repeat(64)
+        val f = fixture(sourceIdentity = source, settlementEnabled = true)
+        val first = f.input(1, side = Side.SELL)
+        val market = first.order.marketId.value
+        val result = assertNotNull(f.owner.apply(first).result)
+        val admission = listOf(first to f.admissionBytes(first))
+        val matching = listOf(result to f.resultBytes(result))
+        val settlement = listOf(f.settlement(result))
+        val ledger = listOf(f.ledgerBatch(1))
+
+        fun saved() = ArchiveWritePosition(source, f.feed.progress(), f.feed.ledgerThrough())
+
+        val empty = saved()
+        assertFailsWith<ArchivePositionRegressedException> {
+            f.feed.applyAdmissionPage(admission, empty.copy(admissions = 1))
+        }
+        assertEquals(empty, saved())
+        f.feed.applyAdmissionPage(admission, empty)
+        val admitted = saved()
+        assertFailsWith<ArchivePositionRegressedException> {
+            f.feed.applyMatchingPage(matching, admitted.copy(matches = admitted.matches + (market to 1L)))
+        }
+        assertEquals(admitted, saved())
+        f.feed.applyMatchingPage(matching, admitted)
+        val matched = saved()
+        assertFailsWith<ArchivePositionRegressedException> {
+            f.feed.applySettlementPage(settlement, matched.copy(ledger = 1))
+        }
+        assertEquals(matched, saved())
+        f.feed.applySettlementPage(settlement, matched)
+        val settled = saved()
+        assertFailsWith<ArchivePositionRegressedException> {
+            f.feed.applyFinancialPage(1, f.watermark(1), settled.copy(settlements = settled.settlements + (market to 2L)))
+        }
+        assertEquals(settled, saved())
+        f.feed.applyFinancialPage(1, f.watermark(1), settled)
+        val applied = saved()
+        assertFailsWith<ArchivePositionRegressedException> {
+            f.feed.applyArchiveLedgerPage(ledger, applied.copy(financial = applied.financial + (market to 2L)))
+        }
+        assertEquals(applied, saved())
+        assertEquals(1L, f.feed.applyArchiveLedgerPage(ledger, applied))
+    }
+
+    @Test
+    fun `앞서간 수집기가 있으면 같은 페이지의 재전송은 허용하되 대사는 최신 위치에서 다시 한다`() {
+        val source = "a".repeat(64)
+        val f = fixture(sourceIdentity = source, settlementEnabled = true)
+        val first = f.input(1, side = Side.SELL)
+        val admission = listOf(first to f.admissionBytes(first))
+        val before = f.feed.progress()
+        val previous = ArchiveWritePosition(source, before, 0)
+        val matching = f.streams.mapValues { bounds(0) }
+        f.admit(first)
+        val admitted = f.feed.progress()
+        f.feed.applyAdmissionPage(admission, previous)
+        assertEquals(admitted, f.feed.progress())
+        assertFailsWith<OrderQueryUnavailableException> {
+            f.feed.verifySources(bounds(1), matching, expectedBeforeRead = before, expected = previous)
+        }
+        assertEquals(admitted, f.feed.progress())
+        val current = ArchiveWritePosition(source, admitted, 0)
+        val verified = f.feed.verifySources(bounds(1), matching, expectedBeforeRead = admitted, expected = current)
+        assertEquals(OrderQueryLifecycle.READY, verified.lifecycle)
+        assertEquals(1L, f.receiptCount("ADMISSION", 1))
     }
 
     @Test

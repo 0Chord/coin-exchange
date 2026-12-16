@@ -491,6 +491,20 @@ class GtcServerRestartTest {
                 assertEquals(returned.ledger, latestRows.ledger.dropLast(1))
 
                 val beforeBlocked = readProgress(cluster)
+                holdProjectionVerification(jdbc) {
+                    resumed.awaitAdmissionUnavailable(buy.body)
+                    val response = resumed.postCancellationAsync(later.id, user = "later-buyer", sequence = 2).get(15, TimeUnit.SECONDS)
+                    cluster.recordHttp(response)
+                    assertEquals(503, response.statusCode(), response.body())
+                    assertEquals("NOT_SUBMITTED", json.readTree(response.body()).path("status").asString())
+                    assertEquals(beforeBlocked, readProgress(cluster))
+                    assertEquals(latestRows, readDatabase(jdbc))
+                }
+                resumed.awaitOrder(later, "RESTING", filled = 0, remaining = 1, resultSequence = 4)
+                resumed.awaitAdmissionReady(buy.body)
+                assertEquals(beforeBlocked, readProgress(cluster))
+                assertEquals(latestRows, readDatabase(jdbc))
+
                 external.withExternalCapacityPressure {
                     resumed.awaitAdmissionUnavailable(buy.body)
                     val limited =
@@ -583,6 +597,35 @@ class GtcServerRestartTest {
             ArchiveRecoveryProof(archive, matchingSettings.role, matchingSettings.configuration)
         }
         assertTrue(Files.isRegularFile(verified.resolve("cluster/recording.log")))
+    }
+
+    private fun holdProjectionVerification(
+        jdbc: JdbcTemplate,
+        checkBlocked: () -> Unit,
+    ) {
+        jdbc.execute(
+            """
+            create function order_query.hold_verification() returns trigger language plpgsql as '
+            begin
+                raise exception ''projection verification is paused'' using errcode = ''57014'';
+            end';
+            """.trimIndent(),
+        )
+        try {
+            jdbc.execute(
+                """
+                create trigger hold_verification before update of lifecycle on order_query.query_progress
+                for each row when (old.lifecycle = 'INITIALIZING' and new.lifecycle = 'READY')
+                execute function order_query.hold_verification()
+                """.trimIndent(),
+            )
+            val sql = "update order_query.query_progress set lifecycle = 'INITIALIZING' where namespace = ? and lifecycle = 'READY'"
+            assertEquals(1, jdbc.update(sql, NAMESPACE))
+            checkBlocked()
+        } finally {
+            jdbc.execute("drop trigger if exists hold_verification on order_query.query_progress")
+            jdbc.execute("drop function order_query.hold_verification()")
+        }
     }
 
     private fun awaitDatabaseAheadBlock(jdbc: JdbcTemplate) {
@@ -1480,6 +1523,8 @@ class GtcServerRestartTest {
         }
 
         fun awaitAdmissionUnavailable(duplicateBody: String) = awaitDuplicateStatus(duplicateBody, expected = 503)
+
+        fun awaitAdmissionReady(duplicateBody: String) = awaitDuplicateStatus(duplicateBody, expected = 202)
 
         private fun awaitDuplicateStatus(
             body: String,

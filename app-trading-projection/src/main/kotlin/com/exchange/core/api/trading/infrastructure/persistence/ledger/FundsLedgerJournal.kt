@@ -1,9 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.persistence.ledger
 
 import com.exchange.core.api.ledger.stream.application.port.MAX_LEDGER_PAGE_ENTRIES
+import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
+import com.exchange.core.api.trading.infrastructure.persistence.query.LockedArchiveFeed
 import com.exchange.core.api.trading.infrastructure.persistence.query.OrderQueryDatabase
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.reconciliation.LedgerReconciliation
@@ -80,11 +83,15 @@ internal class FundsLedgerJournal(
 
     fun applyLedgerPage(batches: List<FundsLedgerBatch>): Long = applyLedgerPage(batches, archive = false)
 
-    fun applyArchiveLedgerPage(batches: List<FundsLedgerBatch>): Long = applyLedgerPage(batches, archive = true)
+    fun applyArchiveLedgerPage(
+        batches: List<FundsLedgerBatch>,
+        expected: ArchiveWritePosition?,
+    ): Long = applyLedgerPage(batches, archive = true, expected = expected)
 
     private fun applyLedgerPage(
         batches: List<FundsLedgerBatch>,
         archive: Boolean,
+        expected: ArchiveWritePosition? = null,
     ): Long {
         require(batches.size in 1..MAX_LEDGER_PAGE_ENTRIES)
         require(batches.sumOf { it.canonicalBytes } <= FundsLedgerRecovery.MAX_RETAINED_BYTES)
@@ -94,9 +101,16 @@ internal class FundsLedgerJournal(
         validateLedgerPageContents(batches)
 
         return query.withTransaction {
-            query.lockedProgress()
+            val locked = query.lockedProgress()
+            val kafkaOwner =
+                if (expected == null) {
+                    kafkaOwnsLedger()
+                } else {
+                    require(query.sourceLifecycle(locked.lifecycle) != OrderQueryLifecycle.BLOCKED)
+                    LockedArchiveFeed.read(jdbc, query.namespaceKey, locked, expected).kafkaOwnsLedger
+                }
             val head = readLedgerHead()
-            if (kafkaOwnsLedger()) {
+            if (kafkaOwner) {
                 if (!archive) throw OrderQueryWriteConflictException("Kafka가 이 원장을 쓰고 있다")
                 if (batches.first().sequence - 1L > head.sequence) {
                     throw ledgerIncomplete("확인할 PostgreSQL 원장 순번이 Archive 원장 페이지보다 뒤에 있다")

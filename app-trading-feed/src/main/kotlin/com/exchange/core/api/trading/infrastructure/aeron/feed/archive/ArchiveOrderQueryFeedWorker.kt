@@ -1,9 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron.feed.archive
 
+import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
 import com.exchange.core.api.trading.application.model.balance.BalanceQueryCode
 import com.exchange.core.api.trading.application.model.balance.BalanceSourceStatus
 import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
+import com.exchange.core.api.trading.application.port.ArchivePositionRegressedException
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
@@ -11,6 +13,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictExc
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveContinuityException
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ProjectionBlockWriter
 import com.exchange.core.api.trading.infrastructure.aeron.feed.QueryMarketActivation
 import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryCut
 import com.exchange.core.trading.request.topology.ClusterLineage
@@ -29,16 +32,18 @@ class ArchiveOrderQueryFeedWorker(
     private val protection: ProjectionProtection? = null,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
+    private val blockWriter = ProjectionBlockWriter(store, running)
     private val logger = LoggerFactory.getLogger(javaClass)
     private val thread: Thread
     private val projection =
         ArchiveProjectionCursor(configuration, fundsSource, matchingSources, protection != null, ::checkRunning, logger)
-    private val writer = ArchiveProjectionWriter(store, projection, ::checkRunning, configuration)
+    private val writer = ArchiveProjectionWriter(store, projection, ::checkRunning, configuration, consumerId)
     private val verifier = ArchiveCatchUpVerifier(store, projection, protection, ::checkRunning)
     private val balances = ArchiveBalanceProjector(applyBalances, protection, ::checkRunning, logger)
     val balanceStatus: BalanceSourceStatus get() = balances.balanceStatus
     private var initialized = false
     private var verified = false
+    private var rewindRequired = false
 
     @Volatile
     var verifiedConfigurationVersion: Long? = null
@@ -118,20 +123,30 @@ class ArchiveOrderQueryFeedWorker(
             return
         }
         val progress = store.progress()
+        if (progress.lifecycle == OrderQueryLifecycle.BLOCKED) {
+            throw OrderQueryInconsistentException("조회 DB가 이미 차단됐습니다")
+        }
+        if (verified && progress.lifecycle == OrderQueryLifecycle.INITIALIZING) {
+            verified = false
+            verifiedConfigurationVersion = null
+            balances.balanceStatus = BalanceSourceStatus()
+            protection?.suspendOrders(OrderQueryRecoveryFailure.DB_UNAVAILABLE)
+        }
         val durable = writer.savedSequences(progress)
         verifier.requireWithinCut(cut, durable)
-        if (durable.wentBackFrom(writer.saved)) {
+        if (rewindRequired || durable.wentBackFrom(writer.saved)) {
             checkRunning()
             balances.balanceStatus = BalanceSourceStatus()
             protection?.suspendOrders(OrderQueryRecoveryFailure.DB_UNAVAILABLE)
             store.suspendProjection()
             rewind()
+            rewindRequired = false
             verified = false
         }
         writer.saved = durable
         val advanced = collect(cut)
         if (!verified) {
-            verified = verifier.verify(cut)
+            verified = verifier.verify(cut, writer.saved)
             if (verified) verifiedConfigurationVersion = projection.targetVersion
         }
         val balancesAdvanced = balances.projectBalances()
@@ -160,25 +175,22 @@ class ArchiveOrderQueryFeedWorker(
         verifiedConfigurationVersion = null
         balances.balanceStatus = BalanceSourceStatus(error = BalanceQueryCode.QUERY_UNAVAILABLE)
         protection?.suspendOrders(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE)
+        if (failure is ArchivePositionRegressedException) {
+            rewindRequired = true
+            return true
+        }
         val brokenActivationHistory = configuration.previousConfiguration != null && failure is SplitArchiveContinuityException
         if (brokenActivationHistory || failure is IllegalArgumentException || failure is OrderQueryWriteConflictException ||
             failure is OrderQueryInconsistentException || failure is OrderQueryLedgerException
         ) {
-            val restored = runCatching { writer.savedSequences(store.progress()) }.getOrNull()
+            val alreadyBlocked = runCatching { store.progress().lifecycle == OrderQueryLifecycle.BLOCKED }.getOrDefault(false)
             if (!running.get()) return false
-            if (restored != null && restored.wentBackFrom(writer.saved)) {
-                runCatching { store.suspendProjection() }
-                rewind()
-                writer.saved = restored
-                verified = false
-                return true
-            }
             configurationVerificationFailed = true
             balances.balanceStatus = BalanceSourceStatus(error = BalanceQueryCode.QUERY_INCONSISTENT)
-            if (initialized || configuration.previousConfiguration == null) {
-                runCatching { store.block(failure.message ?: "Archive 조회 원본 불일치") }
-            }
             logger.error("Archive 조회 반영을 중단합니다", failure)
+            if (!alreadyBlocked && (initialized || configuration.previousConfiguration == null)) {
+                blockWriter.persist(failure.message ?: "Archive 조회 원본 불일치")
+            }
             return false
         }
         if (verified) runCatching { store.suspendProjection() }

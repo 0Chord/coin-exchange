@@ -1,8 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.aeron.feed.archive
 
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
 import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
+import com.exchange.core.api.trading.application.port.ArchivePositionRegressedException
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
+import com.exchange.core.api.trading.application.port.OrderQueryLedgerException
 import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecoveryOrder
 import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryCut
 import com.exchange.core.ledger.balance.Balance
@@ -18,7 +22,7 @@ internal class ArchiveCatchUpVerifier(
 ) {
     fun requireWithinCut(
         cut: SplitRemoteRecoveryCut?,
-        durable: StoredProjectionPositions,
+        durable: ArchiveWritePosition,
     ) {
         if (cut != null) {
             val protected = cut.progress
@@ -31,7 +35,10 @@ internal class ArchiveCatchUpVerifier(
         }
     }
 
-    fun verify(cut: SplitRemoteRecoveryCut?): Boolean {
+    fun verify(
+        cut: SplitRemoteRecoveryCut?,
+        saved: ArchiveWritePosition,
+    ): Boolean {
         val financeMayLag = protection == null && projection.waitingForKafkaLedger
         if (!projection.queryCaughtUp || (!projection.financeCaughtUp && !financeMayLag)) return false
         val ordersSettled = protection == null || protectedOrdersSettled()
@@ -43,10 +50,13 @@ internal class ArchiveCatchUpVerifier(
                     projection.ledgerThrough == protected.ledger,
             ) { "Archive의 업무 진행 위치와 외부 복원 범위가 다릅니다" }
         }
-        return ordersSettled && verifyCatchUp(financeMayLag)
+        return ordersSettled && verifyCatchUp(financeMayLag, saved)
     }
 
-    private fun verifyCatchUp(financeMayLag: Boolean): Boolean {
+    private fun verifyCatchUp(
+        financeMayLag: Boolean,
+        saved: ArchiveWritePosition,
+    ): Boolean {
         checkRunning()
         val progress = store.progress()
         require(progress.lifecycle != OrderQueryLifecycle.BLOCKED)
@@ -54,6 +64,8 @@ internal class ArchiveCatchUpVerifier(
         val settled = projection.matchingHeads.mapValues { (_, head) -> head.settled }
         checkRunning()
         val storedLedger = store.ledgerThrough()
+        val beforeVerify = ArchiveWritePosition(saved.sourceIdentity, progress, storedLedger)
+        if (beforeVerify.wentBackFrom(saved)) throw ArchivePositionRegressedException()
         val databaseAhead =
             projection.matchingHeads.any { (market, head) ->
                 progress.matchingThrough.getValue(market) > head.matched ||
@@ -70,8 +82,7 @@ internal class ArchiveCatchUpVerifier(
             )
         }
         checkRunning()
-        store.verifyLedgerPrefix(storedLedger)
-        if (protection != null) reconcileProtectedLedger()
+        verifyLedger(storedLedger)
         checkRunning()
         val verified =
             store.verifySources(
@@ -79,8 +90,21 @@ internal class ArchiveCatchUpVerifier(
                 matched.mapValues { (_, through) -> OrderQuerySourceBounds(through, 0, completeFromGenesis = true) },
                 settled,
                 progress,
+                beforeVerify,
             )
         return verified.lifecycle == OrderQueryLifecycle.READY
+    }
+
+    private fun verifyLedger(storedLedger: Long) {
+        try {
+            store.verifyLedgerPrefix(storedLedger)
+            if (protection != null) reconcileProtectedLedger()
+        } catch (error: OrderQueryLedgerException) {
+            if (error.reason == OrderQueryRecoveryFailure.LEDGER_INCOMPLETE && store.ledgerThrough() < storedLedger) {
+                throw ArchivePositionRegressedException(error)
+            }
+            throw error
+        }
     }
 
     private fun protectedOrdersSettled(): Boolean {

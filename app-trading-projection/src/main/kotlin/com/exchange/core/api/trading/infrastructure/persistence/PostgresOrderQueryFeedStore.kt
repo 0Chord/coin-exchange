@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.persistence
 
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.model.feed.OrderQueryMarketActivation
 import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
@@ -72,32 +73,43 @@ class PostgresOrderQueryFeedStore(
         matching: Map<String, OrderQuerySourceBounds>,
         financial: Map<String, Long>,
         expectedBeforeRead: OrderQueryFeedProgress?,
-    ): OrderQueryFeedProgress = session.verifySources(admission, matching, financial, expectedBeforeRead)
+        expected: ArchiveWritePosition?,
+    ): OrderQueryFeedProgress = session.verifySources(admission, matching, financial, expectedBeforeRead, expected)
 
     override fun applyAdmission(
         fact: FundsOrderDispatch,
         canonicalPayload: ByteArray,
     ): Long = sources.applyAdmission(fact, canonicalPayload)
 
-    override fun applyAdmissionPage(facts: List<Pair<FundsOrderDispatch, ByteArray>>) = sources.applyAdmissionPage(facts)
+    override fun applyAdmissionPage(
+        facts: List<Pair<FundsOrderDispatch, ByteArray>>,
+        expected: ArchiveWritePosition?,
+    ) = sources.applyAdmissionPage(facts, expected)
 
     override fun applyMatching(
         fact: MatchingResultEnvelope,
         canonicalPayload: ByteArray,
     ): Long = sources.applyMatching(fact, canonicalPayload)
 
-    override fun applyMatchingPage(facts: List<Pair<MatchingResultEnvelope, ByteArray>>) = sources.applyMatchingPage(facts)
+    override fun applyMatchingPage(
+        facts: List<Pair<MatchingResultEnvelope, ByteArray>>,
+        expected: ArchiveWritePosition?,
+    ) = sources.applyMatchingPage(facts, expected)
 
     override fun applyFinancial(watermark: MatchingFundsSettledAck): Long = financialProgress.applyFinancial(watermark)
 
     override fun applyFinancialPage(
         firstSequence: Long,
         watermark: MatchingFundsSettledAck,
-    ): Long = financialProgress.applyFinancialPage(firstSequence, watermark)
+        expected: ArchiveWritePosition?,
+    ): Long = financialProgress.applyFinancialPage(firstSequence, watermark, expected)
 
     override fun applySettlement(fact: SettlementFact): Long = settlements.applySettlement(fact)
 
-    override fun applySettlementPage(facts: List<SettlementFact>): Long = settlements.applySettlementPage(facts)
+    override fun applySettlementPage(
+        facts: List<SettlementFact>,
+        expected: ArchiveWritePosition?,
+    ): Long = settlements.applySettlementPage(facts, expected)
 
     override fun ledgerThrough(): Long = ledger.ledgerThrough()
 
@@ -105,7 +117,10 @@ class PostgresOrderQueryFeedStore(
 
     override fun applyLedgerPage(batches: List<FundsLedgerBatch>): Long = ledger.applyLedgerPage(batches)
 
-    override fun applyArchiveLedgerPage(batches: List<FundsLedgerBatch>): Long = ledger.applyArchiveLedgerPage(batches)
+    override fun applyArchiveLedgerPage(
+        batches: List<FundsLedgerBatch>,
+        expected: ArchiveWritePosition?,
+    ): Long = ledger.applyArchiveLedgerPage(batches, expected)
 
     override fun reconcileLedger(
         scope: LedgerReconciliationScope,

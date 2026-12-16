@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron.feed.archive
 
 import com.exchange.core.api.ledger.stream.application.port.MAX_LEDGER_PAGE_ENTRIES
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.MAX_SETTLEMENT_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_BYTES
@@ -20,10 +21,12 @@ internal class ArchiveProjectionWriter(
     private val projection: ArchiveProjectionCursor,
     private val checkRunning: () -> Unit,
     configuration: SplitTradingConfiguration,
+    consumerId: String,
 ) {
     private val codec = OrderQuerySourceCodec(configuration.inputContractVersion)
     private val emptyPositions = projection.contexts.keys.associateWith { 0L }
-    var saved = StoredProjectionPositions(0L, emptyPositions, emptyPositions, emptyPositions, 0L)
+    private val sourceIdentity = configuration.topologySha256
+    var saved = ArchiveWritePosition(sourceIdentity, consumerId, 0, 0, emptyPositions, emptyPositions, emptyPositions, 0)
 
     fun writeFunding() {
         writeAdmissions()
@@ -34,12 +37,7 @@ internal class ArchiveProjectionWriter(
         while (projection.admissions.isNotEmpty()) {
             checkRunning()
             val page = sourcePage(projection.admissions, encode = { codec.admissionBytes(0, it) })
-            if (page.size == 1) {
-                val (fact, payload) = page.single()
-                store.applyAdmission(fact, payload)
-            } else {
-                store.applyAdmissionPage(page)
-            }
+            store.applyAdmissionPage(page, saved)
             saved = saved.copy(admissions = maxOf(saved.admissions, page.last().first.admissionSequence))
             repeat(page.size) { projection.admissions.removeFirst() }
         }
@@ -56,7 +54,7 @@ internal class ArchiveProjectionWriter(
                 remainingBytes -= batch.canonicalBytes
             }
             require(page.isNotEmpty()) { "Archive 원장 분개가 DB 쓰기 한도를 초과했습니다" }
-            val through = store.applyArchiveLedgerPage(page)
+            val through = store.applyArchiveLedgerPage(page, saved)
             saved = saved.copy(ledger = maxOf(saved.ledger, through))
             while (projection.ledger.isNotEmpty() && projection.ledger.first().sequence <= through) projection.ledger.removeFirst()
             projection.waitingForKafkaLedger = through < page.last().sequence
@@ -83,12 +81,7 @@ internal class ArchiveProjectionWriter(
                         fact.effects.all { it.origin.admissionSequence <= saved.admissions }
                 }
             if (page.isEmpty()) break
-            if (page.size == 1) {
-                val (fact, payload) = page.single()
-                store.applyMatching(fact, payload)
-            } else {
-                store.applyMatchingPage(page)
-            }
+            store.applyMatchingPage(page, saved)
             val through = maxOf(saved.matches.getValue(market), page.last().first.resultSequence)
             saved = saved.copy(matches = saved.matches + (market to through))
             repeat(page.size) { head.results.removeFirst() }
@@ -121,13 +114,13 @@ internal class ArchiveProjectionWriter(
 
             checkRunning()
             val last = page.last().resultSequence
-            val stored = if (page.size == 1) store.applySettlement(page.first()) else store.applySettlementPage(page)
+            val stored = store.applySettlementPage(page, saved)
             check(stored == last)
             saved = saved.copy(settlements = saved.settlements + (market to maxOf(saved.settlements.getValue(market), stored)))
 
             checkRunning()
             val watermark = MatchingFundsSettledAck(projection.streams.getValue(market), last, projection.contexts.getValue(market))
-            if (page.size == 1) store.applyFinancial(watermark) else store.applyFinancialPage(page.first().resultSequence, watermark)
+            store.applyFinancialPage(page.first().resultSequence, watermark, saved)
             saved = saved.copy(financial = saved.financial + (market to maxOf(saved.financial.getValue(market), last)))
             repeat(page.size) { head.settlements.removeFirst() }
         }
@@ -150,14 +143,8 @@ internal class ArchiveProjectionWriter(
         return page
     }
 
-    fun savedSequences(progress: OrderQueryFeedProgress): StoredProjectionPositions {
+    fun savedSequences(progress: OrderQueryFeedProgress): ArchiveWritePosition {
         checkRunning()
-        return StoredProjectionPositions(
-            progress.admissionThrough,
-            progress.matchingThrough,
-            progress.settlementThrough,
-            progress.financialThrough,
-            store.ledgerThrough(),
-        )
+        return ArchiveWritePosition(sourceIdentity, progress, store.ledgerThrough())
     }
 }

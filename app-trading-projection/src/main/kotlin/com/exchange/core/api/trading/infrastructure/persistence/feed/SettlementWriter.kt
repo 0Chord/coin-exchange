@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.persistence.feed
 
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.port.MAX_SETTLEMENT_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
@@ -20,14 +21,17 @@ internal class SettlementWriter(
 ) {
     fun applySettlement(fact: SettlementFact): Long = applySettlementPage(listOf(fact))
 
-    fun applySettlementPage(facts: List<SettlementFact>): Long {
+    fun applySettlementPage(
+        facts: List<SettlementFact>,
+        expected: ArchiveWritePosition? = null,
+    ): Long {
         require(facts.size in 1..MAX_SETTLEMENT_PAGE_ENTRIES)
         require(facts.sumOf { it.canonicalBytes } <= SettlementFact.MAX_CANONICAL_BYTES)
         val stream = facts.first().stream
         val market = stream.marketId.value
         return session.guarded {
             session.query.withTransaction {
-                val current = session.lockedProgress()
+                val current = session.lockedProgress(expected)
                 require(session.active.settlementEnabled && current.lifecycle != OrderQueryLifecycle.BLOCKED)
                 require(stream == session.active.streams[market]) { "settlement source identity changed" }
                 val context = session.active.contexts.getValue(market)

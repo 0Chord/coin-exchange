@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.persistence.feed
 
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_BYTES
 import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_ENTRIES
@@ -21,13 +22,18 @@ internal class OrderSourceWriter(
         canonicalPayload: ByteArray,
     ): Long = session.guarded { session.query.withTransaction { writeAdmission(fact, canonicalPayload) } }
 
-    fun applyAdmissionPage(facts: List<Pair<FundsOrderDispatch, ByteArray>>) = applySourcePage(facts, ::writeAdmission)
+    fun applyAdmissionPage(
+        facts: List<Pair<FundsOrderDispatch, ByteArray>>,
+        expected: ArchiveWritePosition?,
+    ) = applySourcePage(facts, expected, ::writeAdmission)
 
     private fun writeAdmission(
         fact: FundsOrderDispatch,
         canonicalPayload: ByteArray,
+        expected: ArchiveWritePosition? = null,
     ): Long =
         applySource(
+            expected = expected,
             kind = "ADMISSION",
             key = "funds",
             sequence = fact.admissionSequence,
@@ -52,13 +58,18 @@ internal class OrderSourceWriter(
         canonicalPayload: ByteArray,
     ): Long = session.guarded { session.query.withTransaction { writeMatching(fact, canonicalPayload) } }
 
-    fun applyMatchingPage(facts: List<Pair<MatchingResultEnvelope, ByteArray>>) = applySourcePage(facts, ::writeMatching)
+    fun applyMatchingPage(
+        facts: List<Pair<MatchingResultEnvelope, ByteArray>>,
+        expected: ArchiveWritePosition?,
+    ) = applySourcePage(facts, expected, ::writeMatching)
 
     private fun writeMatching(
         fact: MatchingResultEnvelope,
         canonicalPayload: ByteArray,
+        expected: ArchiveWritePosition? = null,
     ): Long =
         applySource(
+            expected = expected,
             kind = "MATCHING",
             key = fact.stream.marketId.value,
             sequence = fact.resultSequence,
@@ -95,18 +106,24 @@ internal class OrderSourceWriter(
 
     private fun <T> applySourcePage(
         facts: List<Pair<T, ByteArray>>,
-        write: (T, ByteArray) -> Long,
+        expected: ArchiveWritePosition?,
+        write: (T, ByteArray, ArchiveWritePosition?) -> Long,
     ) {
         require(facts.size in 1..MAX_SOURCE_PAGE_ENTRIES)
         require(facts.sumOf { it.second.size.toLong() } <= MAX_SOURCE_PAGE_BYTES)
         session.guarded {
             session.query.withTransaction {
-                for ((fact, payload) in facts) write(fact, payload)
+                var floor = expected
+                for ((fact, payload) in facts) {
+                    write(fact, payload, floor)
+                    floor = null
+                }
             }
         }
     }
 
     private fun applySource(
+        expected: ArchiveWritePosition?,
         kind: String,
         key: String,
         sequence: Long,
@@ -116,7 +133,7 @@ internal class OrderSourceWriter(
     ): Long {
         require(payload.isNotEmpty())
         val retainedPayload = payload.copyOf()
-        val current = session.lockedProgress()
+        val current = session.lockedProgress(expected)
         val sourceParameters =
             session.parameters + mapOf("kind" to kind, "key" to key, "sequence" to sequence, "payload" to retainedPayload)
         val duplicate =

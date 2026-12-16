@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.persistence.feed
 
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.port.MAX_SETTLEMENT_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
@@ -29,12 +30,13 @@ internal class FinancialProgressWriter(
     fun applyFinancialPage(
         firstSequence: Long,
         watermark: MatchingFundsSettledAck,
+        expected: ArchiveWritePosition?,
     ): Long {
         val last = watermark.through
         require(firstSequence > 0 && last >= firstSequence && last - firstSequence < MAX_SETTLEMENT_PAGE_ENTRIES)
         return session.guarded {
             session.query.withTransaction {
-                val current = session.lockedProgress()
+                val current = session.lockedProgress(expected)
                 val market = financialMarket(current, watermark)
                 require(session.active.settlementEnabled)
                 val applied = current.financialThrough.getValue(market)

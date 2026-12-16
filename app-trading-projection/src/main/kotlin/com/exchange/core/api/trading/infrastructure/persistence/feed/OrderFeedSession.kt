@@ -1,10 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.persistence.feed
 
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
 import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
 import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
+import com.exchange.core.api.trading.infrastructure.persistence.query.LockedArchiveFeed
 import com.exchange.core.api.trading.infrastructure.persistence.query.OrderQueryDatabase
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 
@@ -33,11 +35,12 @@ internal class OrderFeedSession(
         matching: Map<String, OrderQuerySourceBounds>,
         financial: Map<String, Long>,
         expectedBeforeRead: OrderQueryFeedProgress?,
+        expected: ArchiveWritePosition?,
     ): OrderQueryFeedProgress =
         guarded {
             val verifiedProgress =
                 query.withTransaction {
-                    val current = lockedProgress()
+                    val current = lockedProgress(expected, verifying = true)
                     if (current.lifecycle == OrderQueryLifecycle.BLOCKED) return@withTransaction current
                     require(matching.keys == active.streams.keys) { "source market assignment changed" }
                     require(financial.isEmpty() || financial.keys == active.streams.keys) { "financial source market assignment changed" }
@@ -86,7 +89,7 @@ internal class OrderFeedSession(
                     query.transitionLifecycle(if (ready) OrderQueryLifecycle.READY else OrderQueryLifecycle.INITIALIZING)
                     lockedProgress()
                 }
-            query.verifySourceReads()
+            if (verifiedProgress.lifecycle == OrderQueryLifecycle.BLOCKED) query.blockSourceReads() else query.verifySourceReads()
             verifiedProgress
         }
 
@@ -105,15 +108,25 @@ internal class OrderFeedSession(
             query.lockedProgress()
             query.transitionLifecycle(OrderQueryLifecycle.BLOCKED)
             jdbc.update(
-                "update order_query.feed_consumer set blocked_reason = :reason where namespace = :namespace",
+                "update order_query.feed_consumer set blocked_reason = :reason where namespace = :namespace and blocked_reason is null",
                 parameters + ("reason" to reason.take(256)),
             )
         }
     }
 
-    fun lockedProgress(): OrderQueryFeedProgress {
+    fun lockedProgress(
+        expected: ArchiveWritePosition? = null,
+        verifying: Boolean = false,
+    ): OrderQueryFeedProgress {
         val active = active
         val progress = query.lockedProgress()
+        if (expected != null) {
+            require(active.consumerId == expected.consumerId && active.streams.keys == expected.matches.keys && active.settlementEnabled)
+            require(query.sourceLifecycle(progress.lifecycle) != OrderQueryLifecycle.BLOCKED)
+            val feed = LockedArchiveFeed.read(jdbc, query.namespaceKey, progress, expected)
+            if (verifying) feed.requireVerifiedPosition(expected)
+            return feed.progress
+        }
         val consumer = consumer()
         require(consumer.id == active.consumerId) { "query consumer identity changed" }
         val streamCursors =

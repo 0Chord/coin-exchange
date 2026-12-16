@@ -1510,6 +1510,46 @@ class SplitTradingClusterAdapterTest {
     }
 
     @Test
+    fun `Archive 원본 모순을 차단하는 DB 쓰기가 실패하면 같은 이유로 재시도하고 원본을 더 읽지 않는다`() {
+        val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        val marketId = market.marketId.value
+        val positions = mapOf(marketId to 0L)
+        val progress = OrderQueryFeedProgress("archive", 0, positions, positions, OrderQueryLifecycle.READY, 0, positions)
+        val store = mock(OrderQueryFeedStore::class.java)
+        `when`(store.progress()).thenReturn(progress)
+        val reason = "확정 사실의 원문 불일치"
+        val attempts = AtomicLong()
+        val blocked = CountDownLatch(1)
+        doAnswer {
+            if (attempts.incrementAndGet() == 1L) throw IllegalStateException("차단 기록 중 DB 장애")
+            blocked.countDown()
+            null
+        }.`when`(store).block(reason)
+
+        val reads = AtomicLong()
+        val funds =
+            SplitArchiveSource { _, _ ->
+                reads.incrementAndGet()
+                throw IllegalArgumentException(reason)
+            }
+        val matching = SplitArchiveSource { _, _ -> error("자금 기록의 불일치 뒤 매칭 원본을 읽었습니다") }
+        ArchiveOrderQueryFeedWorker(
+            store,
+            OrderQueryNamespace(settings.fundsLineage, setOf(marketId)),
+            "archive",
+            settings,
+            funds,
+            mapOf(settings.matchingLineage to matching),
+        ).use { worker ->
+            assertTrue(blocked.await(5, TimeUnit.SECONDS), "차단 기록 시도 횟수 ${attempts.get()}")
+            assertTrue(worker.configurationVerificationFailed)
+            assertNull(worker.verifiedConfigurationVersion)
+        }
+        assertEquals(2L, attempts.get())
+        assertEquals(1L, reads.get())
+    }
+
+    @Test
     fun `DB 응답 대기 중 종료하면 추가 Archive를 읽지 않고 작업 스레드에서 원본을 닫는다`() {
         val settings = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
         val marketId = market.marketId.value

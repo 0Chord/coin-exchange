@@ -9,6 +9,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.HttpOrd
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Lazy
 import org.springframework.core.env.Environment
 
 @Configuration(proxyBeanMethods = false)
@@ -20,6 +21,7 @@ internal class LiveOrderFeedConfig {
     internal fun liveOrderRecoveryGate(): HttpOrderRecoveryGate = HttpOrderRecoveryGate()
 
     @Bean(destroyMethod = "close")
+    @Lazy(false)
     internal fun orderQueryFeedWorker(
         recoveryGate: HttpOrderRecoveryGate,
         feed: OrderQueryFeedStore,

@@ -29,6 +29,7 @@ class OrderQueryFeedWorker(
     private val matchingIngress: Map<String, String>,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
+    private val blockWriter = ProjectionBlockWriter(store, running)
     private val logger = LoggerFactory.getLogger(javaClass)
     private val thread: Thread
 
@@ -73,7 +74,8 @@ class OrderQueryFeedWorker(
                     failure is IllegalArgumentException || failure is FeedSourceConflict ||
                         failure is OrderQueryInconsistentException || failure is OrderQueryWriteConflictException
                 if (mustBlockProjection) {
-                    persistBlock(failure)
+                    logger.warn("주문 조회 반영 차단: {}", failure.message)
+                    blockWriter.persist(failure.message ?: "query source conflict")
                     break
                 }
                 try {
@@ -101,30 +103,15 @@ class OrderQueryFeedWorker(
         if (recoveryVerdict.status == OrderQueryRecoveryStatus.READY) beginRecovery()
     }
 
-    /** 영구 충돌은 DB 장애 때문에 잊지 않는다. 기록될 때까지 원본 수집도 재개하지 않는다. */
-    private fun persistBlock(failure: Exception) {
-        while (running.get()) {
-            try {
-                store.block(failure.message ?: "query source conflict")
-                logger.warn("주문 조회 반영 차단: {}", failure.message)
-                return
-            } catch (unavailable: Exception) {
-                logger.warn("주문 조회 차단 기록 재시도: {}", unavailable.message)
-                try {
-                    Thread.sleep(250)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return
-                }
-            }
-        }
-    }
-
     private fun collectFromSources() {
         val parent = checkNotNull(settings.runRoot.parent)
         Files.createDirectories(parent)
         val directory = Files.createTempDirectory(parent, "order-query-")
-        try {
+        val cleanup =
+            AutoCloseable {
+                Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+            }
+        cleanup.use {
             MediaDriver
                 .launch(
                     MediaDriver
@@ -132,50 +119,50 @@ class OrderQueryFeedWorker(
                         .aeronDirectoryName(directory.resolve("driver").toString())
                         .dirDeleteOnShutdown(true)
                         .threadingMode(ThreadingMode.SHARED),
-                ).use { driver ->
-                    val clients = linkedMapOf<String, OrderQuerySourceClient>()
-
-                    fun client(ingress: String): OrderQuerySourceClient =
-                        clients.getOrPut(ingress) {
-                            val egress = settings.egressEndpoint.substringBeforeLast(':') + ":0"
-                            OrderQuerySourceClient(
-                                SplitOrderDeliveryEndpoint(
-                                    driverDirectory = driver.aeronDirectoryName(),
-                                    ingressEndpoints = ingress,
-                                    egressEndpoint = egress,
-                                    clusterId = 0,
-                                    inputContractVersion = 2,
-                                ),
-                                settings.resultTimeoutMs,
-                                onSessionChanged = ::invalidateReady,
-                            )
-                        }
-                    try {
-                        val session =
-                            QueryFeedSession.open(
-                                store = store,
-                                namespace = namespace,
-                                consumerId = consumerId,
-                                matchingIngress = matchingIngress,
-                                fundsIngress = settings.ingressEndpoints,
-                                client = ::client,
-                                recoveryGate = recoveryGate,
-                                logger = logger,
-                            )
-                        while (running.get()) {
-                            val applied = session.collect()
-                            clients.values.forEach { it.poll() }
-                            if (applied == 0) Thread.sleep(25)
-                        }
-                    } finally {
-                        invalidateReady()
-                        clients.values.forEach { it.close() }
-                    }
-                }
-        } finally {
-            Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+                ).use { driver -> collectFromDriver(driver.aeronDirectoryName()) }
         }
     }
+
+    private fun collectFromDriver(driverDirectory: String) {
+        val clients = FeedSourceClients { ingress -> openClient(driverDirectory, ingress) }
+        clients.use {
+            try {
+                val session =
+                    QueryFeedSession.open(
+                        store = store,
+                        namespace = namespace,
+                        consumerId = consumerId,
+                        matchingIngress = matchingIngress,
+                        fundsIngress = settings.ingressEndpoints,
+                        client = clients::forIngress,
+                        recoveryGate = recoveryGate,
+                        logger = logger,
+                    )
+                while (running.get()) {
+                    val applied = session.collect()
+                    clients.poll()
+                    if (applied == 0) Thread.sleep(25)
+                }
+            } finally {
+                invalidateReady()
+            }
+        }
+    }
+
+    private fun openClient(
+        driverDirectory: String,
+        ingress: String,
+    ) = OrderQuerySourceClient(
+        SplitOrderDeliveryEndpoint(
+            driverDirectory = driverDirectory,
+            ingressEndpoints = ingress,
+            egressEndpoint = settings.egressEndpoint.substringBeforeLast(':') + ":0",
+            clusterId = 0,
+            inputContractVersion = 2,
+        ),
+        settings.resultTimeoutMs,
+        onSessionChanged = ::invalidateReady,
+    )
 
     override fun close() {
         running.set(false)
