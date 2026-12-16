@@ -1,8 +1,8 @@
 package com.exchange.core.api.market.api
 
-import com.exchange.core.api.market.application.MarketConfigurationError
-import com.exchange.core.api.market.application.MarketConfigurationException
 import com.exchange.core.api.market.application.MarketConfigurationUseCase
+import com.exchange.core.api.market.application.model.MarketConfigurationError
+import com.exchange.core.api.market.application.model.MarketConfigurationException
 import org.springframework.http.HttpInputMessage
 import org.springframework.http.HttpOutputMessage
 import org.springframework.http.MediaType

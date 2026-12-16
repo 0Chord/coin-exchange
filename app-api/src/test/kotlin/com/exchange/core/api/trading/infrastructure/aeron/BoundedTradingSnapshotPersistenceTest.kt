@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.snapshot.BoundedTradingSnapshotPersistence
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId

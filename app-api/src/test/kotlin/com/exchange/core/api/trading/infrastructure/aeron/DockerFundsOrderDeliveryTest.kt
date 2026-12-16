@@ -1,7 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.orders.FundsOrderDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.IOException
@@ -66,6 +71,7 @@ internal class DockerFundsOrderDeliveryVerification(
     private var frozenImageId = ""
     private var frozenManifestSha256 = ""
     private var headCommit = ""
+    private var frozenProductSources = emptyMap<String, String>()
     private var frozenVerificationSources = emptyMap<String, String>()
     private var hostFreeDiskBytes: Long? = null
     private var dockerMemoryBytes: Long? = null
@@ -180,6 +186,7 @@ internal class DockerFundsOrderDeliveryVerification(
                 awaitExpected("G5 repeated user request keeps original identity and one effect", 4, 10, 0, 4)
             }
             check(sha256(control.resolve("manifest.bin")) == frozenManifestSha256) { "복구 도중 manifest가 변경됐습니다" }
+            check(productSources() == frozenProductSources) { "시험 도중 전달 경로의 소스가 변경됐습니다" }
             if (recovery) check(verificationSources() == frozenVerificationSources) { "시험 도중 검증 소스가 변경됐습니다" }
             checkStorageBudget()
         } catch (failure: Throwable) {
@@ -193,6 +200,7 @@ internal class DockerFundsOrderDeliveryVerification(
 
     private fun preflight() {
         headCommit = must(command(listOf("git", "rev-parse", "HEAD"), 5_000), "검증 HEAD 확인").stdout.trim()
+        frozenProductSources = productSources()
         if (recovery) frozenVerificationSources = verificationSources()
         hostFreeDiskBytes = Files.getFileStore(project).usableSpace
         check(checkNotNull(hostFreeDiskBytes) >= 8L * GIB) { "호스트 기록 디스크 여유 8GiB 필요: $hostFreeDiskBytes bytes" }
@@ -870,29 +878,19 @@ internal class DockerFundsOrderDeliveryVerification(
         }
     }
 
+    private fun productSources(): Map<String, String> {
+        val scenarioFiles =
+            buildList {
+                add("src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsOrderDeliveryTest.kt")
+                if (resultScenario != null) {
+                    add("src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultVerificationTool.kt")
+                    add("src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerMatchingResultDeliveryTest.kt")
+                }
+            }
+        return TradingVerificationSources(project).fingerprints(scenarioFiles)
+    }
+
     private fun writeReport() {
-        val fingerprints =
-            listOf(
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitOrderDeliveryClient.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitOrderDeliveryCodec.kt",
-                "src/main/proto/split_order_delivery.proto",
-            ).plus(
-                if (resultScenario == null) {
-                    emptyList()
-                } else {
-                    listOf(
-                        "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt",
-                        "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitResultDeliveryClient.kt",
-                        "src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/SplitResultDeliveryCodec.kt",
-                        "src/main/proto/split_result_delivery.proto",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultVerificationTool.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerMatchingResultDeliveryTest.kt",
-                    )
-                },
-            ).associateWith { path -> runCatching { sha256(project.resolve(path)) }.getOrNull() }
         val report =
             linkedMapOf(
                 "runId" to runId,
@@ -912,7 +910,7 @@ internal class DockerFundsOrderDeliveryVerification(
                     ),
                 "fixture" to resultFixture,
                 "headCommit" to headCommit,
-                "productSourceSha256" to fingerprints,
+                "productSourceSha256" to frozenProductSources,
                 "verificationSourceSha256" to frozenVerificationSources,
                 "image" to image,
                 "frozenImageId" to frozenImageId,

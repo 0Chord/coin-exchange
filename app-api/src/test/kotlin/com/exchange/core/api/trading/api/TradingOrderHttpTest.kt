@@ -4,10 +4,10 @@ import com.exchange.core.ExchangeCoreApplication
 import com.exchange.core.api.common.TradingOrderHttpExceptionHandler
 import com.exchange.core.api.config.TradingGatewayConfig
 import com.exchange.core.api.config.TradingHttpConfig
-import com.exchange.core.api.trading.application.SubmitTradingOrderUseCase
-import com.exchange.core.api.trading.application.TradingAdmissionResult
-import com.exchange.core.api.trading.application.TradingOrderGateway
-import com.exchange.core.api.trading.application.TradingOrderSubmission
+import com.exchange.core.api.order.application.SubmitTradingOrderUseCase
+import com.exchange.core.api.order.application.model.TradingAdmissionResult
+import com.exchange.core.api.order.application.model.TradingOrderSubmission
+import com.exchange.core.api.order.application.port.TradingOrderGateway
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach

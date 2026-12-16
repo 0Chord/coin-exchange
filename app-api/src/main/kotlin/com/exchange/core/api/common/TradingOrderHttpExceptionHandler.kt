@@ -10,7 +10,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 
 /** 전송 형식과 입력 사전조건의 실패를 엔진의 정상 업무 거절과 구분한다. */
-@RestControllerAdvice(basePackages = ["com.exchange.core.api.trading.api"])
+@RestControllerAdvice(basePackages = ["com.exchange.core.api.trading.api", "com.exchange.core.api.marketdata.api"])
 class TradingOrderHttpExceptionHandler {
     @ExceptionHandler(
         HttpMessageNotReadableException::class,

@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedReplayCollector
 import io.aeron.Aeron
 import io.aeron.ChannelUri
 import io.aeron.archive.Archive

@@ -19,11 +19,25 @@ object ProductionScope {
             "domain-ledger" to setOf("com.exchange.core.ledger.balance.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),
             "domain-trading" to setOf("com.exchange.core.trading.admission.OrderAdmissionCalculator"),
+            "app-trading-protocol" to setOf("com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec"),
+            "app-trading-history" to setOf("com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistoryStore"),
+            "app-ledger" to setOf("com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCase"),
+            "app-ledger-stream" to setOf("com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher"),
+            "app-market" to setOf("com.exchange.core.api.market.application.MarketConfigurationUseCase"),
+            "app-market-data" to setOf("com.exchange.core.api.marketdata.application.PublicMarketDataUseCase"),
+            "app-matching" to setOf("com.exchange.core.api.matching.application.MatchingCoordinator"),
+            "app-order" to setOf("com.exchange.core.api.order.application.SubmitOrderUseCase"),
+            "app-trading-engine" to setOf("com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter"),
+            "app-trading-feed" to setOf("com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker"),
+            "app-trading-gateway" to setOf("com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway"),
+            "app-trading-projection" to setOf("com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore"),
+            "app-trading-query" to setOf("com.exchange.core.api.trading.application.OrderQueryUseCase"),
+            "app-trading-recovery" to setOf("com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRecoveryAuthority"),
             "app-api" to setOf("com.exchange.core.ExchangeCoreApplication"),
         )
     val roles =
         RoleRegistration(
-            domainModules = requiredTypes.keys - "app-api",
+            domainModules = requiredTypes.keys.filterTo(mutableSetOf()) { it.startsWith("domain-") },
             externalPorts =
                 setOf(
                     "com.exchange.core.api.order.application.port.OrderReservationStore",
@@ -36,8 +50,8 @@ object ProductionScope {
                     "com.exchange.core.api.matching.application.port.MatchingEventPublisher",
                     "com.exchange.core.api.market.application.port.MarketConfigurationStore",
                     "com.exchange.core.api.trading.application.port.OrderQueryStore",
-                    "com.exchange.core.api.trading.application.port.FundsLedgerIngestionStore",
-                    "com.exchange.core.api.trading.application.port.FundsLedgerPublisher",
+                    "com.exchange.core.api.ledger.stream.application.port.FundsLedgerIngestionStore",
+                    "com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher",
                 ),
             executors =
                 setOf(

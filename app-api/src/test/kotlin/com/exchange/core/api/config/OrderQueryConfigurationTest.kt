@@ -5,9 +5,9 @@ import com.exchange.core.api.ledger.infrastructure.persistence.PostgresLedgerTra
 import com.exchange.core.api.matching.application.MatchingCoordinator
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.infrastructure.persistence.PostgresOrderReservationStore
-import com.exchange.core.api.trading.api.OrderQueryController
-import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.api.query.OrderQueryController
 import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.port.OrderQueryStore
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.request.TradingIdentifiers

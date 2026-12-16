@@ -1,11 +1,21 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderCommand
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingResultFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionRejected
 import com.exchange.core.api.trading.infrastructure.codec.protobufFrame
@@ -143,7 +153,7 @@ class DevelopmentOrderClientTest {
                 val clientConfig = config()
                 val environment = clientEnvironment(clientConfig, nodeConfig.members)
 
-                val events = captureEvents { runDevelopmentOrderClient(clusterArguments(command), environment) }
+                val events = captureEvents { DevelopmentOrderCommand.run(clusterArguments(command), environment) }
 
                 assertEquals(listOf("TRANSPORT_ACCEPTED", "RESULT_RECEIVED"), events.map { it.path("kind").asString() })
                 events.forEach { event ->
@@ -166,7 +176,7 @@ class DevelopmentOrderClientTest {
                 // 생존 신호의 갱신 순간 대신, 남아 있는 노드 Driver로 다시 연결해 실제 응답을 확인한다.
                 DevelopmentOrderClient(nodeConfig).use { nextClient ->
                     val replay = assertIs<OrderRequestOutcome.Confirmed>(nextClient.request(command))
-                    val replayJson = jacksonObjectMapper().writeValueAsString(admissionResultFields(replay.result))
+                    val replayJson = jacksonObjectMapper().writeValueAsString(FundingResultFields.admission(replay.result))
                     assertEquals(
                         jacksonObjectMapper().readTree(expectedResult),
                         jacksonObjectMapper().readTree(replayJson),
@@ -224,7 +234,7 @@ class DevelopmentOrderClientTest {
 
                 val events =
                     captureEvents {
-                        runDevelopmentOrderClient(arguments, clientEnvironment(clientConfig, nodeConfig.members) + gateEnvironment)
+                        DevelopmentOrderCommand.run(arguments, clientEnvironment(clientConfig, nodeConfig.members) + gateEnvironment)
                     }
 
                 assertEquals(
@@ -325,8 +335,8 @@ class DevelopmentOrderClientTest {
             val nodeConfig =
                 defaults.copy(
                     markets =
-                        DevelopmentMarketRegistry(
-                            listOf(DevelopmentMarketContext(defaults.market, defaults.feePolicySnapshot.copy(scheduleVersion = 2))),
+                        MarketRegistry(
+                            listOf(ConfiguredMarket(defaults.market, defaults.feePolicySnapshot.copy(scheduleVersion = 2))),
                         ),
                 )
             DevelopmentFundingNode.start(nodeConfig).use { node ->
@@ -341,7 +351,7 @@ class DevelopmentOrderClientTest {
                     }
 
                 captureEvents {
-                    runDevelopmentOrderClient(arguments + "2", clientEnvironment(clientConfig, nodeConfig.members))
+                    DevelopmentOrderCommand.run(arguments + "2", clientEnvironment(clientConfig, nodeConfig.members))
                 }
 
                 val snapshot = snapshot(node)
@@ -390,7 +400,7 @@ class DevelopmentOrderClientTest {
 
                 val error =
                     assertFailsWith<IllegalArgumentException> {
-                        runDevelopmentOrderClient(arguments + invalidVersion, clientEnvironment(config))
+                        DevelopmentOrderCommand.run(arguments + invalidVersion, clientEnvironment(config))
                     }
 
                 assertTrue(error.message.orEmpty().contains("수수료 정책 버전"), error.message)
@@ -440,7 +450,7 @@ class DevelopmentOrderClientTest {
                     captureEvents {
                         val error =
                             assertFailsWith<IllegalStateException> {
-                                runDevelopmentOrderClient(clusterArguments(order()), environment)
+                                DevelopmentOrderCommand.run(clusterArguments(order()), environment)
                             }
                         assertTrue(error.message.orEmpty().contains("미접수로 단정하지 마세요"))
                     }

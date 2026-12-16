@@ -35,6 +35,7 @@ open class TradingGatewayHttpProtocol protected constructor(
             }
         }
 
+        /** MBean 이름이 있는 프로세서의 등록과 정리는 Tomcat에 맡긴다. */
         override fun register(processor: Processor) {
             if (protocol.domain == null || !registryDisabled) {
                 super.register(processor)
@@ -45,8 +46,6 @@ open class TradingGatewayHttpProtocol protected constructor(
                 super.register(processor)
                 return
             }
-            // 여기서 새로 만든 각 프로세서는 Tomcat이 소유한다. 구성원 동기화는 RequestGroupInfo가
-            // 직접 처리하며, 핸들러 모니터와 MBean 이름은 비활성화된 JMX 작업만 보호한다.
             request.requestProcessor.globalProcessor = global as RequestGroupInfo
         }
 
@@ -58,11 +57,9 @@ open class TradingGatewayHttpProtocol protected constructor(
             val request = processor.request ?: return // 기본 upgrade 프로세서에는 request가 없다.
             val requestInfo = request.requestProcessor
             if (requestInfo.rpName != null) {
-                // 이름이 있는 프로세서는 Tomcat의 MBean 정리 경로를 유지해야 한다.
                 super.unregister(processor)
                 return
             }
-            // 종료된 프로세서의 카운터를 RequestGroupInfo의 종료 프로세서 누계에 합산한다.
             requestInfo.globalProcessor = null
         }
     }

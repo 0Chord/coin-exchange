@@ -1,8 +1,15 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceRejectionReason
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceRejectionReason
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistoryStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -271,7 +278,7 @@ class DevelopmentFundingNodeTest {
                 collector.decorate(service)
             }
         node.use {
-            val ready = fundingReadyFields(config, node)
+            val ready = FundingNodeFields.ready(config, node)
             assertFalse((ready.getValue("settings") as Map<*, *>).containsKey("observationCapacity"))
             val testReady = fundingVerificationReadyFields(config, node, collector)
             assertEquals(16, (testReady.getValue("settings") as Map<*, *>)["observationCapacity"])
@@ -420,8 +427,9 @@ class DevelopmentFundingNodeTest {
                 assertIs<DevelopmentBalanceResultPayload.Prepared>(next.result)
                 val observation = assertNotNull(node.captureObservation())
                 assertEquals(3L, observation.malformedMessages)
-                assertEquals(2, observation.snapshot!!.preparations.size)
-                assertTrue(observation.snapshot.pendingOrders.isEmpty())
+                val snapshot = checkNotNull(observation.snapshot)
+                assertEquals(2, snapshot.preparations.size)
+                assertTrue(snapshot.pendingOrders.isEmpty())
                 assertNull(node.error)
             }
         }
@@ -467,7 +475,7 @@ class DevelopmentFundingNodeTest {
                     "",
                     command().occurredAt.toString(),
                 ).apply {
-                    DEVELOPMENT_MARKET_ENVIRONMENT_KEYS.forEach { environment().remove(it) }
+                    MarketSettingsLoader.environmentKeys.forEach { environment().remove(it) }
                 }.redirectErrorStream(true)
                     .redirectOutput(output.toFile())
                     .start()
@@ -493,13 +501,14 @@ class DevelopmentFundingNodeTest {
     @Test
     fun `반영 도중 쓰기가 실패해도 실제 노드가 차단된 상태를 공개하지 않고 닫힌다`() {
         val config = config().copy(resultTimeoutMs = 100)
-        DevelopmentFundingNode.start(config).use { node ->
-            // 실물 노드의 한 메모리 쓰기만 실패시킨다. 제품에 장애 주입 입구를 만들지 않는다.
-            val adapterGetter = DevelopmentFundingNode::class.java.getDeclaredMethod("getService").apply { isAccessible = true }
-            val adapter = adapterGetter.invoke(node)
-            val stateField = DevelopmentFundingAdapter::class.java.getDeclaredField("state").apply { isAccessible = true }
-            val trading = stateField.get(adapter) as com.exchange.core.trading.runtime.TradingState
-            val state = trading.admissionOwnerForTest()
+        lateinit var adapter: DevelopmentFundingAdapter
+        val node =
+            DevelopmentFundingNode.start(config) { service ->
+                adapter = service
+                service
+            }
+        node.use {
+            val state = verificationTradingState(adapter).admissionOwnerForTest()
             val book = state.admissionBookForTest()
             val preparations = book.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
 

@@ -8,10 +8,14 @@ import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFi
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.kafkaContainer
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.lineage
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.writeNodeSettings
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -130,8 +134,8 @@ class KafkaFundsLedgerComparisonTest {
         val matchingEnvironment = nodeEnvironment(settings, manifestFile, basePort, TradingServiceRole.MATCHING)
         val (funds, matching) =
             ArchiveReplayCluster.startBoth(
-                splitTradingSettings(fundsEnvironment),
-                splitTradingSettings(matchingEnvironment),
+                SplitClusterSettings(fundsEnvironment).node(),
+                SplitClusterSettings(matchingEnvironment).node(),
             )
         funds.use {
             matching.use {
@@ -157,7 +161,7 @@ class KafkaFundsLedgerComparisonTest {
                                 "spring.datasource.hikari.validation-timeout" to "1000",
                                 "spring.main.banner-mode" to "off",
                                 "logging.level.root" to "ERROR",
-                                "logging.level.com.exchange.core.api.trading.infrastructure.aeron.ArchiveOrderQueryFeedWorker" to "WARN",
+                                "logging.level.${ArchiveOrderQueryFeedWorker::class.java.name}" to "WARN",
                             )
                     HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build().use { http ->
                         openWas(root, basePort, common, 0).use { seed ->

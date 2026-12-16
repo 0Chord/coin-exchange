@@ -8,13 +8,27 @@ plugins {
     kotlin("jvm") version "2.3.21" apply false
     kotlin("plugin.spring") version "2.3.21" apply false
     kotlin("plugin.jpa") version "2.3.21" apply false
-    id("org.springframework.boot") version "4.1.0" apply false
+    alias(libs.plugins.spring.boot) apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
     id("com.google.protobuf") version "0.9.5" apply false
 }
 
 subprojects {
     apply(plugin = "org.jlleitschuh.gradle.ktlint")
+
+    if (name.startsWith("app-")) {
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> {
+                jvmToolchain(25)
+                compilerOptions {
+                    freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+                }
+            }
+        }
+        tasks.withType<Test>().configureEach {
+            useJUnitPlatform()
+        }
+    }
 }
 
 allprojects {

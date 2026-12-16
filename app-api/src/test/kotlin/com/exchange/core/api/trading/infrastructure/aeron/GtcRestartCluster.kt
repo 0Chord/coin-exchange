@@ -1,11 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_ARCHIVE_APPLIED_TYPE_ID
+import com.exchange.core.api.trading.infrastructure.aeron.recording.splitArchiveAppliedLabel
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -408,7 +415,7 @@ internal class GtcRestartCluster(
             get() {
                 val existing = parsedSettings
                 if (existing != null) return existing
-                val parsed = splitTradingSettings(environment)
+                val parsed = SplitClusterSettings(environment).node()
                 parsedSettings = parsed
                 return parsed
             }

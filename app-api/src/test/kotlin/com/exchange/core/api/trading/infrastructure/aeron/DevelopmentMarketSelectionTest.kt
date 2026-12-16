@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderCommand
 import com.exchange.core.common.MarketId
 import com.exchange.core.order.Side
 import org.junit.jupiter.api.AfterAll
@@ -34,7 +35,7 @@ class DevelopmentMarketSelectionTest {
     fun `두 실행 모드에서 선택한 SUI의 정의 정책 수량을 함께 보낸다`() {
         listOf(false, true).forEach { structured ->
             listOf("BUY", "SELL").forEach { side ->
-                val invocation = parseDevelopmentOrderInvocation(arguments(structured, side) + arrayOf("--market", "SUI-USDT"), environment)
+                val invocation = DevelopmentOrderCommand.parse(arguments(structured, side) + arrayOf("--market", "SUI-USDT"), environment)
                 val command = invocation.command
                 assertEquals(MarketId("SUI-USDT"), command.order.marketId)
                 assertEquals(command.order.marketId, command.market.marketId)
@@ -54,7 +55,7 @@ class DevelopmentMarketSelectionTest {
         listOf(false, true).forEach { structured ->
             val error =
                 assertFailsWith<IllegalArgumentException> {
-                    parseDevelopmentOrderInvocation(arguments(structured), invalidEnvironment)
+                    DevelopmentOrderCommand.parse(arguments(structured), invalidEnvironment)
                 }
             assertTrue(error.message.orEmpty().contains("마켓 배열"), error.message)
         }
@@ -65,21 +66,24 @@ class DevelopmentMarketSelectionTest {
         listOf(false, true).forEach { structured ->
             assertEquals(
                 "BTC-USDT",
-                parseDevelopmentOrderInvocation(arguments(structured), environment)
+                DevelopmentOrderCommand
+                    .parse(arguments(structured), environment)
                     .command.order.marketId.value,
             )
             assertEquals(
                 "BTC-USDT",
-                parseDevelopmentOrderInvocation(arguments(structured), baseEnvironment)
+                DevelopmentOrderCommand
+                    .parse(arguments(structured), baseEnvironment)
                     .command.order.marketId.value,
             )
-            assertFailsWith<IllegalArgumentException> { parseDevelopmentOrderInvocation(arguments(structured), suiEnvironment) }
+            assertFailsWith<IllegalArgumentException> { DevelopmentOrderCommand.parse(arguments(structured), suiEnvironment) }
             assertEquals(
                 "SUI-USDT",
-                parseDevelopmentOrderInvocation(
-                    arguments(structured) + arrayOf("--market", "SUI-USDT"),
-                    suiEnvironment,
-                ).command.order.marketId.value,
+                DevelopmentOrderCommand
+                    .parse(
+                        arguments(structured) + arrayOf("--market", "SUI-USDT"),
+                        suiEnvironment,
+                    ).command.order.marketId.value,
             )
         }
     }
@@ -87,7 +91,7 @@ class DevelopmentMarketSelectionTest {
     @Test
     fun `선택 정책 버전만 덮어쓰고 등록된 SUI 정책은 바꾸지 않는다`() {
         listOf(false, true).forEach { structured ->
-            val invocation = parseDevelopmentOrderInvocation(arguments(structured) + arrayOf("3", "--market", "SUI-USDT"), environment)
+            val invocation = DevelopmentOrderCommand.parse(arguments(structured) + arrayOf("3", "--market", "SUI-USDT"), environment)
             assertEquals(3L, invocation.command.feePolicySnapshot.scheduleVersion)
             assertEquals(
                 2L,
@@ -112,7 +116,7 @@ class DevelopmentMarketSelectionTest {
                 args + arrayOf("--market", "SUI-USDT", "--market", "BTC-USDT"),
                 args + "--unknown",
                 arrayOf("--market", "SUI-USDT") + args,
-            ).forEach { invalid -> assertFailsWith<IllegalArgumentException> { parseDevelopmentOrderInvocation(invalid, environment) } }
+            ).forEach { invalid -> assertFailsWith<IllegalArgumentException> { DevelopmentOrderCommand.parse(invalid, environment) } }
         }
     }
 

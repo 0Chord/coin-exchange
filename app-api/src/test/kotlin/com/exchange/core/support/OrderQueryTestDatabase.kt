@@ -25,8 +25,8 @@ internal class OrderQueryTestDatabase(
 
     init {
         database.withStartupTimeout(Duration.ofSeconds(60))
+        database.withUrlParam("sslmode", "disable")
         if (socketTimeoutSeconds != null) {
-            database.withUrlParam("sslmode", "disable")
             database.withUrlParam("socketTimeout", socketTimeoutSeconds.toString())
         }
         try {

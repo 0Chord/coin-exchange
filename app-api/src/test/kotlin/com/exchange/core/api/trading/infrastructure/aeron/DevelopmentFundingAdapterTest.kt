@@ -1,15 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceRejectionReason
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeTelemetry
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceRejectionReason
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -591,14 +593,14 @@ class DevelopmentFundingAdapterTest {
             val observation = assertNotNull(fixture.service.captureObservation().join())
             assertEquals(expected, observation.replyStatus)
             assertEquals(if (offer == Publication.BACK_PRESSURED) 2 else 1, observation.replyAttempts)
+            val snapshot = assertNotNull(observation.snapshot)
             assertEquals(
                 300_000_000L,
-                observation.snapshot!!
-                    .balances
+                snapshot.balances
                     .single()
                     .hold.value,
             )
-            assertEquals(1, observation.snapshot.pendingOrders.size)
+            assertEquals(1, snapshot.pendingOrders.size)
             assertTrue(fixture.failures.isEmpty())
         }
         listOf(Cluster.Role.FOLLOWER to true, Cluster.Role.LEADER to false, Cluster.Role.LEADER to true).forEach { (role, hasSession) ->

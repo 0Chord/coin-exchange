@@ -1,6 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingEventLog
+import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
 import com.exchange.core.ledger.opening.OpeningBalance
@@ -992,7 +995,7 @@ internal fun runHaTradingProbeClient(
             val completionRate = throughput(completionEnd)
             val replicasRate = throughput(replicasEnd)
             markers.poll()
-            fundingEvent(
+            FundingEventLog.write(
                 mapOf(
                     "kind" to "HA_PERFORMANCE",
                     "mode" to wire.mode,

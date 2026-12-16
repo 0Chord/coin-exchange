@@ -1,11 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
-import com.exchange.core.api.trading.application.CandleInterval
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.application.model.market.CandleInterval
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -201,8 +207,8 @@ class MarketActivationHttpTest {
     ): T {
         val fundsEnvironment = environment(current, previous, TradingServiceRole.FUNDS)
         val matchingEnvironment = environment(current, previous, TradingServiceRole.MATCHING)
-        val fundsSettings = splitTradingSettings(fundsEnvironment)
-        val matchingSettings = splitTradingSettings(matchingEnvironment)
+        val fundsSettings = SplitClusterSettings(fundsEnvironment).node()
+        val matchingSettings = SplitClusterSettings(matchingEnvironment).node()
         val propertyFiles =
             listOf(fundsEnvironment, matchingEnvironment).mapIndexed { index, values ->
                 directory.resolve("node-$index.properties").also { file ->

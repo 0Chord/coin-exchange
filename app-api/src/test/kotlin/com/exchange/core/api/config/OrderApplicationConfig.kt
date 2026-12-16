@@ -1,10 +1,12 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.matching.application.MatchingCoordinator
+import com.exchange.core.api.matching.application.MatchingCommandHandler
 import com.exchange.core.api.order.application.CancelOrderUseCase
+import com.exchange.core.api.order.application.CancelOrderUseCaseImpl
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.application.OrderReservationReleaseService
 import com.exchange.core.api.order.application.SubmitOrderUseCase
+import com.exchange.core.api.order.application.SubmitOrderUseCaseImpl
 import com.exchange.core.api.order.application.TradeSettlementService
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.order.market.MarketDefinition
@@ -32,12 +34,12 @@ class OrderApplicationConfig {
     @Bean
     fun submitOrderUseCase(
         fundingService: OrderFundingService,
-        matchingCoordinator: MatchingCoordinator,
+        matchingCoordinator: MatchingCommandHandler,
         tradeSettlementService: TradeSettlementService,
         market: MarketDefinition,
         feePolicySnapshot: TradingFeePolicySnapshot,
     ): SubmitOrderUseCase =
-        SubmitOrderUseCase(
+        SubmitOrderUseCaseImpl(
             fundingService = fundingService,
             matchingCoordinator = matchingCoordinator,
             tradeSettlementService = tradeSettlementService,
@@ -48,10 +50,10 @@ class OrderApplicationConfig {
     /** 매칭 취소 성공 후 남은 거래 대금과 수수료 예약금을 반환하는 취소 유즈케이스를 등록한다. */
     @Bean
     fun cancelOrderUseCase(
-        matchingCoordinator: MatchingCoordinator,
+        matchingCoordinator: MatchingCommandHandler,
         reservationReleaseService: OrderReservationReleaseService,
     ): CancelOrderUseCase =
-        CancelOrderUseCase(
+        CancelOrderUseCaseImpl(
             matchingCoordinator = matchingCoordinator,
             reservationReleaseService = reservationReleaseService,
         )

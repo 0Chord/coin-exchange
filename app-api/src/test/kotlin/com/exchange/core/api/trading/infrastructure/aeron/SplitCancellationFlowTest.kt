@@ -1,13 +1,15 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -93,8 +95,9 @@ class SplitCancellationFlowTest {
         val request = cancel(buy)
         val first = funds.command(request)
         assertEquals("ACCEPTED", first.code)
-        assertEquals(3L, assertNotNull(first.cancellation).inputSequence)
-        assertEquals(buy.order.orderId, first.cancellation.targetOrderId)
+        val receipt = assertNotNull(first.cancellation)
+        assertEquals(3L, receipt.inputSequence)
+        assertEquals(buy.order.orderId, receipt.targetOrderId)
         balance(funds, 700, 200)
         assertEquals(first.cancellation, funds.command(request).cancellation)
         val cancelInput = funds.read(3).single()
@@ -109,7 +112,8 @@ class SplitCancellationFlowTest {
 
         val settled = funds.resultCommand(SplitResultDeliveryCommand.Apply(result))
         assertEquals("APPLIED", settled.code)
-        assertEquals(3L, assertNotNull(settled.ack).through)
+        val settledAck = assertNotNull(settled.ack)
+        assertEquals(3L, settledAck.through)
         balance(funds, 900, 0)
         val saved = funds.funds().fundsRecoveryState()
         assertEquals(2L, saved.financial.lastAdmissionSequence)
@@ -119,7 +123,7 @@ class SplitCancellationFlowTest {
         unchanged(funds, saved)
         assertEquals(first.cancellation, funds.command(request).cancellation)
         assertEquals("ACKNOWLEDGED", funds.command(SplitOrderDeliveryCommand.RecordAck(assertNotNull(applied.ack))).code)
-        assertEquals("ACKNOWLEDGED", matching.resultCommand(SplitResultDeliveryCommand.RecordAck(settled.ack)).code)
+        assertEquals("ACKNOWLEDGED", matching.resultCommand(SplitResultDeliveryCommand.RecordAck(settledAck)).code)
         assertEquals(0, matching.matching().recoveryState().resultEntries)
         assertEquals(
             0,
@@ -389,15 +393,9 @@ class SplitCancellationFlowTest {
                 }.join()
                 .entries
 
-        fun funds(): BoundedFundingState = owner("funds")
+        fun funds(): BoundedFundingState = checkNotNull(SplitServiceInspection.funds(service))
 
-        fun matching(): ReservedMatchingState = owner("matching")
-
-        private inline fun <reified T> owner(name: String): T =
-            service.javaClass.getDeclaredField(name).let {
-                it.isAccessible = true
-                it.get(service) as T
-            }
+        fun matching(): ReservedMatchingState = checkNotNull(SplitServiceInspection.matching(service))
 
         fun snapshot(): Snapshot {
             val chunks = mutableListOf<ByteArray>()

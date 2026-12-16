@@ -1,5 +1,10 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
+import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -36,7 +41,7 @@ class TradingRoleStartupTest {
             DevelopmentFundingRun.configurationIdentitySha256(defaults),
             DevelopmentFundingRun.configurationIdentitySha256(explicit),
         )
-        assertEquals(DevelopmentMarketContext.BTC_USDT, defaults.markets.single())
+        assertEquals(ConfiguredMarket.BTC_USDT, defaults.markets.single())
     }
 
     @Test

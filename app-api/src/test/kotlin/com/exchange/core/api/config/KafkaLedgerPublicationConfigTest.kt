@@ -1,6 +1,6 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource

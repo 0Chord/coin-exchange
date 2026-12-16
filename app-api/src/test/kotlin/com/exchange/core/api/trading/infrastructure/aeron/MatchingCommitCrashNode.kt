@@ -1,7 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingEventLog
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingResultStream
@@ -23,7 +27,7 @@ fun main(args: Array<String>) {
     require(marker.isAbsolute && !Files.exists(marker))
     val targetSequence = args[1].toLong()
     require(targetSequence > 0)
-    val settings = splitTradingSettings()
+    val settings = SplitClusterSettings().node()
     require(settings.role == TradingServiceRole.MATCHING)
     val probe =
         MatchingCommitCrashProbe(
@@ -37,7 +41,7 @@ fun main(args: Array<String>) {
 
     DevelopmentSplitTradingNode.start(settings, serviceDecorator = probe::decorate).use { node ->
         Runtime.getRuntime().addShutdownHook(Thread(node::close, "test-matching-commit-shutdown"))
-        fundingEvent(
+        FundingEventLog.write(
             mapOf(
                 "kind" to "SPLIT_RUNTIME_READY",
                 "role" to settings.role.name,

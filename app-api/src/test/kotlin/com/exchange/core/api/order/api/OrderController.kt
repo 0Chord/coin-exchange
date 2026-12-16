@@ -59,7 +59,7 @@ class OrderController(
         val events = submitOrderUseCase.submit(command)
 
         return MatchingResponse(
-            events = events.map { it.toResponse() },
+            events = events.map(MatchingEventResponseMapper::toResponse),
         )
     }
 
@@ -90,7 +90,7 @@ class OrderController(
         val events = cancelOrderUseCase.cancel(command)
 
         return MatchingResponse(
-            events = events.map { it.toResponse() },
+            events = events.map(MatchingEventResponseMapper::toResponse),
         )
     }
 }

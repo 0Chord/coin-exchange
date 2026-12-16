@@ -1,13 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronClient
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketContext
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.TradingEngineProbeWorkload
 import com.exchange.core.api.trading.infrastructure.aeron.haBoundedProbeManifest
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.bundle.RetainedExecutionBundle
+import com.exchange.core.api.trading.infrastructure.recovery.gate.FileRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.RemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
 import com.exchange.core.ledger.opening.OpeningBalance
@@ -280,7 +285,7 @@ class RemoteTradingRecoveryTest {
                             targetBase,
                             startupTimeoutMs = 60_000,
                             resultTimeoutMs = 30_000,
-                            markets = DevelopmentMarketRegistry(workload.markets.map { DevelopmentMarketContext(it, workload.policy) }),
+                            markets = MarketRegistry(workload.markets.map { ConfiguredMarket(it, workload.policy) }),
                             runId = runId,
                             boundedManifest = manifest,
                             trustedBoundedControl = true,

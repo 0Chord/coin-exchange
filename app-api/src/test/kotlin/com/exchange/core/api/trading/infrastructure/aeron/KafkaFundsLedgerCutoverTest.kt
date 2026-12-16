@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.LEDGER_TOPIC
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.TradingNodes
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.admit
@@ -19,10 +19,12 @@ import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFi
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.sourceKey
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.timeout
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.withTradingNodes
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.api.trading.infrastructure.persistence.ProjectionInspection
 import com.exchange.core.common.OrderId
 import com.exchange.core.order.Side
 import com.exchange.core.support.OrderQueryTestDatabase
@@ -292,10 +294,7 @@ class KafkaFundsLedgerCutoverTest {
     private fun readLedger(context: ConfigurableApplicationContext): List<FundsLedgerBatch> {
         val query = context.getBean(PostgresOrderQueryStore::class.java)
         val feed = context.getBean(PostgresOrderQueryFeedStore::class.java)
-        return query.withTransaction {
-            query.lockedProgress()
-            feed.readLedgerPage(0)
-        }
+        return ProjectionInspection.ledgerPage(query, feed)
     }
 
     private fun assertLedger(

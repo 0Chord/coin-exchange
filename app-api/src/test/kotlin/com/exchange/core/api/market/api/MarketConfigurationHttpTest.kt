@@ -1,7 +1,7 @@
 package com.exchange.core.api.market.api
 
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.MarketConfigurationDatabase
-import com.exchange.core.api.trading.infrastructure.aeron.readDevelopmentMarkets
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -56,7 +56,13 @@ class MarketConfigurationHttpTest {
                 .path("marketOrderProtectionBps")
                 .asInt(),
         )
-        assertEquals(1_000, readDevelopmentMarkets(database.environment(5800, document)).single().market.marketOrderProtectionBps)
+        assertEquals(
+            1_000,
+            MarketSettingsLoader
+                .load(database.environment(5800, document))
+                .single()
+                .market.marketOrderProtectionBps,
+        )
         assertEquals(json(created).path("sha256"), detail.path("sha256"))
         assertEquals(1, rowCount(5800))
         assertEquals(200, server.put("5800", configured).statusCode())
@@ -75,7 +81,7 @@ class MarketConfigurationHttpTest {
         val stored = mapper.readTree(document).first()
         assertEquals(25L, stored.path("priceTick").asLong())
         assertEquals(4_000_000L, stored.path("quantityStep").asLong())
-        val market = readDevelopmentMarkets(database.environment(5400, document)).single().market
+        val market = MarketSettingsLoader.load(database.environment(5400, document)).single().market
         assertEquals(25L, market.priceTick)
         assertEquals(4_000_000L, market.quantityStep)
         assertEquals(json(created).path("sha256"), detail.path("sha256"))

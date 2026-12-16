@@ -1,42 +1,69 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
-import com.exchange.core.api.trading.application.Candle
-import com.exchange.core.api.trading.application.CandleInterval
-import com.exchange.core.api.trading.application.CandleQueryResult
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationFrame
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher
+import com.exchange.core.api.marketdata.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.api.trading.application.CandleQueryUseCase
-import com.exchange.core.api.trading.application.CandleQueryWindow
-import com.exchange.core.api.trading.application.OrderQueryCode
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
-import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
-import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
-import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
-import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
-import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
-import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
+import com.exchange.core.api.trading.application.model.OrderQueryCode
+import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryStatus
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryVerdict
+import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
+import com.exchange.core.api.trading.application.model.market.Candle
+import com.exchange.core.api.trading.application.model.market.CandleInterval
+import com.exchange.core.api.trading.application.model.market.CandleQueryResult
+import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
+import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
-import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecovery
-import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecoveryOrder
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCodec
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCommand
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.archive.AeronSplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.archive.ArchiveReplayReuseMetrics
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveMember
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.feed.OrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.OrderQuerySourceClient
+import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.SplitFundsGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.TradingDrainOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.DevelopmentSplitResultDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecovery
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecoveryOrder
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCodec
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresBalanceProjection
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
-import com.exchange.core.api.trading.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -2262,7 +2289,9 @@ class SplitFundsTradingHttpTest {
         levels: List<Pair<Long, Long>>,
         buyerOpeningAmount: Long = 1_000,
     ): List<String> {
-        awaitBalance(http, url, "USDT", sequence = 2, available = buyerOpeningAmount, reserved = 0)
+        awaitBalance(http, url, "USDT", sequence = 2, available = buyerOpeningAmount, reserved = 0) {
+            projectionDiagnostics(harness)
+        }
         for (user in listOf("buyer", "seller")) {
             val epoch = post(http, url, "/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""")
             assertEquals(200, epoch.statusCode(), epoch.body())
@@ -3189,8 +3218,8 @@ class SplitFundsTradingHttpTest {
         val deliveryGate = ArchiveOrderDeliveryGate()
         val (funds, matching) =
             ArchiveReplayCluster.startBoth(
-                splitTradingSettings(fundsEnvironment),
-                splitTradingSettings(matchingEnvironment),
+                SplitClusterSettings(fundsEnvironment).node(),
+                SplitClusterSettings(matchingEnvironment).node(),
                 deliveryGate,
             )
         funds.use {
@@ -6964,7 +6993,10 @@ class SplitFundsTradingHttpTest {
                     )
                 }
             })
-            .run(*wasArguments(harness, true, gatewayRoot, egressOffset, requireRecoveryReady))
+            .run(
+                *wasArguments(harness, true, gatewayRoot, egressOffset, requireRecoveryReady),
+                "--logging.level.${OrderQueryFeedWorker::class.java.name}=WARN",
+            )
 
     private fun wasUrl(context: ConfigurableApplicationContext): String =
         "http://127.0.0.1:${(context as ServletWebServerApplicationContext).webServer!!.port}"
@@ -7153,11 +7185,36 @@ class SplitFundsTradingHttpTest {
         code: String,
     ) {
         var last: HttpResponse<String>? = null
-        await("주문 조회 $status $code", { "마지막 응답 ${last?.statusCode()}: ${last?.body()}" }) {
+        await(
+            "주문 조회 $status $code",
+            {
+                "마지막 응답 ${last?.statusCode()}: ${last?.body()} ${projectionDiagnostics(harness)}"
+            },
+        ) {
             harness.funds.poll()
-            last = getQuery(http, url, orderId)
-            last!!.statusCode() == status && json.readTree(last!!.body()).path("code").asString() == code
+            val response = getQuery(http, url, orderId)
+            last = response
+            response.statusCode() == status && json.readTree(response.body()).path("code").asString() == code
         }
+    }
+
+    private fun projectionDiagnostics(harness: TradingHarness): String {
+        val source = harness.sourceReplies
+        val workers =
+            Thread
+                .getAllStackTraces()
+                .filterKeys { it.name == "order-query-archive" || it.name == "order-query-feed" }
+                .entries
+                .joinToString { (thread, frames) -> "${thread.name} ${thread.state} ${frames.take(12)}" }
+        val progress =
+            runCatching {
+                val jdbc = harness.database.jdbc()
+                jdbc.queryTimeout = 1
+                jdbc.queryForList("select lifecycle, applied_revision, observed_revision from order_query.query_progress").toString()
+            }.getOrElse { it.javaClass.simpleName }
+        return "조회 원본 설명=${source.descriptions.get()}, ACK=${source.acknowledgements.get()}, " +
+            "자금 오류=${harness.fundsNode.error}, 매칭 오류=${harness.matchingNode.error}, " +
+            "조회 반영=$progress, 작업 스레드=$workers"
     }
 
     private fun wasArguments(
@@ -7327,12 +7384,11 @@ class SplitFundsTradingHttpTest {
         restored: AtomicBoolean? = null,
         replayPosition: Long? = null,
         onCaptured: (Long, FundsRoleRecoveryState) -> Unit,
-    ): ClusteredService {
-        val field = service.javaClass.getDeclaredField("funds").also { it.isAccessible = true }
-        return object : ClusteredService by service {
+    ): ClusteredService =
+        object : ClusteredService by service {
             private fun capture() {
                 if (service.lifecycle == TradingLifecycle.RUNNING) {
-                    onCaptured(service.appliedLogPosition, (field.get(service) as BoundedFundingState).fundsRecoveryState())
+                    onCaptured(service.appliedLogPosition, checkNotNull(SplitServiceInspection.funds(service)).fundsRecoveryState())
                 }
             }
 
@@ -7359,7 +7415,6 @@ class SplitFundsTradingHttpTest {
 
             override fun doBackgroundWork(nowNs: Long): Int = service.doBackgroundWork(nowNs)
         }
-    }
 
     private fun post(
         client: HttpClient,
@@ -7385,7 +7440,7 @@ class SplitFundsTradingHttpTest {
         persistSettlements: Boolean = false,
         archiveQuery: Boolean = false,
     ): SplitTradingNodeSettings =
-        splitTradingSettings(testSettings.settingsEnvironment(manifest, role, base, consumerId, persistSettlements, archiveQuery))
+        SplitClusterSettings(testSettings.settingsEnvironment(manifest, role, base, consumerId, persistSettlements, archiveQuery)).node()
 }
 
 internal fun SpringApplicationBuilder.guardMarketDataJdbc(

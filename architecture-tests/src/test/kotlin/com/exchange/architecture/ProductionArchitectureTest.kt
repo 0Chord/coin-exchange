@@ -2,6 +2,7 @@ package com.exchange.architecture
 
 import com.exchange.architecture.policy.ProjectLayoutPolicy
 import com.exchange.architecture.rules.ApplicationImplementationIndependence
+import com.exchange.architecture.rules.ApplicationPackageDirection
 import com.exchange.architecture.rules.BeanAssemblyRules
 import com.exchange.architecture.rules.DomainTechnologyIndependence
 import com.exchange.architecture.rules.HttpEntryBoundary
@@ -28,7 +29,7 @@ import kotlin.test.assertTrue
 /** 실제 운영 출력에 규칙을 적용한다. 각 검사는 준비 조건을 확인하며 실행 순서에 의존하지 않는다. */
 class ProductionArchitectureTest {
     @Test
-    fun `P09 실제 app-api의 매칭 상태 직접 참조에 ARCH-07을 적용한다`() {
+    fun `P09 실제 앱 모듈의 매칭 상태 직접 참조에 ARCH-07을 적용한다`() {
         val scope =
             ProductionScopeImporter().load(
                 ProductionScope.outputs(),
@@ -38,7 +39,7 @@ class ProductionArchitectureTest {
         val result = MatchingStateBoundary.inspect(scope)
         assertTrue(result.evaluated, "ARCH-07 미평가 · 준비 오류: ${result.problems}")
         assertTrue(result.checkedTypes.isNotEmpty(), "ARCH-07 운영 검사 대상이 없습니다")
-        println("P09 평가: ARCH-07 매칭 접근 · app-api ${result.checkedTypes.size}개: ${result.checkedTypes}")
+        println("P09 평가: ARCH-07 매칭 접근 · app-* ${result.checkedTypes.size}개: ${result.checkedTypes}")
         assertTrue(result.violations.isEmpty(), "ARCH-07 위반:\n${result.violations.joinToString("\n")}")
         println("운영 업무는 processor 계약을 사용합니다. 내부 상태 접근성·콜백·실패·시간 초과는 별도 동작/컴파일 테스트로 확인합니다.")
     }
@@ -53,6 +54,17 @@ class ProductionArchitectureTest {
             )
         val result = ApplicationImplementationIndependence.inspect(scope, ProductionBoundaryInputs.application(scope))
         assertTrue(result.evaluated, "ARCH-04 미평가 · 준비 오류: ${result.problems}")
+        val entries =
+            scope.classesByModule
+                .filterKeys {
+                    it.startsWith(
+                        "app-",
+                    )
+                }.values
+                .flatten()
+                .filter { it.simpleName.endsWith("UseCase") }
+        assertTrue(entries.isNotEmpty(), "업무 진입점이 수집되지 않았습니다.")
+        assertTrue(entries.all { it.isInterface }, "구현체와 분리할 업무 진입점: " + entries.filterNot { it.isInterface }.map { it.name })
         println("P07 평가: ARCH-04 · 실제 application ${result.applicationTypes.size}개: ${result.applicationTypes}")
         println("config 조립 ${result.configurationTypes.size}개: ${result.configurationTypes} · 직접 참조 ${result.referenceCount}개")
         assertTrue(result.violations.isEmpty(), "ARCH-04 위반:\n${result.violations.joinToString("\n")}")
@@ -138,6 +150,23 @@ class ProductionArchitectureTest {
             "ARCH-06은 P03, Bean 조립은 P05, HTTP·application은 P06~P07, 전체 이름·파일 폴더는 P08에서 평가합니다. 매칭 상태 직접 참조는 P09에서 평가합니다. 계산·DB·실행 순서는 이 정적 검사에 포함하지 않습니다.",
         )
         assertTrue(result.violations.isEmpty(), "ARCH-02 위반:\n${result.violations.joinToString("\n") { it.report() }}")
+        val applications = scope.classesByModule.filterKeys { it.startsWith("app-") }
+        val cycles = ApplicationPackageDirection.cycles(applications.values.flatten())
+        assertTrue(cycles.isEmpty(), "앱 패키지 순환 참조:\n" + cycles.joinToString("\n\n") { it.joinToString("\n") })
+        val leaks = ApplicationPackageDirection.outsideContracts(applications)
+        assertTrue(leaks.isEmpty(), "다른 앱 업무 모듈의 구현에 직접 의존:\n" + leaks.joinToString("\n") { it.description })
+        val springFree = listOf("app-trading-engine", "app-trading-history", "app-trading-protocol", "app-trading-recovery")
+        val references =
+            springFree.flatMap { module ->
+                applications.getValue(module).flatMap { type ->
+                    type.directDependenciesFromSelf.filter {
+                        it.targetClass.baseComponentType.packageName.startsWith(
+                            "org.springframework.",
+                        )
+                    }
+                }
+            }
+        assertTrue(references.isEmpty(), "엔진·기록·복구에 Spring 직접 의존:\n" + references.joinToString("\n"))
         println("ARCH-02 통과 · 준비 오류 0, 위반 0")
     }
 

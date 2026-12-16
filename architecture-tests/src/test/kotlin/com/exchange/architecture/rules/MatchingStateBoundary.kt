@@ -12,7 +12,7 @@ data class MatchingStateBoundaryResult(
     val evaluated: Boolean get() = problems.isEmpty()
 }
 
-/** 운영 app-api의 매칭 상태 직접 참조만 검사한다. 내부 변경·콜백 실행은 동작 테스트의 범위다. */
+/** 운영 앱 모듈의 매칭 상태 직접 참조만 검사한다. 내부 변경·콜백 실행은 동작 테스트의 범위다. */
 object MatchingStateBoundary {
     private val coreTypes =
         setOf(
@@ -45,7 +45,11 @@ object MatchingStateBoundary {
         }
         if (problems.isNotEmpty()) return MatchingStateBoundaryResult(problems.distinct(), emptyList(), emptySet())
 
-        val sources = scope.classesByModule.getValue("app-api")
+        val sources =
+            scope.classesByModule
+                .filterKeys { it.startsWith("app-") }
+                .values
+                .flatten()
         val violations =
             sources
                 .flatMap { origin ->

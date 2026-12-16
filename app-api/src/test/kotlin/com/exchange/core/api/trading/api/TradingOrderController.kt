@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.api
 
-import com.exchange.core.api.trading.application.SubmitTradingOrderUseCase
-import com.exchange.core.api.trading.application.TradingAdmissionResult
+import com.exchange.core.api.order.application.SubmitTradingOrderUseCase
+import com.exchange.core.api.order.application.model.TradingAdmissionResult
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size

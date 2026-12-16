@@ -36,7 +36,7 @@ class ProductionOutputWiringTest {
     }
 
     @Test
-    fun `W01 일곱 운영 모듈의 실제 main 출력을 컴파일해 전달한다`() {
+    fun `W01 아홉 운영 모듈의 실제 main 출력을 컴파일해 전달한다`() {
         val required =
             mapOf(
                 "domain-common" to "com.exchange.core.common.Amount",
@@ -45,6 +45,20 @@ class ProductionOutputWiringTest {
                 "domain-ledger" to "com.exchange.core.ledger.balance.Balance",
                 "domain-matching" to "com.exchange.core.matching.engine.MatchingEngine",
                 "domain-trading" to "com.exchange.core.trading.admission.OrderAdmissionCalculator",
+                "app-trading-protocol" to "com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec",
+                "app-trading-history" to "com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistoryStore",
+                "app-ledger" to "com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCase",
+                "app-ledger-stream" to "com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher",
+                "app-market" to "com.exchange.core.api.market.application.MarketConfigurationUseCase",
+                "app-market-data" to "com.exchange.core.api.marketdata.application.PublicMarketDataUseCase",
+                "app-matching" to "com.exchange.core.api.matching.application.MatchingCoordinator",
+                "app-order" to "com.exchange.core.api.order.application.SubmitOrderUseCase",
+                "app-trading-engine" to "com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter",
+                "app-trading-feed" to "com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker",
+                "app-trading-gateway" to "com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway",
+                "app-trading-projection" to "com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore",
+                "app-trading-query" to "com.exchange.core.api.trading.application.OrderQueryUseCase",
+                "app-trading-recovery" to "com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRecoveryAuthority",
                 "app-api" to "com.exchange.core.ExchangeCoreApplication",
             )
         val passedModules =
@@ -54,7 +68,7 @@ class ProductionOutputWiringTest {
                 .filter { it.startsWith("architecture.outputs.") }
                 .map { it.removePrefix("architecture.outputs.") }
                 .toSet()
-        assertEquals(required.keys, passedModules, "Use all seven production outputs, not a transitive package scan")
+        assertEquals(required.keys, passedModules, "Use the exact production outputs of every production module")
 
         required.forEach { (module, representative) ->
             val roots =

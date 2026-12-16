@@ -1,10 +1,13 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -569,7 +572,7 @@ class AutomaticOrderExecutionTest {
         clockUnit: TimeUnit? = TimeUnit.MILLISECONDS,
     ): Fixture {
         val context =
-            DevelopmentMarketContext.BTC_USDT.let { original ->
+            ConfiguredMarket.BTC_USDT.let { original ->
                 original.copy(
                     market = MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 0),
                     feePolicySnapshot = original.feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(feePpm), FeeRate(feePpm))),
@@ -599,7 +602,7 @@ class AutomaticOrderExecutionTest {
         val service =
             DevelopmentFundingAdapter(
                 state,
-                markets = DevelopmentMarketRegistry(listOf(context)),
+                markets = MarketRegistry(listOf(context)),
                 maxExecutionOfferAttempts = maxExecutionAttempts,
                 executionOfferTimeoutNs = executionTimeoutNs,
                 onFatal = { failures += it },
@@ -746,7 +749,7 @@ class AutomaticOrderExecutionTest {
 
     private data class Fixture(
         val state: TradingState,
-        val context: DevelopmentMarketContext,
+        val context: ConfiguredMarket,
         val cluster: Cluster,
         val session: ClientSession,
         val idle: IdleStrategy,

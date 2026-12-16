@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -49,7 +50,7 @@ class DevelopmentMarketRegistrationMainTest {
         assertEquals("", first.stderr + repeated.stderr)
         assertEquals(DOCUMENT, row.first)
         assertEquals(row, row(7101))
-        val loaded = readDevelopmentMarkets(environment)
+        val loaded = MarketSettingsLoader.load(environment)
         assertEquals(listOf("BTC-USDT", "SUI-USDT"), loaded.all().map { it.market.marketId.value })
         assertEquals("ad7f03a451841c9d62d0e98581ea7aeff35b1b310e44d23c72404473d50baa3a", loaded.contentSha256)
     }

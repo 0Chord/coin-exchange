@@ -181,7 +181,7 @@ class NamingPlacementPortTest {
         for ((impl, portArea, area) in listOf(
             Triple(PersistentEventPublisher::class.java, "matching-ports", "matching-persistence"),
             Triple(NoOpEventPublisher::class.java, "matching-ports", "matching-publish"),
-            Triple(KafkaEventPublisher::class.java, "trading-ports", "trading-kafka"),
+            Triple(KafkaEventPublisher::class.java, "ledger-stream-ports", "trading-kafka"),
         )) {
             val p = namingPolicy(portArea to EventPublisher::class.java.packageName, area to namingPkg)
             val r = namingInspect(p, impl, EventPublisher::class.java)
@@ -231,7 +231,7 @@ class NamingPlacementPortTest {
         assertEquals(setOf("declaration"), r.items(FakeRepository::class.java))
         assertEquals(setOf("name"), r.items(JpaEvents::class.java))
         assertEquals(
-            setOf("package"),
+            setOf("module", "package"),
             namingInspect(namingPolicy(), ActualEventRepository::class.java).items(ActualEventRepository::class.java),
         )
     }

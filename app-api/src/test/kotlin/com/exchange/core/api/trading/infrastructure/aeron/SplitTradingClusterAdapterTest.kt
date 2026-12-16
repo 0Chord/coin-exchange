@@ -1,27 +1,45 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.application.OrderQueryCode
-import com.exchange.core.api.trading.application.OrderQueryLifecycle
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.application.model.OrderQueryCode
+import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.aeron.archive.ArchiveProjectionFacts
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveContinuityException
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveRead
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryTransport
+import com.exchange.core.api.trading.infrastructure.aeron.feed.PublicOrderBookWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.market.marketActivationManifest
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
-import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCodec
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteAeronBackup
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteAeronBackupSettings
-import com.exchange.core.api.trading.infrastructure.recovery.RemotePrefixProof
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryWriter
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.history.snapshot.funds.FundsRoleSnapshotCodec
+import com.exchange.core.api.trading.infrastructure.recovery.backup.RemoteAeronBackup
+import com.exchange.core.api.trading.infrastructure.recovery.backup.RemoteAeronBackupSettings
+import com.exchange.core.api.trading.infrastructure.recovery.backup.SplitRemoteRecoveryWriter
+import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryProgress
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemotePrefixProof
 import com.exchange.core.api.trading.infrastructure.recovery.remoteTestProof
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -129,6 +147,19 @@ class SplitTradingClusterAdapterTest {
     private val configuration = configuration()
     private val stream = configuration.dispatchConfiguration.stream(market.marketId)
     private val timestamp = 1_793_664_000_000L
+
+    @Test
+    fun `매칭 결과 코덱의 버전이 다른 노드는 시작하지 않는다`() {
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                SplitTradingClusterAdapter(
+                    TradingServiceRole.FUNDS,
+                    configuration(inputContractVersion = 2),
+                    resultCodec = SplitResultDeliveryCodec(inputContractVersion = 1),
+                )
+            }
+        assertEquals("result input contract differs", error.message)
+    }
 
     @Test
     fun `압축 지원이 없는 자금 노드는 지정가 IOC 묶음만 거절한다`() {
@@ -616,12 +647,7 @@ class SplitTradingClusterAdapterTest {
                 .executedThrough,
         )
         assertTrue(assertNotNull(saved.results).receipts.isEmpty())
-        assertNull(
-            source.service.javaClass
-                .getDeclaredField("matching")
-                .also { it.isAccessible = true }
-                .get(source.service),
-        )
+        assertNull(SplitServiceInspection.matching(source.service))
 
         val ack = FundsMatchingAppliedAck(first.stream, 1, first.context)
         val recorded = source.command(SplitOrderDeliveryCommand.RecordAck(ack))
@@ -678,12 +704,7 @@ class SplitTradingClusterAdapterTest {
         assertEquals(1, target.matching().recoveryState().resultEntries)
         assertEquals("APPLIED", target.command(SplitOrderDeliveryCommand.Apply(inputs[1])).code)
         assertEquals(2, target.matching().recoveryState().resultEntries)
-        assertNull(
-            target.service.javaClass
-                .getDeclaredField("funds")
-                .also { it.isAccessible = true }
-                .get(target.service),
-        )
+        assertNull(SplitServiceInspection.funds(target.service))
     }
 
     @Test
@@ -2051,10 +2072,10 @@ class SplitTradingClusterAdapterTest {
         val before = previous.topology.fundsManifest
         val existing = before.markets.single()
         val registered =
-            DevelopmentMarketRegistry(
+            MarketRegistry(
                 listOf(
-                    DevelopmentMarketContext(existing.market, existing.feePolicySnapshot, quoteAssetScale = 0),
-                    DevelopmentMarketContext(market, existing.feePolicySnapshot, quoteAssetScale = 0),
+                    ConfiguredMarket(existing.market, existing.feePolicySnapshot, quoteAssetScale = 0),
+                    ConfiguredMarket(market, existing.feePolicySnapshot, quoteAssetScale = 0),
                 ),
                 configurationVersion = 8,
                 contentSha256 = "a".repeat(64),
@@ -2380,16 +2401,9 @@ class SplitTradingClusterAdapterTest {
                     service.doBackgroundWork(0)
                 }.join()
 
-        // 시험 callback에서만 사용하며 실행 제품에는 전체 owner 조회 입구를 추가하지 않는다.
-        fun funds(): BoundedFundingState = owner("funds")
+        fun funds(): BoundedFundingState = checkNotNull(SplitServiceInspection.funds(service))
 
-        fun matching(): ReservedMatchingState = owner("matching")
-
-        private inline fun <reified T> owner(name: String): T =
-            service.javaClass.getDeclaredField(name).let {
-                it.isAccessible = true
-                it.get(service) as T
-            }
+        fun matching(): ReservedMatchingState = checkNotNull(SplitServiceInspection.matching(service))
 
         fun snapshot(duringWrite: () -> Unit = {}): List<ByteArray> {
             val chunks = mutableListOf<ByteArray>()

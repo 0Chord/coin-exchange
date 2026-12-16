@@ -1,5 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
 import com.exchange.core.fee.FeeRate
 import org.junit.jupiter.api.io.TempDir
 import java.nio.channels.OverlappingFileLockException
@@ -31,11 +35,11 @@ class DevelopmentFundingRunTest {
 
     @Test
     fun `복구는 정확한 정책과 구성 버전을 검증하고 새 이력 세대만 연다`() {
-        val context = DevelopmentMarketContext.BTC_USDT
+        val context = ConfiguredMarket.BTC_USDT
         val config =
             DevelopmentFundingSettings(
                 directory.resolve("run"),
-                markets = DevelopmentMarketRegistry(listOf(context), 3, "a".repeat(64)),
+                markets = MarketRegistry(listOf(context), 3, "a".repeat(64)),
             )
         lateinit var previous: Path
         lateinit var fingerprint: String
@@ -57,9 +61,9 @@ class DevelopmentFundingRunTest {
                     ),
             )
         listOf(
-            config.copy(markets = DevelopmentMarketRegistry(listOf(changedPolicy), 3, "a".repeat(64))),
-            config.copy(markets = DevelopmentMarketRegistry(listOf(context), 4, "a".repeat(64))),
-            config.copy(markets = DevelopmentMarketRegistry(listOf(context), 3, "b".repeat(64))),
+            config.copy(markets = MarketRegistry(listOf(changedPolicy), 3, "a".repeat(64))),
+            config.copy(markets = MarketRegistry(listOf(context), 4, "a".repeat(64))),
+            config.copy(markets = MarketRegistry(listOf(context), 3, "b".repeat(64))),
             config.copy(basePort = config.basePort + 10),
         ).forEach { changed ->
             assertFailsWith<IllegalArgumentException> { DevelopmentFundingRun.open(changed.copy(recoverExisting = true)) }
@@ -181,7 +185,7 @@ class DevelopmentFundingRunTest {
         val changedPolicy =
             original.copy(
                 runRoot = directory.resolve("changed-policy"),
-                markets = DevelopmentMarketRegistry(listOf(changedContext)),
+                markets = MarketRegistry(listOf(changedContext)),
             )
         DevelopmentFundingRun.open(changedPolicy).use { changed ->
             assertNotEquals(identities.first().second, changed.snapshotIdentitySha256)

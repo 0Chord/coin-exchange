@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.api
 
-import com.exchange.core.api.trading.application.TradingOrderSubmission
+import com.exchange.core.api.order.application.model.TradingOrderSubmission
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price

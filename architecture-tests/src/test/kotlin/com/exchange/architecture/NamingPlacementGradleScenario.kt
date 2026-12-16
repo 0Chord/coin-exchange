@@ -37,6 +37,13 @@ object NamingPlacementGradleScenario {
                         "com/example/trading/application",
                         "Aeron 주문 접수 유즈케이스의 별도 위치",
                     ),
+                    AllowedFolder(
+                        "marketdata-application",
+                        "app-api",
+                        "src/main/java",
+                        "com/example/marketdata/application",
+                        "시세 조회 유즈케이스",
+                    ),
                 ),
             )
         val scope =

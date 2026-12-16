@@ -1,9 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -119,7 +128,7 @@ class DevelopmentFundingRecoveryTest {
         // 정책 불일치는 기록을 열어 재생하기 전에 거절한다. 실패 뒤 올바른 설정은 같은 기록으로 복구된다.
         val changed = config.markets.single().let { it.copy(feePolicySnapshot = it.feePolicySnapshot.copy(scheduleVersion = 2)) }
         assertFailsWith<IllegalArgumentException> {
-            DevelopmentFundingNode.start(recoveredConfig.copy(markets = DevelopmentMarketRegistry(listOf(changed))))
+            DevelopmentFundingNode.start(recoveredConfig.copy(markets = MarketRegistry(listOf(changed))))
         }
         val replayed = ConcurrentLinkedQueue<FundingObservation>()
         val restoredSnapshot = AtomicBoolean()
@@ -284,7 +293,7 @@ class DevelopmentFundingRecoveryTest {
 
     private fun stateValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
-            fundingAppliedFields(
+            FundingNodeFields.applied(
                 DevelopmentFundingSettings(directory.resolve("evidence-only")),
                 FundingObservation(0, snapshot, null),
             )["state"],

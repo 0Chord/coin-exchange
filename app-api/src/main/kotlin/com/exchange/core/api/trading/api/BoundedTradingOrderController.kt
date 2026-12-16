@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.api
 
-import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
-import com.exchange.core.api.trading.application.BoundedTradingResult
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCase
+import com.exchange.core.api.order.application.model.BoundedTradingResult
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern

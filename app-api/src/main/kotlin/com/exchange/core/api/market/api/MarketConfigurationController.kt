@@ -1,12 +1,11 @@
 package com.exchange.core.api.market.api
 
-import com.exchange.core.api.market.application.MarketConfigurationActivationStatus
-import com.exchange.core.api.market.application.MarketConfigurationStage
 import com.exchange.core.api.market.application.MarketConfigurationUseCase
+import com.exchange.core.api.market.application.model.MarketConfigurationActivationStatus
+import com.exchange.core.api.market.application.model.MarketConfigurationStage
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
-import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Positive
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
@@ -63,7 +62,3 @@ class MarketConfigurationController(
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) limit: Int,
     ): MarketConfigurationPageResponse = MarketConfigurationPageResponse.from(marketConfigurationUseCase.list(beforeVersion, limit), limit)
 }
-
-data class MarketActivationRequest(
-    @field:Pattern(regexp = "[0-9a-f]{64}") val sha256: String,
-)

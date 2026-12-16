@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
@@ -62,7 +63,7 @@ internal class RunningVerificationCommand(
                 builder.redirectOutput(stdoutPath.toFile()).redirectError(stderrPath.toFile())
             }
             // 기본 마켓 검증에 호출자의 무관한 마켓 설정을 물려주지 않는다.
-            DEVELOPMENT_MARKET_ENVIRONMENT_KEYS.forEach { builder.environment().remove(it) }
+            MarketSettingsLoader.environmentKeys.forEach { builder.environment().remove(it) }
             builder.environment().putAll(environment)
             val running = builder.start()
             process = running

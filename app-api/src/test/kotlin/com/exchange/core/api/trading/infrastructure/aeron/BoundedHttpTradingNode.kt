@@ -1,6 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
 import com.exchange.core.trading.request.OrderIntent
@@ -165,7 +173,7 @@ fun main(args: Array<String>) {
             Runtime.getRuntime().addShutdownHook(shutdown)
             try {
                 boundedHttpEvent(
-                    fundingReadyFields(config, node) + boundedHttpManifestFields(manifestBytes, manifest) +
+                    FundingNodeFields.ready(config, node) + boundedHttpManifestFields(manifestBytes, manifest) +
                         mapOf(
                             "sync" to node.storageLevels,
                             "driver" to config.driverDirectory,
@@ -343,8 +351,8 @@ internal fun boundedHttpManifestFields(
         "javaVersion" to System.getProperty("java.version"),
         "javaVendor" to System.getProperty("java.vendor"),
         "markets" to
-            fundingMarketFields(
-                DevelopmentMarketRegistry(manifest.markets.map { DevelopmentMarketContext(it.market, it.feePolicySnapshot) }),
+            TradingValueFields.markets(
+                MarketRegistry(manifest.markets.map { ConfiguredMarket(it.market, it.feePolicySnapshot) }),
             ),
     )
 

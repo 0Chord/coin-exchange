@@ -1,5 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.ledger.SettlementFactCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecovery
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecoveryOrder
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCodec
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceProgress
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -181,6 +193,28 @@ class OrderQuerySourceCodecTest {
         ByteBuffer.wrap(damaged).putInt(damaged.size - 4, 3)
         assertFailsWith<IllegalArgumentException> { codec.decodeReply(damaged) }
     }
+
+    @Test
+    fun `기존 자금과 매칭 로그를 두 버전 모두 재생하고 같은 바이트를 발행한다`() {
+        for (version in 1..2) {
+            val query = OrderQuerySourceCodec(version)
+            val order = input(version)
+            val matching = result(order)
+            val dispatchBytes = recordedFrame("dispatch-v$version")
+            val resultBytes = recordedFrame("result-v$version")
+
+            assertEquals(order, query.decodeReply(dispatchBytes).admission)
+            assertEquals(matching, query.decodeReply(resultBytes).result)
+            assertContentEquals(dispatchBytes, query.admissionBytes(99, order))
+            assertContentEquals(resultBytes, query.resultBytes(83, matching))
+        }
+        val description = recordedFrame("source-funds")
+        assertEquals(metadata(), codec.decodeReply(description))
+        assertContentEquals(description, codec.encodeReply(metadata()))
+    }
+
+    private fun recordedFrame(name: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/trading/delivery/$name.bin")).use { it.readBytes() }
 
     @Test
     fun `접수와 전체 결과 응답은 기존 단일 원문 frame의 bytes와 정책을 그대로 유지한다`() {

@@ -1,12 +1,12 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.recovery.FileRecoveryDurabilityGate
-import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.gate.FileRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.SplitRemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.protection.SplitRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

@@ -1,13 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedMarketProgress
-import com.exchange.core.api.trading.infrastructure.recovery.ArchiveRecoveryProof
-import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryPromotion
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedMarketProgress
+import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryProgress
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.RemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.SplitRemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.proof.ArchiveRecoveryProof
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import com.exchange.core.order.Side
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
@@ -565,7 +566,7 @@ class GtcServerRestartTest {
                     assertFails {
                         val rejected = Files.createDirectory(directory.resolve("rejected-archive"))
                         RemoteRecoveryPromotion.prepareArchive(matchingCopy, rejected, cut.matching, logHashStart = 0) { archive ->
-                            ArchiveRecoveryProof(archive, matchingSettings)
+                            ArchiveRecoveryProof(archive, matchingSettings.role, matchingSettings.configuration)
                         }
                     }
                 assertTrue(failure.message.orEmpty().contains("증명된 위치"), failure.stackTraceToString())
@@ -579,7 +580,7 @@ class GtcServerRestartTest {
         // 데이터 검증만 다시 실행한다. 별도 복제본을 거래 노드로 승격하지 않는다.
         val verified = Files.createDirectory(directory.resolve("verified-archive"))
         RemoteRecoveryPromotion.prepareArchive(matchingCopy, verified, cut.matching, logHashStart = 0) { archive ->
-            ArchiveRecoveryProof(archive, matchingSettings)
+            ArchiveRecoveryProof(archive, matchingSettings.role, matchingSettings.configuration)
         }
         assertTrue(Files.isRegularFile(verified.resolve("cluster/recording.log")))
     }

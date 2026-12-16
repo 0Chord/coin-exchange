@@ -3,6 +3,7 @@ package com.exchange.core.api.ledger.infrastructure.persistence
 import com.exchange.core.api.config.LedgerPersistenceConfig
 import com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCase
 import com.exchange.core.api.ledger.application.ReconcileLedgerUseCase
+import com.exchange.core.api.ledger.application.ReconcileLedgerUseCaseImpl
 import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.application.OrderReservationReleaseService
@@ -357,7 +358,7 @@ class PostgresLedgerReconciliationStoreTest {
         val pool = Executors.newSingleThreadExecutor()
         val future =
             pool.submit<LedgerReconciliationReport> {
-                ReconcileLedgerUseCase(PostgresLedgerReconciliationStore(observingJdbc, transactionManager)).reconcile(scope)
+                ReconcileLedgerUseCaseImpl(PostgresLedgerReconciliationStore(observingJdbc, transactionManager)).reconcile(scope)
             }
         try {
             assertTrue(read.await(15, TimeUnit.SECONDS))
@@ -450,7 +451,7 @@ class PostgresLedgerReconciliationStoreTest {
                 }
             }
         val report =
-            ReconcileLedgerUseCase(
+            ReconcileLedgerUseCaseImpl(
                 PostgresLedgerReconciliationStore(NamedParameterJdbcTemplate(dataSource), failingManager),
             ).reconcile(scope)
         assertTrue(completionReached)

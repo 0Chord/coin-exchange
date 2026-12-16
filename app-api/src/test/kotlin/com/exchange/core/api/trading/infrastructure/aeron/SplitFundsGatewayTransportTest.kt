@@ -1,14 +1,22 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.application.BoundedTradingCancellation
-import com.exchange.core.api.trading.application.BoundedTradingOrderSubmission
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryEnvelope
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
+import com.exchange.core.api.order.application.model.BoundedTradingCancellation
+import com.exchange.core.api.order.application.model.BoundedTradingOrderSubmission
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitClusterIds
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.SplitFundsGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.recovery.gate.RecoveryDurabilityGate
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
@@ -65,7 +73,7 @@ class SplitFundsGatewayTransportTest {
             assertEquals(listOf(7L, 8L), factory.requests.map { assertIs<BoundedTradingCommand.Admit>(control(it)).token.sequence })
             assertEquals(listOf(1L, 2L), factory.requests.map { it.correlationId })
             assertEquals(2, factory.endpoint.inputContractVersion)
-            assertEquals(SplitTradingNodeSettings.FUNDS_CLUSTER_ID, factory.endpoint.clusterId)
+            assertEquals(SplitClusterIds.FUNDS, factory.endpoint.clusterId)
             assertTrue(Path.of(factory.endpoint.driverDirectory).startsWith(settings.runRoot))
             assertTrue(Files.exists(Path.of(factory.endpoint.driverDirectory)))
         }

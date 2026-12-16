@@ -1,5 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
@@ -13,9 +17,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DevelopmentFundingSettingsTest {
-    private val btc = DevelopmentMarketContext.BTC_USDT
+    private val btc = ConfiguredMarket.BTC_USDT
     private val sui =
-        DevelopmentMarketContext(
+        ConfiguredMarket(
             MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), AssetId("USDT"), 9),
             btc.feePolicySnapshot.copy(scheduleVersion = 2),
         )
@@ -64,7 +68,7 @@ class DevelopmentFundingSettingsTest {
     @Test
     fun `등록된 마켓은 목록 순서와 관계없이 자기 자산과 정책으로 찾는다`() {
         listOf(listOf(btc, sui), listOf(sui, btc)).forEach { contexts ->
-            val markets = DevelopmentMarketRegistry(contexts)
+            val markets = MarketRegistry(contexts)
             assertEquals(btc, markets[btc.market.marketId])
             assertEquals(sui, markets[sui.market.marketId])
             assertNull(markets[MarketId("ETH-USDT")])
@@ -74,7 +78,7 @@ class DevelopmentFundingSettingsTest {
     @Test
     fun `등록 뒤 원본 목록과 조회값을 바꿔도 등록 설정은 바뀌지 않는다`() {
         val source = mutableListOf(btc, sui)
-        val markets = DevelopmentMarketRegistry(source)
+        val markets = MarketRegistry(source)
         source.clear()
         source += btc.copy(feePolicySnapshot = btc.feePolicySnapshot.copy(scheduleVersion = 3))
         val changed = requireNotNull(markets[sui.market.marketId]).copy(market = btc.market)
@@ -85,10 +89,10 @@ class DevelopmentFundingSettingsTest {
 
     @Test
     fun `빈 등록과 같은 ID 중복은 같은 내용이어도 거절한다`() {
-        assertFailsWith<IllegalArgumentException> { DevelopmentMarketRegistry(emptyList()) }
-        assertFailsWith<IllegalArgumentException> { DevelopmentMarketRegistry(listOf(btc, btc)) }
+        assertFailsWith<IllegalArgumentException> { MarketRegistry(emptyList()) }
+        assertFailsWith<IllegalArgumentException> { MarketRegistry(listOf(btc, btc)) }
         assertFailsWith<IllegalArgumentException> {
-            DevelopmentMarketRegistry(listOf(btc, btc.copy(feePolicySnapshot = sui.feePolicySnapshot)))
+            MarketRegistry(listOf(btc, btc.copy(feePolicySnapshot = sui.feePolicySnapshot)))
         }
     }
 
@@ -97,7 +101,7 @@ class DevelopmentFundingSettingsTest {
         val defaults = DevelopmentFundingSettings(Path.of("/tmp/default-market"))
         assertEquals(btc.market, defaults.market)
         assertEquals(btc.feePolicySnapshot, defaults.feePolicySnapshot)
-        val custom = defaults.copy(markets = DevelopmentMarketRegistry(listOf(sui)))
+        val custom = defaults.copy(markets = MarketRegistry(listOf(sui)))
         assertEquals(sui.market, custom.market)
         assertEquals(sui.feePolicySnapshot, custom.feePolicySnapshot)
     }
@@ -105,7 +109,7 @@ class DevelopmentFundingSettingsTest {
     @Test
     fun `단일 마켓 전용 접근은 여러 등록 중 첫 항목을 임의로 고르지 않는다`() {
         val settings =
-            DevelopmentFundingSettings(Path.of("/tmp/multiple-markets"), markets = DevelopmentMarketRegistry(listOf(btc, sui)))
+            DevelopmentFundingSettings(Path.of("/tmp/multiple-markets"), markets = MarketRegistry(listOf(btc, sui)))
         assertFailsWith<IllegalArgumentException> { settings.market }
         assertFailsWith<IllegalArgumentException> { settings.feePolicySnapshot }
     }
@@ -119,7 +123,7 @@ class DevelopmentFundingSettingsTest {
                 sui.market.copy(quoteAssetId = AssetId(invalid)),
             ).forEach { market ->
                 assertFailsWith<IllegalArgumentException> {
-                    DevelopmentMarketRegistry(listOf(btc, sui.copy(market = market)))
+                    MarketRegistry(listOf(btc, sui.copy(market = market)))
                 }
             }
         }
@@ -140,7 +144,7 @@ class DevelopmentFundingSettingsTest {
         listOf(0 to 1L, 18 to 1_000_000_000_000_000_000L).forEach { (scale, step) ->
             val context =
                 sui.copy(market = sui.market.copy(marketId = MarketId(identifier), baseAssetScale = scale, quantityStep = step))
-            assertEquals(context, DevelopmentMarketRegistry(listOf(context)).single())
+            assertEquals(context, MarketRegistry(listOf(context)).single())
         }
     }
 
