@@ -36,6 +36,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
 import org.mockito.Mockito.`when`
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -121,7 +122,26 @@ class BoundedFundingInputIsolationTest {
             assertSame(failure, thrown.cause)
             assertSame(failure, fixture.failures.single())
             assertFalse(fixture.service.started)
+            assertFalse(fixture.service.tradingReady)
+            assertTrue(fixture.service.captureRecoveryState().isCompletedExceptionally)
         }
+    }
+
+    @Test
+    fun `종료하면 대기 중이던 복구 요청과 종료 뒤 양쪽 스레드에서 보낸 요청을 모두 거절한다`() {
+        val service = fixture().service
+        assertTrue(service.tradingReady)
+
+        fun fromCaller() = CompletableFuture.supplyAsync(service::captureRecoveryState).get(5, TimeUnit.SECONDS)
+        val pending = fromCaller()
+        assertFalse(pending.isDone)
+        service.onTerminate(mock(Cluster::class.java))
+
+        assertFalse(service.tradingReady)
+        assertTrue(pending.isCompletedExceptionally)
+        assertTrue(fromCaller().isCompletedExceptionally)
+        assertTrue(service.captureRecoveryState().isCompletedExceptionally)
+        assertEquals(0, service.doBackgroundWork(1))
     }
 
     private fun fund(

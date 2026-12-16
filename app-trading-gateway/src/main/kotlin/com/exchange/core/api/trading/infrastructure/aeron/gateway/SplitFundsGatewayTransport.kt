@@ -4,6 +4,8 @@ import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitClu
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayConnectionLost
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayTransportReleaseFailure
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayTransportResources
 import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
 import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
@@ -36,6 +38,7 @@ class SplitFundsGatewayTransport(
     private val onCancellation: (SplitOrderDeliveryReply) -> Unit = { error("취소 응답을 받을 대기 경로가 없습니다") },
 ) : BoundedGatewayTransport {
     private val directory = Files.createTempDirectory(settings.runRoot, "split-funds-client-")
+    private val resources = GatewayTransportResources(directory)
     private val failure = AtomicReference<Throwable?>()
     private val driver: MediaDriver
     private val connection: SplitOrderDeliveryConnection
@@ -93,9 +96,9 @@ class SplitFundsGatewayTransport(
                 try {
                     attempt.close()
                 } catch (cleanup: Throwable) {
-                    val original = attemptFailure
-                    if (original == null) throw cleanup
+                    val original = attemptFailure ?: cleanup
                     if (original !== cleanup) original.addSuppressed(cleanup)
+                    throw GatewayTransportReleaseFailure(original)
                 }
             }
             driver = checkNotNull(openedDriver)
@@ -117,13 +120,13 @@ class SplitFundsGatewayTransport(
             }
             if (!described) throw BoundedGatewayConnectionLost("split funds gateway description timed out")
         } catch (error: Throwable) {
-            closeAfterFailure(error) { openedConnection?.close() }
-            closeAfterFailure(error) { openedDriver?.close() }
-            closeAfterFailure(error, ::deleteDirectory)
-            if (error !is BoundedGatewayConnectionLost && error.isAeronTimeout()) {
-                throw BoundedGatewayConnectionLost("split funds gateway connection timed out", error)
-            }
-            throw error
+            val failure =
+                if (error !is BoundedGatewayConnectionLost && error !is GatewayTransportReleaseFailure && error.isAeronTimeout()) {
+                    BoundedGatewayConnectionLost("split funds gateway connection timed out", error)
+                } else {
+                    error
+                }
+            resources.failStartup(failure, openedConnection, openedDriver)
         }
     }
 
@@ -219,34 +222,7 @@ class SplitFundsGatewayTransport(
     private fun Throwable.isAeronTimeout(): Boolean =
         this is TimeoutException || (this is IllegalStateException && cause is TimeoutException)
 
-    override fun close() {
-        try {
-            connection.close()
-        } finally {
-            try {
-                driver.close()
-            } finally {
-                deleteDirectory()
-            }
-        }
-    }
-
-    private fun deleteDirectory() {
-        if (Files.exists(directory)) {
-            Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-        }
-    }
-
-    private fun closeAfterFailure(
-        original: Throwable,
-        close: () -> Unit,
-    ) {
-        try {
-            close()
-        } catch (cleanup: Throwable) {
-            if (cleanup !== original) original.addSuppressed(cleanup)
-        }
-    }
+    override fun close() = resources.release(connection, driver)
 
     companion object {
         private val codec = SplitOrderDeliveryCodec(2)

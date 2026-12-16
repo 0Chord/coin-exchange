@@ -5,7 +5,6 @@ import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTrading
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
 import com.exchange.core.api.trading.infrastructure.recovery.gate.RecoveryDurabilityGate
 import com.exchange.core.trading.request.topology.ClusterLineage
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal class GatewayReplyHandler(
@@ -14,7 +13,7 @@ internal class GatewayReplyHandler(
     private val protectedLineage: ClusterLineage?,
     private val durabilityGate: RecoveryDurabilityGate?,
 ) {
-    private val protectionWaiting = ConcurrentHashMap<Long, PendingGatewayCall<*>>()
+    private val protectionWaiting = mutableMapOf<Long, PendingGatewayCall<*>>()
     val listeners = BoundedGatewayReplies(::receiveControl, ::receiveCancellation)
 
     private fun receiveControl(response: BoundedTradingReply) {
@@ -53,29 +52,46 @@ internal class GatewayReplyHandler(
             completions.complete(pending, response, null)
             return
         }
-        protectionWaiting[correlation] = pending
+        synchronized(protectionWaiting) {
+            protectionWaiting[correlation] = pending
+        }
         try {
             durabilityGate
                 .awaitProtected(checkNotNull(protectedLineage), logPosition)
                 .thenApply { Unit }
                 .toCompletableFuture()
                 .orTimeout(maxOf(0L, pending.deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
-                .whenComplete { _, failure ->
-                    protectionWaiting.remove(correlation, pending)
-                    if (failure == null && !pending.isExpired() && session.shutdown?.hasEnded() != true) {
-                        completions.complete(pending, response, null)
-                    } else {
-                        completions.complete(pending, null, BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true))
-                    }
-                }
+                .whenComplete { _, failure -> completeProtection(pending, response, confirmed = failure == null) }
         } catch (_: Exception) {
-            protectionWaiting.remove(correlation, pending)
-            completions.complete(pending, null, BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true))
+            completeProtection(pending, response, confirmed = false)
+        }
+    }
+
+    private fun <T> completeProtection(
+        pending: PendingGatewayCall<T>,
+        response: T,
+        confirmed: Boolean,
+    ) {
+        synchronized(protectionWaiting) {
+            if (!protectionWaiting.remove(pending.correlation, pending)) return
+            if (confirmed && !pending.isExpired() && session.shutdown?.hasEnded() != true) {
+                completions.complete(pending, response, null)
+            } else {
+                completions.complete(pending, null, BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true))
+            }
         }
     }
 
     fun failOutstandingProtection() {
-        protectionWaiting.values.forEach { completions.complete(it, null, BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true)) }
-        protectionWaiting.clear()
+        synchronized(protectionWaiting) {
+            protectionWaiting.values.forEach {
+                completions.complete(
+                    it,
+                    null,
+                    BoundedGatewayException("REMOTE_PROTECTION_UNCONFIRMED", true),
+                )
+            }
+            protectionWaiting.clear()
+        }
     }
 }

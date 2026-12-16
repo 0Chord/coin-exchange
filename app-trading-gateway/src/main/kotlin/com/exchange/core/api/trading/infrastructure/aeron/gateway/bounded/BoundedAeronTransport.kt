@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded
 
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayTransportResources
 import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
@@ -24,23 +25,27 @@ class BoundedAeronTransport(
 ) : BoundedGatewayTransport {
     private val codec = BoundedTradingCodec()
     private val directory = Files.createTempDirectory(runRoot, "bounded-client-")
+    private val resources = GatewayTransportResources(directory)
     private val failure = AtomicReference<Throwable?>()
-    private val driver =
-        MediaDriver.launch(
-            MediaDriver
-                .Context()
-                .aeronDirectoryName(directory.resolve("driver").toString())
-                .dirDeleteOnStart(false)
-                .dirDeleteOnShutdown(false)
-                .threadingMode(ThreadingMode.SHARED)
-                .sharedIdleStrategy(TradingAeronRuntime.idleStrategy())
-                .errorHandler { failure.compareAndSet(null, it) },
-        )
+    private val driver: MediaDriver
     private var lastKeepAlive = System.nanoTime()
     private val connection: AeronCluster
 
     init {
+        var openedDriver: MediaDriver? = null
         try {
+            driver =
+                MediaDriver.launch(
+                    MediaDriver
+                        .Context()
+                        .aeronDirectoryName(directory.resolve("driver").toString())
+                        .dirDeleteOnStart(false)
+                        .dirDeleteOnShutdown(false)
+                        .threadingMode(ThreadingMode.SHARED)
+                        .sharedIdleStrategy(TradingAeronRuntime.idleStrategy())
+                        .errorHandler { failure.compareAndSet(null, it) },
+                )
+            openedDriver = driver
             connection =
                 connectInitialBoundedCluster(
                     TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs),
@@ -62,13 +67,7 @@ class BoundedAeronTransport(
                     failure = { failure.get() },
                 )
         } catch (error: Throwable) {
-            try {
-                driver.close()
-                Files.walk(directory).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-            } catch (cleanup: Throwable) {
-                if (cleanup !== error) error.addSuppressed(cleanup)
-            }
-            throw error
+            resources.failStartup(error, connection = null, driver = openedDriver)
         }
     }
 
@@ -87,12 +86,5 @@ class BoundedAeronTransport(
         return work
     }
 
-    override fun close() {
-        try {
-            connection.close()
-        } finally {
-            driver.close()
-            Files.walk(directory).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-        }
-    }
+    override fun close() = resources.release(connection, driver)
 }

@@ -54,7 +54,7 @@ class DevelopmentFundingAdapter(
     val telemetryOperational: Boolean get() = runtime.telemetryOperational
     val telemetryFailureCount: Long get() = runtime.telemetryFailureCount
     val observation: FundingObservation? get() = runtime.observation
-    val tradingReady: Boolean get() = runtime.tradingReady
+    val tradingReady: Boolean get() = started && runtime.tradingReady
 
     @Volatile
     var started: Boolean = false
@@ -136,17 +136,20 @@ class DevelopmentFundingAdapter(
     fun captureRecoveryState(): CompletableFuture<TradingRecoveryState> {
         check(bounded != null) { "recovery capture requires bounded owner" }
         val result = CompletableFuture<TradingRecoveryState>()
-        if (Thread.currentThread() === serviceThread && !snapshotInProgress) {
-            try {
-                result.complete(state.recoveryState())
-            } catch (error: Throwable) {
-                result.completeExceptionally(error)
+        synchronized(recoveryCaptures) {
+            if (!started) {
+                return CompletableFuture.failedFuture(IllegalStateException("개발 자금 서비스가 준비되지 않았습니다", fatalCause))
             }
-        } else {
-            synchronized(recoveryCaptures) {
+            if (Thread.currentThread() !== serviceThread || snapshotInProgress) {
                 check(recoveryCaptures.size < 16) { "recovery capture queue is full" }
                 recoveryCaptures.addLast(result)
+                return result
             }
+        }
+        try {
+            result.complete(state.recoveryState())
+        } catch (error: Throwable) {
+            result.completeExceptionally(error)
         }
         return result
     }
@@ -198,10 +201,10 @@ class DevelopmentFundingAdapter(
     }
 
     private fun rejectCaptures(error: Throwable) {
-        synchronized(recoveryCaptures) { while (recoveryCaptures.isNotEmpty()) recoveryCaptures.removeFirst().completeExceptionally(error) }
-        synchronized(observationCaptures) {
-            while (observationCaptures.isNotEmpty()) observationCaptures.removeFirst().completeExceptionally(error)
-        }
+        val recoveries = synchronized(recoveryCaptures) { recoveryCaptures.toList().also { recoveryCaptures.clear() } }
+        val observations = synchronized(observationCaptures) { observationCaptures.toList().also { observationCaptures.clear() } }
+        recoveries.forEach { it.completeExceptionally(error) }
+        observations.forEach { it.completeExceptionally(error) }
     }
 
     private fun ensureRunning() {

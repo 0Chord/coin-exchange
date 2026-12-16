@@ -5,6 +5,7 @@ import com.exchange.core.api.order.application.model.TradingAdmissionResult
 import com.exchange.core.api.order.application.model.TradingOrderSubmission
 import com.exchange.core.api.order.application.port.TradingOrderGateway
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayStartup
 import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionMessageException
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
@@ -19,10 +20,8 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -52,8 +51,7 @@ class AeronOrderGateway(
     // 큐에서 옮긴 순서와 모든 변경은 연결 소유 스레드만 관리한다.
     private val inFlight = linkedMapOf<RequestKey, PendingAdmission>()
     private val codec = AdmissionCommandCodec()
-    private val ready = CountDownLatch(1)
-    private val startupFailure = AtomicReference<Throwable?>()
+    private val startup = GatewayStartup()
 
     private val completions = AdmissionCompletions(settings, metrics)
     private var available = false
@@ -70,14 +68,12 @@ class AeronOrderGateway(
                 isDaemon = true
                 start()
             }
-        if (!ready.await(settings.startupTimeoutMs + 1_000, TimeUnit.MILLISECONDS)) {
-            close()
-            error("Aeron HTTP gateway 연결 준비 시간이 초과됐습니다")
-        }
-        startupFailure.get()?.let {
-            close()
-            throw IllegalStateException("Aeron HTTP gateway 연결을 준비하지 못했습니다", it)
-        }
+        startup.await(
+            this,
+            settings.startupTimeoutMs,
+            timeoutMessage = "Aeron HTTP gateway 연결 준비 시간이 초과됐습니다",
+            failureMessage = "Aeron HTTP gateway 연결을 준비하지 못했습니다",
+        )
     }
 
     /** 같은 키와 같은 원문은 전송 전부터 응답을 공유한다. */
@@ -127,7 +123,7 @@ class AeronOrderGateway(
         try {
             transport = openTransport()
             lock.withLock { available = !closing }
-            ready.countDown()
+            startup.signal()
             while (!closing) {
                 try {
                     val queuedAt = queue.peek()?.enqueuedAt
@@ -165,13 +161,13 @@ class AeronOrderGateway(
             }
         } catch (error: Throwable) {
             logger.error("Aeron HTTP gateway 연결 소유 스레드가 중단됐습니다", error)
-            startupFailure.compareAndSet(null, error)
+            startup.recordFailure(error)
         } finally {
             lock.withLock {
                 closing = true
                 available = false
             }
-            ready.countDown()
+            startup.signal()
             disconnect(TradingAdmissionResult.Unknown("GATEWAY_CLOSED"))
             try {
                 transport?.close()

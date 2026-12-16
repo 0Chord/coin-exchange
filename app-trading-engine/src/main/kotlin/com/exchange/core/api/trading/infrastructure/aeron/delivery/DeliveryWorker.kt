@@ -13,7 +13,8 @@ abstract class DeliveryWorker(
     private val onFailure: (Throwable) -> Unit,
 ) : AutoCloseable {
     @Volatile private var thread: Thread? = null
-    private var owner: Thread? = null
+
+    @Volatile private var manualOwner: Thread? = null
     private val stopping = AtomicBoolean()
     private val failureRef = AtomicReference<Throwable?>()
     val failure: Throwable? get() = failureRef.get()
@@ -37,28 +38,37 @@ abstract class DeliveryWorker(
 
     @Synchronized
     protected fun startWorker() {
-        check(thread == null && owner == null && !stopping.get()) { "delivery worker has already started or stopped" }
-        thread =
-            Thread(::run, name).also {
-                it.isDaemon = true
-                it.start()
-            }
+        check(thread == null && manualOwner == null && !stopping.get()) { "delivery worker has already started or stopped" }
+        val worker = Thread(::run, name).apply { isDaemon = true }
+        thread = worker
+        try {
+            worker.start()
+        } catch (error: Throwable) {
+            thread = null
+            throw error
+        }
     }
 
     fun wake() = LockSupport.unpark(thread)
 
     fun doWork(): Int {
+        if (stopping.get()) return 0
         val current = Thread.currentThread()
-        if (owner == null) owner = current
-        check(owner === current) { "delivery clients have one thread owner" }
+        if (manualOwner !== current) claimManualOwnership(current)
         return processCycle()
+    }
+
+    @Synchronized
+    private fun claimManualOwnership(current: Thread) {
+        check(!stopping.get() && thread == null && manualOwner == null) { "delivery clients have one thread owner" }
+        manualOwner = current
     }
 
     private fun run() {
         val idle = TradingAeronRuntime.idleStrategy()
         try {
             while (!stopping.get()) {
-                val work = doWork()
+                val work = processCycle()
                 if (passive && work == 0) {
                     LockSupport.parkNanos(this, TradingAeronRuntime.FOLLOWER_RECHECK_NS)
                 } else {
@@ -82,10 +92,13 @@ abstract class DeliveryWorker(
     }
 
     override fun close() {
-        stopping.set(true)
-        val worker = thread
+        val worker =
+            synchronized(this) {
+                check(manualOwner == null || manualOwner === Thread.currentThread()) { "only the delivery owner can close its clients" }
+                if (stopping.getAndSet(true) && thread == null) return
+                thread
+            }
         if (worker == null) {
-            check(owner == null || owner === Thread.currentThread()) { "only the delivery owner can close its clients" }
             clearGeneration()
         } else if (worker !== Thread.currentThread()) {
             LockSupport.unpark(worker)

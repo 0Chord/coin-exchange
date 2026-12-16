@@ -7,6 +7,8 @@ import com.exchange.core.api.order.application.port.BoundedTradingOrderGateway
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayConnectionLost
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayStartup
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayTransportReleaseFailure
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.HttpOrderRecoveryGate
 import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
@@ -31,10 +33,8 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicReference
 
 class BoundedAeronGateway(
     private val settings: AeronGatewaySettings,
@@ -55,8 +55,7 @@ class BoundedAeronGateway(
     },
 ) : AutoCloseable,
     BoundedTradingOrderGateway {
-    private val startup = CountDownLatch(1)
-    private val startupFailure = AtomicReference<Throwable?>()
+    private val startup = GatewayStartup()
     private val logger = LoggerFactory.getLogger(BoundedAeronGateway::class.java)
     private val completions = GatewayCompletions(settings, logger)
     private val session = GatewaySession(settings, recoveryGate, completions, logger)
@@ -64,6 +63,7 @@ class BoundedAeronGateway(
     private val sender = GatewaySender(session, settings, completions, recoveryGate, commandEncoder, cancelEncoder)
     private val drain = TradingDrainMonitor(session, settings, completions, commandEncoder)
     private val worker: Thread
+    private var transportFailure: GatewayTransportReleaseFailure? = null
     val protectionProfile: String get() = if (durabilityGate == null) "LOCAL_QUORUM" else "REMOTE_RECOVERY"
 
     init {
@@ -76,14 +76,12 @@ class BoundedAeronGateway(
                 isDaemon = true
                 start()
             }
-        if (!startup.await(settings.startupTimeoutMs + 1_000, TimeUnit.MILLISECONDS)) {
-            close()
-            error("bounded gateway startup timed out")
-        }
-        startupFailure.get()?.let {
-            close()
-            throw IllegalStateException("bounded gateway unavailable", it)
-        }
+        startup.await(
+            this,
+            settings.startupTimeoutMs,
+            timeoutMessage = "bounded gateway startup timed out",
+            failureMessage = "bounded gateway unavailable",
+        )
     }
 
     override fun submit(submission: BoundedTradingOrderSubmission): CompletableFuture<BoundedTradingResult> =
@@ -201,7 +199,7 @@ class BoundedAeronGateway(
         try {
             client = openTransport(listeners)
             session.acceptRequests(client)
-            startup.countDown()
+            startup.signal()
             while (!session.closing) {
                 val connected = checkNotNull(client)
                 try {
@@ -210,7 +208,7 @@ class BoundedAeronGateway(
                 } catch (error: BoundedGatewayConnectionLost) {
                     session.loseConnection()
                     client = null
-                    connected.close()
+                    if (!releaseTransport(connected, error)) break
                     if (session.closing) break
                     logger.warn("Aeron 자금 연결이 끊어져 새 세션을 엽니다", error)
                     client = reconnect(listeners) ?: break
@@ -219,26 +217,42 @@ class BoundedAeronGateway(
                 }
             }
         } catch (error: Throwable) {
-            if (startup.count > 0) {
-                startupFailure.compareAndSet(null, error)
+            if (startup.pending) {
+                startup.recordFailure(error)
             } else {
+                if (error is GatewayTransportReleaseFailure) transportFailure = error
                 logger.error("Aeron 자금 연결 작업이 중단됐습니다", error)
             }
         } finally {
             try {
                 session.stopAccepting()
-                startup.countDown()
+                startup.signal()
                 session.failTransportRequests()
                 replies.failOutstandingProtection()
             } finally {
                 try {
-                    client?.close()
+                    if (client != null) releaseTransport(client)
                 } finally {
                     completions.close()
                 }
             }
         }
     }
+
+    private fun releaseTransport(
+        client: BoundedGatewayTransport,
+        lost: BoundedGatewayConnectionLost? = null,
+    ): Boolean =
+        try {
+            client.close()
+            true
+        } catch (cleanup: Throwable) {
+            if (lost != null && cleanup !== lost) lost.addSuppressed(cleanup)
+            val failure = GatewayTransportReleaseFailure(lost ?: cleanup)
+            transportFailure = failure
+            logger.error(failure.message, failure)
+            false
+        }
 
     private fun reconnect(replies: BoundedGatewayReplies): BoundedGatewayTransport? {
         val wait = SleepingMillisIdleStrategy(100)
@@ -290,7 +304,13 @@ class BoundedAeronGateway(
             if (session.shutdown != null) awaitShutdown()
             worker.join(settings.startupTimeoutMs + settings.resultTimeoutMs + 2_000)
             check(!worker.isAlive) { "bounded gateway did not stop" }
-            completions.checkClosed()
+            try {
+                completions.checkClosed()
+            } catch (error: IllegalStateException) {
+                transportFailure?.let(error::addSuppressed)
+                throw error
+            }
+            transportFailure?.let { throw it }
         }
     }
 }

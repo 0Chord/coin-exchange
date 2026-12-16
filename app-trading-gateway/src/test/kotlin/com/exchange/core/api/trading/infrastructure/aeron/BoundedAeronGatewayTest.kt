@@ -7,6 +7,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.gateway.SplitFundsGate
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayConnectionLost
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.GatewayTransportResources
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.HttpOrderRecoveryGate
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedGatewayException
@@ -50,6 +51,7 @@ import io.aeron.cluster.client.ClusterException
 import io.aeron.exceptions.ClientTimeoutException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -286,6 +288,41 @@ class BoundedAeronGatewayTest {
     }
 
     @Test
+    fun `원격 보호 응답을 기다리다 종료하면 뒤늦은 확인으로 응답이 바뀌지 않는다`() {
+        val fundsLineage = ClusterLineage(1, 2)
+        val waiting = CountDownLatch(1)
+        val protection = CompletableFuture<Unit>()
+        val gate =
+            object : RecoveryDurabilityGate {
+                override fun awaitProtected(
+                    lineage: ClusterLineage,
+                    position: Long,
+                ): CompletableFuture<Unit> {
+                    waiting.countDown()
+                    return protection
+                }
+            }
+        val callbacks = AtomicInteger()
+        val order =
+            BoundedAeronGateway(shutdownSettings(), fundsLineage, gate) { receive ->
+                ShutdownTransport(receive, fundsLineage).apply { allowOrders.countDown() }
+            }.use { gateway ->
+                val result = gateway.submit(BoundedTradingCommand.Admit(token, intent))
+                result.whenComplete { _, _ -> callbacks.incrementAndGet() }
+                assertTrue(waiting.await(3, TimeUnit.SECONDS))
+                assertFalse(result.isDone)
+                result
+            }
+        assertTrue(order.isCompletedExceptionally)
+        val failure = assertFailsWith<ExecutionException> { order.get() }
+        assertEquals("REMOTE_PROTECTION_UNCONFIRMED", assertIs<BoundedGatewayException>(failure.cause).code)
+        assertEquals(1, callbacks.get())
+        assertTrue(protection.complete(Unit))
+        assertEquals(failure.cause, assertFailsWith<ExecutionException> { order.get() }.cause)
+        assertEquals(1, callbacks.get())
+    }
+
+    @Test
     fun `취소를 포함한 순번이 없는 진행 응답은 종료 완료의 증거가 아니다`() {
         BoundedAeronGateway(shutdownSettings()) { receive ->
             ShutdownTransport(receive).apply { progress.set(BoundedMarketProgress("BTC-USDT", 1, 1)) }
@@ -446,10 +483,119 @@ class BoundedAeronGatewayTest {
     }
 
     @Test
+    fun `세션과 드라이버를 모두 닫았다면 임시 파일 삭제 실패 뒤에도 다시 접속한다`() {
+        val directoryError = Files.createFile(directory.resolve("file")).resolve("driver")
+        val resources = GatewayTransportResources(directoryError)
+        val releases = ConcurrentLinkedQueue<String>()
+        val opens = AtomicInteger()
+        val reconnected = CountDownLatch(1)
+        val disconnect = CountDownLatch(1)
+        BoundedAeronGateway(shutdownSettings()) { receive ->
+            if (opens.incrementAndGet() == 1) {
+                val transport =
+                    ControlledOrderTransport(receive, leadershipTermId = 1) {
+                        if (disconnect.count == 0L) throw BoundedGatewayConnectionLost("기존 자금 연결 종료")
+                    }
+                object : BoundedGatewayTransport by transport {
+                    override fun close() {
+                        resources.release(
+                            AutoCloseable {
+                                transport.close()
+                                releases.add("connection")
+                            },
+                            AutoCloseable { releases.add("driver") },
+                        )
+                    }
+                }
+            } else {
+                ControlledOrderTransport(receive, leadershipTermId = 2) { reconnected.countDown() }
+            }
+        }.use {
+            disconnect.countDown()
+            assertTrue(reconnected.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf("connection", "driver"), releases.toList())
+            assertEquals(2, opens.get())
+        }
+    }
+
+    @Test
+    fun `연결 해제가 실패하면 새 세션을 열지 않고 연결 유실과 해제 오류를 함께 남긴다`() {
+        val lost = BoundedGatewayConnectionLost("기존 자금 연결 종료")
+        val cleanup = IllegalStateException("세션 해제 실패")
+        val opens = AtomicInteger()
+        val closed = CountDownLatch(1)
+        val disconnect = CountDownLatch(1)
+        val gateway =
+            BoundedAeronGateway(shutdownSettings()) { receive ->
+                check(opens.incrementAndGet() == 1)
+                val transport =
+                    ControlledOrderTransport(receive, leadershipTermId = 1) {
+                        if (disconnect.count == 0L) throw lost
+                    }
+                object : BoundedGatewayTransport by transport {
+                    override fun close() {
+                        closed.countDown()
+                        throw cleanup
+                    }
+                }
+            }
+        disconnect.countDown()
+        try {
+            assertTrue(closed.await(3, TimeUnit.SECONDS))
+            assertUnsent(gateway.submit(BoundedTradingCommand.Admit(token, intent)))
+        } finally {
+            val stopped = assertFailsWith<IllegalStateException> { gateway.close() }
+            assertSame(lost, stopped.cause)
+            assertSame(cleanup, lost.suppressed.single())
+        }
+        assertEquals(1, opens.get())
+    }
+
+    @Test
+    fun `재접속 후보의 연결 시도 해제도 실패하면 원인 둘을 남기고 재시도를 중단한다`() {
+        val opens = AtomicInteger()
+        val disconnect = CountDownLatch(1)
+        val attempted = CountDownLatch(1)
+        val lost = ClusterException(SESSION_LIMIT_MSG)
+        val cleanup = IllegalStateException("연결 시도 해제 실패")
+        val settings = shutdownSettings()
+        val gateway =
+            BoundedAeronGateway(settings) { receive ->
+                when (opens.incrementAndGet()) {
+                    1 -> {
+                        ControlledOrderTransport(receive, leadershipTermId = 1) {
+                            if (disconnect.count == 0L) throw BoundedGatewayConnectionLost("기존 연결 종료")
+                        }
+                    }
+
+                    2 -> {
+                        connectToRejectingFunds(settings, lost, receive) {
+                            attempted.countDown()
+                            throw cleanup
+                        }
+                    }
+
+                    else -> {
+                        error("자원 해제 실패 후 재접속")
+                    }
+                }
+            }
+        disconnect.countDown()
+        try {
+            assertTrue(attempted.await(3, TimeUnit.SECONDS))
+        } finally {
+            val failure = assertFailsWith<IllegalStateException> { gateway.close() }
+            assertSame(lost, failure.cause)
+            assertSame(cleanup, lost.suppressed.single())
+        }
+        assertEquals(2, opens.get())
+    }
+
+    @Test
     fun `자동 재연결은 클러스터 프로토콜 불일치를 연결 유실로 처리하지 않는다`() {
         val rejected = ClusterException("$SESSION_INVALID_VERSION_MSG 1.0.0, cluster is 2.0.0")
         val settings = shutdownSettings().copy(runRoot = directory)
-        val failure = assertFailsWith<ClusterException> { connectToRejectingFunds(settings, rejected) {} }
+        val failure = assertFailsWith<ClusterException> { connectToRejectingFunds(settings, rejected, receive = {}) }
         assertSame(rejected, failure)
     }
 
@@ -494,6 +640,7 @@ class BoundedAeronGatewayTest {
         settings: AeronGatewaySettings,
         rejection: ClusterException,
         receive: (BoundedTradingReply) -> Unit,
+        closeAttempt: () -> Unit = {},
     ): SplitFundsGatewayTransport =
         SplitFundsGatewayTransport(
             settings,
@@ -503,7 +650,7 @@ class BoundedAeronGatewayTest {
                 object : SplitOrderDeliveryConnectAttempt {
                     override fun poll(): SplitOrderDeliveryConnection? = throw rejection
 
-                    override fun close() = Unit
+                    override fun close() = closeAttempt()
                 }
             },
         )
@@ -766,16 +913,16 @@ class BoundedAeronGatewayTest {
 
     @Test
     fun `remote profile does not publish a quorum response before durable recovery coverage`() {
-        val lineage = ClusterLineage(1, 2)
+        val fundsLineage = ClusterLineage(1, 2)
         val protected = CompletableFuture<Unit>()
         val gateCalled = CountDownLatch(1)
         val gate =
             object : RecoveryDurabilityGate {
                 override fun awaitProtected(
-                    actual: ClusterLineage,
+                    lineage: ClusterLineage,
                     position: Long,
                 ): java.util.concurrent.CompletionStage<Unit> {
-                    assertEquals(lineage, actual)
+                    assertEquals(fundsLineage, lineage)
                     assertEquals(640L, position)
                     gateCalled.countDown()
                     return protected
@@ -783,14 +930,14 @@ class BoundedAeronGatewayTest {
             }
         val codec = BoundedTradingCodec()
         val settings = AeronGatewaySettings(directory.resolve("gateway"), "0=127.0.0.1:19700", "127.0.0.1:19707")
-        BoundedAeronGateway(settings, lineage, gate) { receive ->
+        BoundedAeronGateway(settings, fundsLineage, gate) { receive ->
             object : BoundedGatewayTransport {
                 private var response: BoundedTradingReply? = null
 
                 override fun offer(bytes: ByteArray): Long {
                     val request = codec.decode(bytes)
                     response =
-                        BoundedTradingReply(request.correlationId, "ISSUED", 640, epoch = 1, lineage = lineage)
+                        BoundedTradingReply(request.correlationId, "ISSUED", 640, epoch = 1, lineage = fundsLineage)
                     return 1
                 }
 
@@ -910,6 +1057,15 @@ class BoundedAeronGatewayTest {
 
     @Test
     fun `완료 콜백이 인터럽트를 무시해도 외부 종료는 제한 시간 안에 실패를 알린다`() {
+        verifyCallbackTimeout(null)
+    }
+
+    @Test
+    fun `콜백 제한 시간과 전송 정리 실패가 겹쳐도 두 원인을 함께 전달한다`() {
+        verifyCallbackTimeout(IllegalStateException("transport cleanup failed"))
+    }
+
+    private fun verifyCallbackTimeout(closeFailure: IllegalStateException?) {
         lateinit var transport: ControlledAcknowledgementTransport
         val settings =
             AeronGatewaySettings(
@@ -920,7 +1076,7 @@ class BoundedAeronGatewayTest {
             )
         val gateway =
             BoundedAeronGateway(settings) { receive ->
-                ControlledAcknowledgementTransport(receive).also { transport = it }
+                ControlledAcknowledgementTransport(receive, closeFailure).also { transport = it }
             }
         val callbackEntered = CountDownLatch(1)
         val callbackRelease = CountDownLatch(1)
@@ -958,6 +1114,7 @@ class BoundedAeronGatewayTest {
                 }
 
             val failure = assertIs<IllegalStateException>(closeResult.get(3, TimeUnit.SECONDS))
+            if (closeFailure != null) assertSame(closeFailure, failure.suppressed.single().cause)
             val messages = generateSequence<Throwable>(failure) { it.cause }.mapNotNull { it.message }.toList()
             assertTrue(
                 messages.any { message ->
@@ -1045,6 +1202,7 @@ class BoundedAeronGatewayTest {
 
     private class ControlledAcknowledgementTransport(
         private val receive: (BoundedTradingReply) -> Unit,
+        private val closeFailure: IllegalStateException? = null,
     ) : BoundedGatewayTransport {
         val offered = CountDownLatch(1)
         val replyAllowed = CountDownLatch(1)
@@ -1073,6 +1231,7 @@ class BoundedAeronGatewayTest {
 
         override fun close() {
             closed.countDown()
+            closeFailure?.let { throw it }
         }
     }
 
