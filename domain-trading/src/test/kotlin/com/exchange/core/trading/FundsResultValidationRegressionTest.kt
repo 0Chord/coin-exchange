@@ -7,6 +7,7 @@ import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
 import com.exchange.core.trading.funding.state.FundsResultLimits
 import com.exchange.core.trading.funding.state.FundsResultRecoveryState
 import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.MatchingResultValidation
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
 import com.exchange.core.trading.protocol.result.MatchingOrderEffect
 import kotlin.test.Test
@@ -15,6 +16,28 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class FundsResultValidationRegressionTest {
+    @Test
+    fun `같은 가격에서 두 maker가 같은 승인 순번을 주장하면 체결 수량이 맞아도 거절한다`() {
+        val f = FundsResultTestFixture()
+        val owner = f.owner()
+        val matching = f.matching()
+        f.fund(owner, f.buyer, f.quote, 1000)
+        f.fund(owner, f.seller, f.a.baseAssetId, 2)
+        for (id in 1L..2L) {
+            val sell = f.admit(owner, id, f.seller, Side.SELL, 90, 1)
+            f.apply(owner, f.match(matching, sell))
+        }
+        val result = f.match(matching, f.admit(owner, 1, quantity = 2))
+        val (taker, first, second) = result.effects
+        val replayed = second.origin.copy(marketAdmissionSequence = first.origin.marketAdmissionSequence)
+        val invalid = f.changed(result, effects = listOf(taker, first, second.copy(origin = replayed)))
+
+        MatchingResultValidation.requireResult(f.matchingConfiguration, result)
+        assertFailsWith<IllegalArgumentException> { MatchingResultValidation.requireResult(f.matchingConfiguration, invalid) }
+        assertEquals(FundsResultStatus.APPLIED, f.apply(owner, result).status)
+        f.assertBalance(owner, f.buyer, f.quote, 820)
+    }
+
     @Test
     fun `보이는 첫 maker의 잔량을 남기고 다음 maker로 넘어간 결과는 거절한다`() {
         val f = FundsResultTestFixture()
