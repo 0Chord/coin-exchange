@@ -45,6 +45,7 @@ import java.net.DatagramSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -417,7 +418,8 @@ class DevelopmentMultiMarketOrderNodeTest {
                  {"marketId":"SUI-USDT","baseAssetId":"SUI","quoteAssetId":"USDT","baseQuantityScale":9,
                   "feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":2,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]
                 """.trimIndent()
-            val settings = config().copy(markets = MarketSettingsLoader.load(database.register(document)))
+            val markets = MarketSettingsLoader.load(database.register(document))
+            val settings = config(markets)
             startObservedTradingNode(settings).use { node ->
                 prepare(node)
                 DevelopmentOrderClient(settings).use { client ->
@@ -700,16 +702,16 @@ class DevelopmentMultiMarketOrderNodeTest {
             transaction.postings,
         )
 
-    private fun config(): DevelopmentFundingSettings {
+    private fun config(markets: MarketRegistry = MarketRegistry(listOf(BTC, SUI))): DevelopmentFundingSettings {
         repeat(100) {
-            val base = DatagramSocket(0).use { it.localPort }.coerceAtMost(65528)
+            val base = ThreadLocalRandom.current().nextInt(16_000, 30_000)
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
                 return DevelopmentFundingSettings(
                     Files.createTempDirectory(temporaryDirectory, "multi-market114-").resolve("run"),
                     base,
-                    markets = MarketRegistry(listOf(BTC, SUI)),
+                    markets = markets,
                 )
             } catch (_: java.net.BindException) {
                 // 실제 UDP 노드끼리 포트가 겹치면 이 테스트의 연속 포트를 다시 찾는다.
