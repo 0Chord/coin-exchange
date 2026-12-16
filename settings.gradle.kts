@@ -14,6 +14,7 @@ include(
     "domain-common",
     "domain-market",
     "domain-market-data",
+    "domain-settlement",
     "domain-order",
     "domain-matching",
     "domain-ledger",

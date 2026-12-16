@@ -9,6 +9,7 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.matching.engine.MatchingCheckpoint
@@ -19,7 +20,6 @@ import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
 import com.exchange.core.trading.request.LiveOrderPhase
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.topology.TradingClusterManifest

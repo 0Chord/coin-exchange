@@ -5,9 +5,9 @@ import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaLedgerFrame
 import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.settlement.ProvedSingleFillLedger
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.request.topology.ClusterLineage
-import com.exchange.core.trading.settlement.ProvedSingleFillLedger
 import io.aeron.logbuffer.FrameDescriptor
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.OneToOneConcurrentArrayQueue

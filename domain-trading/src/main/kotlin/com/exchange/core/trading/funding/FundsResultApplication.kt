@@ -1,6 +1,9 @@
 package com.exchange.core.trading.funding
 
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.TradingOrderKey
+import com.exchange.core.settlement.OrderSettlementCalculator
 import com.exchange.core.trading.funding.state.BoundedMarketProgress
 import com.exchange.core.trading.funding.state.BoundedTradingData
 import com.exchange.core.trading.funding.state.FundingSession
@@ -13,11 +16,8 @@ import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
 import com.exchange.core.trading.protocol.result.MatchingOutcome
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.request.LiveOrderPhase
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.orderKeyOf
 import java.time.Instant
 
 internal class FundsResultApplication(
@@ -185,7 +185,7 @@ internal class FundsResultApplication(
             candidate.taker.reservation = reservationChanges[1].next
         } else {
             for (change in reservationChanges) {
-                current.liveByOrder.getValue(orderKeyOf(change.next)).reservation = change.next
+                current.liveByOrder.getValue(TradingOrderKey(change.next)).reservation = change.next
             }
         }
         candidate.nextFeeRevenue?.let { current.feeRevenue[context.market.quoteAssetId] = it }

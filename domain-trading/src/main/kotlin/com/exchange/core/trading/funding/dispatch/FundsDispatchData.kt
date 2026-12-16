@@ -1,7 +1,7 @@
 package com.exchange.core.trading.funding.dispatch
 
 import com.exchange.core.common.MarketId
-import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.trading.history.checkpoint.LiveOrderView
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot

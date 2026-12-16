@@ -1,5 +1,6 @@
 package com.exchange.core.trading.runtime
 
+import com.exchange.core.settlement.OrderSettlementCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.state.FundsArchiveFacts
@@ -15,7 +16,6 @@ import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
 import com.exchange.core.trading.request.topology.TradingRoleDeclaration
 import com.exchange.core.trading.request.topology.TradingRoleTopology
 import com.exchange.core.trading.request.topology.TradingServiceRole
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
 
 /** 순수 메모리 조립만 수행한다. 이 객체에서 노드·통신·기록을 시작하지 않는다. */
 object TradingRoleAssembly {

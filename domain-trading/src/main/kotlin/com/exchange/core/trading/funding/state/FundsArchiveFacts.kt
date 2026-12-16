@@ -1,10 +1,10 @@
 package com.exchange.core.trading.funding.state
 
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.settlement.ProvedSingleFillLedger
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.protocol.result.SettlementFact
-import com.exchange.core.trading.settlement.ProvedSingleFillLedger
 
 /** Archive 재생에서만 새로 적용된 금융 효과를 전달한다. */
 interface FundsArchiveFacts {

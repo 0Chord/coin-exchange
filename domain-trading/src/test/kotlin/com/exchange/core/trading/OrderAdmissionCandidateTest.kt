@@ -19,6 +19,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -27,7 +28,6 @@ import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservedLimitBuy
 import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.trading.admission.OrderAdmissionCandidate
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

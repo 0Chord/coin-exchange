@@ -6,6 +6,10 @@ import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.settlement.NoFills
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.SingleFillLedgerMode
 import com.exchange.core.trading.funding.state.BoundedLiveOrder
 import com.exchange.core.trading.funding.state.BoundedMarketProgress
 import com.exchange.core.trading.funding.state.BoundedTradingData
@@ -19,8 +23,6 @@ import com.exchange.core.trading.protocol.result.SettledTrade
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
 import java.time.Instant
 
 internal class FundsSettlementPreparation(
@@ -64,23 +66,23 @@ internal class FundsSettlementPreparation(
         if (tradeCount == 0 && lastEvent is OrderEnteredBook) {
             calculation = null
             current.settlementChecks.validateParticipantBalances(taker.order, taker.reservation, context)
-            settlement = settlementCalculator.calculateEmpty(taker.order, context.market)
+            settlement = settlementCalculator.calculateForParticipants(taker.order, context.market, NoFills)
         } else {
-            calculation =
-                FundsFillCalculation(current, result, context, taker, participants, appliedAt, settlementCalculator, deferSingleFill)
-            settlement =
-                calculation.settle(
-                    tradeCount,
-                    directSingleFill,
-                    canUseSingleFillFeeProof && (archiveFacts == null || deferSingleFill),
-                )
+            val ledgerMode =
+                when {
+                    deferSingleFill -> SingleFillLedgerMode.DEFER
+                    canUseSingleFillFeeProof && archiveFacts == null -> SingleFillLedgerMode.VERIFY_FEE
+                    else -> SingleFillLedgerMode.MATERIALIZE
+                }
+            calculation = FundsFillCalculation(current, result, context, taker, participants, appliedAt, settlementCalculator, ledgerMode)
+            settlement = calculation.settle(tradeCount, directSingleFill)
         }
         val releaseTransaction = calculation?.releaseTransaction
-        val provedLedger = calculation?.provedLedger
+        val provedLedger = settlement.singleFillProof?.deferredLedger
         validateEffects(result, settlement, participants, directSingleFill)
         if (!directSingleFill) current.settlementChecks.validateSettlementCurrent(settlement)
         val feeAsset = context.market.quoteAssetId
-        val provedFee = calculation?.singleFillFee
+        val provedFee = settlement.singleFillProof?.fee
         val fee =
             if (provedFee == null) {
                 current.settlementChecks.prepareFeeRevenue(settlement, feeAsset)

@@ -7,6 +7,8 @@ import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
@@ -25,8 +27,6 @@ import com.exchange.core.trading.request.topology.TradingRoleDeclaration
 import com.exchange.core.trading.request.topology.TradingRoleTopology
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import com.exchange.core.trading.runtime.TradingRoleAssembly
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.util.Collections
 
 /** 개발용 고정 배치와 한도를 양쪽 역할 및 복구 기록에 같은 바이트로 결속한다. */

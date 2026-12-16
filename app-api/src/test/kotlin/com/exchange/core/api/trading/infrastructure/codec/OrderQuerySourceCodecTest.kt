@@ -32,12 +32,12 @@ import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.ledger.FundsLedgerProgress
 import com.exchange.core.trading.history.query.QueryFactsProgress

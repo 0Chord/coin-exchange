@@ -1,12 +1,12 @@
 package com.exchange.core.trading.runtime
 
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
 import com.exchange.core.trading.history.checkpoint.requireSameAdmission
-import com.exchange.core.trading.request.TradingBalanceKey
-import com.exchange.core.trading.request.TradingOrderKey
 
 internal class AdmissionCheckpoint(
     private val book: AdmissionBook,

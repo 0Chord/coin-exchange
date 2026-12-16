@@ -1,10 +1,10 @@
 package com.exchange.core.trading.funding.state
 
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
-import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.execution.TradingWriteGuard
 
 internal class PendingCancellations(

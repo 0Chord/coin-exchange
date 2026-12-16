@@ -1,9 +1,9 @@
 package com.exchange.core.trading.history.checkpoint
 
 import com.exchange.core.fee.FeeRemainder
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.ClusterLineage

@@ -30,7 +30,7 @@ object ProductionBoundaryInputs {
             "$BASE.marketdata.book.PublicOrderBookLevel",
             "$BASE.matching.command.MatchingCommand",
             "$BASE.matching.event.MatchingEvent",
-            "$BASE.trading.admission.OrderAdmissionInput",
+            "$BASE.order.OrderAdmissionInput",
             "$BASE.trading.request.topology.ClusterLineage",
             "$BASE.trading.protocol.result.MatchingResultStream",
         )

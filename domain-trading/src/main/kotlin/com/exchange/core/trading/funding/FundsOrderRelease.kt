@@ -3,9 +3,12 @@ package com.exchange.core.trading.funding
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.settlement.SettlementRelease
 import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
 import com.exchange.core.trading.funding.state.BoundedLiveOrder
 import com.exchange.core.trading.funding.state.FundingSession
@@ -18,12 +21,7 @@ import com.exchange.core.trading.protocol.result.MatchingOutcome
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.LiveOrderPhase
-import com.exchange.core.trading.request.TradingBalanceKey
-import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import com.exchange.core.trading.settlement.BalanceChange
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.ReservationChange
 import java.time.Instant
 
 internal class FundsOrderRelease(
@@ -67,17 +65,10 @@ internal class FundsOrderRelease(
                     requireReleaseEffect(result, live)
                     val previous = live.reservation
                     val balance = requireNotNull(current.balances[TradingBalanceKey(previous.userId, previous.assetId)])
-                    released = previous.release()
-                    nextBalance = balance.release(previous.remainingAmount)
+                    val settlement = SettlementRelease.resting(live.order, context.market, previous, balance)
+                    released = settlement.reservationChanges.single().next
+                    nextBalance = settlement.balanceChanges.single().next
                     releaseTransaction = fundsResultReleaseTransaction(result, previous, appliedAt)
-                    val settlement =
-                        OrderSettlementCandidate(
-                            live.order,
-                            context.market,
-                            emptyList(),
-                            listOf(BalanceChange(balance, nextBalance)),
-                            listOf(ReservationChange(previous, released)),
-                        )
                     current.settlementChecks.validateSettlementCurrent(settlement)
                     current.settlementChecks.validateResultConservation(settlement, context.market.quoteAssetId, null)
                 }

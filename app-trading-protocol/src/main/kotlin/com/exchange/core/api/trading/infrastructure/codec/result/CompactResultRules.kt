@@ -10,10 +10,10 @@ import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
 import com.exchange.core.trading.protocol.result.MatchingOutcome
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope

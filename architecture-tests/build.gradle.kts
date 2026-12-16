@@ -57,6 +57,7 @@ val productionModules =
         "domain-fee",
         "domain-market",
         "domain-market-data",
+        "domain-settlement",
         "domain-order",
         "domain-ledger",
         "domain-matching",

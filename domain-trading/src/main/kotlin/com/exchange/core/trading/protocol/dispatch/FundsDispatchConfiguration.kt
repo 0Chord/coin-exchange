@@ -5,10 +5,10 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.history.query.QueryRetentionConfiguration
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.TradingClusterManifest

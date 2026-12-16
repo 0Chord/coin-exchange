@@ -276,7 +276,7 @@ class ProductionBoundaryInputsTest {
                     public class TradingOrderSubmission {
                         private java.sql.Connection connection;
                         public String getRequestId() { return "R1"; }
-                        public com.exchange.core.trading.admission.OrderAdmissionInput getOrder() { return null; }
+                        public com.exchange.core.order.OrderAdmissionInput getOrder() { return null; }
                     }
                     """.trimIndent(),
                 replacedTypes = setOf(contract),

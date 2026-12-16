@@ -1,7 +1,7 @@
 package com.exchange.core.trading.protocol.dispatch
 
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.request.tradingTextBytes

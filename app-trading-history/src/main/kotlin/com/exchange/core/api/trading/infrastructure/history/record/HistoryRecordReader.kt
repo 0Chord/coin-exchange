@@ -33,22 +33,23 @@ import com.exchange.core.matching.event.OrderCancelRejected
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
-import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.settlement.BalanceChange
+import com.exchange.core.settlement.FillSettlement
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.ReservationChange
+import com.exchange.core.settlement.SettlementExecution
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.BalancePreparationRecord
 import com.exchange.core.trading.history.TradingHistoryValues
-import com.exchange.core.trading.settlement.BalanceChange
-import com.exchange.core.trading.settlement.FillSettlement
-import com.exchange.core.trading.settlement.ReservationChange
-import com.exchange.core.trading.settlement.SettlementExecution
 import java.io.DataInputStream
 import java.time.Instant
 
@@ -211,7 +212,7 @@ internal class HistoryRecordReader(
     fun plan() = OrderFillSettlementPlan(reservation(), amount(), amount(), amount(), AssetId(text()), amount(), AssetId(text()), amount())
 
     fun settlement() =
-        TradingHistoryValues.settlementCandidate(
+        OrderSettlementCandidate.restoreForHistory(
             order(),
             market(),
             list { FillSettlement(execution(), plan(), plan(), transaction()) },

@@ -86,6 +86,7 @@ class ProductionArchitectureTest {
         TradingDependencies.check(scope.classesByModule.getValue("domain-trading"))
         TradingDependencies.checkSourceFiles(scope.classesByModule.getValue("domain-market"), "com.exchange.core.market")
         TradingDependencies.checkSourceFiles(scope.classesByModule.getValue("domain-market-data"), "com.exchange.core.marketdata")
+        TradingDependencies.checkSourceFiles(scope.classesByModule.getValue("domain-settlement"), "com.exchange.core.settlement")
         val classified = RoleClassifier.classify(scope.classesByModule, ProductionScope.roles)
         // 저장 확인을 수행하는 상태 소유자만 실행기로 분류한다. 순수 계산기가 같이 제외되면 실패한다.
         listOf(
@@ -94,8 +95,10 @@ class ProductionArchitectureTest {
             "marketdata.book.PublicOrderBook",
             "marketdata.candle.CandleAccumulator",
             "trading.admission.OrderAdmissionCalculator",
-            "trading.settlement.OrderSettlementCalculator",
-            "trading.settlement.SettlementLedgerTransactions",
+            "settlement.OrderSettlementCalculator",
+            "settlement.SettlementLedgerTransactions",
+            "settlement.SettlementRelease",
+            "settlement.SingleFillProof",
         ).forEach {
             assertTrue("com.exchange.core.$it" in classified.roles.pureDomain, "순수 계산 역할 누락: $it")
         }

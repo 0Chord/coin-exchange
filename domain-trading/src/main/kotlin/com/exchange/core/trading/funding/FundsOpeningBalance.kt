@@ -2,11 +2,11 @@ package com.exchange.core.trading.funding
 
 import com.exchange.core.common.Amount
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.trading.funding.state.FundingSession
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.TradingCapacityException
 import com.exchange.core.trading.request.TradingFundingInputException
 import com.exchange.core.trading.request.TradingFundingRejection

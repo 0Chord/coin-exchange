@@ -17,6 +17,7 @@ dependencies {
     implementation("org.rocksdb:rocksdbjni:10.1.3")
 
     testFixturesApi(project(":domain-trading"))
+    implementation(project(":domain-settlement"))
 
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

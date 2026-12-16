@@ -1,7 +1,7 @@
 package com.exchange.core.trading.history
 
 import com.exchange.core.matching.command.SubmitOrderCommand
-import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.order.OrderAdmissionInput
 
 internal fun admissionCommand(order: OrderAdmissionInput) =
     SubmitOrderCommand(

@@ -9,6 +9,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.reservation.OrderReservation
 
 /** 계산을 마쳤지만 아직 상태에 반영하지 않은 주문·자금·기록 묶음. */

@@ -3,6 +3,7 @@ package com.exchange.core.trading.admission
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
 

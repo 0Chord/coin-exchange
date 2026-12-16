@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":app-trading-history"))
     implementation(project(":domain-order"))
     implementation(project(":domain-fee"))
+    implementation(project(":domain-settlement"))
 
     testImplementation("org.junit.jupiter:junit-jupiter-api")
 

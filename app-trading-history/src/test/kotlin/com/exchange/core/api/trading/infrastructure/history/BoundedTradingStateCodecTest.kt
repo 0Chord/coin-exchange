@@ -22,6 +22,8 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.request.AdmissionReply
 import com.exchange.core.trading.request.OrderIntent
@@ -33,8 +35,6 @@ import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.request.topology.TradingResourceLimits
 import com.exchange.core.trading.runtime.TradingState
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

@@ -5,6 +5,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.account.LedgerAccounts
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.settlement.OrderSettlementCalculator
 import com.exchange.core.trading.funding.dispatch.FundsDispatchData
 import com.exchange.core.trading.funding.ledger.FundsLedger
 import com.exchange.core.trading.funding.state.BoundedTradingData
@@ -18,7 +19,6 @@ import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.TradingIdentifiers
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
 import java.math.BigInteger
 
 internal class FundsRoleRestore(

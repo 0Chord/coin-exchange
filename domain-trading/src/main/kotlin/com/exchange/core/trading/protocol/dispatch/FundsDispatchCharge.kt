@@ -1,6 +1,6 @@
 package com.exchange.core.trading.protocol.dispatch
 
-import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.trading.request.topology.TradingMarketContext
 
 object FundsDispatchCharge {

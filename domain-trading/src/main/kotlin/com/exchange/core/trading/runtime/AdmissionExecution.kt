@@ -12,13 +12,13 @@ import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.matching.result.MatchingResultState
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.SettlementExecution
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.admissionCommand
 import com.exchange.core.trading.request.execution.TradingExecutionPhase
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.SettlementExecution
 import com.exchange.core.trading.settlement.settlementExecution
 import java.time.Instant
 

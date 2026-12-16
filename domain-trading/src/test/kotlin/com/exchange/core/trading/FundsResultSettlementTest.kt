@@ -7,6 +7,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
@@ -24,7 +25,6 @@ import com.exchange.core.trading.request.AdmissionReply
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.topology.ClusterLineage
 import java.math.BigInteger
 import kotlin.test.Test

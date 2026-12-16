@@ -12,12 +12,12 @@ import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import com.exchange.core.trading.runtime.TradingState
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import io.aeron.archive.client.AeronArchive
 import io.aeron.cluster.RecordingLog
 import io.aeron.cluster.codecs.MessageHeaderDecoder

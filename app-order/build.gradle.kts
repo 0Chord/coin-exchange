@@ -15,6 +15,7 @@ dependencies {
     api(project(":domain-trading"))
 
     implementation(project(":domain-ledger"))
+    implementation(project(":domain-settlement"))
     implementation(project(":app-matching"))
     implementation(project(":app-ledger"))
     implementation("org.springframework:spring-jdbc")

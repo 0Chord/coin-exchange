@@ -65,6 +65,8 @@ class MarketMarker
 
 class MarketDataMarker
 
+class SettlementMarker
+
 class TradingMarker
 
 class ProtocolMarker

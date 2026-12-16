@@ -2,63 +2,52 @@ package com.exchange.core.trading
 
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.Side
+import com.exchange.core.settlement.ProvedSingleFillLedger
 import com.exchange.core.trading.funding.state.FundsArchiveFacts
 import com.exchange.core.trading.funding.state.FundsResultStatus
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
-import com.exchange.core.trading.settlement.ProvedSingleFillLedger
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class FundsSingleFillLedgerTest {
     @Test
     fun `단일 체결의 지연 분개는 즉시 분개와 같고 재전송해도 한 번만 전달된다`() {
-        val immediate = execute(deferLedger = false)
-        val deferred = execute(deferLedger = true)
-
-        assertEquals(immediate.ledgerTransactionId, deferred.ledgerTransactionId)
-        assertEquals(immediate.sourceEventId, deferred.sourceEventId)
-        assertEquals(immediate.transactionType, deferred.transactionType)
-        assertEquals(immediate.occurredAt, deferred.occurredAt)
-        assertEquals(immediate.postings, deferred.postings)
+        assertSameTransaction(execute(deferLedger = false), execute(deferLedger = true))
     }
 
-    private fun execute(deferLedger: Boolean): LedgerTransaction {
+    @Test
+    fun `조회 이력을 함께 남기면 지연 요청이 있어도 완성된 분개를 한 번만 기록한다`() {
+        assertSameTransaction(execute(deferLedger = false), execute(deferLedger = true, captureQuery = true))
+    }
+
+    @Test
+    fun `이전 입력 계약은 Archive 재생용 기록기를 연결할 수 없다`() {
+        val previous = FundsResultTestFixture(inputContractVersion = 1)
+        val facts = RecordingFacts(deferLedger = true, captureQuery = false)
+        assertFailsWith<IllegalArgumentException> { previous.owner(archiveFacts = facts) }
+    }
+
+    private fun assertSameTransaction(
+        expected: LedgerTransaction,
+        actual: LedgerTransaction,
+    ) {
+        assertEquals(expected.ledgerTransactionId, actual.ledgerTransactionId)
+        assertEquals(expected.sourceEventId, actual.sourceEventId)
+        assertEquals(expected.transactionType, actual.transactionType)
+        assertEquals(expected.occurredAt, actual.occurredAt)
+        assertEquals(expected.postings, actual.postings)
+    }
+
+    private fun execute(
+        deferLedger: Boolean,
+        captureQuery: Boolean = false,
+    ): LedgerTransaction {
         val f = FundsResultTestFixture(makerPpm = 10_000, takerPpm = 20_000, inputContractVersion = 2)
-        val recorded = mutableListOf<LedgerTransaction>()
-        val deferred = mutableListOf<ProvedSingleFillLedger>()
-        val facts =
-            object : FundsArchiveFacts {
-                override val capturesOrderQueryFacts = false
-                override val defersSingleFillLedger = deferLedger
-
-                override fun admission(fact: FundsOrderDispatch) = Unit
-
-                override fun settlement(
-                    fact: SettlementFact,
-                    position: Long,
-                    transactions: List<LedgerTransaction>,
-                ) {
-                    assertTrue(transactions.isEmpty())
-                }
-
-                override fun ledger(
-                    position: Long,
-                    transactions: List<LedgerTransaction>,
-                ) {
-                    if (position == 42L) recorded.addAll(transactions)
-                }
-
-                override fun singleFillLedger(
-                    position: Long,
-                    fill: ProvedSingleFillLedger,
-                ) {
-                    assertEquals(42L, position)
-                    deferred.add(fill)
-                }
-            }
+        val facts = RecordingFacts(deferLedger, captureQuery)
         val funds = f.owner(archiveFacts = facts)
         val matching = f.matching()
         f.fund(funds, f.buyer, f.quote, 1_000)
@@ -74,11 +63,54 @@ class FundsSingleFillLedgerTest {
         f.assertBalance(funds, f.seller, f.quote, 99)
         f.assertBalance(funds, f.seller, f.a.baseAssetId, 0)
         assertEquals(BigInteger.valueOf(3), funds.fundsRecoveryState().financial.feeRevenueByAsset[f.quote])
-        if (deferLedger) {
-            assertTrue(recorded.isEmpty())
-            return deferred.single().materialize()
+        if (deferLedger && !captureQuery) {
+            assertTrue(facts.recorded.isEmpty())
+            return facts.deferred.single().materialize()
         }
-        assertTrue(deferred.isEmpty())
-        return recorded.single()
+        assertTrue(facts.deferred.isEmpty())
+        return facts.recorded.single()
+    }
+
+    private class RecordingFacts(
+        deferLedger: Boolean,
+        private val captureQuery: Boolean,
+    ) : FundsArchiveFacts {
+        val recorded = mutableListOf<LedgerTransaction>()
+        val deferred = mutableListOf<ProvedSingleFillLedger>()
+        override val capturesOrderQueryFacts = captureQuery
+        override val defersSingleFillLedger = deferLedger
+
+        override fun admission(fact: FundsOrderDispatch) = Unit
+
+        override fun settlement(
+            fact: SettlementFact,
+            position: Long,
+            transactions: List<LedgerTransaction>,
+        ) {
+            if (captureQuery && position == 42L) {
+                assertEquals(fact.fills.single().transaction, transactions.single())
+                recorded.addAll(transactions)
+            } else {
+                assertTrue(transactions.isEmpty())
+            }
+        }
+
+        override fun ledger(
+            position: Long,
+            transactions: List<LedgerTransaction>,
+        ) {
+            if (position == 42L) {
+                assertTrue(!captureQuery)
+                recorded.addAll(transactions)
+            }
+        }
+
+        override fun singleFillLedger(
+            position: Long,
+            fill: ProvedSingleFillLedger,
+        ) {
+            assertEquals(42L, position)
+            deferred.add(fill)
+        }
     }
 }

@@ -33,6 +33,7 @@ import com.exchange.architecture.fixtures.moduledeps.OrderMarker
 import com.exchange.architecture.fixtures.moduledeps.OrderValue
 import com.exchange.architecture.fixtures.moduledeps.ProtocolMarker
 import com.exchange.architecture.fixtures.moduledeps.ReferenceShapes
+import com.exchange.architecture.fixtures.moduledeps.SettlementMarker
 import com.exchange.architecture.fixtures.moduledeps.TradingMarker
 import com.exchange.architecture.rules.ModuleDependencyDirection
 import com.exchange.architecture.support.GradleModuleInventory
@@ -120,6 +121,11 @@ class ModuleDependencyContractTest {
                 "domain-fee" to "domain-common",
                 "domain-market" to "domain-common",
                 "domain-market-data" to "domain-common",
+                "domain-settlement" to "domain-common",
+                "domain-settlement" to "domain-fee",
+                "domain-settlement" to "domain-ledger",
+                "domain-settlement" to "domain-market",
+                "domain-settlement" to "domain-order",
                 "domain-order" to "domain-common",
                 "domain-order" to "domain-fee",
                 "domain-order" to "domain-market",
@@ -133,6 +139,7 @@ class ModuleDependencyContractTest {
                 "domain-trading" to "domain-order",
                 "domain-trading" to "domain-ledger",
                 "domain-trading" to "domain-matching",
+                "domain-trading" to "domain-settlement",
                 "app-ledger" to "domain-common",
                 "app-ledger" to "domain-ledger",
                 "app-ledger-stream" to "domain-trading",
@@ -154,6 +161,7 @@ class ModuleDependencyContractTest {
                 "app-order" to "domain-market",
                 "app-order" to "domain-matching",
                 "app-order" to "domain-order",
+                "app-order" to "domain-settlement",
                 "app-order" to "domain-trading",
                 "app-order" to "app-ledger",
                 "app-order" to "app-matching",
@@ -163,6 +171,7 @@ class ModuleDependencyContractTest {
                 "app-trading-engine" to "domain-market",
                 "app-trading-engine" to "domain-matching",
                 "app-trading-engine" to "domain-order",
+                "app-trading-engine" to "domain-settlement",
                 "app-trading-engine" to "domain-trading",
                 "app-trading-engine" to "app-market",
                 "app-trading-engine" to "app-trading-history",
@@ -195,6 +204,7 @@ class ModuleDependencyContractTest {
                 "app-trading-history" to "domain-market",
                 "app-trading-history" to "domain-matching",
                 "app-trading-history" to "domain-order",
+                "app-trading-history" to "domain-settlement",
                 "app-trading-history" to "domain-trading",
                 "app-trading-history" to "app-trading-protocol",
                 "app-trading-projection" to "domain-common",
@@ -222,6 +232,7 @@ class ModuleDependencyContractTest {
                 "app-trading-query" to "domain-trading",
                 "app-trading-recovery" to "domain-fee",
                 "app-trading-recovery" to "domain-order",
+                "app-trading-recovery" to "domain-settlement",
                 "app-trading-recovery" to "domain-trading",
                 "app-trading-recovery" to "app-trading-engine",
                 "app-trading-recovery" to "app-trading-history",
@@ -232,6 +243,7 @@ class ModuleDependencyContractTest {
                 "app-api" to "domain-market-data",
                 "app-api" to "domain-matching",
                 "app-api" to "domain-order",
+                "app-api" to "domain-settlement",
                 "app-api" to "domain-trading",
                 "app-api" to "app-ledger",
                 "app-api" to "app-ledger-stream",
@@ -254,6 +266,7 @@ class ModuleDependencyContractTest {
                 "domain-fee" to FeeMarker::class.java,
                 "domain-market" to MarketMarker::class.java,
                 "domain-market-data" to MarketDataMarker::class.java,
+                "domain-settlement" to SettlementMarker::class.java,
                 "domain-order" to OrderMarker::class.java,
                 "domain-ledger" to LedgerMarker::class.java,
                 "domain-matching" to MatchingMarker::class.java,
@@ -295,7 +308,7 @@ class ModuleDependencyContractTest {
                 checked++
             }
         }
-        assertEquals(529, checked, "빈 반복으로 허용표 검증을 대신하지 않는다")
+        assertEquals(576, checked, "빈 반복으로 허용표 검증을 대신하지 않는다")
     }
 
     @Test

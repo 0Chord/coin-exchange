@@ -1,12 +1,12 @@
 package com.exchange.core.trading.funding
 
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.ProvedSingleFillLedger
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.state.BoundedLiveOrder
 import com.exchange.core.trading.funding.state.FundsResultReceipt
 import com.exchange.core.trading.protocol.result.SettlementFact
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.ProvedSingleFillLedger
 import java.math.BigInteger
 
 internal class FundsFinancialResultCandidate(

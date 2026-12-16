@@ -33,6 +33,7 @@ dependencies {
     implementation(project(":domain-order"))
     implementation(project(":domain-matching"))
     implementation(project(":domain-ledger"))
+    implementation(project(":domain-settlement"))
     implementation(project(":domain-trading"))
     implementation(libs.aeron.cluster)
     implementation("io.lettuce:lettuce-core")

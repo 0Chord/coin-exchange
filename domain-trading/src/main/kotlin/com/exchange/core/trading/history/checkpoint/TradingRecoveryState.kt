@@ -3,9 +3,9 @@ package com.exchange.core.trading.history.checkpoint
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.matching.engine.MatchingCheckpoint
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.inbox.TradingInboxSnapshot

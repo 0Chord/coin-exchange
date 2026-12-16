@@ -13,6 +13,7 @@ dependencies {
     api(project(":domain-market"))
     api(project(":domain-matching"))
     api(project(":domain-order"))
+    api(project(":domain-settlement"))
     api(project(":domain-trading"))
     api(project(":app-trading-protocol"))
     api(project(":app-trading-history"))

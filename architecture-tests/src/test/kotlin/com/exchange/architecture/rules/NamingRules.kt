@@ -348,7 +348,7 @@ object NamingRules {
             "order-reservation",
             "order-settlement",
             "domain-trading-admission",
-            "domain-trading-settlement",
+            "domain-settlement",
         ),
     )
 

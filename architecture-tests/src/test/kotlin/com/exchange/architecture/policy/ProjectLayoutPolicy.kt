@@ -55,7 +55,7 @@ object ProjectLayoutPolicy {
                     trading("request/execution", "실행 단계와 응답, 상태 위반"),
                     trading("encoding", "예약과 체결 식별자 및 복구 원장의 해시 인코딩"),
                     trading("admission", "주문 접수와 예약 계산"),
-                    trading("settlement", "체결 정산과 분개 생성"),
+                    trading("settlement", "매칭 체결 변환과 원장 거래 식별자 생성"),
                     trading("history", "거래 이력 값과 저장 계약"),
                     trading("history/query", "조회용 기록의 보존과 회수"),
                     trading("history/checkpoint", "거래 복원 데이터와 원본 대조"),
@@ -70,7 +70,7 @@ object ProjectLayoutPolicy {
                     trading("matching", "예약 주문 매칭과 결과 보관"),
                     trading("runtime", "통합 거래 실행과 역할 조립"),
                 ) +
-                listOf("common", "fee", "market", "order").map {
+                listOf("common", "fee", "market", "order", "settlement").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")
                 },
             PortPlacementPolicy.common.copy(

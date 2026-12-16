@@ -15,12 +15,12 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.market.MarketDefinition
 import com.exchange.core.marketdata.book.PublicOrderBookLevel
 import com.exchange.core.marketdata.book.PublicOrderBookSnapshot
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.matching.ReservedMatchingState
 import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration

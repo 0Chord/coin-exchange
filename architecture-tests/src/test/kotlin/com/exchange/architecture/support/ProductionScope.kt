@@ -17,6 +17,7 @@ object ProductionScope {
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
             "domain-market" to setOf("com.exchange.core.market.MarketDefinition"),
             "domain-market-data" to setOf("com.exchange.core.marketdata.candle.CandleInterval"),
+            "domain-settlement" to setOf("com.exchange.core.settlement.OrderSettlementCalculator"),
             "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.balance.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),
@@ -71,8 +72,7 @@ object ProductionScope {
                     "com.exchange.core.matching.command.MatchingCommand",
                     "com.exchange.core.matching.event.MatchingEvent",
                     "com.exchange.core.trading.history.checkpoint.LiveOrderView",
-                    "com.exchange.core.trading.settlement.SettlementBalanceLookup",
-                    "com.exchange.core.trading.settlement.SingleFillProofRecorder",
+                    "com.exchange.core.settlement.SettlementBalanceLookup",
                     // 도메인은 시계나 계측 라이브러리 없이 실행 단계만 알린다.
                     "com.exchange.core.trading.runtime.TradingExecutionObserver",
                     // 자금 상태는 기록 장치에 의존하지 않고 적용한 금융 효과만 알린다.

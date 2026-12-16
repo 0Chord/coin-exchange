@@ -22,6 +22,7 @@ import com.exchange.core.market.MarketDefinition
 import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
 import com.exchange.core.trading.runtime.TradingState
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -70,6 +71,7 @@ internal object BoundedExecutionIdentity {
                 "domain-trading" to sources(TradingState::class.java),
                 "domain-market" to sources(MarketDefinition::class.java),
                 "domain-market-data" to sources(CandleInterval::class.java),
+                "domain-settlement" to sources(OrderSettlementCalculator::class.java),
                 "domain-order" to sources(OrderReservationCalculator::class.java),
                 "domain-matching" to sources(MatchingCheckpoint::class.java),
                 "domain-ledger" to sources(Balance::class.java),

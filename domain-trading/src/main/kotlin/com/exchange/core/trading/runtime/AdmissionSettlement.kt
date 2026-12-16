@@ -1,6 +1,6 @@
 package com.exchange.core.trading.runtime
 
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.OrderSettlementCandidate
 
 internal class AdmissionSettlement(
     private val book: AdmissionBook,

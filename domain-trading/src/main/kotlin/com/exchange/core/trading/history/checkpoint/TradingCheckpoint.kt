@@ -1,11 +1,11 @@
 package com.exchange.core.trading.history.checkpoint
 
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.TradingCompletion
-import com.exchange.core.trading.request.TradingBalanceKey
 
 /**
  * 하나의 영속 이력 순번에 대응하는 현재 상태다. 과거 요청 ID와 최초 결과는 이 활성 상태

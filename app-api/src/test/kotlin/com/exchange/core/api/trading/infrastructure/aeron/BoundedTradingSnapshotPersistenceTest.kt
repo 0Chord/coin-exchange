@@ -6,6 +6,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.matching.engine.MatchingCheckpoint
@@ -18,7 +19,6 @@ import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
 import com.exchange.core.trading.request.AdmissionReply
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.execution.InitializationReceipt
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle

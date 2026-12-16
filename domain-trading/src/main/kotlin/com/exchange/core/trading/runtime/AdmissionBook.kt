@@ -6,10 +6,12 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.OrderReservationStatus
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.AdmissionRequestRecord
@@ -19,8 +21,6 @@ import com.exchange.core.trading.history.TradingHistoryBatch
 import com.exchange.core.trading.history.TradingHistoryRetention
 import com.exchange.core.trading.history.TradingHistoryStore
 import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
-import com.exchange.core.trading.request.TradingBalanceKey
-import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.execution.TradingWriteGuard
 
 internal class AdmissionBook(

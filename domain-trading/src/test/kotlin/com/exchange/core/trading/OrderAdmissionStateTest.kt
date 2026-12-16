@@ -18,18 +18,18 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.settlement.BalanceChange
+import com.exchange.core.settlement.OrderSettlementCandidate
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.runtime.OrderAdmissionState
-import com.exchange.core.trading.settlement.BalanceChange
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -467,7 +467,7 @@ class OrderAdmissionStateTest {
     fun `오래된 정산 기준 잔고는 다른 소유 상태를 반영하기 전에 거절한다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val candidate =
-            OrderSettlementCandidate(
+            OrderSettlementCandidate.restoreForHistory(
                 order(),
                 market,
                 emptyList(),
@@ -485,7 +485,7 @@ class OrderAdmissionStateTest {
     fun `자금 검증 뒤 다른 소유 상태를 반영하는 동안 접수 재진입과 조회를 막는다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val before = state.snapshot()
-        val candidate = OrderSettlementCandidate(order(), market, emptyList(), emptyList(), emptyList())
+        val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), emptyList(), emptyList())
         val preparation = state.prepareSettlement(candidate)
 
         assertTrue(state.isBlocked)
@@ -507,7 +507,7 @@ class OrderAdmissionStateTest {
     fun `자금 검증 뒤 다른 소유 상태의 반영이 실패하면 접수 상태도 차단한다`() {
         listOf(IllegalStateException("다른 소유 상태 실패"), AssertionError("다른 소유 상태 Error")).forEach { failure ->
             val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-            val candidate = OrderSettlementCandidate(order(), market, emptyList(), emptyList(), emptyList())
+            val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), emptyList(), emptyList())
             val preparation = state.prepareSettlement(candidate)
 
             assertSame(failure, assertFailsWith<Throwable> { state.applySettlement(preparation) { throw failure } })
@@ -524,7 +524,7 @@ class OrderAdmissionStateTest {
         val initial = balance(1_000_000_000)
         val state = OrderAdmissionState(listOf(initial), calculator)
         val changes = listOf(BalanceChange(initial, balance(900_000_000)))
-        val candidate = OrderSettlementCandidate(order(), market, emptyList(), changes, emptyList())
+        val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), changes, emptyList())
         val preparation = state.prepareSettlement(candidate)
 
         assertFailsWith<IllegalStateException> { state.applySettlement(preparation) { state.block() } }
@@ -539,7 +539,7 @@ class OrderAdmissionStateTest {
     fun `다른 소유자의 정산 준비나 차단 후 폐기된 준비는 반영할 수 없다`() {
         val first = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val second = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-        val candidate = OrderSettlementCandidate(order(), market, emptyList(), emptyList(), emptyList())
+        val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), emptyList(), emptyList())
         val firstPreparation = first.prepareSettlement(candidate)
         val secondPreparation = second.prepareSettlement(candidate)
         var otherStateApplied = false

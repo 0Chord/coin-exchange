@@ -8,12 +8,12 @@ import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedAppl
 import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedClusterFrameParser
 import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.settlement.ProvedSingleFillLedger
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.state.FundsArchiveFacts
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.topology.TradingServiceRole
-import com.exchange.core.trading.settlement.ProvedSingleFillLedger
 import io.aeron.Image
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.codecs.MessageHeaderDecoder
