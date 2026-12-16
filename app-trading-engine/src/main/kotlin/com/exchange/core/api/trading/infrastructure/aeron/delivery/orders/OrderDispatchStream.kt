@@ -22,4 +22,24 @@ internal class OrderDispatchStream(
     var pendingAck: FundsMatchingAppliedAck? = null
     var ackCount = 0
     var ackSince = 0L
+
+    fun advanceBatch(entryCount: Int) {
+        batchIndex += entryCount
+        if (batchIndex == batch.size) {
+            cursor = batchNext
+            batch = emptyList()
+            batchIndex = 0
+        }
+    }
+
+    fun confirm(through: Long) {
+        confirmed = maxOf(confirmed, through)
+        if (pendingAck?.through?.let { it <= confirmed } == true) clearPendingAck()
+    }
+
+    fun clearPendingAck() {
+        pendingAck = null
+        ackCount = 0
+        ackSince = 0
+    }
 }

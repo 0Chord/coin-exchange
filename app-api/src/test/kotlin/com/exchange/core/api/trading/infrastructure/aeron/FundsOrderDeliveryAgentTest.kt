@@ -742,6 +742,39 @@ class FundsOrderDeliveryAgentTest {
         assertNull(f.agent.failure)
     }
 
+    @Test
+    fun `자금으로 보낼 ACK가 막혀도 전송 한도 두 건 중 한 자리는 주문에 쓰고 원본은 보존한다`() {
+        val limits = FundsOrderDeliveryLimits(maxInFlightEntries = 2)
+        val f = Fixture(limits = limits)
+        f.transport.sourceAckOfferResult = Publication.BACK_PRESSURED
+        f.agent.use {
+            f.admit(1)
+            f.cycles(10)
+            f.advance(limits.ackDelayNs + limits.busyMinDelayNs + 1)
+            f.transport.holdMatching = true
+            repeat(2) { f.admit(1) }
+            f.cycles(10)
+
+            assertEquals(2, f.transport.applies.size)
+            assertTrue(f.transport.recordedAcks.isEmpty())
+            assertEquals(0L, f.pending().matchingAppliedThrough)
+            assertEquals(3, f.pending().entries.size)
+
+            f.transport.sourceAckOfferResult = null
+            f.cycles(5)
+            assertEquals(listOf(1L), f.transport.recordedAcks.map { it.through })
+            assertEquals(3, f.transport.applies.size)
+            assertEquals(2, f.pending().entries.size)
+
+            f.transport.holdMatching = false
+            f.transport.releaseMatching()
+            f.cycles(10)
+            assertEquals(3L, f.pending().matchingAppliedThrough)
+            assertTrue(f.pending().entries.isEmpty())
+            assertEquals(3, f.transport.applies.size)
+        }
+    }
+
     private class Fixture(
         limits: FundsOrderDeliveryLimits = FundsOrderDeliveryLimits(),
         resultEntries: Int = 100,

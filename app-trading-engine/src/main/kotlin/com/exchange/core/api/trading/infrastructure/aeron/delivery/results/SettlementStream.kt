@@ -58,6 +58,15 @@ internal class SettlementStream(
         }
     }
 
+    fun advanceBatch(entryCount: Int) {
+        batchIndex += entryCount
+        if (batchIndex == batch.size) {
+            cursor = batchNext
+            batch = emptyList()
+            batchIndex = 0
+        }
+    }
+
     fun clearPendingAck() {
         pendingAck = null
         needsIssuedRefresh = false
