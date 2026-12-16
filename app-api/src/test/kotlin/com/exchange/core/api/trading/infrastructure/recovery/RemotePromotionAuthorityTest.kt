@@ -20,7 +20,13 @@ class RemotePromotionAuthorityTest {
     ) {
         val certificate = testRecoveryCertificate(ClusterLineage(1, 2), 7, 640, "a".repeat(64), "b".repeat(64))
         val manifest = haBoundedProbeManifest()
-        val target = DevelopmentFundingSettings(root.resolve("target-a"), 19700, boundedManifest = manifest)
+        val target =
+            DevelopmentFundingSettings(
+                root.resolve("target-a"),
+                19700,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
+            )
         val claim = RemotePromotionAuthority.claim(root, certificate, target)
         assertEquals(8L, claim.nextEpoch)
         assertEquals(claim, RemotePromotionAuthority.claim(root, certificate, target))
@@ -89,10 +95,12 @@ class RemotePromotionAuthorityTest {
         trusted: Boolean,
     ) {
         val certificate = testRecoveryCertificate(ClusterLineage(1, 2), 7, 640, "a".repeat(64), "b".repeat(64))
+        val manifest = haBoundedProbeManifest()
         val target =
             DevelopmentFundingSettings(
                 root.resolve("target"),
-                boundedManifest = haBoundedProbeManifest(),
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
                 trustedBoundedControl = trusted,
             )
         val claim = RemotePromotionAuthority.claim(root, certificate, target)

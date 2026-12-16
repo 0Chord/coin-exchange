@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
 import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
 import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
@@ -294,7 +295,7 @@ class DevelopmentFundingRecoveryTest {
     private fun stateValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
             FundingNodeFields.applied(
-                DevelopmentFundingSettings(directory.resolve("evidence-only")),
+                DevelopmentFundingSettings(directory.resolve("evidence-only"), markets = MarketFixtures.btcOnly),
                 FundingObservation(0, snapshot, null),
             )["state"],
             snapshot.reservations.map(::verificationReservation),
@@ -321,7 +322,12 @@ class DevelopmentFundingRecoveryTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(directory.resolve("run"), base, startupTimeoutMs = 30_000)
+                return DevelopmentFundingSettings(
+                    directory.resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                    startupTimeoutMs = 30_000,
+                )
             } catch (_: java.net.BindException) {
                 // 다른 테스트와 포트가 겹치면 다음 묶음을 확인한다.
             } finally {

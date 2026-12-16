@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
@@ -197,7 +198,13 @@ class BoundedFundingInputIsolationTest {
             1L
         }.`when`(session).offer(any(DirectBuffer::class.java), anyInt(), anyInt())
         val service =
-            DevelopmentFundingAdapter(state, boundedManifest = manifest, trustedBoundedControl = trusted, onFatal = { failures.add(it) })
+            DevelopmentFundingAdapter(
+                state,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
+                trustedBoundedControl = trusted,
+                onFatal = { failures.add(it) },
+            )
         service.onStart(cluster, null)
         return Fixture(state, service, session, replies, failures)
     }

@@ -1,11 +1,6 @@
 package com.exchange.core.api.market.application.model
 
-import com.exchange.core.common.AssetId
-import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
-import com.exchange.core.fee.FeeRate
-import com.exchange.core.fee.FeeTier
-import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.ListedMarket
 import com.exchange.core.market.MarketDefinition
@@ -30,13 +25,5 @@ data class ConfiguredMarket(
         val id = market.marketId.value
         return id == id.trim() && ',' !in id && id.none(Char::isISOControl) &&
             market.baseAssetId.value.none(Char::isISOControl) && market.quoteAssetId.value.none(Char::isISOControl)
-    }
-
-    companion object {
-        val BTC_USDT =
-            ConfiguredMarket(
-                MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 8),
-                TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO)),
-            )
     }
 }

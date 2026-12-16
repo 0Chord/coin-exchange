@@ -134,6 +134,7 @@ class BoundedTradingUninitializedSnapshotTest {
     }
 
     private fun config(): DevelopmentFundingSettings {
+        val manifest = haBoundedProbeManifest()
         repeat(100) {
             val base = DatagramSocket(0).use { it.localPort }.coerceAtMost(65528)
             val sockets = mutableListOf<DatagramSocket>()
@@ -142,8 +143,9 @@ class BoundedTradingUninitializedSnapshotTest {
                 return DevelopmentFundingSettings(
                     directory.resolve("run"),
                     base,
+                    markets = DevelopmentFundingSettings.marketsFrom(manifest),
                     startupTimeoutMs = 30_000,
-                    boundedManifest = haBoundedProbeManifest(),
+                    boundedManifest = manifest,
                     trustedBoundedControl = true,
                 )
             } catch (_: java.net.BindException) {

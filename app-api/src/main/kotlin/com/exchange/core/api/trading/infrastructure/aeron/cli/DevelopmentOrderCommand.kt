@@ -91,7 +91,7 @@ internal object DevelopmentOrderCommand {
                 require(marketOption == args.size - 2 && args.count { it == "--market" } == 1) { "--market 마켓ID는 맨 끝에 한 번만 지정합니다" }
                 args.last().also { require(it.isNotBlank() && !it.startsWith("--")) { "--market 뒤에 마켓 ID가 필요합니다" } }
             } else {
-                "BTC-USDT"
+                null
             }
         val positional = if (marketOption >= 0) args.take(marketOption) else args.toList()
         val structured = positional.firstOrNull() == "--cluster-env"
@@ -106,7 +106,11 @@ internal object DevelopmentOrderCommand {
                 DevelopmentFundingSettings(Path.of(positional[0]), positional[1].toInt(), markets = MarketSettingsLoader.load(environment))
             }
         val context =
-            requireNotNull(config.markets[MarketId(selectedMarket)]) { "등록되지 않은 마켓입니다: $selectedMarket. --market으로 등록된 마켓을 선택하세요" }
+            if (selectedMarket == null) {
+                requireNotNull(config.markets.all().singleOrNull()) { "마켓이 여러 개입니다. --market으로 등록된 마켓을 선택하세요" }
+            } else {
+                requireNotNull(config.markets[MarketId(selectedMarket)]) { "등록되지 않은 마켓입니다: $selectedMarket. --market으로 등록된 마켓을 선택하세요" }
+            }
         val values = positional.drop(if (structured) 1 else 2)
         val feePolicy =
             if (values.size == 9) {

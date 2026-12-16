@@ -154,6 +154,7 @@ class RemoteTradingRecoveryTest {
             DevelopmentFundingSettings(
                 clientRoot,
                 base,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
                 startupTimeoutMs = 60_000,
                 resultTimeoutMs = 30_000,
                 clusterMembers = members,

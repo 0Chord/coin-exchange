@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
 import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
@@ -723,11 +724,7 @@ class DevelopmentMultiMarketOrderNodeTest {
     }
 
     companion object {
-        private val BTC =
-            ConfiguredMarket(
-                MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 8),
-                TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO)),
-            )
+        private val BTC = MarketFixtures.btcUsdt
         private val SUI =
             ConfiguredMarket(
                 MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), AssetId("USDT"), 9),

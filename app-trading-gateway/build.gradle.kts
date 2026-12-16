@@ -22,6 +22,7 @@ dependencies {
     implementation(libs.aeron.cluster)
     implementation("org.slf4j:slf4j-api")
 
+    testImplementation(testFixtures(project(":app-market")))
     testImplementation(testFixtures(project(":app-trading-protocol")))
     testImplementation("org.junit.jupiter:junit-jupiter-api")
     testImplementation("org.mockito:mockito-core")

@@ -1,6 +1,5 @@
 package com.exchange.core.api.market.infrastructure.configuration
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
 import java.security.MessageDigest
 import java.sql.DriverManager
@@ -16,16 +15,12 @@ object MarketSettingsLoader {
     private const val CONTENT_SHA256_ENV = "FUNDING_MARKET_CONFIG_SHA256"
 
     private const val DATABASE_TIMEOUT_SECONDS = 5
-    private val databaseEnvironmentKeys =
-        setOf(DATABASE_URL_ENV, DATABASE_USER_ENV, DATABASE_PASSWORD_ENV, CONFIGURATION_VERSION_ENV, CONTENT_SHA256_ENV)
-    val environmentKeys: Set<String> = databaseEnvironmentKeys + LEGACY_MARKETS_ENV
+    val environmentKeys: Set<String> =
+        setOf(DATABASE_URL_ENV, DATABASE_USER_ENV, DATABASE_PASSWORD_ENV, CONFIGURATION_VERSION_ENV, CONTENT_SHA256_ENV, LEGACY_MARKETS_ENV)
 
-    /** 시작 경계에서만 읽는다. 미설정만 BTC 기본값이며, 잘못된 설정은 자원 생성 전에 실패한다. */
+    /** 기동 시 지정한 DB 버전의 원문과 SHA-256이 일치해야 마켓을 등록한다. */
     fun load(environment: Map<String, String>): MarketRegistry {
         require(LEGACY_MARKETS_ENV !in environment) { "$LEGACY_MARKETS_ENV: 지원하지 않습니다. RDB 설정 버전을 지정하세요" }
-        if (databaseEnvironmentKeys.none { it in environment }) {
-            return MarketRegistry(listOf(ConfiguredMarket.BTC_USDT))
-        }
 
         fun required(name: String): String = requireNotNull(environment[name]?.takeIf { it.isNotBlank() }) { "$name: 비어 있지 않은 설정이 필요합니다" }
 

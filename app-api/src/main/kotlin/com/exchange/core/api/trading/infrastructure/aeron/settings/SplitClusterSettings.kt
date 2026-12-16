@@ -1,7 +1,5 @@
 package com.exchange.core.api.trading.infrastructure.aeron.settings
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
-import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.FundsOrderDeliveryLimits
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.MatchingResultDeliveryLimits
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
@@ -47,7 +45,7 @@ internal class SplitClusterSettings(
                 runId = required("FUNDING_RUN_ID"),
                 recoverExisting = environment["FUNDING_RECOVER_EXISTING"]?.toBooleanStrict() ?: false,
                 boundedManifest = manifest,
-                markets = MarketRegistry(manifest.markets.map { ConfiguredMarket(it.market, it.feePolicySnapshot) }),
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
                 driverRoot = environment["FUNDING_DRIVER_ROOT"]?.let(Path::of),
             )
         return SplitTradingNodeSettings(

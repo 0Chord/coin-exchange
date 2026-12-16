@@ -1,7 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
-import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.order.application.model.TradingAdmissionResult
 import com.exchange.core.api.order.application.model.TradingOrderSubmission
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.AeronOrderGateway
@@ -678,7 +677,7 @@ class AeronOrderGatewayMetricsTest {
                 timeoutMs,
                 startupTimeoutMs,
             ),
-            MarketRegistry(listOf(ConfiguredMarket.BTC_USDT)),
+            MarketFixtures.btcOnly,
             GatewayMetrics(registry, observer),
         ) { transport }
 

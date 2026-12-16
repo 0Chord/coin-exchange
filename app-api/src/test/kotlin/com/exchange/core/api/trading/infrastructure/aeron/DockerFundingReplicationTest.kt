@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
@@ -51,9 +52,10 @@ internal class DockerFundingVerification(
             "FUNDING_RUN_ID" to runId,
             "FUNDING_CONTROL_DIRECTORY" to controlDirectory.toString(),
         )
-    private val usesMarketDatabase =
+    private val multiMarket =
         scenario == OrderReplicationScenario.MULTI_MARKET_SHARED_FUNDS ||
             concurrentScenario == ConcurrentOrderReplicationScenario.MULTI_MARKET_SHARED_FUNDS
+    private val expectedMarkets = if (multiMarket) expectedMultiMarketSettings() else expectedFundingMarkets()
     private val databasePassword = "issue116-${UUID.randomUUID()}"
     private var marketDatabase: MarketConfigurationDatabase? = null
     private var marketNetwork: String? = null
@@ -104,36 +106,29 @@ internal class DockerFundingVerification(
                 }
                 must(command(listOf("docker", "image", "inspect", image), 15_000), "이미지 식별")
             }
-            if (usesMarketDatabase) {
-                timed("market-database") {
-                    stage = "설정 DB 준비"
-                    val database = MarketConfigurationDatabase(databasePassword)
-                    marketDatabase = database
-                    val settings = database.register(MULTI_MARKET_DOCUMENT)
-                    environment.putAll(settings)
-                    environment["FUNDING_MARKET_DB_URL"] = database.containerJdbcUrl
-                    expectedConfiguration =
-                        ExpectedMarketConfiguration(
-                            settings.getValue("FUNDING_MARKET_CONFIG_VERSION").toLong(),
-                            settings.getValue("FUNDING_MARKET_CONFIG_SHA256"),
-                        )
-                }
+            timed("market-database") {
+                stage = "설정 DB 준비"
+                val database = MarketConfigurationDatabase(databasePassword)
+                marketDatabase = database
+                val settings = database.register(if (multiMarket) MULTI_MARKET_DOCUMENT else BTC_DOCUMENT)
+                environment.putAll(settings)
+                environment["FUNDING_MARKET_DB_URL"] = database.containerJdbcUrl
+                expectedConfiguration =
+                    ExpectedMarketConfiguration(
+                        settings.getValue("FUNDING_MARKET_CONFIG_VERSION").toLong(),
+                        settings.getValue("FUNDING_MARKET_CONFIG_SHA256"),
+                    )
             }
             timed("startup") {
                 stage = "기동"
                 val deadline = deadline(60_000)
                 composeAttempted = true
-                if (usesMarketDatabase) connectMarketDatabase(deadline)
+                connectMarketDatabase(deadline)
                 must(compose(listOf("up", "-d", "node0", "node1", "node2"), remaining(deadline)), "세 노드 동시 기동")
                 findNodeIds(deadline)
                 while (true) {
                     collectNodes(deadline, requireRunning = true)
-                    val readiness =
-                        if (usesMarketDatabase) {
-                            compareFundingReadiness(runId, events, expectedMultiMarketSettings(), checkNotNull(expectedConfiguration))
-                        } else {
-                            compareFundingReadiness(runId, events)
-                        }
+                    val readiness = compareFundingReadiness(runId, events, expectedMarkets, checkNotNull(expectedConfiguration))
                     if (readiness.isEmpty()) break
                     check(System.nanoTime() < deadline) { readiness.joinToString("; ") { it.message } }
                     if (events.values.flatten().any { it.path("kind").asString() == "ERROR" }) error("노드 오류로 준비를 완료하지 못했습니다")
@@ -171,10 +166,8 @@ internal class DockerFundingVerification(
                     FundingReplicationComparison(comparison.position, issues.distinct())
                 }
             writeReport()
-            if (usesMarketDatabase) {
-                val leaked = credentialLeakFiles(reportDirectory, databasePassword)
-                check(leaked.isEmpty()) { "설정 DB 비밀번호가 보고서에 포함됐습니다: ${leaked.map(reportDirectory::relativize)}" }
-            }
+            val leaked = credentialLeakFiles(reportDirectory, databasePassword)
+            check(leaked.isEmpty()) { "설정 DB 비밀번호가 보고서에 포함됐습니다: ${leaked.map(reportDirectory::relativize)}" }
         }
         return comparison
     }
@@ -805,8 +798,8 @@ internal class DockerFundingVerification(
                 "image" to image,
                 "imageBuilt" to buildImage,
                 "marketConfiguration" to expectedConfiguration,
-                "marketConfigurationFixture" to if (usesMarketDatabase) "MULTI_MARKET_DOCUMENT" else null,
-                "expectedMarkets" to if (usesMarketDatabase) expectedMultiMarketSettings() else null,
+                "marketConfigurationFixture" to if (multiMarket) "MULTI_MARKET_DOCUMENT" else "BTC_DOCUMENT",
+                "expectedMarkets" to expectedMarkets,
                 "steps" to stepReports,
                 "createdAt" to Instant.now().toString(),
                 "success" to comparison.succeeded,

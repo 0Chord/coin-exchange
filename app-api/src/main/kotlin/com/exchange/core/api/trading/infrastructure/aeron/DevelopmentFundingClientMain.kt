@@ -42,6 +42,14 @@ fun main(args: Array<String>) {
             values[4],
             Instant.parse(values[5]),
         )
+    runFundingClient(config, command, structured)
+}
+
+internal fun runFundingClient(
+    config: DevelopmentFundingSettings,
+    command: DevelopmentBalanceCommandPayload,
+    structured: Boolean,
+) {
     val driver =
         if (structured) {
             Files.createDirectory(config.runRoot)

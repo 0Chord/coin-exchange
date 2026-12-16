@@ -37,10 +37,10 @@ UTF-8 PostgreSQL에 기존 [V9 마이그레이션](../app-api/src/main/resources
 [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]
 ```
 
-구현 폴더는 `/Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core`, 브랜치는 `feat/market-configuration-registration/118`이다. 실제 입력 파일의 절대 경로로 바꿔 실행한다. 다른 체크아웃에서는 각 `cd` 경로를 그 저장소의 절대 경로로 바꾼다.
+저장소에서 실행한다. `--document`에는 실제 JSON 파일의 절대 경로를 지정한다.
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 ./gradlew :app-api:runDevelopmentMarketRegistration \
   --args='--version 7 --document /absolute/config/markets.json'
 ```
@@ -49,7 +49,7 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 
 `--version`은 양수 Long이며 자동 증가·latest 선택은 없다. `--version`, `--document`를 각각 한 번만 받고 미지정·중복·알 수 없는 옵션을 거절한다. 파일은 한 번, 최대 65,537바이트만 읽고 상한 초과를 검사한다. 파싱 뒤 재읽기·trim·JSON 재직렬화를 하지 않는다. 등록은 노드용 `FUNDING_MARKET_CONFIG_VERSION`·`FUNDING_MARKET_CONFIG_SHA256`을 읽지 않는다.
 
-등록 후 노드 시작 시에는 기존 [시작 로더](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketSettingsLoader.kt#L24)에 같은 DB 연결값과 `FUNDING_MARKET_CONFIG_VERSION=7`, 반환받은 `FUNDING_MARKET_CONFIG_SHA256`을 전달한다. 이 별도 시작 과정에서 DB 원문과 지문을 대조한다.
+등록 후 개발 노드와 두 클라이언트에 위 DB 접속 정보와 `FUNDING_MARKET_CONFIG_VERSION=7`, `FUNDING_MARKET_CONFIG_SHA256`을 모두 설정한다. 마지막 값은 등록 응답의 `sha256`이다. [기동 시 동작과 마켓 선택 규칙](multi-market-client-review.md)을 참고한다.
 
 근거: [CLI main·인자·파일 읽기](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistration.kt), [실행 작업](../app-api/build.gradle.kts).
 
@@ -61,7 +61,7 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 관리 API는 기본 비활성화되어 404를 반환한다. 기존 서버 실행 설정과 DB 환경값을 준비한 뒤 `EXCHANGE_MARKET_ADMIN_ENABLED=true`로 명시적으로 켠다. **활성화되면 인증 없이 등록·상세·목록을 호출할 수 있다.** 이 토글은 기능 활성화 조건이며 사용자 인증이나 권한 검사가 아니다. 인증 설계·구현은 후속이며, 이번에는 인증 필터나 인터셉터를 두지 않는다.
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 # 기존 서버 설정과 위의 DB 환경값을 준비한 환경에서 실행
 EXCHANGE_MARKET_ADMIN_ENABLED=true ./gradlew :app-api:bootRun
 ```
@@ -74,7 +74,7 @@ API 입력 파일 `market-registration.json`은 CLI 파일과 다르게 `markets
 
 아래는 로컬 기본 포트 예시다. 서버가 다른 포트를 쓰면 주소를 바꾼다. 활성화된 API에는 인증 헤더 없이 요청한다.
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 curl --fail-with-body --header 'Content-Type: application/json' \
   --request PUT --data-binary @/absolute/config/market-registration.json \
   http://127.0.0.1:8080/api/admin/market-configurations/7
@@ -286,7 +286,7 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 집중 테스트를 재실행하려면 Docker가 동작하는 환경에서 다음을 사용한다.
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 ./gradlew :app-api:test \
   --tests '*PostgresMarketConfigurationStoreTest' \
   --tests '*DevelopmentMarketRegistrationMainTest' \
@@ -302,7 +302,7 @@ snapshot `11bb1f7`의 집중 검사는 `typed-focused-verification.log`에서 **
 | ktlintCheck·app-api assemble·필수 운영 검사 P01~P09 | 통과 |
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 ./gradlew ktlintCheck :app-api:assemble :app-api:test \
   --tests '*MarketConfigurationHttpTest' \
   --tests '*PostgresMarketConfigurationStoreTest' \

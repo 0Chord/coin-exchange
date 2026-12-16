@@ -51,6 +51,7 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation(libs.lz4.java)
+    testImplementation(testFixtures(project(":app-market")))
     testImplementation(testFixtures(project(":app-trading-engine")))
     testImplementation(testFixtures(project(":app-trading-recovery")))
     testImplementation(testFixtures(project(":app-trading-protocol")))

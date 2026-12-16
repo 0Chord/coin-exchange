@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
 import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
 import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
@@ -204,7 +205,11 @@ class ClusterMessageOriginNodeTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory("origin129-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory("origin129-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 다른 프로세스와 겹친 포트 묶음만 다시 선택한다.
             } finally {

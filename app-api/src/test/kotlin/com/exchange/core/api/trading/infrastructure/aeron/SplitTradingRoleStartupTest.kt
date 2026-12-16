@@ -809,6 +809,7 @@ class SplitTradingRoleStartupTest {
         role: TradingServiceRole = TradingServiceRole.FUNDS,
     ) = DevelopmentFundingSettings(
         root,
+        markets = DevelopmentFundingSettings.marketsFrom(configuration.topology.fundsManifest),
         basePort =
             if (role ==
                 TradingServiceRole.MATCHING

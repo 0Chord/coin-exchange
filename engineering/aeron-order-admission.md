@@ -67,25 +67,25 @@ R1을 0ppm 정책으로 승인해 이미 300 USDT를 예약했다면, 재전송�
 <details markdown="1">
 <summary>4. 직접 실행할 때</summary>
 
-실제 구현 폴더는 **/Users/0chord/Desktop/exchange-core-aeron-98**, 브랜치는 **feat/aeron-order-admission/98**다. 기존 #97 폴더와 기본 작업 폴더를 바꾸지 않았다. Java 25와 Aeron 1.53.3·기존 Protobuf를 사용한다.
+먼저 [PostgreSQL에 마켓을 등록](market-configuration-management.md)하고 두 터미널에 같은 [다섯 환경 변수](multi-market-client-review.md)를 지정한다. 이 예제는 BTC-USDT를 등록한 환경에서 실행한다.
 
 첫 터미널에서 **아직 존재하지 않는 새 실행 루트**로 노드를 시작한다. 아래 경로가 이미 있으면 새 경로를 골라 두 클라이언트 인자에도 같은 경로를 넣는다. 기존 기록은 삭제하지 않는다.
 
 ~~~~sh
-cd /Users/0chord/Desktop/exchange-core-aeron-98
-./gradlew -p /Users/0chord/Desktop/exchange-core-aeron-98 :app-api:runDevelopmentFundingNode --args='/tmp/exchange-order-98-demo-1 19700'
+cd "$(git rev-parse --show-toplevel)"
+./gradlew :app-api:runDevelopmentFundingNode --args='/tmp/exchange-order-98-demo-1 19700'
 ~~~~
 
 다른 터미널에서 자금 준비 → 주문 → 같은 주문 순서로 하나씩 실행한다.
 
 ~~~~sh
-cd /Users/0chord/Desktop/exchange-core-aeron-98
-./gradlew -p /Users/0chord/Desktop/exchange-core-aeron-98 :app-api:runDevelopmentFundingClient --args='/tmp/exchange-order-98-demo-1 19700 P1 U1 USDT 1000000000 OPENING-1 2026-10-20T00:00:00Z'
-./gradlew -p /Users/0chord/Desktop/exchange-core-aeron-98 :app-api:runDevelopmentOrderClient --args='/tmp/exchange-order-98-demo-1 19700 R1 U1 O1 BUY 100000000 300000000 RESERVE-1 2026-10-20T00:00:01Z'
-./gradlew -p /Users/0chord/Desktop/exchange-core-aeron-98 :app-api:runDevelopmentOrderClient --args='/tmp/exchange-order-98-demo-1 19700 R1 U1 O1 BUY 100000000 300000000 RESERVE-1 2026-10-20T00:00:01Z'
+cd "$(git rev-parse --show-toplevel)"
+./gradlew :app-api:runDevelopmentFundingClient --args='/tmp/exchange-order-98-demo-1 19700 P1 U1 USDT 1000000000 OPENING-1 2026-10-20T00:00:00Z'
+./gradlew :app-api:runDevelopmentOrderClient --args='/tmp/exchange-order-98-demo-1 19700 R1 U1 O1 BUY 100000000 300000000 RESERVE-1 2026-10-20T00:00:01Z --market BTC-USDT'
+./gradlew :app-api:runDevelopmentOrderClient --args='/tmp/exchange-order-98-demo-1 19700 R1 U1 O1 BUY 100000000 300000000 RESERVE-1 2026-10-20T00:00:01Z --market BTC-USDT'
 ~~~~
 
-기본 시연은 BTC-USDT·BTC scale 8·SPOT/NORMAL/version 1·maker/taker 0ppm이다. 가격과 USDT 금액은 백만 단위, BTC 수량은 1억 단위라 위 주문은 100 USDT × BTC 3개다. 응답의 sequence=1은 접수 순번이며 Aeron 로그 위치·체결 순번이 아니다. 700 USDT·예약 300 USDT와 RESERVE 두 분개는 노드 관찰값에서 별도로 확인한다.
+마켓이 하나일 때만 `--market`을 생략할 수 있다. 예제의 BTC 수량 자릿수는 8이며 현물 일반 등급의 수수료 정책 버전은 1, maker와 taker 요율은 모두 0이다. 가격과 USDT 금액은 백만 단위, BTC 수량은 1억 단위라 위 주문은 100 USDT × BTC 3개다. 응답의 sequence=1은 접수 순번이며 Aeron 로그 위치·체결 순번이 아니다. 700 USDT·예약 300 USDT와 RESERVE 두 분개는 노드 관찰값에서 별도로 확인한다.
 
 한 클라이언트는 한 요청씩 기다린다. 같은 고정 egress 포트를 쓰는 개발 클라이언트를 동시에 띄우지 않는다. HTTP 거래 서버를 이 개발 잔고와 같은 자금의 다른 쓰기 경로로 연결하지 않는다.
 
@@ -302,17 +302,17 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 <summary>주문 클라이언트 · 5개</summary>
 
 <details markdown="1">
-<summary>실제 주문 main은 전송 수용 다음에 접수 결과를 표시하고 한 주문만 반영한다</summary>
+<summary>로컬 주문 클라이언트는 전송 수용 다음에 접수 결과를 표시하고 한 주문만 반영한다</summary>
 
 **준비:** 실제 단일 Aeron 노드를 띄우고 실제 자금 클라이언트로 사용자 U1에게 1,000 USDT를 준비한다. 기본 주문은 가격 100 USDT·수량 3 BTC의 BUY이며 업무 시각과 원장 ID는 명시한다.
 
-**실행:** 개발 주문 main에 실제 실행 폴더·포트·요청/사용자/주문 ID·방향·가격·수량·원장 ID·시각을 넘겨 호출하고 표준 출력을 보관한다. main이 끝난 뒤 실제 노드의 완성된 관찰값을 읽는다.
+**실행:** 테스트 DB에 등록한 마켓의 설정과 주문 인자를 `DevelopmentOrderCommand.run`에 넘겨 표준 출력을 보관한다. 클라이언트 종료 후 노드의 상태를 읽는다.
 
 **확인:** TRANSPORT_ACCEPTED 결과 대기 문구가 있고 RESULT_RECEIVED가 그 뒤에 나오며, 체결·정산 완료가 아니라는 안내가 있고 UNCONFIRMED는 없다. 관찰된 Accepted의 네 식별자·순번 1을 비교한다. 사용 가능 700 USDT·예약 300 USDT, 마지막 순번 1, 준비 1건·최초 요청 1건·대기 한 건을 확인하고 주문 원본·예약액 300 USDT·원장 ID·업무 시각·분개 금액 목록 [300 USDT, 300 USDT]·노드 오류 없음도 대조한다.
 
-**검사 경계:** main과 정상 결과의 경로는 실제 노드·통신·코어를 사용하도록 작성된 테스트다. 이 메서드는 원장 두 분개의 계정·방향·거래 종류까지 직접 비교하지는 않는다.
+**검사 경계:** 노드와 클라이언트는 실제 UDP로 통신한다. 주문 CLI 진입점은 `DevelopmentMarketMainTest`에서 별도 JVM으로 검증한다.
 
-[실제 검증문 보기 · DevelopmentOrderClientTest.kt:66](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L66)
+[실제 검증문 보기 · DevelopmentOrderClientTest.kt:92](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L92)
 
 </details>
 
@@ -612,9 +612,9 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 HTML 보고서는 실제 구현 폴더의 `app-api/build/reports/tests/test/index.html`·`domain-trading/build/reports/tests/test/index.html`·`architecture-tests/build/reports/tests/test/index.html`에 있다. 수치 원본은 각 모듈의 `build/test-results/test/TEST-*.xml`이다. 실행 로그·고정 소스·리뷰 결과는 로컬에 보존했다. 이 문서의 코드·테스트 링크는 저장소 상대 경로이며, PR 브랜치에서도 해당 소스를 읽을 수 있다.
 
 ~~~~sh
-cd /Users/0chord/Desktop/exchange-core-aeron-98
-./gradlew -p /Users/0chord/Desktop/exchange-core-aeron-98 :app-api:test --tests 'com.exchange.core.api.trading.infrastructure.aeron.*' --tests 'com.exchange.core.api.trading.infrastructure.codec.*' ktlintCheck
-./gradlew -p /Users/0chord/Desktop/exchange-core-aeron-98 :domain-trading:test :architecture-tests:test :architecture-tests:verifyArchitectureReport :app-api:bootJar
+cd "$(git rev-parse --show-toplevel)"
+./gradlew :app-api:test --tests 'com.exchange.core.api.trading.infrastructure.aeron.*' --tests 'com.exchange.core.api.trading.infrastructure.codec.*' ktlintCheck
+./gradlew :domain-trading:test :architecture-tests:test :architecture-tests:verifyArchitectureReport :app-api:bootJar
 ~~~~
 
 **실패에서 통과로:** 처음에는 정상 주문을 기존 노드가 받지 못해 결과 대기가 끝났고, 고정 사유 9 바이트도 기존 코덱이 거절했다. 연결·사유 매핑 후 두 사례가 통과했다. 이후 통합 검사에서는 빈 OrderId를 생성하는 준비 코드가 메시지 전송 전에 실패했다. 전송은 가능하지만 코어 제한을 넘는 65글자 ID로 고쳐, 의도한 기존 키의 식별자 검사 순서를 실제로 확인했다. 제품의 기대 결과나 검사 범위를 낮추지 않았다.

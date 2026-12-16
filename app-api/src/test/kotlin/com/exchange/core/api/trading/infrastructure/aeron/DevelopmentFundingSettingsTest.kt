@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
 import com.exchange.core.common.AssetId
@@ -9,6 +10,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.market.MarketDefinition
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,7 +19,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DevelopmentFundingSettingsTest {
-    private val btc = ConfiguredMarket.BTC_USDT
+    @TempDir lateinit var directory: Path
+
+    private val btc = MarketFixtures.btcUsdt
     private val sui =
         ConfiguredMarket(
             MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), AssetId("USDT"), 9),
@@ -30,7 +34,7 @@ class DevelopmentFundingSettingsTest {
 
     @Test
     fun `기존 단일 노드의 loopback 연결은 유지한다`() {
-        val settings = DevelopmentFundingSettings(Path.of("/tmp/native-funding"))
+        val settings = DevelopmentFundingSettings(Path.of("/tmp/native-funding"), markets = MarketFixtures.btcOnly)
         assertFalse(settings.clustered)
         assertEquals("127.0.0.1:19704", settings.endpoint(4))
         assertEquals("0=127.0.0.1:19700", settings.ingressEndpoints)
@@ -97,11 +101,11 @@ class DevelopmentFundingSettingsTest {
     }
 
     @Test
-    fun `기본 BTC와 사용자 지정 단일 마켓 접근은 등록값에서 파생된다`() {
-        val defaults = DevelopmentFundingSettings(Path.of("/tmp/default-market"))
-        assertEquals(btc.market, defaults.market)
-        assertEquals(btc.feePolicySnapshot, defaults.feePolicySnapshot)
-        val custom = defaults.copy(markets = MarketRegistry(listOf(sui)))
+    fun `단일 마켓의 정의와 수수료는 주입한 등록값에서 파생된다`() {
+        val settings = DevelopmentFundingSettings(Path.of("/tmp/single-market"), markets = MarketFixtures.btcOnly)
+        assertEquals(btc.market, settings.market)
+        assertEquals(btc.feePolicySnapshot, settings.feePolicySnapshot)
+        val custom = settings.copy(markets = MarketRegistry(listOf(sui)))
         assertEquals(sui.market, custom.market)
         assertEquals(sui.feePolicySnapshot, custom.feePolicySnapshot)
     }
@@ -150,6 +154,7 @@ class DevelopmentFundingSettingsTest {
 
     private fun environment() =
         mapOf(
+            "FUNDING_BOUNDED_MANIFEST" to writeProbeManifest(directory),
             "FUNDING_RUN_ID" to "run1",
             "FUNDING_RUN_ROOT" to "/records/run1",
             "FUNDING_MEMBERS" to members,

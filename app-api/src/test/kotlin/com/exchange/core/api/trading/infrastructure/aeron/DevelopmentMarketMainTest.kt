@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -87,7 +88,7 @@ class DevelopmentMarketMainTest {
             }
 
             verify(run.fund(), opening(), 0)
-            verify(run.order(BTC, select = false), accepted(BTC), 1)
+            verify(run.order(BTC), accepted(BTC), 1)
             verify(run.order(SUI_LARGE), rejected(SUI_LARGE), 2)
             // 버전만 틀린 새 요청은 기록을 만들지 않으므로 같은 ID를 바로잡아 보낼 수 있다.
             verify(run.order(SUI_SMALL, version = "1"), rejected(SUI_SMALL, mismatch = true), 2)
@@ -106,7 +107,7 @@ class DevelopmentMarketMainTest {
             assertTrue(ready.contains("marketConfigSha256=${settings.getValue("FUNDING_MARKET_CONFIG_SHA256")}"), ready)
             val funding = run.fund().stdout
             assertLocalResult(funding, "Prepared(", "preparationId=P1", "1000000000")
-            assertLocalAccepted(run.order(BTC, select = false).stdout, BTC)
+            assertLocalAccepted(run.order(BTC).stdout, BTC)
             assertLocalResult(
                 run.order(SUI_LARGE).stdout,
                 "Rejected(userId=U1, requestId=R-SUI, marketId=SUI-USDT, orderId=O-SUI",
@@ -120,15 +121,19 @@ class DevelopmentMarketMainTest {
     }
 
     @Test
-    fun `부모 환경의 마켓 설정을 제거하면 두 모드의 세 main 모두 기존 BTC 기본값으로 실행된다`() {
+    fun `단일 BTC를 외부에서 등록하면 두 모드 모두 마켓 옵션 없이 기존 주문과 예약 내역을 유지한다`() {
+        val settings = database.register(BTC_DOCUMENT)
         listOf(false, true).forEach { structured ->
-            MainProcesses(structured, marketEnvironment = emptyMap()).use { run ->
+            MainProcesses(structured, marketEnvironment = settings).use { run ->
                 val node = run.node()
                 if (structured) {
                     val readySettings = run.ready(node).path("settings")
                     assertEquals(json(listOf(market("BTC"))), readySettings.path("markets"))
-                    assertTrue(readySettings.path("marketConfigVersion").isNull)
-                    assertTrue(readySettings.path("marketConfigSha256").isNull)
+                    assertEquals(
+                        settings.getValue("FUNDING_MARKET_CONFIG_VERSION").toLong(),
+                        readySettings.path("marketConfigVersion").asLong(),
+                    )
+                    assertEquals(settings.getValue("FUNDING_MARKET_CONFIG_SHA256"), readySettings.path("marketConfigSha256").asString())
                     assertEquals(json(opening()), events(run.fund().stdout).last().path("result"))
                     val openingPosition = run.applied(node, opening(), 0).path("position").asLong()
                     assertEquals(json(accepted(BTC)), events(run.order(BTC, select = false).stdout).last().path("result"))
@@ -150,6 +155,7 @@ class DevelopmentMarketMainTest {
         val unavailablePort = ServerSocket(0).use { it.localPort }
         val failures =
             listOf(
+                emptyMap<String, String>() to "FUNDING_MARKET_DB_URL",
                 settings + ("FUNDING_MARKET_CONFIG_VERSION" to Long.MAX_VALUE.toString()) to "FUNDING_MARKET_CONFIG_VERSION",
                 settings + ("FUNDING_MARKET_CONFIG_SHA256" to "0".repeat(64)) to "FUNDING_MARKET_CONFIG_SHA256",
                 settings - "FUNDING_MARKET_DB_PASSWORD" to "FUNDING_MARKET_DB_PASSWORD",
@@ -208,12 +214,26 @@ class DevelopmentMarketMainTest {
     }
 
     @Test
-    fun `등록하지 않은 선택과 BTC 없는 기본 선택은 두 모드 모두 전송 전에 실패한다`() {
+    fun `단일 SUI 설정으로 기동한 노드는 마켓을 생략한 주문도 SUI로 접수한다`() {
+        val settings = database.register(SUI_ONLY)
+        val order = SUI_SMALL.copy(sequence = 1)
+        MainProcesses(structured = true, marketEnvironment = settings).use { run ->
+            val node = run.node()
+            assertEquals(json(listOf(market("SUI"))), run.ready(node).path("settings").path("markets"))
+            assertEquals(json(opening()), events(run.fund().stdout).last().path("result"))
+            val result = events(run.order(order, select = false).stdout).last().path("result")
+            assertEquals(json(accepted(order)), result)
+        }
+    }
+
+    @Test
+    fun `미등록 마켓과 다중 마켓 선택 누락은 두 모드 모두 전송 전에 실패한다`() {
+        val settings = database.register(MARKETS)
         listOf(false, true).forEach { structured ->
-            listOf(MARKETS to listOf("--market", "DOGE-USDT"), SUI_ONLY to emptyList()).forEach { (markets, selection) ->
-                MainProcesses(structured, database.register(markets)).use { run ->
+            listOf(listOf("--market", "DOGE-USDT"), emptyList()).forEach { selection ->
+                MainProcesses(structured, settings).use { run ->
                     val (process, resourceRoot) = run.invalidStart(ORDER, selection)
-                    assertInputFailure(process.await(10_000), if (selection.isEmpty()) "BTC-USDT" else "DOGE-USDT")
+                    assertInputFailure(process.await(10_000), if (selection.isEmpty()) "--market" else "DOGE-USDT")
                     assertFalse(Files.exists(resourceRoot), "잘못된 선택은 Driver를 만들면 안 됩니다")
                 }
             }

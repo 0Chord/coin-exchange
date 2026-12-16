@@ -40,6 +40,12 @@ internal fun haBoundedProbeManifest(): TradingClusterManifest =
         TradingResourceLimits(),
     )
 
+internal fun writeProbeManifest(directory: Path): String {
+    val path = Files.createTempFile(directory, "markets-", ".bin")
+    Files.write(path, BoundedTradingStateCodec().encodeManifest(haBoundedProbeManifest()))
+    return path.toString()
+}
+
 fun main(args: Array<String>) {
     require(args.isEmpty())
     val original = haBoundedProbeManifest()

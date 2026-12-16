@@ -1,7 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
-import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.AeronOrderGateway
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.GatewayOrderTransport
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
@@ -22,7 +21,7 @@ class GatewayStartupTest {
     @Test
     fun `접수 게이트웨이 기동을 취소하면 연결 소유자가 자원을 닫고 호출자의 인터럽트를 보존한다`() {
         val transport = mock(GatewayOrderTransport::class.java)
-        val markets = MarketRegistry(listOf(ConfiguredMarket.BTC_USDT))
+        val markets = MarketFixtures.btcOnly
         val interrupted = interruptStartup { settings -> AeronOrderGateway(settings, markets) { transport } }
         verify(transport).close()
         assertTrue(interrupted)

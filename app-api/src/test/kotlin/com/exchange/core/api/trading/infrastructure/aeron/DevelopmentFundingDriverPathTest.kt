@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
 import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
@@ -19,7 +20,7 @@ class DevelopmentFundingDriverPathTest {
 
     @Test
     fun `external Driver root is opt in and uniquely names only transport files`() {
-        val original = DevelopmentFundingSettings(directory.resolve("records"))
+        val original = DevelopmentFundingSettings(directory.resolve("records"), markets = MarketFixtures.btcOnly)
         assertEquals(original.runRoot.resolve("driver").toString(), original.driverDirectory)
         val selected = original.copy(driverRoot = Path.of("/dev/shm"))
         val path = Path.of(selected.driverDirectory)
@@ -39,6 +40,7 @@ class DevelopmentFundingDriverPathTest {
         val environment =
             mapOf(
                 "FUNDING_RUN_ROOT" to directory.resolve("records").toString(),
+                "FUNDING_BOUNDED_MANIFEST" to writeProbeManifest(directory),
                 "FUNDING_RUN_ID" to "driver-path",
                 "FUNDING_HOST" to "127.0.0.1",
                 "FUNDING_MEMBERS" to "0,127.0.0.1:19700,127.0.0.1:19701,127.0.0.1:19702,127.0.0.1:19703,127.0.0.1:19704",
@@ -55,7 +57,12 @@ class DevelopmentFundingDriverPathTest {
 
     @Test
     fun `missing external root is rejected before creating persistent state`() {
-        val config = DevelopmentFundingSettings(directory.resolve("records"), driverRoot = directory.resolve("missing"))
+        val config =
+            DevelopmentFundingSettings(
+                directory.resolve("records"),
+                markets = MarketFixtures.btcOnly,
+                driverRoot = directory.resolve("missing"),
+            )
         assertFailsWith<IllegalArgumentException> { DevelopmentFundingRun.open(config) }
         assertFalse(Files.exists(config.runRoot))
         assertFalse(Files.exists(config.driverRoot))
@@ -64,7 +71,7 @@ class DevelopmentFundingDriverPathTest {
     @Test
     fun `recovery identity permits lost and relocated transport files without changing durable records`() {
         val firstRoot = Files.createDirectory(directory.resolve("first-volatile"))
-        val config = DevelopmentFundingSettings(directory.resolve("records"), driverRoot = firstRoot)
+        val config = DevelopmentFundingSettings(directory.resolve("records"), markets = MarketFixtures.btcOnly, driverRoot = firstRoot)
         lateinit var fingerprint: String
         lateinit var snapshotFingerprint: String
         DevelopmentFundingRun.open(config).use { run ->
@@ -91,7 +98,7 @@ class DevelopmentFundingDriverPathTest {
 
     @Test
     fun `archive cluster and symlink targets cannot become disposable Driver directories`() {
-        val config = DevelopmentFundingSettings(directory.resolve("records"))
+        val config = DevelopmentFundingSettings(directory.resolve("records"), markets = MarketFixtures.btcOnly)
         DevelopmentFundingRun.open(config).use { recordedDirectories(config) }
         val external = Files.createDirectory(directory.resolve("volatile"))
         val selected = config.copy(recoverExisting = true, driverRoot = external)

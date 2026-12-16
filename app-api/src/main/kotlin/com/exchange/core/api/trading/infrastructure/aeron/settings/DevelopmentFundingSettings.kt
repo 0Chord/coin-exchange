@@ -21,7 +21,7 @@ internal data class DevelopmentFundingSettings(
     val resultTimeoutMs: Long = 5_000,
     val maxReplyAttempts: Int = 100,
     val replyTimeoutMs: Long = 100,
-    val markets: MarketRegistry = MarketRegistry(listOf(ConfiguredMarket.BTC_USDT)),
+    val markets: MarketRegistry,
     val memberId: Int = 0,
     val advertisedHost: String = "127.0.0.1",
     val bindHost: String = advertisedHost,
@@ -94,4 +94,9 @@ internal data class DevelopmentFundingSettings(
             .controlRequestChannel("aeron:ipc")
             .controlResponseChannel("aeron:ipc")
             .messageTimeoutNs(TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs))
+
+    companion object {
+        fun marketsFrom(manifest: TradingClusterManifest): MarketRegistry =
+            MarketRegistry(manifest.markets.map { ConfiguredMarket(it.market, it.feePolicySnapshot) })
+    }
 }

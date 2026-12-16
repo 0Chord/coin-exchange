@@ -62,7 +62,6 @@ internal class RunningVerificationCommand(
             if (outputLimitBytes == null) {
                 builder.redirectOutput(stdoutPath.toFile()).redirectError(stderrPath.toFile())
             }
-            // 기본 마켓 검증에 호출자의 무관한 마켓 설정을 물려주지 않는다.
             MarketSettingsLoader.environmentKeys.forEach { builder.environment().remove(it) }
             builder.environment().putAll(environment)
             val running = builder.start()

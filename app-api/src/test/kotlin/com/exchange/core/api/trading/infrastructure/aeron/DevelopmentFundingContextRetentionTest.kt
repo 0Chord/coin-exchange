@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
@@ -35,7 +35,7 @@ import kotlin.test.assertTrue
 /** 실제 코어가 보관한 원본을 검사한다. callback의 문맥 재사용만 검증하며 네트워크는 사용하지 않는다. */
 class DevelopmentFundingContextRetentionTest {
     private val commands = AdmissionCommandCodec()
-    private val context = ConfiguredMarket.BTC_USDT
+    private val context = MarketFixtures.btcUsdt
     private val time = Instant.parse("2026-10-27T00:00:00Z")
 
     @Test

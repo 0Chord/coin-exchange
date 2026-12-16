@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeTelemetry
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
@@ -886,7 +887,7 @@ class DevelopmentFundingAdapterTest {
     fun `종료 알림 자체의 오류는 원래 fatal 원인을 가리지 않는다`() {
         val notificationFailure = IllegalStateException("종료 알림 오류")
         val service =
-            DevelopmentFundingAdapter(tradingState(), onFatal = { throw notificationFailure })
+            DevelopmentFundingAdapter(tradingState(), markets = MarketFixtures.btcOnly, onFatal = { throw notificationFailure })
         val cluster = mock(Cluster::class.java)
         `when`(cluster.timeUnit()).thenReturn(TimeUnit.MILLISECONDS)
         service.onStart(cluster, null)
@@ -963,6 +964,7 @@ class DevelopmentFundingAdapterTest {
                 state,
                 maxReplyAttempts,
                 replyTimeoutNs,
+                markets = MarketFixtures.btcOnly,
                 maxExecutionOfferAttempts = maxExecutionOfferAttempts,
                 onFatal = { failures += it },
             )

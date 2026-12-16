@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
@@ -478,7 +479,7 @@ class AutomaticOrderExecutionTest {
     fun `밀리초가 아닌 Cluster clock은 거래 처리 전에 노드를 실패시킨다`() {
         val state = tradingState()
         val failures = mutableListOf<Throwable>()
-        val service = DevelopmentFundingAdapter(state, onFatal = { failures += it })
+        val service = DevelopmentFundingAdapter(state, markets = MarketFixtures.btcOnly, onFatal = { failures += it })
         val cluster = mock(Cluster::class.java)
         `when`(cluster.timeUnit()).thenReturn(TimeUnit.MICROSECONDS)
 
@@ -561,7 +562,7 @@ class AutomaticOrderExecutionTest {
         clockUnit: TimeUnit? = TimeUnit.MILLISECONDS,
     ): Fixture {
         val context =
-            ConfiguredMarket.BTC_USDT.let { original ->
+            MarketFixtures.btcUsdt.let { original ->
                 original.copy(
                     market = MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 0),
                     feePolicySnapshot = original.feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(feePpm), FeeRate(feePpm))),

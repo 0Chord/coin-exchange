@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
 import com.exchange.core.fee.FeeRate
@@ -23,7 +23,7 @@ class DevelopmentFundingRunTest {
 
     @Test
     fun `복구 잠금은 설정 검사와 이력 생성 전 같은 루트의 두 소유자를 막는다`() {
-        val config = DevelopmentFundingSettings(directory.resolve("run"))
+        val config = DevelopmentFundingSettings(directory.resolve("run"), markets = MarketFixtures.btcOnly)
         DevelopmentFundingRun.open(config).use {
             createRecordedDirectories(config)
             val before = files(config.runRoot)
@@ -34,8 +34,26 @@ class DevelopmentFundingRunTest {
     }
 
     @Test
+    fun `버전 없는 기존 기록은 같은 마켓에 새 DB 버전을 지정해도 이어 쓰지 않는다`() {
+        val original = DevelopmentFundingSettings(directory.resolve("legacy-market"), markets = MarketFixtures.btcOnly)
+        DevelopmentFundingRun.open(original).use { createRecordedDirectories(original) }
+        val before = files(original.runRoot)
+        val identity = original.runRoot.resolve("recovery-identity.bin")
+        val bytes = Files.readAllBytes(identity)
+        val versioned = MarketRegistry(original.markets.all(), 1, "a".repeat(64))
+
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                DevelopmentFundingRun.open(original.copy(recoverExisting = true, markets = versioned))
+            }
+        assertTrue(failure.message.orEmpty().contains("복구 설정"))
+        assertEquals(before, files(original.runRoot))
+        assertContentEquals(bytes, Files.readAllBytes(identity))
+    }
+
+    @Test
     fun `복구는 정확한 정책과 구성 버전을 검증하고 새 이력 세대만 연다`() {
-        val context = ConfiguredMarket.BTC_USDT
+        val context = MarketFixtures.btcUsdt
         val config =
             DevelopmentFundingSettings(
                 directory.resolve("run"),
@@ -82,7 +100,7 @@ class DevelopmentFundingRunTest {
 
     @Test
     fun `없는 정체성과 손상된 정체성은 복구 전에 거절한다`() {
-        val config = DevelopmentFundingSettings(directory.resolve("run"))
+        val config = DevelopmentFundingSettings(directory.resolve("run"), markets = MarketFixtures.btcOnly)
         DevelopmentFundingRun.open(config).use {
             createRecordedDirectories(config)
         }
@@ -101,6 +119,7 @@ class DevelopmentFundingRunTest {
                 val config =
                     DevelopmentFundingSettings(
                         directory.resolve("bounded-$trusted"),
+                        markets = DevelopmentFundingSettings.marketsFrom(manifest),
                         boundedManifest = manifest,
                         trustedBoundedControl = trusted,
                     )
@@ -131,7 +150,7 @@ class DevelopmentFundingRunTest {
 
     @Test
     fun `한도형이 아닌 실행의 복구 정체성은 사용하지 않는 제어 설정에 영향받지 않는다`() {
-        val config = DevelopmentFundingSettings(directory.resolve("legacy"))
+        val config = DevelopmentFundingSettings(directory.resolve("legacy"), markets = MarketFixtures.btcOnly)
         val original =
             DevelopmentFundingRun.open(config).use { run ->
                 createRecordedDirectories(config)
@@ -153,6 +172,7 @@ class DevelopmentFundingRunTest {
             (0..2).map { member ->
                 DevelopmentFundingSettings(
                     directory.resolve("member-$member"),
+                    markets = MarketFixtures.btcOnly,
                     basePort = 19700 + member * 10,
                     memberId = member,
                     advertisedHost = "node$member",

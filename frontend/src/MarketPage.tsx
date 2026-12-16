@@ -113,6 +113,7 @@ export function MarketPage() {
 
   return (
     <>
+      <title>{market ? label + " | 업이더" : "업이더"}</title>
       <header className="top-bar">
         <div className="top-bar-inner">
           <strong className="brand">업이더</strong>

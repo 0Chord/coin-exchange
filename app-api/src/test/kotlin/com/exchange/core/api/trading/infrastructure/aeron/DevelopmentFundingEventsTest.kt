@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
 import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
 import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
@@ -33,19 +34,20 @@ import kotlin.test.assertTrue
 
 /** 실제 State의 불변 관찰을 펼친 출력이 원본·과거 후보·거절과 실제 전표를 구별하는지 확인한다. */
 class DevelopmentFundingEventsTest {
-    private val config = DevelopmentFundingSettings(Path.of("/tmp/event-projection"), runId = "projection")
+    private val config =
+        DevelopmentFundingSettings(Path.of("/tmp/event-projection"), markets = MarketFixtures.btcOnly, runId = "projection")
     private val openingTime = Instant.parse("2026-10-21T00:00:00.123456789Z")
     private val firstTime = Instant.parse("2026-10-21T00:00:01.123456789Z")
     private val secondTime = Instant.parse("2026-10-21T00:00:02.123456789Z")
 
     @Test
-    fun `기본 READY 목록은 BTC 전체 정의와 정책 하나를 담는다`() {
+    fun `단일 마켓 READY는 주입한 BTC의 전체 정의와 정책을 담는다`() {
         assertEquals(tree(listOf(expectedMarket() + ("feePolicy" to expectedPolicy()))), tree(TradingValueFields.markets(config.markets)))
     }
 
     @Test
     fun `READY 전체 목록은 입력 순서와 무관하게 정렬되고 등록 목록은 바꿀 수 없다`() {
-        val btc = ConfiguredMarket.BTC_USDT
+        val btc = MarketFixtures.btcUsdt
         val sui =
             btc.copy(
                 market = MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), AssetId("USDT"), 9),
@@ -76,8 +78,8 @@ class DevelopmentFundingEventsTest {
 
     @Test
     fun `시장별 단위는 READY와 접수 후보 및 원본 요청의 전체 관찰에 남는다`() {
-        val market = ConfiguredMarket.BTC_USDT.market.copy(priceTick = 100, quantityStep = 1_000_000)
-        val context = ConfiguredMarket.BTC_USDT.copy(market = market)
+        val market = MarketFixtures.btcUsdt.market.copy(priceTick = 100, quantityStep = 1_000_000)
+        val context = MarketFixtures.btcUsdt.copy(market = market)
         val expected = expectedMarket() + mapOf("priceTick" to 100L, "quantityStep" to 1_000_000L)
 
         assertEquals(

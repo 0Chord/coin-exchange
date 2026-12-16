@@ -1,6 +1,5 @@
 package com.exchange.core.api.trading.infrastructure.aeron.service
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.snapshot.TradingSnapshotPersistence
 import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeTelemetry
@@ -28,7 +27,7 @@ class DevelopmentFundingAdapter(
     private val state: TradingState,
     maxReplyAttempts: Int = 100,
     replyTimeoutNs: Long = 100_000_000,
-    markets: MarketRegistry = MarketRegistry(listOf(ConfiguredMarket.BTC_USDT)),
+    markets: MarketRegistry,
     serviceId: Int = 0,
     maxExecutionOfferAttempts: Int = 1_000,
     executionOfferTimeoutNs: Long = 1_000_000_000,

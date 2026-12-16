@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
@@ -56,7 +57,7 @@ class PostgresDevelopmentMarketSettingsTest {
 
         val markets = MarketSettingsLoader.load(original)
 
-        assertEquals(ConfiguredMarket.BTC_USDT, markets.single())
+        assertEquals(MarketFixtures.btcUsdt, markets.single())
         assertEquals(original.getValue("FUNDING_MARKET_CONFIG_VERSION").toLong(), markets.configurationVersion)
         assertEquals("a01e6f92204d886b5f75f803484333d506ce1155045ef3efe54128e0c62bfcbe", markets.contentSha256)
         database.connection().use { connection ->
@@ -81,7 +82,7 @@ class PostgresDevelopmentMarketSettingsTest {
         val error = assertFailsWith<IllegalArgumentException> { MarketSettingsLoader.load(mismatch) }
 
         assertTrue(error.message.orEmpty().contains("FUNDING_MARKET_CONFIG_SHA256"))
-        assertEquals(ConfiguredMarket.BTC_USDT, MarketSettingsLoader.load(spaced).single())
+        assertEquals(MarketFixtures.btcUsdt, MarketSettingsLoader.load(spaced).single())
     }
 
     @Test
@@ -132,7 +133,7 @@ class PostgresDevelopmentMarketSettingsTest {
                 connection.createStatement().use { statement ->
                     assertFailsWith<SQLException> { statement.execute(sql) }
                 }
-                assertEquals(ConfiguredMarket.BTC_USDT, MarketSettingsLoader.load(environment).single())
+                assertEquals(MarketFixtures.btcUsdt, MarketSettingsLoader.load(environment).single())
             }
         }
     }
@@ -159,7 +160,7 @@ class PostgresDevelopmentMarketSettingsTest {
             }
         }
         val atLimit = database.register(BTC_DOCUMENT + " ".repeat(65_536 - BTC_DOCUMENT.length))
-        assertEquals(ConfiguredMarket.BTC_USDT, MarketSettingsLoader.load(atLimit).single())
+        assertEquals(MarketFixtures.btcUsdt, MarketSettingsLoader.load(atLimit).single())
     }
 
     @Test
@@ -198,13 +199,6 @@ class PostgresDevelopmentMarketSettingsTest {
             assertTrue(elapsed in 1_000_000_000L..15_000_000_000L, "잠긴 DB 조회는 기다리되 무기한 대기하면 안 됩니다")
             connection.rollback()
         }
-        assertEquals(ConfiguredMarket.BTC_USDT, MarketSettingsLoader.load(environment).single())
-    }
-
-    companion object {
-        private const val BTC_DOCUMENT =
-            "[{\"marketId\":\"BTC-USDT\",\"baseAssetId\":\"BTC\",\"quoteAssetId\":\"USDT\",\"baseQuantityScale\":8," +
-                "\"feePolicy\":{\"productType\":\"SPOT\",\"feeTier\":\"NORMAL\",\"scheduleVersion\":1," +
-                "\"makerPartsPerMillion\":0,\"takerPartsPerMillion\":0}}]"
+        assertEquals(MarketFixtures.btcUsdt, MarketSettingsLoader.load(environment).single())
     }
 }

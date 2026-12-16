@@ -1,7 +1,7 @@
 package com.exchange.core.api.market.infrastructure.configuration
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeTier
@@ -28,13 +28,18 @@ class DevelopmentMarketSettingsTest {
     }
 
     @Test
-    fun `미설정만 기존 BTC를 사용하고 DB 문서는 순서에 상관없이 원래 값을 보존한다`() {
-        assertEquals(ConfiguredMarket.BTC_USDT, MarketSettingsLoader.load(emptyMap()).single())
+    fun `마켓 설정이 없으면 누락한 DB 설정을 알리고 기동을 거절한다`() {
+        val error = assertFailsWith<IllegalArgumentException> { MarketSettingsLoader.load(emptyMap()) }
+        assertTrue(error.message.orEmpty().contains("FUNDING_MARKET_DB_URL"))
+    }
+
+    @Test
+    fun `DB 문서는 순서에 상관없이 원래 값을 보존한다`() {
         val btc = market()
         val sui = market("SUI-USDT", "SUI", 9, 2)
         val registry = read("[$sui,$btc]")
         assertEquals(listOf("BTC-USDT", "SUI-USDT"), registry.all().map { it.market.marketId.value })
-        assertEquals(ConfiguredMarket.BTC_USDT, registry[MarketId("BTC-USDT")])
+        assertEquals(MarketFixtures.btcUsdt, registry[MarketId("BTC-USDT")])
         val actual = requireNotNull(registry[MarketId("SUI-USDT")])
         assertEquals("SUI", actual.market.baseAssetId.value)
         assertEquals("USDT", actual.market.quoteAssetId.value)
@@ -236,7 +241,7 @@ class DevelopmentMarketSettingsTest {
     @Test
     fun `입력은 최대 65536 UTF8 바이트와 32 마켓까지 읽는다`() {
         val json = "[${market()}]"
-        assertEquals(ConfiguredMarket.BTC_USDT, read(json.padEnd(65_536)).single())
+        assertEquals(MarketFixtures.btcUsdt, read(json.padEnd(65_536)).single())
         assertInvalid(json.padEnd(65_537))
         val korean = "[${market(id = "가")}]".padEnd(65_535)
         assertEquals(65_537, korean.toByteArray(Charsets.UTF_8).size)
@@ -259,7 +264,7 @@ class DevelopmentMarketSettingsTest {
 
     @Test
     fun `마켓이 순서를 바꾸거나 다른 거래쌍의 기준 자산이어도 자릿수는 하나로 유지한다`() {
-        val btc = ConfiguredMarket.BTC_USDT
+        val btc = MarketFixtures.btcUsdt
         val suiBtc =
             btc.copy(
                 market = MarketDefinition(MarketId("SUI-BTC"), AssetId("SUI"), AssetId("BTC"), 9),

@@ -256,6 +256,7 @@ class BoundedTradingClusterHaTest {
             DevelopmentFundingSettings(
                 clientRoot,
                 base,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
                 startupTimeoutMs = 60_000,
                 resultTimeoutMs = 30_000,
                 advertisedHost = "127.0.0.1",

@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
 import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
@@ -159,7 +160,7 @@ class DevelopmentFundingObservationCaptureTest {
     private class Fixture {
         val state = spy(tradingState())
         val cluster = mock(Cluster::class.java)
-        val service = DevelopmentFundingAdapter(state, onFatal = {})
+        val service = DevelopmentFundingAdapter(state, markets = MarketFixtures.btcOnly, onFatal = {})
         private val time = Instant.parse("2026-10-17T00:00:00Z")
 
         init {

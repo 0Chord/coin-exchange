@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
 import com.exchange.core.api.trading.infrastructure.aeron.snapshot.TradingStateSnapshotPersistence
@@ -45,6 +46,7 @@ class DevelopmentFundingSnapshotTest {
             val service =
                 DevelopmentFundingAdapter(
                     fixture.state,
+                    markets = MarketFixtures.btcOnly,
                     snapshots = TradingStateSnapshotPersistence(history, "a".repeat(64)),
                     onFatal = failures::add,
                 )

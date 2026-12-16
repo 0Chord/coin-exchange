@@ -1,5 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
 import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
@@ -454,6 +456,12 @@ class DevelopmentFundingNodeTest {
 
     @Test
     fun `기본 대기의 별도 클라이언트도 노드 종료 뒤 미확인과 재확인 안내를 남긴다`() {
+        MarketConfigurationDatabase().use { database ->
+            assertUnconfirmedAfterNodeFailure(database.register(BTC_DOCUMENT))
+        }
+    }
+
+    private fun assertUnconfirmedAfterNodeFailure(marketEnvironment: Map<String, String>) {
         val config = config()
         DevelopmentFundingNode.start(config).use { node ->
             val classpath = System.getProperty("developmentFundingRuntimeClasspath")
@@ -476,6 +484,7 @@ class DevelopmentFundingNodeTest {
                     command().occurredAt.toString(),
                 ).apply {
                     MarketSettingsLoader.environmentKeys.forEach { environment().remove(it) }
+                    environment().putAll(marketEnvironment)
                 }.redirectErrorStream(true)
                     .redirectOutput(output.toFile())
                     .start()
@@ -581,7 +590,7 @@ class DevelopmentFundingNodeTest {
                 .catalogFileSyncLevel(1)
                 .conclude()
         }
-        assertFailsWith<IllegalArgumentException> { DevelopmentFundingSettings(Path.of("relative")) }
+        assertFailsWith<IllegalArgumentException> { DevelopmentFundingSettings(Path.of("relative"), markets = MarketFixtures.btcOnly) }
         assertFailsWith<IllegalArgumentException> { config.copy(startupTimeoutMs = 0) }
     }
 
@@ -614,7 +623,11 @@ class DevelopmentFundingNodeTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory(temporaryDirectory, "funding97-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory(temporaryDirectory, "funding97-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 다른 테스트나 프로세스의 포트를 피한다.
             } finally {

@@ -1,7 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
-import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.order.application.model.TradingAdmissionResult
 import com.exchange.core.api.order.application.model.TradingOrderSubmission
 import com.exchange.core.api.trading.infrastructure.aeron.gateway.AeronOrderGateway
@@ -127,7 +126,7 @@ class AeronOrderGatewayTest {
                 val retry = gateway.submit(changed)
                 val transmitted = AdmissionCommandCodec().decode(transport.awaitOffer())
                 assertEquals(changed.order, transmitted.order)
-                assertEquals(ConfiguredMarket.BTC_USDT.market, transmitted.market)
+                assertEquals(MarketFixtures.btcUsdt.market, transmitted.market)
                 assertFalse(retry.isDone)
                 transport.respond(rejected(changed, AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT))
                 assertEquals(TradingAdmissionResult.Rejected("REQUEST_CONTENT_CONFLICT"), retry.await())
@@ -899,6 +898,6 @@ class AeronOrderGatewayTest {
     }
 
     companion object {
-        private val markets = MarketRegistry(listOf(ConfiguredMarket.BTC_USDT))
+        private val markets = MarketFixtures.btcOnly
     }
 }

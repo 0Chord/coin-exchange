@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.net.Socket
@@ -115,9 +116,6 @@ private fun order(
         "quantity" to 100_000_000L,
     )
 
-private const val HTTP_MARKET_DOCUMENT =
-    """[{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]"""
-
 /** 제품 코드에 관찰용 HTTP API나 완료 gate를 추가하지 않는다. */
 private class DockerHttpOrderVerification : AutoCloseable {
     private val mapper = jacksonObjectMapper()
@@ -168,7 +166,7 @@ private class DockerHttpOrderVerification : AutoCloseable {
         )
         val db = MarketConfigurationDatabase(password)
         database = db
-        val settings = db.register(HTTP_MARKET_DOCUMENT)
+        val settings = db.register(BTC_DOCUMENT)
         environment.putAll(settings)
         environment["FUNDING_MARKET_DB_URL"] = db.containerJdbcUrl
         expectedConfiguration =

@@ -47,7 +47,7 @@
 <details markdown="1">
 <summary>2. 개발 노드와 클라이언트를 직접 실행하기</summary>
 
-Aeron 1.53.3·Java 25를 사용한다. JavaExec 두 작업과 테스트 JVM에 `jdk.internal.misc`·`java.util.zip`의 add-opens를 전달한다. Spring Boot의 기본 main은 기존 `ExchangeCoreApplicationKt`로 고정한다. DB/Kafka·Spring 컨텍스트를 시작하지 않는다.
+Java 25와 Aeron 1.53.3을 사용한다. 먼저 [PostgreSQL에 마켓을 등록](market-configuration-management.md)한 뒤 두 터미널에 [DB 접속 정보, 버전과 지문](multi-market-client-review.md)을 설정한다. 노드와 자금 클라이언트는 각각 시작할 때 마켓 설정을 한 번 읽는다.
 
 이 저장소의 Git checkout 안에서 두 터미널로 실행한다. 기존 실행 폴더는 재사용하지 않는다. 금액은 최소 단위 `Long`이고 이 예제의 USDT는 1 USDT = 1,000,000 최소 단위다.
 
@@ -384,15 +384,15 @@ cd "$(git rev-parse --show-toplevel)"
 
 검증 범위: 클라이언트의 실제 판단 코드를 사용하지만 연결 생성과 전송 반환값은 Mockito로 통제한다. 실제 소켓 연결 실패나 채널 한도 소진을 재현하지 않는다. 이 결과로 자금이 미지급됐다고 판단하지도 않는다.
 
-### 실제 main은 전송 수용과 결과 대기를 먼저 표시한 뒤 수신 결과를 표시한다
+### 자금 클라이언트는 전송 수용과 결과 대기를 먼저 표시한 뒤 수신 결과를 표시한다
 
 [실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClientTest.kt#L73)
 
-- **Given:** 실제 CLI `main`과 클라이언트·코덱을 사용한다. 연결 생성은 Mockito 대역으로 바꾸고 전송은 양수 123을 반환하게 한다. 표준 출력을 모으며, 첫 결과 읽기에서 P1의 성공 응답 바이트를 전달하도록 준비한다.
-- **When:** P1·A·USDT·금액·L1·고정 시각을 인자로 실제 `main`을 호출한다. 첫 `pollEgress`에 들어가면 응답 전달 전 출력을 검사한 뒤, 실제 코덱으로 만든 바이트를 등록된 수신 listener에 넣는다.
-- **Then:** 응답 전달 전에는 `TRANSPORT_ACCEPTED`와 ‘결과 대기’가 있고 `RESULT_RECEIVED`는 없다. 응답 전달 후 전체 출력에서는 `TRANSPORT_ACCEPTED`가 `RESULT_RECEIVED`보다 먼저 나온다. 결과 읽기는 1회이고 `main`은 연결을 닫는다.
+- **Given:** 마켓을 주입한 실행 설정과 실제 클라이언트 및 코덱을 사용한다. 연결 생성은 Mockito 대역으로 바꾸고 전송은 양수 123을 반환하게 한다. 표준 출력을 모으며, 첫 결과 읽기에서 P1의 성공 응답 바이트를 전달하도록 준비한다.
+- **When:** 준비한 명령으로 `runFundingClient`를 호출한다. 첫 `pollEgress`에 들어가면 응답 전달 전 출력을 검사한 뒤, 실제 코덱으로 만든 바이트를 등록된 수신 listener에 넣는다.
+- **Then:** 응답 전달 전에는 `TRANSPORT_ACCEPTED`와 ‘결과 대기’가 있고 `RESULT_RECEIVED`는 없다. 응답 전달 후 전체 출력에서는 `TRANSPORT_ACCEPTED`가 `RESULT_RECEIVED`보다 먼저 나온다. 결과 읽기는 1회이고 클라이언트는 연결을 닫는다.
 
-검증 범위: CLI 진입점과 출력 시점은 실제로 실행하지만 `connect`·`offer`·`poll`은 Mockito로 통제한다. 성공 응답도 테스트가 만든 바이트이므로 실제 소켓 왕복이나 노드의 지급 성공을 증명하지 않는다. 전송 수용을 지급 완료로 표시하지 않는 순서를 확인한다.
+이 테스트에서는 Mockito로 전송과 응답 시점을 제어한다. 실제 CLI 진입점과 소켓 왕복은 `DevelopmentMarketMainTest`에서 검증한다.
 
 </details>
 

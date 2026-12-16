@@ -107,7 +107,13 @@ class RemotePromotionStartupTest {
         val root = Files.createDirectory(directory.resolve(name))
         val backup = Files.createDirectory(root.resolve("backup"))
         val manifest = haBoundedProbeManifest()
-        val target = DevelopmentFundingSettings(root.resolve("target"), boundedManifest = manifest, trustedBoundedControl = true)
+        val target =
+            DevelopmentFundingSettings(
+                root.resolve("target"),
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
+                trustedBoundedControl = true,
+            )
         val identity = DevelopmentFundingRun.open(target).use { it.identitySha256 }
         Files.createDirectory(target.archiveDirectory)
         Files.createDirectory(target.clusterDirectory)
