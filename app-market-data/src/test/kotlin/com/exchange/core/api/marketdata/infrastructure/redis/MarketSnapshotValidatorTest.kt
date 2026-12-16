@@ -3,8 +3,8 @@ package com.exchange.core.api.marketdata.infrastructure.redis
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.LatestSettledTrade
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertFalse

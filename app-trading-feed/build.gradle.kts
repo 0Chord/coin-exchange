@@ -16,6 +16,8 @@ dependencies {
     implementation(project(":domain-market"))
     implementation(project(":domain-common"))
     implementation(project(":domain-ledger"))
+    implementation(project(":domain-market-data"))
+    implementation(project(":domain-order"))
     implementation(libs.aeron.cluster)
     implementation("org.springframework:spring-tx")
     implementation("org.slf4j:slf4j-api")

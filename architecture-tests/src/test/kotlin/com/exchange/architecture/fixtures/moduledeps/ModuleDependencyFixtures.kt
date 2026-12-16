@@ -63,6 +63,8 @@ class ExternalOnly(
 
 class MarketMarker
 
+class MarketDataMarker
+
 class TradingMarker
 
 class ProtocolMarker

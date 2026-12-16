@@ -2,12 +2,12 @@ package com.exchange.core.api.marketdata.infrastructure.redis
 
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.Candle
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
-import com.exchange.core.api.trading.application.model.market.PublicOrderBook
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.book.PublicOrderBook
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
+import com.exchange.core.marketdata.candle.CandleInterval
 import java.time.DateTimeException
 import java.time.Instant
 

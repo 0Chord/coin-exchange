@@ -4,11 +4,11 @@ import com.exchange.core.api.marketdata.api.websocket.MarketDataWebSocketHandler
 import com.exchange.core.api.marketdata.application.PublicMarketDataUseCase
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
+import com.exchange.core.marketdata.candle.CandleInterval
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer

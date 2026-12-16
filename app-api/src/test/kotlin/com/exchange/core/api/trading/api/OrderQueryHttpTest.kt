@@ -9,7 +9,6 @@ import com.exchange.core.api.order.application.BoundedTradingOrderUseCaseImpl
 import com.exchange.core.api.order.application.port.BoundedTradingOrderGateway
 import com.exchange.core.api.trading.api.query.OrderQueryController
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.order.OrderQueryBatch
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.model.order.OrderQueryOrderState
@@ -19,6 +18,7 @@ import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandlePr
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.api.trading.infrastructure.persistence.ProjectionInspection
 import com.exchange.core.common.MarketId
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side

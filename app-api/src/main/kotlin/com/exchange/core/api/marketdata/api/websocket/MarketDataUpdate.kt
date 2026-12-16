@@ -2,8 +2,8 @@ package com.exchange.core.api.marketdata.api.websocket
 
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
 
 /** 공유 조회 결과다. 송신 시에만 연결별 구독 ID를 붙인다. */
 internal sealed interface MarketDataUpdate {

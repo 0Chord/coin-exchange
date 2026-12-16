@@ -1,4 +1,4 @@
-package com.exchange.core.api.trading.application.model.market
+package com.exchange.core.marketdata.candle
 
 import java.time.DayOfWeek.MONDAY
 import java.time.Instant

@@ -1,7 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron.feed
 
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.PublicOrderBook
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveContinuityException
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
@@ -113,7 +112,7 @@ class PublicOrderBookWorker(
     private fun run() {
         var source: SplitArchiveSource? = null
         var replay = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
-        var books = streams.mapValues { (_, stream) -> PublicOrderBook(stream) }
+        var books = streams.mapValues { (_, stream) -> MatchingOrderBook(stream) }
         var position = 0L
         var prefix = ArchivePrefix()
         var lastPublished: PublishedBoundary? = null
@@ -183,7 +182,7 @@ class PublicOrderBookWorker(
                             closeSource(source)
                             source = null
                             replay = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
-                            books = streams.mapValues { (_, stream) -> PublicOrderBook(stream) }
+                            books = streams.mapValues { (_, stream) -> MatchingOrderBook(stream) }
                             position = 0
                             prefix = ArchivePrefix()
                             recoveryBoundary = lastPublished
@@ -200,7 +199,7 @@ class PublicOrderBookWorker(
     }
 
     private fun publish(
-        books: Map<String, PublicOrderBook>,
+        books: Map<String, MatchingOrderBook>,
         caughtUpAt: Long,
     ) {
         val previous = published.books

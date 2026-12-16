@@ -27,6 +27,7 @@ object ProductionBoundaryInputs {
     private val executorImplementations = (ProductionScope.roles.executors - EXECUTOR_CONTRACT) + tradingStateOwners
     private val httpContracts =
         setOf(
+            "$BASE.marketdata.book.PublicOrderBookLevel",
             "$BASE.matching.command.MatchingCommand",
             "$BASE.matching.event.MatchingEvent",
             "$BASE.trading.admission.OrderAdmissionInput",
@@ -35,6 +36,7 @@ object ProductionBoundaryInputs {
         )
     private val httpEnums =
         setOf(
+            "$BASE.marketdata.candle.CandleInterval",
             "$BASE.order.Side",
             "$BASE.order.OrderType",
             "$BASE.order.TimeInForce",
@@ -68,7 +70,6 @@ object ProductionBoundaryInputs {
                 "$TRADING_APPLICATION.model.fill.OrderFillQueryResult",
                 "$TRADING_APPLICATION.model.market.LatestSettledTradeQueryResult",
                 "$TRADING_APPLICATION.model.market.LatestSettledTrade",
-                "$TRADING_APPLICATION.model.market.CandleInterval",
                 "$TRADING_APPLICATION.model.market.Candle",
                 "$TRADING_APPLICATION.model.market.CandleQueryResult",
                 "$TRADING_APPLICATION.model.market.CandleQueryWindow",
@@ -77,7 +78,6 @@ object ProductionBoundaryInputs {
                 "$MARKETDATA_APPLICATION.model.PublicMarket",
                 "$MARKETDATA_APPLICATION.model.PublicMarketAccess",
                 "$TRADING_APPLICATION.model.market.PublicOrderBookQueryResult",
-                "$TRADING_APPLICATION.model.market.PublicOrderBookLevel",
                 "$TRADING_APPLICATION.model.fill.OrderFill",
                 "$TRADING_APPLICATION.model.fill.OrderFillCursor",
                 "$TRADING_APPLICATION.model.fill.OrderFillRole",

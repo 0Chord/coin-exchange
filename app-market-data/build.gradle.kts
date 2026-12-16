@@ -7,6 +7,7 @@ dependencies {
     api(platform(libs.spring.boot.bom))
 
     api(project(":domain-common"))
+    api(project(":domain-market-data"))
     api(project(":domain-trading"))
     api(project(":app-trading-query"))
     api("tools.jackson.core:jackson-databind")

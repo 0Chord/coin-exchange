@@ -4,10 +4,10 @@ import com.exchange.core.api.common.TradingQueryHttp
 import com.exchange.core.api.marketdata.application.PublicMarketDataUseCase
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.candle.CandleInterval
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import org.springframework.http.CacheControl

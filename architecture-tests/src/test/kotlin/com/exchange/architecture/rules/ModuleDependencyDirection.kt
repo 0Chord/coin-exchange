@@ -41,6 +41,7 @@ object ModuleDependencyDirection {
             "domain-common" to emptySet<String>(),
             "domain-fee" to setOf("domain-common"),
             "domain-market" to setOf("domain-common"),
+            "domain-market-data" to setOf("domain-common"),
             "domain-order" to setOf("domain-common", "domain-fee", "domain-market"),
             "domain-ledger" to setOf("domain-common"),
             "domain-matching" to setOf("domain-common", "domain-market", "domain-order"),
@@ -56,7 +57,14 @@ object ModuleDependencyDirection {
             "app-ledger" to setOf("domain-common", "domain-ledger"),
             "app-ledger-stream" to setOf("domain-trading", "app-trading-protocol"),
             "app-market" to setOf("domain-common", "domain-fee", "domain-market"),
-            "app-market-data" to setOf("domain-common", "domain-market", "domain-trading", "app-trading-query"),
+            "app-market-data" to
+                setOf(
+                    "domain-common",
+                    "domain-market",
+                    "domain-market-data",
+                    "domain-trading",
+                    "app-trading-query",
+                ),
             "app-matching" to setOf("domain-common", "domain-matching", "domain-order"),
             "app-order" to
                 setOf(
@@ -88,6 +96,8 @@ object ModuleDependencyDirection {
                     "domain-common",
                     "domain-ledger",
                     "domain-market",
+                    "domain-market-data",
+                    "domain-order",
                     "domain-trading",
                     "app-ledger-stream",
                     "app-trading-engine",
@@ -125,6 +135,7 @@ object ModuleDependencyDirection {
                     "domain-common",
                     "domain-ledger",
                     "domain-market",
+                    "domain-market-data",
                     "domain-matching",
                     "domain-order",
                     "domain-trading",
@@ -146,6 +157,7 @@ object ModuleDependencyDirection {
                 setOf(
                     "domain-common",
                     "domain-ledger",
+                    "domain-market-data",
                     "domain-matching",
                     "domain-order",
                     "domain-trading",
@@ -164,6 +176,7 @@ object ModuleDependencyDirection {
                     "domain-fee",
                     "domain-ledger",
                     "domain-market",
+                    "domain-market-data",
                     "domain-matching",
                     "domain-order",
                     "domain-trading",

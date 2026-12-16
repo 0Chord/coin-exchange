@@ -1,8 +1,5 @@
-package com.exchange.core.api.trading.application
+package com.exchange.core.api.trading.infrastructure.aeron.feed
 
-import com.exchange.core.api.trading.application.model.market.PublicOrderBook
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookSnapshot
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -16,6 +13,8 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
+import com.exchange.core.marketdata.book.PublicOrderBookSnapshot
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -52,7 +51,7 @@ class PublicOrderBookTest {
     @Test
     fun `같은 가격의 주문은 합쳐지고 부분 체결과 잔량 취소는 각각 한 번 차감된다`() {
         val fixture = Market()
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         val first = fixture.input(1, Side.BUY, 100, 3)
         val second = fixture.input(2, Side.BUY, 100, 2)
         book.apply(fixture.apply(first))
@@ -76,7 +75,7 @@ class PublicOrderBookTest {
     @Test
     fun `여러 가격대가 체결되면 maker 지정가와 신규 taker에 남은 잔량을 각각 반영한다`() {
         val fixture = Market()
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         book.apply(fixture.apply(fixture.input(1, Side.SELL, 90, 1)))
         book.apply(fixture.apply(fixture.input(2, Side.SELL, 95, 2)))
         val before = book.snapshot()
@@ -90,7 +89,7 @@ class PublicOrderBookTest {
     @Test
     fun `매수와 매도 상위 열 개를 정렬하고 최우선 호가를 취소하면 열한 번째가 나타난다`() {
         val fixture = Market()
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         val bids = (0L..10L).map { offset -> fixture.input(offset + 1, Side.BUY, 90 - offset, 1) }
         val asks = (0L..10L).map { offset -> fixture.input(offset + 12, Side.SELL, 100 + offset, 1) }
         for (input in bids + asks) {
@@ -110,7 +109,7 @@ class PublicOrderBookTest {
     @Test
     fun `최종 거절과 취소 거절은 가격별 잔량을 바꾸지 않고 결과 순번을 진행시킨다`() {
         val fixture = Market(maxActiveOrders = 1)
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         val first = fixture.input(1, Side.BUY, 100, 3)
         book.apply(fixture.apply(first))
 
@@ -129,7 +128,7 @@ class PublicOrderBookTest {
     @Test
     fun `한 가격대의 전체 수량이 Long 범위를 넘더라도 정확하게 집계한다`() {
         val fixture = Market()
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         book.apply(fixture.apply(fixture.input(1, Side.SELL, 1, Long.MAX_VALUE)))
         book.apply(fixture.apply(fixture.input(2, Side.SELL, 1, Long.MAX_VALUE)))
         assertEquals(listOf(PublicOrderBookLevel(1, "18446744073709551614")), book.snapshot().asks)
@@ -138,7 +137,7 @@ class PublicOrderBookTest {
     @Test
     fun `다른 계보나 순번 공백을 받으면 현재 호가와 위치를 유지한다`() {
         val fixture = Market()
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         val first = fixture.apply(fixture.input(1, Side.BUY, 100, 3))
         val second = fixture.apply(fixture.input(2, Side.BUY, 100, 2))
         val unrelated = copyResult(first, stream = first.stream.copy(ownershipEpoch = 2))
@@ -152,9 +151,28 @@ class PublicOrderBookTest {
     }
 
     @Test
+    fun `마켓과 순번이 같아도 두 계보와 소유 세대 및 최초 설정 버전이 모두 일치해야 한다`() {
+        val fixture = Market()
+        val stream = fixture.stream
+        val result = fixture.apply(fixture.input(1, Side.SELL, 90, 1))
+        val otherStreams =
+            listOf(
+                stream.copy(matchingLineage = ClusterLineage(5, 6)),
+                stream.copy(fundsLineage = ClusterLineage(7, 8)),
+                stream.copy(ownershipEpoch = stream.ownershipEpoch + 1),
+                stream.copy(configurationVersion = stream.configurationVersion + 1),
+            )
+        for (other in otherStreams) {
+            val book = MatchingOrderBook(other)
+            assertFailsWith<IllegalArgumentException> { book.apply(result) }
+            assertEquals(PublicOrderBookSnapshot(0, emptyList(), emptyList()), book.snapshot())
+        }
+    }
+
+    @Test
     fun `한 결과에서 두 번째 가격대의 수량이 틀리면 첫 가격대도 바꾸지 않는다`() {
         val fixture = Market()
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         book.apply(fixture.apply(fixture.input(1, Side.SELL, 90, 1)))
         book.apply(fixture.apply(fixture.input(2, Side.SELL, 95, 1)))
         val before = book.snapshot()
@@ -170,7 +188,7 @@ class PublicOrderBookTest {
     @Test
     fun `시장가의 가격 보호 종료는 maker 감소만 반영하고 미사용 예산을 호가로 만들지 않는다`() {
         val fixture = Market(marketOrderProtectionBps = 1_000)
-        val book = PublicOrderBook(fixture.stream)
+        val book = MatchingOrderBook(fixture.stream)
         book.apply(fixture.apply(fixture.input(1, Side.SELL, 100, 1)))
         book.apply(fixture.apply(fixture.input(2, Side.SELL, 110, 1)))
         book.apply(fixture.apply(fixture.input(3, Side.SELL, 111, 1)))

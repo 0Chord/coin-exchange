@@ -3,20 +3,20 @@ package com.exchange.core.api.trading.infrastructure.persistence
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
 import com.exchange.core.api.trading.application.model.market.Candle
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandlePublicationProgress
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.port.CandlePublicationProgressReader
 import com.exchange.core.api.trading.application.port.CandleQueryReader
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
+import com.exchange.core.marketdata.candle.CandleAccumulator
+import com.exchange.core.marketdata.candle.CandleInterval
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.ResultSetExtractor
 import org.springframework.jdbc.core.RowCallbackHandler
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
-import java.math.BigInteger
 import java.sql.ResultSet
 import java.time.Instant
 import java.time.ZoneOffset.UTC
@@ -87,8 +87,8 @@ open class PostgresCandleProjection(
 
         val bounds = market + mapOf("projectedThrough" to projectedThrough, "sourceThrough" to sourceThrough, "pageSize" to PAGE_SIZE)
         val pageThrough = completeResultThrough(bounds)
-        val minutes = readMinuteDeltas(bounds + ("pageThrough" to pageThrough))
-        writeDeltas(market, minutes)
+        val candles = readMinuteDeltas(bounds + ("pageThrough" to pageThrough))
+        writeDeltas(market, candles)
         check(
             jdbc.update(
                 """
@@ -209,8 +209,8 @@ open class PostgresCandleProjection(
             ),
         )
 
-    private fun readMinuteDeltas(bounds: Map<String, Any>): Map<Instant, CandleDelta> {
-        val minutes = linkedMapOf<Instant, CandleDelta>()
+    private fun readMinuteDeltas(bounds: Map<String, Any>): CandleAccumulator {
+        val candles = CandleAccumulator()
         jdbc.query(
             """
             select occurred_at, engine_sequence, price, quantity, isfinite(occurred_at) as finite_time
@@ -221,36 +221,26 @@ open class PostgresCandleProjection(
             bounds,
             RowCallbackHandler { row ->
                 if (!row.getBoolean("finite_time")) throw OrderQueryInconsistentException("정산 적용 시각이 올바르지 않습니다")
-                val price = row.getLong("price")
-                val edge =
-                    CandleEdge(
-                        occurredAt = row.getTimestamp("occurred_at").toInstant(),
-                        engineSequence = row.getLong("engine_sequence"),
-                        price = price,
-                    )
-                val quantity = BigInteger.valueOf(row.getLong("quantity"))
-                val minute = CandleInterval.ONE_MINUTE.start(edge.occurredAt)
-                val previous = minutes[minute]
-                if (previous == null) {
-                    minutes[minute] = CandleDelta(edge, edge, price, price, quantity)
-                } else {
-                    previous.add(edge, edge, price, price, quantity)
-                }
+                candles.addTrade(
+                    occurredAt = row.getTimestamp("occurred_at").toInstant(),
+                    engineSequence = row.getLong("engine_sequence"),
+                    price = row.getLong("price"),
+                    quantity = row.getLong("quantity"),
+                )
             },
         )
-        return minutes
+        return candles
     }
 
     private fun writeDeltas(
         market: Map<String, String>,
-        minutes: Map<Instant, CandleDelta>,
+        candles: CandleAccumulator,
     ) {
-        if (minutes.isEmpty()) return
+        if (candles.isEmpty()) return
 
         val updates = ArrayList<Map<String, Any>>()
         for (interval in CandleInterval.entries) {
-            val buckets = if (interval == CandleInterval.ONE_MINUTE) minutes else groupMinutes(interval, minutes)
-            for ((start, delta) in buckets) {
+            for ((start, delta) in candles.buckets(interval)) {
                 updates.add(
                     market +
                         mapOf(
@@ -270,56 +260,6 @@ open class PostgresCandleProjection(
             }
         }
         jdbc.batchUpdate(UPSERT_CANDLES, updates.toTypedArray())
-    }
-
-    private fun groupMinutes(
-        interval: CandleInterval,
-        minutes: Map<Instant, CandleDelta>,
-    ): Map<Instant, CandleDelta> {
-        val grouped = linkedMapOf<Instant, CandleDelta>()
-        for ((minute, delta) in minutes) {
-            val start = interval.start(minute)
-            val previous = grouped[start]
-            if (previous == null) {
-                grouped[start] = delta.copy()
-            } else {
-                previous.add(delta.first, delta.last, delta.high, delta.low, delta.volume)
-            }
-        }
-        return grouped
-    }
-
-    private data class CandleEdge(
-        val occurredAt: Instant,
-        val engineSequence: Long,
-        val price: Long,
-    ) : Comparable<CandleEdge> {
-        override fun compareTo(other: CandleEdge): Int {
-            val timeOrder = occurredAt.compareTo(other.occurredAt)
-            return if (timeOrder != 0) timeOrder else engineSequence.compareTo(other.engineSequence)
-        }
-    }
-
-    private data class CandleDelta(
-        var first: CandleEdge,
-        var last: CandleEdge,
-        var high: Long,
-        var low: Long,
-        var volume: BigInteger,
-    ) {
-        fun add(
-            earliest: CandleEdge,
-            latest: CandleEdge,
-            maxPrice: Long,
-            minPrice: Long,
-            quantity: BigInteger,
-        ) {
-            if (earliest < first) first = earliest
-            if (latest > last) last = latest
-            high = maxOf(high, maxPrice)
-            low = minOf(low, minPrice)
-            volume += quantity
-        }
     }
 
     private companion object {

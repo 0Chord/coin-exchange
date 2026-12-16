@@ -16,6 +16,7 @@ object ProductionScope {
             "domain-common" to setOf("com.exchange.core.common.Amount"),
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
             "domain-market" to setOf("com.exchange.core.market.MarketDefinition"),
+            "domain-market-data" to setOf("com.exchange.core.marketdata.candle.CandleInterval"),
             "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.balance.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),

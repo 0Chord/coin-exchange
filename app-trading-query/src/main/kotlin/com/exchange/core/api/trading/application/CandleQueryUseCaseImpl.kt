@@ -1,12 +1,12 @@
 package com.exchange.core.api.trading.application
 
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.port.CandleQueryReader
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
+import com.exchange.core.marketdata.candle.CandleInterval
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional

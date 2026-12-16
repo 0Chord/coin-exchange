@@ -1,7 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
 import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
@@ -23,6 +22,7 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingClusterManifest

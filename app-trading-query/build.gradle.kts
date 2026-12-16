@@ -9,6 +9,7 @@ dependencies {
 
     api(project(":domain-common"))
     api(project(":domain-ledger"))
+    api(project(":domain-market-data"))
     api(project(":domain-trading"))
     api(project(":domain-order"))
     api(project(":domain-matching"))

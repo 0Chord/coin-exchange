@@ -4,7 +4,7 @@ import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.CandleInterval
+import com.exchange.core.marketdata.candle.CandleInterval
 import io.lettuce.core.RedisException
 import io.lettuce.core.ScriptOutputType
 import tools.jackson.core.StreamReadFeature

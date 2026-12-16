@@ -5,12 +5,12 @@ import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
-import com.exchange.core.api.trading.application.model.market.PublicOrderBookLevel
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.trading.request.topology.ClusterLineage
 import org.junit.jupiter.api.Test
 import org.testcontainers.containers.GenericContainer

@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.application.model.market
 
 import com.exchange.core.api.trading.application.model.OrderQueryCode
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
 
 data class PublicOrderBookQueryResult(
     val code: OrderQueryCode,

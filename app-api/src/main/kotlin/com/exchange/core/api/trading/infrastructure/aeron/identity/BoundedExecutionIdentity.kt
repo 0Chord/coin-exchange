@@ -19,6 +19,7 @@ import com.exchange.core.common.Amount
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.runtime.TradingState
@@ -68,6 +69,7 @@ internal object BoundedExecutionIdentity {
                 "app-trading-history" to sources(RocksDbTradingHistoryStore::class.java),
                 "domain-trading" to sources(TradingState::class.java),
                 "domain-market" to sources(MarketDefinition::class.java),
+                "domain-market-data" to sources(CandleInterval::class.java),
                 "domain-order" to sources(OrderReservationCalculator::class.java),
                 "domain-matching" to sources(MatchingCheckpoint::class.java),
                 "domain-ledger" to sources(Balance::class.java),

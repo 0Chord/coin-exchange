@@ -14,7 +14,6 @@ import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoverySt
 import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryVerdict
 import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.model.market.Candle
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
@@ -87,6 +86,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side

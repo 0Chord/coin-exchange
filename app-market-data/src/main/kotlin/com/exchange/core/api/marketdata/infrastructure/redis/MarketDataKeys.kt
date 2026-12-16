@@ -1,6 +1,6 @@
 package com.exchange.core.api.marketdata.infrastructure.redis
 
-import com.exchange.core.api.trading.application.model.market.CandleInterval
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.trading.request.topology.ClusterLineage
 
 internal class MarketDataKeys(

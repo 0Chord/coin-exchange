@@ -6,11 +6,11 @@ import com.exchange.core.api.marketdata.application.port.PublicMarketDataReader
 import com.exchange.core.api.trading.application.CandleQueryUseCase
 import com.exchange.core.api.trading.application.OrderQueryUseCase
 import com.exchange.core.api.trading.application.model.OrderQueryCode
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
+import com.exchange.core.marketdata.candle.CandleInterval
 
 class ProjectedMarketDataReader(
     private val orders: OrderQueryUseCase,

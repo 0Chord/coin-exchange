@@ -1,6 +1,6 @@
 package com.exchange.core.api.marketdata.api.websocket
 
-import com.exchange.core.api.trading.application.model.market.CandleInterval
+import com.exchange.core.marketdata.candle.CandleInterval
 import tools.jackson.databind.JsonNode
 
 internal data class MarketDataSubscription(

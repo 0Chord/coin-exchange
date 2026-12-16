@@ -2,7 +2,7 @@ package com.exchange.core.api.marketdata.api.websocket
 
 import com.exchange.core.api.marketdata.application.PublicMarketDataUseCase
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
-import com.exchange.core.api.trading.application.model.market.CandleInterval
+import com.exchange.core.marketdata.candle.CandleInterval
 import jakarta.websocket.Session
 import org.apache.tomcat.websocket.Constants
 import org.slf4j.LoggerFactory

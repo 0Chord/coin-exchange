@@ -38,6 +38,8 @@ object ProjectLayoutPolicy {
                     AllowedFolder("ledger-transaction", "domain-ledger", root, "$base/ledger/transaction", "분개와 자산별 균형"),
                     AllowedFolder("ledger-opening", "domain-ledger", root, "$base/ledger/opening", "최초 자금 지급"),
                     AllowedFolder("ledger-reconciliation", "domain-ledger", root, "$base/ledger/reconciliation", "잔고 복원과 원장 대사"),
+                    AllowedFolder("market-data-book", "domain-market-data", root, "$base/marketdata/book", "공개 호가의 가격별 잔량"),
+                    AllowedFolder("market-data-candle", "domain-market-data", root, "$base/marketdata/candle", "정산 체결의 봉 집계"),
                     AllowedFolder("order-market", "domain-order", root, "$base/order/market", "시장가 주문 수수료 계산"),
                     AllowedFolder("order-reservation", "domain-order", root, "$base/order/reservation", "주문별 자금 예약과 반환"),
                     AllowedFolder("order-settlement", "domain-order", root, "$base/order/settlement", "체결 정산 계산과 결과"),

@@ -14,6 +14,7 @@ dependencies {
 
     implementation(project(":domain-common"))
     implementation(project(":domain-market"))
+    implementation(project(":domain-market-data"))
     implementation(project(":domain-order"))
     implementation(project(":domain-ledger"))
     implementation(project(":domain-matching"))

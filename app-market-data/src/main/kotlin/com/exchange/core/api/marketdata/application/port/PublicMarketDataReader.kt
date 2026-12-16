@@ -2,10 +2,10 @@ package com.exchange.core.api.marketdata.application.port
 
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
-import com.exchange.core.api.trading.application.model.market.CandleInterval
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.candle.CandleInterval
 
 interface PublicMarketDataReader {
     fun catalog(): PublicMarketCatalogRead
