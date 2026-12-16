@@ -14,12 +14,15 @@ import org.junit.jupiter.api.io.TempDir
 import org.rocksdb.WriteOptions
 import java.nio.ByteBuffer
 import java.nio.file.Path
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private typealias SnapshotRows = List<Pair<ByteArray, ByteArray>>
@@ -276,6 +279,45 @@ class RocksDbTradingHistorySnapshotTest {
         assertFailsWith<IllegalStateException> { restoring.completeSnapshotRestore(0) }
         assertFailsWith<IllegalStateException> { restoring.close() }
         restoring.close()
+    }
+
+    @Test
+    fun `복원을 시작한 스레드 밖에서 완료를 시도하면 원래 소유자도 이어 쓸 수 없다`() {
+        val store = RocksDbTradingHistoryStore.create(directory.resolve("foreign-restore"), limits)
+        try {
+            store.beginSnapshotRestore()
+            val completion = FutureTask { runCatching { store.completeSnapshotRestore(0) }.exceptionOrNull() }
+            Thread(completion).start()
+            val cause = completion.get(5, TimeUnit.SECONDS)
+            assertEquals("history snapshot restore is not owned by this thread", cause?.message)
+            val rejected = assertFailsWith<IllegalStateException> { store.completeSnapshotRestore(0) }
+            assertSame(cause, rejected.cause)
+            assertFailsWith<IllegalStateException> { store.close() }
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun `내보내기 실패는 한 번만 알리고 알림 처리까지 실패해도 최초 오류를 보존한다`() {
+        val notifications = mutableListOf<Throwable>()
+        val callbackFailure = IllegalArgumentException("handler")
+        val exportFailure = IllegalStateException("sink")
+        val store =
+            RocksDbTradingHistoryStore.create(directory.resolve("failure-notification"), limits) {
+                notifications.add(it)
+                throw callbackFailure
+            }
+        try {
+            val failure = assertFailsWith<IllegalStateException> { store.exportSnapshot { _, _ -> throw exportFailure } }
+            assertSame(exportFailure, failure)
+            assertSame(callbackFailure, failure.suppressed.single())
+            assertSame(failure, assertFailsWith<IllegalStateException> { store.flush() }.cause)
+            assertSame(failure, assertFailsWith<IllegalStateException> { store.close() }.cause)
+            assertSame(failure, notifications.single())
+        } finally {
+            store.close()
+        }
     }
 
     @Test

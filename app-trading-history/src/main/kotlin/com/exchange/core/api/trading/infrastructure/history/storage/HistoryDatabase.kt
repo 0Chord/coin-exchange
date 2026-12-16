@@ -32,6 +32,23 @@ internal class HistoryDatabase private constructor(
         }
     }
 
+    fun nextEntry(
+        prefix: Byte,
+        previous: ByteArray?,
+    ): Pair<ByteArray, ByteArray>? =
+        database.newIterator().use { cursor ->
+            if (previous == null) {
+                cursor.seek(byteArrayOf(prefix))
+            } else {
+                cursor.seek(previous)
+                if (cursor.isValid && cursor.key().contentEquals(previous)) cursor.next()
+            }
+            cursor.status()
+            if (!cursor.isValid) return@use null
+            val key = cursor.key()
+            if (key.isEmpty() || key[0] != prefix) null else key to cursor.value()
+        }
+
     fun write(group: List<HistoryWrite>) {
         WriteBatch().use { write ->
             val last = group.last()

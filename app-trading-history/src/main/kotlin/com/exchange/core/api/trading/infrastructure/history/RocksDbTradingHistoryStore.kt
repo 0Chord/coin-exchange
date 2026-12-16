@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.api.trading.infrastructure.history.record.TradingHistoryCodec
 import com.exchange.core.api.trading.infrastructure.history.storage.AdmissionIndexCache
+import com.exchange.core.api.trading.infrastructure.history.storage.HistoryBatchWriter
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryDatabase
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKey
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.ADMISSION_DATA
@@ -10,14 +11,11 @@ import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.PREPARATION_DATA
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.REQUEST_DATA
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.RESERVATION_DATA
-import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.SNAPSHOT_WRITTEN_BYTES
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.TRANSACTION_DATA
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryKeys.numberKey
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryReader
-import com.exchange.core.api.trading.infrastructure.history.storage.HistorySnapshotRestore
-import com.exchange.core.api.trading.infrastructure.history.storage.HistorySnapshotValidator
+import com.exchange.core.api.trading.infrastructure.history.storage.HistorySnapshotSession
 import com.exchange.core.api.trading.infrastructure.history.storage.HistoryTransitionEncoder
-import com.exchange.core.api.trading.infrastructure.history.storage.HistoryWrite
 import com.exchange.core.api.trading.infrastructure.history.storage.PendingHistoryWrites
 import com.exchange.core.api.trading.infrastructure.history.storage.TradingHistoryKeyFilter
 import com.exchange.core.api.trading.infrastructure.history.storage.TradingHistoryStorageLimits
@@ -33,14 +31,10 @@ import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.TradingHistoryBatch
 import com.exchange.core.trading.history.TradingHistoryStore
 import com.exchange.core.trading.history.TradingHistoryStore.PreparedTradingHistoryBatch
-import java.nio.ByteBuffer
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /**
- * 업무 소유자 한 개가 불변 전이를 큐에 넣고, 정해진 수의 worker가 이를 원자적으로 저장한다.
+ * 한 스레드가 이력을 받아 큐에 넣고, 쓰기 전용 스레드가 순서대로 묶어 저장한다.
  * 대기 중인 overlay로 아직 저장하지 않은 쓰기도 읽을 수 있다. [create]는 WAL도 동기화한다.
  * 내부의 재구성 가능한 인덱스는 호출자가 보관하는 영속 Archive를 복구 원본으로 삼는다.
  * 이 체크포인트를 복원하려면 같은 시점의 현재 상태 체크포인트가 필요하다. 이력만으로는
@@ -48,34 +42,26 @@ import kotlin.concurrent.withLock
  */
 class RocksDbTradingHistoryStore private constructor(
     private val storage: HistoryDatabase,
-    private val limits: TradingHistoryStorageLimits,
-    private val onFatal: (Throwable) -> Unit,
+    limits: TradingHistoryStorageLimits,
+    onFatal: (Throwable) -> Unit,
     private val rebuildableIndex: Boolean,
 ) : TradingHistoryStore,
     AutoCloseable {
     private val database = storage.database
     private val writeOptions = storage.writeOptions
     private val codec = TradingHistoryCodec(limits.maximumValueBytes)
-    private val monitor = Object()
-    private val snapshotLifecycle = ReentrantLock()
     private val writes = PendingHistoryWrites(limits)
     private val knownKeys = TradingHistoryKeyFilter()
     private val admissions = AdmissionIndexCache(limits)
+    private val writing = HistoryBatchWriter(storage, limits, writes, onFatal)
+    private val monitor = writing.monitor
+    private val snapshots = HistorySnapshotSession(storage, limits, knownKeys, codec, writing)
     private val encoder = HistoryTransitionEncoder(limits, codec, ::read, ::canReferenceAdmission)
     private val reader = HistoryReader(codec, ::read) { synchronized(monitor) { checkOperational() } }
-    private var restore: HistorySnapshotRestore? = null
-    private var appendedOrdinal = 0L
     private var maximumAdmissionSequence = 0L
     private var rawAppendUsed = false
-    private var appendedBytes = 0L
-    private var committedOrdinal = 0L
-    private var failure: Throwable? = null
-    private var stopping = false
-    private var closed = false
-    private var flushRequested = false
-    private var snapshotOperation: Thread? = null
     private val writer =
-        Thread(::writeLoop, "trading-history-writer").apply {
+        Thread(writing, "trading-history-writer").apply {
             isDaemon = true
             start()
         }
@@ -88,7 +74,7 @@ class RocksDbTradingHistoryStore private constructor(
         get() =
             synchronized(monitor) {
                 checkOperational()
-                committedOrdinal
+                writing.committedOrdinal
             }
 
     internal val pendingBatchCount: Int get() = synchronized(monitor) { writes.pendingCount }
@@ -117,32 +103,18 @@ class RocksDbTradingHistoryStore private constructor(
                 prepared?.takeUnless { rawAppendUsed }
             }
         val transition = encoder.encode(batch, ownerProof, maximumAdmissionSequence)
-        val puts = transition.puts
-        val bytes = transition.bytes
         synchronized(monitor) {
             checkOperational()
-            check(batch.ordinal == Math.addExact(appendedOrdinal, 1L)) { "history ordinals must be contiguous" }
-            check(
-                transition.bytes <= limits.maximumWrittenBytes - appendedBytes,
-            ) { "trading history cumulative write byte limit exceeded" }
-            val deadline = System.nanoTime() + WAIT_NANOS
-            while (!writes.hasRoom(bytes)) {
-                flushRequested = true
-                monitor.notifyAll()
-                awaitProgress(deadline)
+            writing.enqueue(transition) {
+                for (put in transition.puts) {
+                    knownKeys.add(put.key.bytes)
+                    if (put.key.bytes[0] == ADMISSION_INDEX) admissions.remember(put.key, put.value)
+                }
+                batch.admission?.let {
+                    admissions.remember(it)
+                    maximumAdmissionSequence = maxOf(maximumAdmissionSequence, it.sequence)
+                }
             }
-            writes.enqueue(transition)
-            for (put in puts) {
-                knownKeys.add(put.key.bytes)
-                if (put.key.bytes[0] == ADMISSION_INDEX) admissions.remember(put.key, put.value)
-            }
-            batch.admission?.let {
-                admissions.remember(it)
-                maximumAdmissionSequence = maxOf(maximumAdmissionSequence, it.sequence)
-            }
-            appendedOrdinal = batch.ordinal
-            appendedBytes += transition.bytes
-            monitor.notifyAll()
         }
     }
 
@@ -150,7 +122,7 @@ class RocksDbTradingHistoryStore private constructor(
         guarded {
             synchronized(monitor) {
                 checkOperational()
-                awaitDurableLocked(appendedOrdinal)
+                writing.awaitDurableLocked(writing.appendedOrdinal)
             }
         }
 
@@ -158,20 +130,10 @@ class RocksDbTradingHistoryStore private constructor(
         guarded {
             synchronized(monitor) {
                 checkOperational()
-                require(ordinal in 0..appendedOrdinal) { "history durability target has not been appended" }
-                awaitDurableLocked(ordinal)
+                require(ordinal in 0..writing.appendedOrdinal) { "history durability target has not been appended" }
+                writing.awaitDurableLocked(ordinal)
             }
         }
-
-    private fun awaitDurableLocked(ordinal: Long): Long {
-        if (committedOrdinal < ordinal) {
-            val deadline = System.nanoTime() + WAIT_NANOS
-            flushRequested = true
-            monitor.notifyAll()
-            while (committedOrdinal < ordinal) awaitProgress(deadline)
-        }
-        return committedOrdinal
-    }
 
     /**
      * 업무 소유자가 멈춘 동안 전체 과거 이력 체크포인트를 스트리밍한다. 메모리는 행 하나 크기로
@@ -179,42 +141,14 @@ class RocksDbTradingHistoryStore private constructor(
      * 행은 덮어쓴 이전 값까지 포함한 누적 쓰기 예산을 보존한다.
      * [close]는 마지막 행까지 내보낸 뒤에만 끝나므로 [accept] 안에서 종료 완료를 기다리면 안 된다.
      */
-    fun exportSnapshot(accept: (ByteArray, ByteArray) -> Unit): Long =
-        guarded {
-            snapshotLifecycle.withLock {
-                val ordinal =
-                    synchronized(monitor) {
-                        checkOperational()
-                        awaitDurableLocked(appendedOrdinal)
-                        check(writes.isEmpty)
-                        snapshotOperation = Thread.currentThread()
-                        committedOrdinal
-                    }
-                try {
-                    storage.forEachEntry(accept)
-                    accept(byteArrayOf(SNAPSHOT_WRITTEN_BYTES), ByteBuffer.allocate(Long.SIZE_BYTES).putLong(appendedBytes).array())
-                    ordinal
-                } finally {
-                    synchronized(monitor) { snapshotOperation = null }
-                }
-            }
-        }
+    fun exportSnapshot(accept: (ByteArray, ByteArray) -> Unit): Long = guarded { snapshots.export(accept) }
 
     /** 비어 있는 새 세대만 Snapshot을 받을 수 있다. 완료 전에는 정상 실행 메서드를 사용할 수 없다. */
     fun beginSnapshotRestore() =
         guarded {
             synchronized(monitor) {
                 checkOperational()
-                check(appendedOrdinal == 0L && committedOrdinal == 0L && writes.isEmpty) {
-                    "history snapshot requires an empty store"
-                }
-                database.newIterator().use { cursor ->
-                    cursor.seekToFirst()
-                    cursor.status()
-                    check(!cursor.isValid) { "history snapshot requires an empty database" }
-                }
-                snapshotOperation = Thread.currentThread()
-                restore = HistorySnapshotRestore(database, writeOptions, limits, knownKeys, HistorySnapshotValidator(database, codec))
+                snapshots.beginRestore(writeOptions)
             }
         }
 
@@ -223,28 +157,16 @@ class RocksDbTradingHistoryStore private constructor(
         value: ByteArray,
     ) = guarded {
         synchronized(monitor) {
-            currentRestore().restore(key, value)
+            snapshots.restoreEntry(key, value)
         }
     }
 
     fun completeSnapshotRestore(expectedOrdinal: Long) =
         guarded {
             synchronized(monitor) {
-                val session = currentRestore()
-                appendedBytes = session.finish(expectedOrdinal)
-                maximumAdmissionSequence = session.maximumAdmissionSequence
-                appendedOrdinal = expectedOrdinal
-                committedOrdinal = expectedOrdinal
-                snapshotOperation = null
-                restore = null
+                maximumAdmissionSequence = snapshots.completeRestore(expectedOrdinal)
             }
         }
-
-    private fun currentRestore(): HistorySnapshotRestore {
-        checkUsable()
-        check(snapshotOperation === Thread.currentThread()) { "history snapshot restore is not owned by this thread" }
-        return checkNotNull(restore) { "history snapshot restore is not owned by this thread" }
-    }
 
     override fun findRequest(
         userId: UserId,
@@ -281,7 +203,7 @@ class RocksDbTradingHistoryStore private constructor(
     /** 유효한 원본이 다르면 전체 프레임을 기록하고, 원본이 손상됐으면 실패한다. */
     private fun canReferenceAdmission(record: AdmissionRecord): Boolean {
         synchronized(monitor) {
-            checkUsable()
+            writing.checkUsable()
             if (admissions.contains(record)) return true
         }
         val original = read(numberKey(ADMISSION_DATA, record.sequence)) ?: return false
@@ -319,23 +241,8 @@ class RocksDbTradingHistoryStore private constructor(
                 val row =
                     guarded {
                         synchronized(monitor) {
-                            checkUsable()
-                            database.newIterator().use { cursor ->
-                                val last = previous
-                                if (last == null) {
-                                    cursor.seek(byteArrayOf(prefix))
-                                } else {
-                                    cursor.seek(last)
-                                    if (cursor.isValid && cursor.key().contentEquals(last)) cursor.next()
-                                }
-                                cursor.status()
-                                if (!cursor.isValid) {
-                                    null
-                                } else {
-                                    val key = cursor.key()
-                                    if (key.isEmpty() || key[0] != prefix) null else key to cursor.value()
-                                }
-                            }
+                            writing.checkUsable()
+                            storage.nextEntry(prefix, previous)
                         }
                     } ?: break
                 previous = row.first
@@ -343,87 +250,24 @@ class RocksDbTradingHistoryStore private constructor(
             }
         }
 
-    private fun writeLoop() {
-        try {
-            while (true) {
-                val group = synchronized(monitor) { nextWriteGroup() } ?: return
-                storage.write(group)
-                synchronized(monitor) {
-                    writes.committed(group)
-                    committedOrdinal = group.last().ordinal
-                    monitor.notifyAll()
-                }
-            }
-        } catch (error: Throwable) {
-            recordFailure(error)
-        }
-    }
-
-    private fun nextWriteGroup(): List<HistoryWrite>? {
-        while (!writes.hasQueuedWrites && !stopping && failure == null) monitor.wait()
-        if (failure != null || (stopping && !writes.hasQueuedWrites)) return null
-        val groupDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1)
-        while (!flushRequested && !stopping && failure == null && writes.canGrowGroup()) {
-            val remaining = groupDeadline - System.nanoTime()
-            if (remaining <= 0) break
-            TimeUnit.NANOSECONDS.timedWait(monitor, remaining)
-        }
-        if (failure != null) return null
-        flushRequested = false
-        return writes.takeGroup()
-    }
-
-    private fun awaitProgress(deadline: Long) {
-        checkUsable()
-        val remaining = deadline - System.nanoTime()
-        check(remaining > 0) { "trading history writer did not make progress within 30 seconds" }
-        TimeUnit.NANOSECONDS.timedWait(monitor, remaining)
-        checkUsable()
-    }
-
-    private fun checkUsable() {
-        failure?.let { throw IllegalStateException("trading history store has failed", it) }
-        check(!closed && !stopping) { "trading history store is closed" }
-    }
-
     private fun checkOperational() {
-        checkUsable()
-        check(snapshotOperation == null) { "history snapshot operation is in progress" }
-    }
-
-    private fun recordFailure(error: Throwable) {
-        val first =
-            synchronized(monitor) {
-                val firstFailure = failure == null
-                if (firstFailure) failure = error
-                monitor.notifyAll()
-                firstFailure
-            }
-        if (first) {
-            try {
-                onFatal(error)
-            } catch (notification: Throwable) {
-                if (notification !== error) error.addSuppressed(notification)
-            }
-        }
+        writing.checkUsable()
+        snapshots.requireIdle()
     }
 
     private inline fun <T> guarded(action: () -> T): T =
         try {
             action()
         } catch (error: Throwable) {
-            recordFailure(error)
+            writing.recordFailure(error)
             throw error
         }
 
     /** 종료 중 인터럽트가 발생해도 자원을 닫고 호출자의 인터럽트 상태를 복원한다. */
-    override fun close() {
-        check(!snapshotLifecycle.isHeldByCurrentThread) { "cannot close trading history inside a snapshot callback" }
-        snapshotLifecycle.withLock { closeResources() }
-    }
+    override fun close() = snapshots.closeAfterExport(::closeResources)
 
     private fun closeResources() {
-        synchronized(monitor) { if (closed) return }
+        synchronized(monitor) { if (writing.closed) return }
         var interrupted = Thread.interrupted()
         try {
             var closeFailure: Throwable? = null
@@ -433,24 +277,10 @@ class RocksDbTradingHistoryStore private constructor(
                 if (error is InterruptedException) interrupted = true
                 closeFailure = error
             }
-            synchronized(monitor) {
-                stopping = true
-                monitor.notifyAll()
-            }
-            val deadline = System.nanoTime() + WAIT_NANOS
-            while (writer.isAlive) {
-                val remaining = deadline - System.nanoTime()
-                if (remaining <= 0) break
-                try {
-                    TimeUnit.NANOSECONDS.timedJoin(writer, remaining)
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                }
-            }
+            if (writing.stopAndJoin(writer)) interrupted = true
             check(!writer.isAlive) { "trading history writer did not stop; native handles remain owned by it" }
             synchronized(monitor) {
-                closed = true
-                writes.clear()
+                writing.markClosed()
                 admissions.clear()
                 closeFailure = storage.closeAfter(closeFailure)
             }
@@ -461,8 +291,6 @@ class RocksDbTradingHistoryStore private constructor(
     }
 
     companion object {
-        private val WAIT_NANOS = TimeUnit.SECONDS.toNanos(30)
-
         fun create(
             directory: Path,
             limits: TradingHistoryStorageLimits = TradingHistoryStorageLimits(),
