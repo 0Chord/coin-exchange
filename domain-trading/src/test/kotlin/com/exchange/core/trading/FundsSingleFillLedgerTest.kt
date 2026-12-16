@@ -25,6 +25,27 @@ class FundsSingleFillLedgerTest {
     }
 
     @Test
+    fun `한 사용자가 양쪽 주문의 잔고를 공유하면 단일 체결도 분개를 미루지 않는다`() {
+        val f = FundsResultTestFixture(makerPpm = 10_000, takerPpm = 20_000, inputContractVersion = 2)
+        val facts = RecordingFacts(deferLedger = true, captureQuery = false)
+        val funds = f.owner(archiveFacts = facts)
+        val matching = f.matching()
+        f.fund(funds, f.buyer, f.quote, 1_000)
+        f.fund(funds, f.buyer, f.a.baseAssetId, 1)
+        val sell = f.match(matching, f.admit(funds, 1, f.buyer, Side.SELL))
+        assertEquals(FundsResultStatus.APPLIED, f.apply(funds, sell).status)
+
+        val buy = f.match(matching, f.admit(funds, 2))
+        assertEquals(FundsResultStatus.APPLIED, funds.applyMatchingResult(buy, f.at, f.calculator, 42).status)
+        assertEquals(FundsResultStatus.DUPLICATE, funds.applyMatchingResult(buy, f.at, f.calculator, 42).status)
+
+        f.assertBalance(funds, f.buyer, f.quote, 997)
+        f.assertBalance(funds, f.buyer, f.a.baseAssetId, 1)
+        assertEquals(1, facts.recorded.size)
+        assertTrue(facts.deferred.isEmpty())
+    }
+
+    @Test
     fun `이전 입력 계약은 Archive 재생용 기록기를 연결할 수 없다`() {
         val previous = FundsResultTestFixture(inputContractVersion = 1)
         val facts = RecordingFacts(deferLedger = true, captureQuery = false)
