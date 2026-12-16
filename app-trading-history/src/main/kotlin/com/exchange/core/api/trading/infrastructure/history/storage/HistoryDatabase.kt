@@ -20,6 +20,18 @@ internal class HistoryDatabase private constructor(
     private val cache: LRUCache,
     private val filter: BloomFilter,
 ) {
+    fun forEachEntry(accept: (ByteArray, ByteArray) -> Unit) {
+        database.newIterator().use { cursor ->
+            cursor.seekToFirst()
+            while (cursor.isValid) {
+                cursor.status()
+                accept(cursor.key(), cursor.value())
+                cursor.next()
+            }
+            cursor.status()
+        }
+    }
+
     fun write(group: List<HistoryWrite>) {
         WriteBatch().use { write ->
             val last = group.last()

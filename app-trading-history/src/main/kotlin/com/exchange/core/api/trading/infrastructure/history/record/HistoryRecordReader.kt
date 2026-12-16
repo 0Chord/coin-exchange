@@ -122,6 +122,7 @@ internal class HistoryRecordReader(
             if (version >= 2) nullableLong()?.let(::Price) else Price(input.readLong()),
             if (version >= 2) nullableLong()?.let(::Quantity) else Quantity(input.readLong()),
             if (version >= 2) nullableLong()?.let(::Amount) else null,
+            expiresAtEpochMillis = if (version == TradingHistoryCodec.GTD_REJECTION_VERSION) input.readLong() else null,
         )
 
     fun reservation() =
@@ -180,7 +181,12 @@ internal class HistoryRecordReader(
             }
         }
 
-    fun request() = TradingHistoryValues.requestRecord(text(), order(), market(), policy(), text(), time(), result())
+    fun request() =
+        TradingHistoryValues.requestRecord(text(), order(), market(), policy(), text(), time(), result()).also {
+            if (version == TradingHistoryCodec.GTD_REJECTION_VERSION) {
+                check(it.result is AdmissionDecision.Rejected) { "GTD history must describe a rejection" }
+            }
+        }
 
     fun preparation(): BalancePreparationRecord {
         val result = OpeningBalanceResult(OpeningBalance(text(), UserId(text()), AssetId(text()), amount()), text(), time(), flag())

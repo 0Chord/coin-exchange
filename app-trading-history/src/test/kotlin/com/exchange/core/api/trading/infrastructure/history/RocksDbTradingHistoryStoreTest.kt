@@ -9,6 +9,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRequestRecord
@@ -250,6 +251,44 @@ class RocksDbTradingHistoryStoreTest {
             assertFailsWith<IllegalStateException> { target.close() }
             assertEquals(1L, source.flush())
             assertNotNull(source.findPreparation("fund-seller-BTC"))
+        }
+    }
+
+    @Test
+    fun `GTD 거절 원문은 만료 시각과 함께 복원하고 같은 요청에서 기한만 바꿔도 충돌로 판정한다`() {
+        RocksDbTradingHistoryStore.createRebuildableIndex(directory.resolve("rejected-gtd"), limits).use { source ->
+            val fixture = TradingHistoryFixture(source)
+            val deadline = 1_900_000_000_000L
+            val order = fixture.order("order-1", "user", Side.BUY).copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = deadline)
+            val requestId = "gtd-1"
+            val rejected = AdmissionDecision.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
+
+            fun submit(at: Long) =
+                fixture.state.admit(
+                    requestId,
+                    order.copy(expiresAtEpochMillis = at),
+                    fixture.market,
+                    fixture.policy,
+                    "reserve-1",
+                    fixture.time,
+                )
+
+            assertEquals(rejected, submit(deadline))
+            assertEquals(1L, source.flush())
+            val saved = assertNotNull(source.findRequest(order.userId, requestId))
+            assertEquals(order, saved.order)
+            assertEquals(rejected, saved.result)
+            assertEquals(rejected, submit(deadline))
+            assertEquals(AdmissionDecision.Rejected(OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT), submit(deadline + 1))
+            assertEquals(1L, source.flush())
+
+            RocksDbTradingHistoryStore.createRebuildableIndex(directory.resolve("restored-gtd"), limits).use { target ->
+                target.beginSnapshotRestore()
+                target.completeSnapshotRestore(source.exportSnapshot(target::restoreSnapshotEntry))
+                val restored = assertNotNull(target.findRequest(order.userId, requestId))
+                assertEquals(order, restored.order)
+                assertEquals(rejected, restored.result)
+            }
         }
     }
 
@@ -912,6 +951,69 @@ class RocksDbTradingHistoryStoreTest {
         closed.close()
         assertFailsWith<IllegalStateException> { closed.findPreparation("anything") }
         assertFailsWith<IllegalStateException> { closed.append(TradingHistoryBatch(1)) }
+    }
+
+    @Test
+    fun `스냅샷을 받는 콜백에서 저장소를 닫아도 진행 중인 읽기의 자원을 해제하지 않는다`() {
+        val store = RocksDbTradingHistoryStore.create(directory.resolve("snapshot-callback"), limits)
+        val database = privateField<RocksDB>(store, "database")
+        store.use {
+            store.append(TradingHistoryBatch(1))
+            var records = 0
+            assertEquals(
+                1L,
+                store.exportSnapshot { _, _ ->
+                    if (++records == 1) assertFailsWith<IllegalStateException> { store.close() }
+                    assertTrue(database.isOwningHandle)
+                },
+            )
+            assertTrue(records >= 2)
+            assertEquals(1L, store.flush())
+        }
+        assertFalse(database.isOwningHandle)
+    }
+
+    @Test
+    fun `다른 스레드의 종료는 스냅샷 내보내기가 끝난 뒤 한 번만 핸들을 해제한다`() {
+        val store = RocksDbTradingHistoryStore.create(directory.resolve("snapshot-close"), limits)
+        val database = privateField<RocksDB>(store, "database")
+        val start = CountDownLatch(1)
+        val closing = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val failure = AtomicReference<Throwable>()
+        val closer =
+            Thread {
+                try {
+                    start.await()
+                    closing.countDown()
+                    store.close()
+                } catch (cause: Throwable) {
+                    failure.set(cause)
+                } finally {
+                    closed.countDown()
+                }
+            }
+        store.append(TradingHistoryBatch(1))
+        closer.start()
+        try {
+            var records = 0
+            store.exportSnapshot { _, _ ->
+                if (++records == 1) {
+                    start.countDown()
+                    assertTrue(closing.await(5, TimeUnit.SECONDS))
+                    assertFalse(closed.await(200, TimeUnit.MILLISECONDS))
+                }
+                assertTrue(database.isOwningHandle)
+            }
+            assertTrue(records >= 2)
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+            assertNull(failure.get())
+            assertFalse(database.isOwningHandle)
+        } finally {
+            start.countDown()
+            closer.join(5_000)
+            store.close()
+        }
     }
 
     @Test

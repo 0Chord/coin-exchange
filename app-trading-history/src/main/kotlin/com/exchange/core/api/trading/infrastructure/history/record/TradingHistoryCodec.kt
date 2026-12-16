@@ -22,9 +22,13 @@ internal class TradingHistoryCodec(
         require(maximumValueBytes in 1_024..64 * 1_024 * 1_024)
     }
 
-    fun encodeRequest(value: AdmissionRequestRecord): ByteArray = encode(1) { request(value) }
+    fun encodeRequest(value: AdmissionRequestRecord): ByteArray {
+        if (value.order.expiresAtEpochMillis == null) return encode(REQUEST) { request(value) }
+        require(value.result is AdmissionDecision.Rejected) { "GTD admissions require the split trading engine" }
+        return encode(REQUEST, GTD_REJECTION_VERSION) { request(value) }
+    }
 
-    fun decodeRequest(bytes: ByteArray): AdmissionRequestRecord = decode(bytes, 1) { request() }
+    fun decodeRequest(bytes: ByteArray): AdmissionRequestRecord = decode(bytes, REQUEST) { request() }
 
     fun encodeReferencedRequest(value: AdmissionRequestRecord): ByteArray =
         encode(7, 1) {
@@ -47,7 +51,7 @@ internal class TradingHistoryCodec(
         admission: (Long) -> AdmissionRecord?,
     ): AdmissionRequestRecord =
         when (frameKind(bytes)) {
-            1 -> {
+            REQUEST -> {
                 decodeRequest(bytes)
             }
 
@@ -136,7 +140,8 @@ internal class TradingHistoryCodec(
             val input = DataInputStream(ByteArrayInputStream(bytes))
             check(input.readInt() == MAGIC) { "unsupported history frame" }
             val version = input.readInt()
-            check(version in 1..VERSION && input.readInt() == kind) { "unsupported history frame" }
+            val lastVersion = if (kind == REQUEST) GTD_REJECTION_VERSION else VERSION
+            check(version in 1..lastVersion && input.readInt() == kind) { "unsupported history frame" }
             if (kind == 4 || kind == 6 || kind == 7) check(version == 1) { "unsupported history frame version for its kind" }
             val length = input.readInt()
             check(length == bytes.size - FRAME_BYTES) { "invalid history payload length" }
@@ -153,6 +158,8 @@ internal class TradingHistoryCodec(
     }
 
     companion object {
+        private const val REQUEST = 1
+        const val GTD_REJECTION_VERSION = 3
         const val MAGIC = 0x54484831
         const val VERSION = 2
         const val HEADER_BYTES = 16

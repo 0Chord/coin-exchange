@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.infrastructure.history.record.TradingHistor
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.TradingHistoryValues
@@ -19,6 +20,54 @@ import kotlin.test.assertTrue
 
 class TradingHistoryCodecTest {
     private val codec = TradingHistoryCodec(1_024 * 1_024)
+
+    @Test
+    fun `기존 v1과 v2의 거절 이력을 그대로 읽고 만료 없는 요청은 이전 v2와 같은 바이트로 저장한다`() {
+        val fixture = TradingHistoryFixture()
+        val legacy = originalRejectionFrame(version = 1)
+        val previous = originalRejectionFrame(version = 2)
+        for (bytes in listOf(legacy, previous)) {
+            val request = codec.decodeStoredRequest(bytes) { error("거절 기록은 승인 이력을 읽지 않는다") }
+            assertEquals("request-1", request.requestId)
+            assertEquals(fixture.order("1", "buyer", Side.BUY), request.order)
+            assertEquals(fixture.market, request.market)
+            assertEquals(fixture.policy, request.feePolicySnapshot)
+            assertEquals("reserve-1", request.ledgerTransactionId)
+            assertEquals(fixture.time, request.occurredAt)
+            assertEquals(AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), request.result)
+            assertContentEquals(previous, codec.encodeRequest(request))
+        }
+    }
+
+    @Test
+    fun `만료 시각은 GTD 거절에만 쓰고 기존 요청과 다른 종류의 프레임 버전은 유지한다`() {
+        val fixture = TradingHistoryFixture().apply { completedTrade() }
+        val request = fixture.batches.mapNotNull { it.request }.last()
+        val ordinary = codec.encodeRequest(request)
+        assertEquals(2, ByteBuffer.wrap(ordinary).getInt(4))
+        val expiry = request.order.copy(timeInForce = TimeInForce.GTD, expiresAtEpochMillis = Long.MAX_VALUE)
+        val timed =
+            TradingHistoryValues.requestRecord(
+                request.requestId,
+                expiry,
+                fixture.market,
+                fixture.policy,
+                request.ledgerTransactionId,
+                fixture.time,
+                AdmissionDecision.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION),
+            )
+        val frame = codec.encodeRequest(timed)
+        assertEquals(3, ByteBuffer.wrap(frame).getInt(4))
+        assertEquals(expiry, codec.decodeRequest(frame).order)
+
+        ByteBuffer.wrap(frame).putInt(4, 2)
+        assertFailsWith<IllegalStateException> { codec.decodeRequest(frame) }
+        ByteBuffer.wrap(ordinary).putInt(4, 3)
+        assertFailsWith<IllegalStateException> { codec.decodeRequest(ordinary) }
+        val admission = codec.encodeAdmission(fixture.batches.firstNotNullOf { it.admission })
+        ByteBuffer.wrap(admission).putInt(4, 3)
+        assertFailsWith<IllegalStateException> { codec.decodeAdmission(admission) }
+    }
 
     @Test
     fun `empty UTF16 fields keep their length prefixes and repeated encodes own independent frames`() {
@@ -262,6 +311,48 @@ class TradingHistoryCodecTest {
         }
     }
 
+    private fun originalRejectionFrame(version: Int): ByteArray {
+        val payload = ByteArrayOutputStream()
+        DataOutputStream(payload).use { out ->
+            fun text(value: String) {
+                out.writeInt(value.length)
+                out.writeChars(value)
+            }
+            text("request-1")
+            text("BTC-KRW")
+            text("1")
+            text("buyer")
+            text("BUY")
+            text("LIMIT")
+            text("GTC")
+            if (version == 2) out.writeBoolean(true)
+            out.writeLong(1_000)
+            if (version == 2) out.writeBoolean(true)
+            out.writeLong(2)
+            if (version == 2) out.writeBoolean(false)
+            text("BTC-KRW")
+            text("BTC")
+            text("KRW")
+            out.writeInt(0)
+            out.writeLong(1)
+            out.writeLong(1)
+            if (version == 2) out.writeInt(-1)
+            text("SPOT")
+            text("NORMAL")
+            out.writeLong(1)
+            out.writeLong(1_000)
+            out.writeLong(2_000)
+            text("reserve-1")
+            val time = TradingHistoryFixture().time
+            out.writeLong(time.epochSecond)
+            out.writeInt(time.nano)
+            out.writeByte(2)
+            text("DUPLICATE_ORDER")
+            out.writeBoolean(false)
+        }
+        return originalFrame(version, 1, payload.toByteArray())
+    }
+
     /** 기존 DataOutputStream 문자 인코딩을 사용하는 독립적인 버전 1 기준 구현이다. */
     private fun originalTransactionFrame(value: LedgerTransaction): ByteArray {
         val payload = ByteArrayOutputStream()
@@ -283,12 +374,19 @@ class TradingHistoryCodecTest {
                 output.writeLong(posting.amount.value)
             }
         }
-        val body = payload.toByteArray()
+        return originalFrame(1, 6, payload.toByteArray())
+    }
+
+    private fun originalFrame(
+        version: Int,
+        kind: Int,
+        body: ByteArray,
+    ): ByteArray {
         val frame = ByteArrayOutputStream()
         DataOutputStream(frame).use { output ->
             output.writeInt(0x54484831)
-            output.writeInt(1)
-            output.writeInt(6)
+            output.writeInt(version)
+            output.writeInt(kind)
             output.writeInt(body.size)
             output.write(body)
             output.writeInt(CRC32C().apply { update(body) }.value.toInt())

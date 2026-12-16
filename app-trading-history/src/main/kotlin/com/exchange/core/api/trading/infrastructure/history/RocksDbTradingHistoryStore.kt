@@ -36,6 +36,8 @@ import com.exchange.core.trading.history.TradingHistoryStore.PreparedTradingHist
 import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * 업무 소유자 한 개가 불변 전이를 큐에 넣고, 정해진 수의 worker가 이를 원자적으로 저장한다.
@@ -55,6 +57,7 @@ class RocksDbTradingHistoryStore private constructor(
     private val writeOptions = storage.writeOptions
     private val codec = TradingHistoryCodec(limits.maximumValueBytes)
     private val monitor = Object()
+    private val snapshotLifecycle = ReentrantLock()
     private val writes = PendingHistoryWrites(limits)
     private val knownKeys = TradingHistoryKeyFilter()
     private val admissions = AdmissionIndexCache(limits)
@@ -174,31 +177,26 @@ class RocksDbTradingHistoryStore private constructor(
      * 업무 소유자가 멈춘 동안 전체 과거 이력 체크포인트를 스트리밍한다. 메모리는 행 하나 크기로
      * 제한하지만, Snapshot 크기와 소요 시간은 보관한 전체 이력에 비례한다. 마지막의 Snapshot 전용
      * 행은 덮어쓴 이전 값까지 포함한 누적 쓰기 예산을 보존한다.
+     * [close]는 마지막 행까지 내보낸 뒤에만 끝나므로 [accept] 안에서 종료 완료를 기다리면 안 된다.
      */
     fun exportSnapshot(accept: (ByteArray, ByteArray) -> Unit): Long =
         guarded {
-            val ordinal =
-                synchronized(monitor) {
-                    checkOperational()
-                    awaitDurableLocked(appendedOrdinal)
-                    check(writes.isEmpty)
-                    snapshotOperation = Thread.currentThread()
-                    committedOrdinal
-                }
-            try {
-                database.newIterator().use { cursor ->
-                    cursor.seekToFirst()
-                    while (cursor.isValid) {
-                        cursor.status()
-                        accept(cursor.key(), cursor.value())
-                        cursor.next()
+            snapshotLifecycle.withLock {
+                val ordinal =
+                    synchronized(monitor) {
+                        checkOperational()
+                        awaitDurableLocked(appendedOrdinal)
+                        check(writes.isEmpty)
+                        snapshotOperation = Thread.currentThread()
+                        committedOrdinal
                     }
-                    cursor.status()
+                try {
+                    storage.forEachEntry(accept)
+                    accept(byteArrayOf(SNAPSHOT_WRITTEN_BYTES), ByteBuffer.allocate(Long.SIZE_BYTES).putLong(appendedBytes).array())
+                    ordinal
+                } finally {
+                    synchronized(monitor) { snapshotOperation = null }
                 }
-                accept(byteArrayOf(SNAPSHOT_WRITTEN_BYTES), ByteBuffer.allocate(Long.SIZE_BYTES).putLong(appendedBytes).array())
-                ordinal
-            } finally {
-                synchronized(monitor) { snapshotOperation = null }
             }
         }
 
@@ -420,6 +418,11 @@ class RocksDbTradingHistoryStore private constructor(
 
     /** 종료 중 인터럽트가 발생해도 자원을 닫고 호출자의 인터럽트 상태를 복원한다. */
     override fun close() {
+        check(!snapshotLifecycle.isHeldByCurrentThread) { "cannot close trading history inside a snapshot callback" }
+        snapshotLifecycle.withLock { closeResources() }
+    }
+
+    private fun closeResources() {
         synchronized(monitor) { if (closed) return }
         var interrupted = Thread.interrupted()
         try {

@@ -98,6 +98,9 @@ internal class HistoryRecordWriter(
     }
 
     fun order(value: OrderAdmissionInput) {
+        require((value.expiresAtEpochMillis != null) == (version == TradingHistoryCodec.GTD_REJECTION_VERSION)) {
+            "order expiry does not match the history format"
+        }
         text(value.marketId.value)
         text(value.orderId.value)
         text(value.userId.value)
@@ -108,6 +111,7 @@ internal class HistoryRecordWriter(
             nullableLong(value.price?.value)
             nullableLong(value.quantity?.value)
             nullableLong(value.quoteBudget?.value)
+            value.expiresAtEpochMillis?.let(out::writeLong)
         } else {
             out.writeLong(requireNotNull(value.price).value)
             out.writeLong(requireNotNull(value.quantity).value)
