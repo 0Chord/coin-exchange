@@ -13,6 +13,7 @@ dependencies {
     api("org.springframework:spring-jdbc")
 
     implementation(project(":domain-common"))
+    implementation(project(":domain-market"))
     implementation(project(":domain-order"))
     implementation(project(":domain-ledger"))
     implementation(project(":domain-matching"))

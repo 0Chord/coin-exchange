@@ -2,8 +2,8 @@ package com.exchange.core.trading.admission
 
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 
 /** callback 안에서만 쓰는 예약 결과다. 예약 원장이나 과거 잔고 객체 그래프는 소유하지 않는다. */

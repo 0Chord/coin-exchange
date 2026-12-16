@@ -21,12 +21,19 @@ internal object TradingDependencies {
             .should()
             .beFreeOfCycles()
             .check(trading)
+        checkSourceFiles(trading, ROOT)
+        checkEngineIsolation(trading)
+    }
+
+    fun checkSourceFiles(
+        classes: JavaClasses,
+        rootPackage: String,
+    ) {
         slices()
-            .assignedFrom(TradingSourceFiles)
+            .assignedFrom(DomainSourceFiles(rootPackage))
             .should()
             .beFreeOfCycles()
-            .check(trading)
-        checkEngineIsolation(trading)
+            .check(classes)
     }
 
     private fun checkEngineIsolation(trading: JavaClasses) {
@@ -49,12 +56,14 @@ internal object TradingDependencies {
     }
 }
 
-private object TradingSourceFiles : SliceAssignment {
-    override fun getDescription(): String = "domain-trading Kotlin source files"
+private class DomainSourceFiles(
+    private val rootPackage: String,
+) : SliceAssignment {
+    override fun getDescription(): String = "$rootPackage Kotlin source files"
 
     override fun getIdentifierOf(javaClass: JavaClass): SliceIdentifier {
         val type = javaClass.baseComponentType
-        if (!type.packageName.startsWith("$ROOT.")) return SliceIdentifier.ignore()
+        if (type.packageName != rootPackage && !type.packageName.startsWith("$rootPackage.")) return SliceIdentifier.ignore()
         val fileName = type.source.flatMap { it.fileName }.orElseGet { type.name.substringBefore('$') }
         return SliceIdentifier.of(type.packageName, fileName)
     }

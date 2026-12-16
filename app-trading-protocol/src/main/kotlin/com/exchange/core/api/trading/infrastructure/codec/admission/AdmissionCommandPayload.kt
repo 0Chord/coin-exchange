@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.codec.admission
 
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import java.time.Instant
 

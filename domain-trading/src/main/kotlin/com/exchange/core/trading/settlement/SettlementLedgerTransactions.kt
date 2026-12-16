@@ -7,7 +7,7 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
 import com.exchange.core.trading.request.MAX_TRADING_TEXT_BYTES

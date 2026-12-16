@@ -22,6 +22,7 @@ dependencies {
 
     add("jmh", project(":domain-common"))
     add("jmh", project(":domain-ledger"))
+    add("jmh", project(":domain-market"))
     add("jmh", project(":domain-order"))
     add("jmh", project(":domain-matching"))
     add("jmh", project(":domain-trading"))

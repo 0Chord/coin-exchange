@@ -27,7 +27,7 @@ internal interface LiveOrderView {
         require(phase == LiveOrderPhase.PENDING && admissionSequence > 0 && marketAdmissionSequence > 0)
         require(TradingIdentifiers.matchesOrder(order.orderId, lineage, admissionSequence))
         require(hasActiveReservation(context))
-        require(reservation.assetId == context.market.reservationAsset(order.side))
+        require(reservation.assetId == order.side.reservationAsset(context.market))
         require(reservation.remainingQuantity == reservation.initialQuantity && reservation.remainingAmount == reservation.reservedAmount)
         require(
             reservation.remainingFeeReserveAmount == reservation.initialFeeReserveAmount && reservation.feeRemainder == FeeRemainder.ZERO,

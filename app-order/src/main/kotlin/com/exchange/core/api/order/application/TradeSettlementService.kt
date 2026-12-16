@@ -6,8 +6,8 @@ import com.exchange.core.api.order.application.port.OrderReservationNotFoundExce
 import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.OrderId
 import com.exchange.core.fee.LiquidityRole
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan

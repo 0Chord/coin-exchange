@@ -13,7 +13,7 @@ dependencies {
     api(project(":app-ledger-stream"))
     api(project(":app-trading-protocol"))
 
-    implementation(project(":domain-order"))
+    implementation(project(":domain-market"))
     implementation(project(":domain-common"))
     implementation(project(":domain-ledger"))
     implementation(libs.aeron.cluster)

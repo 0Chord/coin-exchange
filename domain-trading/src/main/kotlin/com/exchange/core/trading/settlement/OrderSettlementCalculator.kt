@@ -3,8 +3,8 @@ package com.exchange.core.trading.settlement
 import com.exchange.core.common.Amount
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator

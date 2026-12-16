@@ -13,10 +13,10 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.AdmissionTransitionResult
 import com.exchange.core.trading.admission.OrderAdmissionCalculator

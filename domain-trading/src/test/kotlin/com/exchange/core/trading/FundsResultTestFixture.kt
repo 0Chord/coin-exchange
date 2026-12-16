@@ -15,11 +15,11 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator

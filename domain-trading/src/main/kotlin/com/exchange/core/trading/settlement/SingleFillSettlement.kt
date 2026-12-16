@@ -5,8 +5,8 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
@@ -37,10 +37,10 @@ internal class SingleFillSettlement(
         validation.validateSingleReservations(order, market, maker, taker)
 
         val makerHold = checkedBalance(maker.userId, maker.assetId, balances)
-        val makerCreditAsset = market.settlementCreditAsset(maker.side)
+        val makerCreditAsset = maker.side.settlementCreditAsset(market)
         val makerCredit = checkedBalance(maker.userId, makerCreditAsset, balances)
         val takerHold = checkedBalance(taker.userId, taker.assetId, balances)
-        val takerCreditAsset = market.settlementCreditAsset(taker.side)
+        val takerCreditAsset = taker.side.settlementCreditAsset(market)
         val takerCredit = checkedBalance(taker.userId, takerCreditAsset, balances)
         val makerUnrelatedHold = validation.unrelatedHoldAt(makerHold, maker.remainingAmount.value)
         val takerUnrelatedHold = validation.unrelatedHoldAt(takerHold, taker.remainingAmount.value)

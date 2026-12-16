@@ -9,7 +9,7 @@ import com.exchange.core.api.order.application.SubmitOrderUseCase
 import com.exchange.core.api.order.application.SubmitOrderUseCaseImpl
 import com.exchange.core.api.order.application.TradeSettlementService
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 

@@ -7,7 +7,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionInput

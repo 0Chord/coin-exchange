@@ -61,6 +61,8 @@ class ExternalOnly(
     val timestamp: java.time.Instant,
 )
 
+class MarketMarker
+
 class TradingMarker
 
 class ProtocolMarker

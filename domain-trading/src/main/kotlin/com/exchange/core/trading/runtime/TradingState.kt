@@ -7,11 +7,11 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.matching.engine.RestingOrderSnapshot
 import com.exchange.core.matching.result.MatchingResultState
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.funding.BoundedFundingState

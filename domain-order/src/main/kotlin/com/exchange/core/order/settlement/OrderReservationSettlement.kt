@@ -6,9 +6,9 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservedLimitBuy
 import com.exchange.core.order.reservation.ReservedLimitSell
@@ -30,7 +30,7 @@ internal fun OrderReservation.settleFill(
     market.requireOrderUnits(executionPrice, filledQuantity)
     require(filledQuantity.value > 0) { "filled quantity must be positive" }
     order.validateExecution(executionPrice, liquidityRole)
-    require(assetId == market.reservationAsset(side)) {
+    require(assetId == side.reservationAsset(market)) {
         when (side) {
             Side.BUY -> "BUY reservation asset must be market quote asset"
             Side.SELL -> "SELL reservation asset must be market base asset"
@@ -137,7 +137,7 @@ private fun OrderReservation.calculateLimitBuy(
         reservedAmountToReduce = totalReservedAmountToReduce,
         holdAmountToConsume = totalHoldAmountToConsume,
         holdAmountToRelease = holdAmountToRelease,
-        creditAssetId = market.settlementCreditAsset(side),
+        creditAssetId = side.settlementCreditAsset(market),
         creditAmount = Amount(filledQuantity.value),
         feeAssetId = market.quoteAssetId,
         actualFeeAmount = actualFeeAmount,
@@ -180,7 +180,7 @@ private fun OrderReservation.calculateSell(
         reservedAmountToReduce = reservedAmountToReduce,
         holdAmountToConsume = reservedAmountToReduce,
         holdAmountToRelease = Amount.ZERO,
-        creditAssetId = market.settlementCreditAsset(side),
+        creditAssetId = side.settlementCreditAsset(market),
         creditAmount = creditAmount,
         feeAssetId = market.quoteAssetId,
         actualFeeAmount = actualFeeAmount,
@@ -214,7 +214,7 @@ private fun OrderReservation.calculateMarketBuy(
         reservedAmountToReduce = totalSpend,
         holdAmountToConsume = totalSpend,
         holdAmountToRelease = Amount.ZERO,
-        creditAssetId = market.settlementCreditAsset(side),
+        creditAssetId = side.settlementCreditAsset(market),
         creditAmount = Amount(filledQuantity.value),
         feeAssetId = market.quoteAssetId,
         actualFeeAmount = feeCalculation.actualFeeAmount,

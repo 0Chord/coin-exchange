@@ -2,8 +2,8 @@ package com.exchange.core.trading.settlement
 
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan

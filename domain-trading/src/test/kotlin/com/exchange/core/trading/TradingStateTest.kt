@@ -10,12 +10,12 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT
 import com.exchange.core.ledger.transaction.LedgerPostingSide.DEBIT
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.balance
 import com.exchange.core.trading.TradingStateFixtures.btc

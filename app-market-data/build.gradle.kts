@@ -11,7 +11,7 @@ dependencies {
     api(project(":app-trading-query"))
     api("tools.jackson.core:jackson-databind")
 
-    implementation(project(":domain-order"))
+    implementation(project(":domain-market"))
     implementation("io.lettuce:lettuce-core")
     implementation("org.slf4j:slf4j-api")
     implementation("org.springframework:spring-tx")

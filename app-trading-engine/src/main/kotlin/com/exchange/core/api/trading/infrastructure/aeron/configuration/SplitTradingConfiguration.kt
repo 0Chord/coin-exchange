@@ -181,24 +181,7 @@ class SplitTradingConfiguration(
         val before = previous.topology.fundsManifest
         val after = topology.fundsManifest
         require(archiveQueryEnabled && previous.archiveQueryEnabled) { "마켓 추가에는 Archive 조회 구성이 필요합니다" }
-        require(before.lineage == after.lineage && before.algorithmId == after.algorithmId)
-        require(before.executionArtifactSha256 == after.executionArtifactSha256 && before.schemaSha256 == after.schemaSha256)
-        require(after.configurationVersion > before.configurationVersion && after.markets.size > before.markets.size)
-        require(after.markets.take(before.markets.size) == before.markets) { "기존 마켓 설정·순서를 변경할 수 없습니다" }
-        require(
-            after.configurationMarkets.entries
-                .toList()
-                .dropLast(1)
-                .associate { it.toPair() } == before.configurationMarkets,
-        ) {
-            "선행 거래 구성 이력이 다릅니다"
-        }
-        val marketPairs = after.markets.map { it.market.baseAssetId to it.market.quoteAssetId }
-        require(marketPairs.distinct().size == marketPairs.size) { "중복 거래쌍을 활성화할 수 없습니다" }
-        require(before.assetScales.all { (asset, scale) -> after.assetScales[asset] == scale })
-        require(after.markets.all { it.market.quoteAssetId in after.assetScales }) { "거래 자산의 소수 자릿수가 필요합니다" }
-        require(before.limits.copy(maxMarkets = after.limits.maxMarkets, maxAssets = after.limits.maxAssets) == after.limits)
-        require(after.limits.maxMarkets >= before.limits.maxMarkets && after.limits.maxAssets >= before.limits.maxAssets)
+        before.requireAppendOnlySuccessor(after)
         require(previous.matchingDeclarations.map { it.lineage } == matchingDeclarations.map { it.lineage }) {
             "마켓 추가는 기존 매칭 담당에서 실행해야 합니다"
         }

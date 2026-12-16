@@ -31,10 +31,10 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
 import com.exchange.core.trading.request.execution.TradingLifecycle

@@ -146,6 +146,7 @@ class MatchingStateAccessCompilationTest {
             mapOf(
                 "domain-common" to "com/exchange/core/common/Quantity.class",
                 "domain-fee" to "com/exchange/core/fee/TradingFeeCalculator.class",
+                "domain-market" to "com/exchange/core/market/MarketDefinition.class",
                 "domain-order" to "com/exchange/core/order/Side.class",
                 "domain-matching" to "com/exchange/core/matching/engine/MatchingEngine.class",
             )

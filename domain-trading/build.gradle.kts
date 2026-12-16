@@ -18,6 +18,7 @@ kotlin {
 dependencies {
     api(project(":domain-common"))
     api(project(":domain-fee"))
+    api(project(":domain-market"))
     api(project(":domain-order"))
     api(project(":domain-ledger"))
     api(project(":domain-matching"))

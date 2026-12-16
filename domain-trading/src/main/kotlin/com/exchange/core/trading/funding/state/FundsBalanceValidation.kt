@@ -4,8 +4,8 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.ledger.account.LedgerAccounts
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.request.TradingBalanceKey

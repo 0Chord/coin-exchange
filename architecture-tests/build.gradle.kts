@@ -55,6 +55,7 @@ val productionModules =
     listOf(
         "domain-common",
         "domain-fee",
+        "domain-market",
         "domain-order",
         "domain-ledger",
         "domain-matching",

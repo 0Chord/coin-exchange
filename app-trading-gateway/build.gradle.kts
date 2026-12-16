@@ -16,6 +16,7 @@ dependencies {
     api(project(":app-trading-protocol"))
     api("io.micrometer:micrometer-core")
 
+    implementation(project(":domain-market"))
     implementation(project(":domain-order"))
     implementation(project(":domain-fee"))
     implementation(libs.aeron.cluster)

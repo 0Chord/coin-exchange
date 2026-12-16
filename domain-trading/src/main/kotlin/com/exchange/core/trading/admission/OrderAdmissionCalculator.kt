@@ -10,10 +10,10 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionResult.Reason
@@ -105,7 +105,7 @@ class OrderAdmissionCalculator(
     ) {
         require(order.marketId == market.marketId) { "주문과 마켓 정의가 다릅니다" }
         require(order.userId == balance.userId) { "주문과 잔고 소유자가 다릅니다" }
-        require(market.reservationAsset(order.side) == balance.assetId) { "주문 방향에 맞는 예약 자산의 잔고가 아닙니다" }
+        require(order.side.reservationAsset(market) == balance.assetId) { "주문 방향에 맞는 예약 자산의 잔고가 아닙니다" }
         require(validIdentifier(market.baseAssetId.value, accountPart = true)) { "base 자산 식별자가 잘못됐습니다" }
         require(validIdentifier(market.quoteAssetId.value, accountPart = true)) { "quote 자산 식별자가 잘못됐습니다" }
         require(feePolicySnapshot.productType == FeeProductType.SPOT) { "현물 수수료 정책이 필요합니다" }

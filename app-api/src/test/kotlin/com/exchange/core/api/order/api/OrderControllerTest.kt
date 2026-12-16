@@ -6,10 +6,10 @@ import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.support.ExchangeIntegrationTest
 import org.junit.jupiter.api.BeforeEach

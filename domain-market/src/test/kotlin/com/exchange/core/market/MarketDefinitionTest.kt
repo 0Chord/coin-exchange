@@ -1,4 +1,4 @@
-package com.exchange.core.order.market
+package com.exchange.core.market
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -98,6 +98,14 @@ class MarketDefinitionTest {
         assertEquals(9_999, market.copy(marketOrderProtectionBps = 9_999).marketOrderProtectionBps)
         assertFailsWith<IllegalArgumentException> { market.copy(marketOrderProtectionBps = -1) }
         assertFailsWith<IllegalArgumentException> { market.copy(marketOrderProtectionBps = 10_000) }
+    }
+
+    @Test
+    fun `대금의 중간 곱은 Long을 넘을 수 있지만 최종 금액은 Long 범위여야 한다`() {
+        val market = market(scale = 1, tick = 1, step = 10)
+        assertEquals(Amount(Long.MAX_VALUE), market.quoteAmount(Price(Long.MAX_VALUE), Quantity(10)))
+        assertFailsWith<IllegalArgumentException> { market.quoteAmount(Price(Long.MAX_VALUE), Quantity(20)) }
+        assertFailsWith<IllegalArgumentException> { market.quoteAmount(Price(Long.MAX_VALUE), Quantity(9)) }
     }
 
     private fun market(

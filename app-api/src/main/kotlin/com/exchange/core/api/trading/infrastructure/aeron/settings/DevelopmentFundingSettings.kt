@@ -4,7 +4,7 @@ import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.archive.client.AeronArchive

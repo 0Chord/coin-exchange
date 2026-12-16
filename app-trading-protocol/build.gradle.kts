@@ -15,6 +15,7 @@ protobuf {
 
 dependencies {
     api(project(":domain-common"))
+    api(project(":domain-market"))
     api(project(":domain-order"))
     api(project(":domain-fee"))
     api(project(":domain-ledger"))

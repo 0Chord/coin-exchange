@@ -4,7 +4,7 @@ import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerTransaction
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult

@@ -7,6 +7,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.matching.engine.SubmitOrderPlan
@@ -14,7 +15,6 @@ import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Fork

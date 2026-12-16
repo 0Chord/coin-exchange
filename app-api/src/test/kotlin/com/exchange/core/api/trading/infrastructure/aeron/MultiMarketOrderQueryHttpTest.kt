@@ -25,7 +25,7 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
 import com.exchange.core.trading.request.TradingIdentifiers

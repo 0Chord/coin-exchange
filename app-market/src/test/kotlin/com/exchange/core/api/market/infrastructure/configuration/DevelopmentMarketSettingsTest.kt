@@ -2,8 +2,10 @@ package com.exchange.core.api.market.infrastructure.configuration
 
 import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeTier
+import com.exchange.core.market.MarketDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -253,6 +255,25 @@ class DevelopmentMarketSettingsTest {
     private fun assertInvalid(json: String) {
         val error = assertFailsWith<IllegalArgumentException> { read(json) }
         assertTrue(error.message.orEmpty().contains("markets_document"), error.message)
+    }
+
+    @Test
+    fun `마켓이 순서를 바꾸거나 다른 거래쌍의 기준 자산이어도 자릿수는 하나로 유지한다`() {
+        val btc = ConfiguredMarket.BTC_USDT
+        val suiBtc =
+            btc.copy(
+                market = MarketDefinition(MarketId("SUI-BTC"), AssetId("SUI"), AssetId("BTC"), 9),
+                quoteAssetScale = 8,
+            )
+        val source = mutableListOf(suiBtc, btc)
+        val registry = MarketRegistry(source)
+        source.clear()
+        assertEquals(listOf(btc, suiBtc), registry.all())
+        assertEquals(mapOf(AssetId("BTC") to 8, AssetId("SUI") to 9), registry.assetScales)
+        assertFailsWith<IllegalArgumentException> { MarketRegistry(listOf(btc, suiBtc.copy(quoteAssetScale = 7))) }
+        assertFailsWith<IllegalArgumentException> { MarketRegistry(listOf(btc, btc)) }
+        val alias = btc.copy(market = btc.market.copy(marketId = MarketId("OTHER")))
+        assertFailsWith<IllegalArgumentException> { MarketRegistry(listOf(btc, alias)) }
     }
 
     private fun read(json: String): MarketRegistry = MarketConfigurationDocument.parse(json)

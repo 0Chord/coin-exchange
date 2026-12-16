@@ -2,9 +2,9 @@ package com.exchange.core.trading.runtime
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.TradingHistoryValues
 import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState

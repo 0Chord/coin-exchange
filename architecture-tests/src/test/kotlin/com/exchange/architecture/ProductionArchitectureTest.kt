@@ -84,14 +84,17 @@ class ProductionArchitectureTest {
             )
         assertTrue(scope.problems.isEmpty(), "Scope collection failed; ARCH-01 not evaluated:\n${scope.problems.joinToString("\n")}")
         TradingDependencies.check(scope.classesByModule.getValue("domain-trading"))
+        TradingDependencies.checkSourceFiles(scope.classesByModule.getValue("domain-market"), "com.exchange.core.market")
         val classified = RoleClassifier.classify(scope.classesByModule, ProductionScope.roles)
         // 저장 확인을 수행하는 상태 소유자만 실행기로 분류한다. 순수 계산기가 같이 제외되면 실패한다.
         listOf(
-            "admission.OrderAdmissionCalculator",
-            "settlement.OrderSettlementCalculator",
-            "settlement.SettlementLedgerTransactions",
+            "market.MarketDefinition",
+            "market.MarketCatalog",
+            "trading.admission.OrderAdmissionCalculator",
+            "trading.settlement.OrderSettlementCalculator",
+            "trading.settlement.SettlementLedgerTransactions",
         ).forEach {
-            assertTrue("com.exchange.core.trading.$it" in classified.roles.pureDomain, "순수 계산 역할 누락: $it")
+            assertTrue("com.exchange.core.$it" in classified.roles.pureDomain, "순수 계산 역할 누락: $it")
         }
         assertTrue(
             classified.problems.isEmpty(),

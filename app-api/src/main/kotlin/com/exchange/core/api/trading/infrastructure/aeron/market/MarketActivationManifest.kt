@@ -42,15 +42,18 @@ internal fun marketActivationManifest(
     val previousScales = legacyAssetScales + previous.assetScales
     require(previousAssets.all { it in previousScales }) { "기존 호가 자산의 자릿수를 명시해야 합니다" }
     require(previousScales.all { (asset, scale) -> registered.assetScales[asset] == scale }) { "기존 자산의 소수 자릿수가 다릅니다" }
-    return TradingClusterManifest(
-        lineage = previous.lineage,
-        algorithmId = previous.algorithmId,
-        executionArtifactSha256 = previous.executionArtifactSha256,
-        schemaSha256 = previous.schemaSha256,
-        configurationVersion = version,
-        markets = nextMarkets,
-        limits = limits,
-        configurationMarkets = previous.configurationMarkets + (version to scopes),
-        configuredAssetScales = registered.assetScales,
-    )
+    val next =
+        TradingClusterManifest(
+            lineage = previous.lineage,
+            algorithmId = previous.algorithmId,
+            executionArtifactSha256 = previous.executionArtifactSha256,
+            schemaSha256 = previous.schemaSha256,
+            configurationVersion = version,
+            markets = nextMarkets,
+            limits = limits,
+            configurationMarkets = previous.configurationMarkets + (version to scopes),
+            configuredAssetScales = registered.assetScales,
+        )
+    previous.requireAppendOnlySuccessor(next)
+    return next
 }

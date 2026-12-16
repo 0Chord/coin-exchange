@@ -10,8 +10,8 @@ import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.engine.MatchingCheckpoint
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionInput

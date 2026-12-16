@@ -15,6 +15,7 @@ object ProductionScope {
         mapOf(
             "domain-common" to setOf("com.exchange.core.common.Amount"),
             "domain-fee" to setOf("com.exchange.core.fee.TradingFeeCalculator"),
+            "domain-market" to setOf("com.exchange.core.market.MarketDefinition"),
             "domain-order" to setOf("com.exchange.core.order.reservation.OrderReservation"),
             "domain-ledger" to setOf("com.exchange.core.ledger.balance.Balance"),
             "domain-matching" to setOf("com.exchange.core.matching.engine.MatchingEngine"),
@@ -65,6 +66,7 @@ object ProductionScope {
                 ),
             reviewedPureInterfaces =
                 setOf(
+                    "com.exchange.core.market.ListedMarket",
                     "com.exchange.core.matching.command.MatchingCommand",
                     "com.exchange.core.matching.event.MatchingEvent",
                     "com.exchange.core.trading.history.checkpoint.LiveOrderView",

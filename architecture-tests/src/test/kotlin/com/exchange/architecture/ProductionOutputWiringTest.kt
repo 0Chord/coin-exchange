@@ -36,11 +36,12 @@ class ProductionOutputWiringTest {
     }
 
     @Test
-    fun `W01 아홉 운영 모듈의 실제 main 출력을 컴파일해 전달한다`() {
+    fun `W01 모든 운영 모듈의 실제 main 출력을 컴파일해 전달한다`() {
         val required =
             mapOf(
                 "domain-common" to "com.exchange.core.common.Amount",
                 "domain-fee" to "com.exchange.core.fee.TradingFeeCalculator",
+                "domain-market" to "com.exchange.core.market.MarketDefinition",
                 "domain-order" to "com.exchange.core.order.reservation.OrderReservation",
                 "domain-ledger" to "com.exchange.core.ledger.balance.Balance",
                 "domain-matching" to "com.exchange.core.matching.engine.MatchingEngine",

@@ -1,8 +1,8 @@
 package com.exchange.core.trading.runtime
 
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
@@ -113,7 +113,7 @@ internal class AdmissionSubmission(
 
         if (order.orderType == OrderType.MARKET) return AdmissionDecision.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
 
-        val assetId = market.reservationAsset(order.side)
+        val assetId = order.side.reservationAsset(market)
         val currentBalance = book.currentBalance(order.userId, assetId)
         val calculation = calculator.calculate(order, market, feePolicySnapshot, currentBalance, ledgerTransactionId, occurredAt)
         if (calculation is OrderAdmissionResult.Rejected) {

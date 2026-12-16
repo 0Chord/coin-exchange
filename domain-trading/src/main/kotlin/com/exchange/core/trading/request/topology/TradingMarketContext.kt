@@ -1,7 +1,7 @@
 package com.exchange.core.trading.request.topology
 
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 
 data class TradingMarketContext(
     val market: MarketDefinition,

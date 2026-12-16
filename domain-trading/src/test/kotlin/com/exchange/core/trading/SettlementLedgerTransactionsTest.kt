@@ -18,8 +18,8 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservationRequirement
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator

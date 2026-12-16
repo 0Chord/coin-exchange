@@ -5,11 +5,11 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 
 /** 공통 금액 관계를 검사한다. 원장이 있는 호출자는 원장 항목 표현도 별도로 검증한다. */
@@ -33,7 +33,7 @@ internal fun validateAdmissionTransition(
         require(order.timeInForce == TimeInForce.IOC && market.supportsMarketOrders())
         order.quantity?.let(market::requireQuantityUnits)
     }
-    val expectedAssetId = market.reservationAsset(order.side)
+    val expectedAssetId = order.side.reservationAsset(market)
     require(order.marketId == market.marketId && order.matchesReservation(reservation))
     require(balanceUserId == order.userId && balanceAssetId == expectedAssetId)
     require(reservation.assetId == expectedAssetId && reservation.remainingQuantity == order.quantity)

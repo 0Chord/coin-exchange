@@ -12,6 +12,7 @@ rootProject.name = "exchange-core"
 
 include(
     "domain-common",
+    "domain-market",
     "domain-order",
     "domain-matching",
     "domain-ledger",

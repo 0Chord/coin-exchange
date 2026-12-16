@@ -7,6 +7,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.command.ValidatedMarketBuyOrder
 import com.exchange.core.matching.command.ValidatedMarketOrder
@@ -20,7 +21,6 @@ import com.exchange.core.matching.result.MatchingResultValidator
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 import kotlin.test.Test

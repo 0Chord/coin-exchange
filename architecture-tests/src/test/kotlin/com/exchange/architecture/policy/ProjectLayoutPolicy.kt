@@ -38,7 +38,7 @@ object ProjectLayoutPolicy {
                     AllowedFolder("ledger-transaction", "domain-ledger", root, "$base/ledger/transaction", "분개와 자산별 균형"),
                     AllowedFolder("ledger-opening", "domain-ledger", root, "$base/ledger/opening", "최초 자금 지급"),
                     AllowedFolder("ledger-reconciliation", "domain-ledger", root, "$base/ledger/reconciliation", "잔고 복원과 원장 대사"),
-                    AllowedFolder("order-market", "domain-order", root, "$base/order/market", "마켓 거래 단위와 대금 환산"),
+                    AllowedFolder("order-market", "domain-order", root, "$base/order/market", "시장가 주문 수수료 계산"),
                     AllowedFolder("order-reservation", "domain-order", root, "$base/order/reservation", "주문별 자금 예약과 반환"),
                     AllowedFolder("order-settlement", "domain-order", root, "$base/order/settlement", "체결 정산 계산과 결과"),
                     AllowedFolder("matching-command", "domain-matching", root, "$base/matching/command", "매칭 입력과 주문 규칙"),
@@ -68,7 +68,7 @@ object ProjectLayoutPolicy {
                     trading("matching", "예약 주문 매칭과 결과 보관"),
                     trading("runtime", "통합 거래 실행과 역할 조립"),
                 ) +
-                listOf("common", "fee", "order").map {
+                listOf("common", "fee", "market", "order").map {
                     AllowedFolder("domain-$it", "domain-$it", root, "$base/$it", "기술 독립 코어")
                 },
             PortPlacementPolicy.common.copy(

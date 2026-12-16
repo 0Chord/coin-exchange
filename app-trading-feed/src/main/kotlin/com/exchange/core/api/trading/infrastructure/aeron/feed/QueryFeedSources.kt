@@ -3,7 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron.feed
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCommand
 import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceReply
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.trading.request.topology.TradingServiceRole
 
 /** 한 연결 세대에서 확인한 구성과 계보를 기준으로 다음 읽기의 원본을 대조한다. */

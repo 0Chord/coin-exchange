@@ -1,4 +1,4 @@
-package com.exchange.core.order.market
+package com.exchange.core.market
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price

@@ -5,7 +5,7 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 
 /** 체결 한 건의 정산 계획을 계산한다. 잔고 반영과 저장은 호출부가 담당한다. */

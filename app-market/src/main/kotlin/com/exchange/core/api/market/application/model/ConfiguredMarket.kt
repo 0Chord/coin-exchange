@@ -7,14 +7,15 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.ListedMarket
+import com.exchange.core.market.MarketDefinition
 
 /** 노드 시작 전에 고정하는 개발 마켓의 자산·수량 단위·정책. 자금 상태는 담지 않는다. */
 data class ConfiguredMarket(
-    val market: MarketDefinition,
+    override val market: MarketDefinition,
     val feePolicySnapshot: TradingFeePolicySnapshot,
-    val quoteAssetScale: Int? = null,
-) {
+    override val quoteAssetScale: Int? = null,
+) : ListedMarket {
     init {
         require(quoteAssetScale == null || quoteAssetScale in 0..18)
         require(feePolicySnapshot.productType == FeeProductType.SPOT) { "개발 접수에는 현물 수수료 정책이 필요합니다" }

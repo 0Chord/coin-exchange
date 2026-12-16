@@ -5,11 +5,11 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementPlan
@@ -93,7 +93,7 @@ internal class SettlementValidation(
         validateReservation(market, next)
         require(next.remainingAmount.value == Math.subtractExact(reservation.remainingAmount.value, plan.reservedAmountToReduce.value))
         require(plan.feeAssetId == market.quoteAssetId)
-        require(plan.creditAssetId == market.settlementCreditAsset(reservation.side))
+        require(plan.creditAssetId == reservation.side.settlementCreditAsset(market))
         return next
     }
 

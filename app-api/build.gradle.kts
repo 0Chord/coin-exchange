@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":app-trading-history"))
     implementation(project(":domain-fee"))
     implementation(project(":domain-common"))
+    implementation(project(":domain-market"))
     implementation(project(":domain-order"))
     implementation(project(":domain-matching"))
     implementation(project(":domain-ledger"))

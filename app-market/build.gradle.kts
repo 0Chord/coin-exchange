@@ -8,7 +8,7 @@ dependencies {
 
     api(project(":domain-common"))
     api(project(":domain-fee"))
-    api(project(":domain-order"))
+    api(project(":domain-market"))
 
     implementation("tools.jackson.core:jackson-databind")
 

@@ -2,9 +2,9 @@ package com.exchange.core.matching.command
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 
