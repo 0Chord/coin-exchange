@@ -25,7 +25,7 @@
 | R1 / O1 처음 전송 | L=768 | 1 | 700 USDT | 300 USDT |
 | 같은 R1 / O1 재전송 | L=1184 | 처음의 1 | 700 USDT | 300 USDT |
 
-**클러스터 적용 위치 `position`**은 Aeron 입력 로그의 바이트 위치다. 각 노드가 어떤 입력까지 적용했는지 맞춰 볼 때 사용한다. 자금 준비와 거절도 입력이므로 위치는 전진할 수 있다. 연속된 입력이라고 1씩 늘어나는 번호는 아니다. 노드는 [현재 입력의 `cluster.logPosition()`과 처리 후 상태](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L284)를 함께 관찰로 남긴다.
+**클러스터 적용 위치 `position`**은 Aeron 입력 로그의 바이트 위치다. 각 노드가 어떤 입력까지 적용했는지 맞춰 볼 때 사용한다. 자금 준비와 거절도 입력이므로 위치는 전진할 수 있다. 연속된 입력이라고 1씩 늘어나는 번호는 아니다. 노드는 [현재 입력의 `cluster.logPosition()`과 처리 후 상태](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingHandler.kt#L115)를 함께 관찰로 남긴다.
 
 **주문 승인 순번 `sequence`**은 우리 도메인이 새 주문을 승인할 때 부여하는 `Long` 값이다. [새 승인 후보를 만들 때만 `lastSequence + 1`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L132)을 계산한다. 같은 요청의 재전송은 [저장된 첫 결과를 먼저 반환](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L71)하므로 이 계산에 다시 들어가지 않는다.
 
@@ -85,12 +85,12 @@ R1/O1과 R2/O1은 **서로 다른 요청으로 같은 주문을 제출한 것**�
 
 ## 주문 바이트가 돈 예약으로 이어지는 곳
 
-1. [개발 주문 프로그램](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt#L219)이 주문·마켓·정책·원장 ID·업무 시각을 명령에 담는다. 기존 Protobuf 변환기를 사용한다.
-2. Aeron이 전달한 바이트를 [기존 `onSessionMessage`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L171)가 읽어 주문 명령을 구분한다.
-3. [Adapter의 `admit`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L743)은 기존 요청인지 먼저 확인한다. 처음 보는 요청만 현재 노드의 마켓·수수료 설정과 맞는지 검사한다.
+1. [개발 주문 프로그램](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderCommand.kt#L36)이 주문·마켓·정책·원장 ID·업무 시각을 명령에 담는다. 기존 Protobuf 변환기를 사용한다.
+2. Aeron이 전달한 바이트를 [기존 `onSessionMessage`](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt#L108)가 읽어 주문 명령을 구분한다.
+3. [Adapter의 `admit`](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingHandler.kt#L183)은 기존 요청인지 먼저 확인한다. 처음 보는 요청만 현재 노드의 마켓·수수료 설정과 맞는지 검사한다.
 4. [상태 객체의 `admit`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L20)은 같은 사용자·요청 ID의 첫 결과가 있으면 주문 원본을 비교한다. 같으면 첫 결과, 다르면 내용 충돌이다.
 5. 새 요청이면 현재 잔고로 계산한다. 새 승인은 잔고·대기 주문·예약 원장·최초 결과를 함께 상태에 반영한다. 정상 거절은 돈을 바꾸지 않고 최초 거절만 기억한다.
-6. Adapter는 처리 후 불변 관찰을 남긴다. [기존 출력 코드](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingEvents.kt#L112)가 결과와 상태를 읽을 수 있는 형태로 펼친다. 리더는 작은 접수 응답을 전송하고, 팔로워도 같은 업무 처리를 적용한다.
+6. Adapter는 처리 후 불변 관찰을 남긴다. [기존 출력 코드](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/FundingResultFields.kt#L12)가 결과와 상태를 읽을 수 있는 형태로 펼친다. 리더는 작은 접수 응답을 전송하고, 팔로워도 같은 업무 처리를 적용한다.
 7. 테스트는 이번 전송의 응답과 세 노드 관찰을 각각 대조한다. 그 단계가 확인돼야 다음 입력을 보낸다.
 
 클라이언트가 응답을 받았다고 해서 테스트가 세 노드의 현재 상태를 모두 읽은 것은 아니다. 그래서 **응답 수신과 세 사본 대조를 따로 기다린다.** 이때 관찰을 기다리는 코드는 테스트 JVM에 있고, 업무 처리 callback에 테스트 대기나 파일 쓰기를 추가하지 않는다.
@@ -212,8 +212,8 @@ cursor는 수집 당시의 출력 개수를 남기는 진단값이다. cursor만
 
 | 분류 | 파일·심벌 | 이번에 맡은 일 |
 | --- | --- | --- |
-| 개발·검증 도구 | [`DevelopmentOrderClient.kt` · `runDevelopmentOrderClient`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt#L203) | 명령 끝의 선택 인자로 양수 Long 정책 버전을 받을 수 있게 한다. 생략하면 기존 버전 1을 쓴다. 노드 설정을 바꾸지 않는다. |
-| 테스트 | [`DevelopmentOrderClientTest.kt`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L189) | 선택 버전의 실제 전달, 잘못된 값의 전송 전 거절, 기본값 유지 확인 |
+| 개발·검증 도구 | [`DevelopmentOrderClient.kt` · `runDevelopmentOrderClient`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderClient.kt) | 명령 끝의 선택 인자로 양수 Long 정책 버전을 받을 수 있게 한다. 생략하면 기존 버전 1을 쓴다. 노드 설정을 바꾸지 않는다. |
+| 테스트 | [`DevelopmentOrderClientTest.kt`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L199) | 선택 버전의 실제 전달, 잘못된 값의 전송 전 거절, 기본값 유지 확인 |
 | 테스트 입력·정답 | [`OrderReplicationScenario.kt` · `OrderReplicationStep`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderReplicationScenario.kt#L263) | 기존 세 사례에 새 A/B/C 사례를 연결한다. 전송 단계 이름과 실제 요청·주문 ID를 분리한다. |
 | 테스트 입력·정답 | [`ReplayedOrderScenarios.kt`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/ReplayedOrderScenarios.kt#L4) | A/B/C의 15개 입력과 독립 기대값을 한 파일에 둔다. 기존 계산기나 실제 관찰로 정답을 만들지 않는다. |
 | 검사 도구 | [`OrderReplicationComparison.kt`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderReplicationComparison.kt#L7) | 이번 전송의 새 위치를 찾고, 이후에는 고정 위치로 결과·상태를 다시 대조한다. |
@@ -291,13 +291,13 @@ B-2와 B-4에는 각각 세 필드 변형을 적용한다. 응답의 최초 avai
 
 ## 옵션을 생략하면 기존 버전 1을 사용한다
 
-기존 [로컬 main 실행 테스트](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L61)는 버전 인자를 생략한다. 실제 자금 준비 후 주문을 보내고, 전송 수용 안내 뒤 결과 안내가 나오는지와 잔고·예약·원장을 확인한다. 이번에는 후보의 `scheduleVersion == 1L`도 확인한다.
+기존 [로컬 main 실행 테스트](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L71)는 버전 인자를 생략한다. 실제 자금 준비 후 주문을 보내고, 전송 수용 안내 뒤 결과 안내가 나오는지와 잔고·예약·원장을 확인한다. 이번에는 후보의 `scheduleVersion == 1L`도 확인한다.
 
-기존 [환경 설정 실행 테스트](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L131)도 버전을 생략한 승인·부족 거절을 보내고, 처음 승인된 후보의 버전 1을 확인한다. 별도 Driver를 닫아도 노드 Driver는 살아 있는지 확인하는 기존 검증은 유지한다.
+기존 [환경 설정 실행 테스트](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L141)도 버전을 생략한 승인·부족 거절을 보내고, 처음 승인된 후보의 버전 1을 확인한다. 별도 Driver를 닫아도 노드 Driver는 살아 있는지 확인하는 기존 검증은 유지한다.
 
 ## 새 옵션 2는 실제 엔진이 기억한 값도 2여야 한다
 
-[`선택 정책 버전은 로컬과 환경 주문에서 실제 접수 원본에 전달된다`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L190).
+[`선택 정책 버전은 로컬과 환경 주문에서 실제 접수 원본에 전달된다`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L200).
 
 - **Given:** 실제 개발 노드를 정책 버전 2로 띄우고 1,000 USDT를 준비한다.
 - **When:** 로컬 인자 형식과 `--cluster-env` 형식 각각에서 명령 끝에 `2`를 붙여 같은 조건의 주문을 보낸다. 각 반복은 새 노드를 사용한다.
@@ -312,11 +312,11 @@ B-2와 B-4에는 각각 세 필드 변형을 적용한다. 응답의 최초 avai
 
 ## 잘못된 옵션은 Driver를 만들기 전에 거절한다
 
-[`잘못된 선택 정책 버전은 Driver 생성과 전송 전에 거절한다`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L239).
+[`잘못된 선택 정책 버전은 Driver 생성과 전송 전에 거절한다`](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L249).
 
 - **Given:** 아래 네 잘못된 값과 두 명령 형식을 조합한다. 노드·Driver를 기동하지 않는다.
 - **When:** 주문 실행 함수에 잘못된 선택 버전을 전달한다.
-- **Then:** `IllegalArgumentException`, ‘수수료 정책 버전’ 오류 문구, 실행 루트 디렉터리가 생기지 않았음을 각각 확인한다. Driver 생성보다 앞선 [입력 검사 순서](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt#L211)도 코드에서 대조했다.
+- **Then:** `IllegalArgumentException`, ‘수수료 정책 버전’ 오류 문구, 실행 루트 디렉터리가 생기지 않았음을 각각 확인한다. Driver 생성보다 앞선 [입력 검사 순서](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderCommand.kt#L27)도 코드에서 대조했다.
 
 | 버전 입력 | 거절 이유 | 반복 명령 형식 |
 | --- | --- | --- |

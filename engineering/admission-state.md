@@ -31,7 +31,7 @@
 | [OrderAdmissionStateTest.kt](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L44) | 새 순수 도메인 테스트. 실제 계산기와 값 객체를 연결한다. 내부 한계·실패 상태는 테스트에서만 private 필드 접근으로 준비한다. |
 | [admission-state.md](admission-state.md) | 이 문서. 제품 실행에는 참여하지 않으며 소스와 테스트의 읽기 순서를 제공한다. |
 
-기존 협력자도 그대로 사용한다. [OrderAdmissionCalculator.calculate](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L31)는 입력 검증·예약 후보·정상 거절을 맡고, [OrderAdmissionCandidate](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCandidate.kt)는 원본·잔고·예약·원장을 연결한다. [Balance.reserve](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt#L14)는 불변 잔고 계산을, [LedgerTransaction](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransaction.kt#L18)은 자산별 분개 균형과 분개 목록 보호를 맡는다. 새 상태가 금액·수수료·사건 ID 공식을 다시 만들지 않는다.
+기존 협력자도 그대로 사용한다. [OrderAdmissionCalculator.calculate](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L32)는 입력 검증·예약 후보·정상 거절을 맡고, [OrderAdmissionCandidate](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCandidate.kt)는 원본·잔고·예약·원장을 연결한다. [Balance.reserve](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt#L14)는 불변 잔고 계산을, [LedgerTransaction](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransaction.kt#L18)은 자산별 분개 균형과 분개 목록 보호를 맡는다. 새 상태가 금액·수수료·사건 ID 공식을 다시 만들지 않는다.
 
 읽은 파일 내용의 SHA-256은 아래와 같다. 소스가 바뀌면 이 값과 줄 링크·설명을 다시 맞춰야 한다.
 
@@ -65,7 +65,7 @@
 
 **기대:** 설명할 예약이 없는 새 상태는 초기 hold=0에서 시작하며, 승인된 접수 한 건의 모든 업무 기록이 같은 원본을 가리켜야 한다.
 
-1. [생성자 초기화](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L67)는 입력 목록을 순회해 소유 map에 불변 Balance를 넣는다. 같은 사용자·자산 키가 두 번 있거나 초기 hold가 0이 아니면 `IllegalArgumentException`으로 객체 생성을 중단한다. 초기 available=0은 허용하며, 초기화가 자금을 지급하거나 OPENING 원장을 만들지는 않는다.
+1. [생성자 초기화](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionLedger.kt#L38)는 입력 목록을 순회해 소유 map에 불변 Balance를 넣는다. 같은 사용자·자산 키가 두 번 있거나 초기 hold가 0이 아니면 `IllegalArgumentException`으로 객체 생성을 중단한다. 초기 available=0은 허용하며, 초기화가 자금을 지급하거나 OPENING 원장을 만들지는 않는다.
 2. [접수 시작](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L20)에서 차단 여부를 확인하고, 승인된 `(marketId, orderId)`가 이미 있는지 확인한다. 업무 키에는 userId를 넣지 않는다.
 3. [잔고 선택과 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L117)은 BUY의 quote 또는 SELL의 base 잔고를 고른다. 없으면 판단에만 해당 자산의 사용 가능 금액 0·예약 금액 0인 임시 Balance를 쓴다. 실제 계산기는 기존 주문 조건·문맥을 먼저 검증한다.
 4. [반영 전 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L127)는 후보가 현재 잔고·주문·마켓·전체 정책에 연결되는지, 원장 거래 ID·사건 ID가 사용되지 않았는지 확인한다. `Math.addExact(lastSequence, 1)`로 다음 순번을 만든다. 이 단계까지 소유 업무 상태는 바뀌지 않는다.
@@ -104,7 +104,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 | 첫 변경 전 원장 ID·사건 ID 사용 이력 충돌 | `IllegalStateException` | 소유 업무 상태 보존. 차단되지 않는다. |
 | 첫 변경 전 다음 순번 범위 초과 | `ArithmeticException` | 순번을 되감지 않고 상태 보존. 차단되지 않는다. |
 | 첫 변경 뒤 반영 완료 전 실패 | 원래 던져진 예외 또는 `Error` | 승인 반환 없음. 차단 표시가 남아 후속 접수와 정상 조회를 막는다. 부분 변경의 롤백을 주장하지 않는다. |
-| 이미 차단된 객체를 접수·정상 조회에 재사용 | `IllegalStateException` | [checkUsable](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L420)에서 더 진행하지 않는다. `isBlocked` 진단은 가능하다. |
+| 이미 차단된 객체를 접수·정상 조회에 재사용 | `IllegalStateException` | [checkUsable](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L311)에서 더 진행하지 않는다. `isBlocked` 진단은 가능하다. |
 
 [주문을 반영하기 전에](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135) [TradingWriteGuard](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/execution/TradingWriteGuard.kt#L28)가 재진입을 막는다. 쓰기를 끝내면 다시 접수할 수 있다. 쓰기 중 예외가 발생하거나 소유자가 직접 차단을 요청하면, 이후 호출이 정상 반환하더라도 [같은 상태를 다시 사용할 수 없다](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L523).
 
@@ -117,13 +117,15 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 <details markdown="1">
 <summary><strong>전체 흐름 4 · 조회값·키·사건 ID를 보존한다</strong></summary>
 
-[snapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L162)은 잔고 목록·승인 대기 기록·마지막 승인 순번을 반환한다. [pendingOrders](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L173)는 한 마켓의 기록만 전체 순서에서 고른다. 둘 다 차단 여부를 먼저 확인한다.
+[snapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L102)은 잔고, 전체 마켓의 대기 주문을 승인 순번대로 모은 목록, 마지막 승인 순번, 요청과 잔고 준비 이력을 반환한다. [pendingOrders](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L113)는 마켓별 대기열에서 요청한 마켓의 주문만 읽는다. 둘 다 차단 여부를 먼저 확인한다.
 
-[immutableList](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L437)는 현재 목록을 복사한 뒤 수정 불가 목록으로 감싼다. 내부 map의 실시간 view를 내보내지 않으므로 이후 승인으로 예전 관찰값이 바뀌지 않는다. 후보·잔고·예약은 불변 값이고, 기존 원장도 분개 목록을 복사·보호한다.
+[`AdmissionOrderIndex`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionOrderIndex.kt)가 주문 원본과 현재 예약, 마켓별 대기열을 관리한다. [`AdmissionLedger`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionLedger.kt)는 잔고와 분개를 관리한다. 둘 다 목록을 반환할 때 값을 복사하고, 요청과 저장된 이력도 [immutableList](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L328)로 복사한다. 이후에 주문이 들어오더라도 앞서 반환한 목록은 바뀌지 않는다.
+
+이력 저장소를 사용하는 경우 [`AdmissionHistoryBuffer`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionHistoryBuffer.kt)는 저장이 끝났다고 확인된 순번까지 차례로 비운다. 주문이 아직 활성 상태라면 최초 승인 기록을 유지한다. 체결이나 취소로 종료된 주문도 종료 기록까지 저장된 뒤에야 인덱스에서 제거한다.
 
 `BalanceKey(userId, assetId)`와 `OrderKey(marketId, orderId)`는 각각 두 필드다. 문자열을 콜론으로 이어붙인 키가 아니다. 따라서 `(a:b, c)`와 `(a, b:c)`가 섞이지 않는다. 서로 다른 마켓의 같은 주문 ID는 별개지만 같은 마켓의 주문 ID는 사용자 변경으로 재사용할 수 없다.
 
-원장 거래 ID는 호출자가 명시한다. 사건 ID는 기존 계산기의 [reserveSourceId](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L269)가 마켓·주문의 UTF-8 바이트 길이와 원문을 SHA-256으로 만들어 `RESERVE:v1:` 뒤에 붙인다. 새 상태는 그 결과를 보존하고 사용 이력만 확인한다. 사건 ID는 75자로, 외부 거래 ID의 64 code point 제한을 다시 적용하지 않는다. 새로운 trim·정규화·사건 ID 공식을 넣지 않는다.
+원장 거래 ID는 호출자가 명시한다. 사건 ID는 기존 계산기의 [reserveSourceId](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L270)가 마켓·주문의 UTF-8 바이트 길이와 원문을 SHA-256으로 만들어 `RESERVE:v1:` 뒤에 붙인다. 새 상태는 그 결과를 보존하고 사용 이력만 확인한다. 사건 ID는 75자로, 외부 거래 ID의 64 code point 제한을 다시 적용하지 않는다. 새로운 trim·정규화·사건 ID 공식을 넣지 않는다.
 
 **연결 테스트:** 08 사건 ID 구별과 길이, 15 목록 소유권·이전 관찰값, 18 마켓별 순서, 19 콜론 키 구별.
 
@@ -382,7 +384,7 @@ BUY는 기존 최대 maker/taker 요율의 수수료까지 quote 자산에 예�
 - **When 1 / Then 1:** 첫 주문은 정확히 `Long.MAX_VALUE` 순번으로 승인된다.
 - **When 2 / Then 2:** 그다음 신규 주문은 `ArithmeticException`이다. 직전 전체 관찰값은 같고 차단되지 않는다.
 
-**근거:** [내부 한계값 준비와 실제 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L383), [필드 접근 helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/AdmissionBookTestAccess.kt#L13). 실제로 최대 건수까지 주문을 실행한 성능 시험이 아니다. 제품의 공개 순번 setter도 아니다.
+**근거:** [내부 한계값 준비와 실제 assertion](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionStateTest.kt#L383), [필드 접근 helper](../domain-trading/src/test/kotlin/com/exchange/core/trading/AdmissionBookTestAccess.kt#L18). 실제로 최대 건수까지 주문을 실행한 성능 시험이 아니다. 제품의 공개 순번 setter도 아니다.
 
 </details>
 

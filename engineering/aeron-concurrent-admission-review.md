@@ -146,7 +146,7 @@ B가 먼저면 같은 규칙으로 B가 500을 예약하고 A가 거절된다. B
 
 실제 코어 오류는 기존 서비스의 치명 오류 경로와 원래 예외를 유지한다. 수집 래퍼는 `finally`에서 그 오류 관찰을 별도 슬롯에 보존하므로 큐가 가득 찼어도 원인을 잃지 않는다. 잘못된 메시지 관찰도 다음 정상 관찰과 함께 보존한다.
 
-코드: [FundingVerificationCollector.decorate()/drainObservations()와 테스트 노드 main](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundingVerificationNode.kt), [일반 어댑터의 최신 observation](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt), [일반 노드 실행](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt).
+코드: [FundingVerificationCollector.decorate()/drainObservations()와 테스트 노드 main](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundingVerificationNode.kt), [일반 어댑터의 최신 observation](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt), [일반 노드 실행](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt).
 
 ### 실패를 처리한 척하고 통과시키지 않는다
 

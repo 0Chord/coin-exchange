@@ -56,7 +56,7 @@ R1/O1 뒤에는 사용 가능 700·예약 300이다. 새 R2/O2가 800을 요구�
 
 ### 기존 코어는 어디서 호출되나
 
-변경하지 않은 [DevelopmentFundingAdapter.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt)의 `onSessionMessage`가 확정 입력을 해석하고 기존 `OrderAdmissionState.admit` 또는 `prepareDevelopmentBalance`를 호출한다. 서비스 스레드가 만든 Snapshot·결과·적용 위치를 묶은 후 응답 전달을 시도한다. 아래는 현재 파일 133–144줄의 원문이다.
+변경하지 않은 [DevelopmentFundingAdapter.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt)의 `onSessionMessage`가 확정 입력을 해석하고 기존 `OrderAdmissionState.admit` 또는 `prepareDevelopmentBalance`를 호출한다. 서비스 스레드가 만든 Snapshot·결과·적용 위치를 묶은 후 응답 전달을 시도한다. 아래는 현재 파일 133–144줄의 원문이다.
 
 ```kotlin
             val applied =
@@ -77,13 +77,13 @@ R1/O1 뒤에는 사용 가능 700·예약 300이다. 새 R2/O2가 800을 요구�
 
 ### 별도 주문 클라이언트가 갖추는 것
 
-[DevelopmentOrderClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt)의 `runDevelopmentOrderClient`는 `--cluster-env`일 때 공통 환경 설정으로 입력을 만들고 자기 MediaDriver를 소유한다. 모든 멤버의 ingress를 연결 후보로 주며, 응답 주소는 노드 주소가 아닌 client 자신의 광고 주소다. 응답은 U1/R1/BTC-USDT/O1 네 식별자가 현재 입력과 맞아야 수용한다.
+[DevelopmentOrderClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderClient.kt)의 `runDevelopmentOrderClient`는 `--cluster-env`일 때 공통 환경 설정으로 입력을 만들고 자기 MediaDriver를 소유한다. 모든 멤버의 ingress를 연결 후보로 주며, 응답 주소는 노드 주소가 아닌 client 자신의 광고 주소다. 응답은 U1/R1/BTC-USDT/O1 네 식별자가 현재 입력과 맞아야 수용한다.
 
 `TRANSPORT_ACCEPTED`, `RESULT_RECEIVED`, `UNCONFIRMED`를 구조화해 출력한다. 결과 미확인은 돈이 반영되지 않았다는 판단이 아니다. 기존 로컬 인자 실행은 노드 Driver를 사용하고, 환경 실행에서 만든 Driver만 `finally`에서 닫는다. 업무 wire 종류와 작은 응답 payload는 기존 것을 사용한다.
 
 ### 이번 출력은 무엇을 펼치나
 
-[DevelopmentFundingEvents.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingEvents.kt)의 `fundingAppliedFields`는 기존 FUNDING 필드를 유지하고 ORDER 입력 종류와 사용자·요청·주문·마켓을 추가한다. `admissionResultFields`는 작은 승인/거절 응답만 펼친다.
+[FundingEventLog.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/FundingEventLog.kt)의 `fundingAppliedFields`는 기존 FUNDING 필드를 유지하고 ORDER 입력 종류와 사용자·요청·주문·마켓을 추가한다. `admissionResultFields`는 작은 승인/거절 응답만 펼친다.
 
 `admissionStateFields`는 실제 대기 순서의 `pendingOrders`, 요청 원본과 최초 결과의 `requests`, 준비 전표와 승인 후보의 실제 RESERVE를 모은 `transactions`를 출력한다. 후보에는 이전/이후 Balance·주문 8필드·마켓 4필드·수수료 정책 전체·전체 예약·RESERVE를 담는다. 요청과 전표 시각은 문자열·epochSecond·nano로 남긴다. 일반 클래스의 객체 주소나 Snapshot 전체 `equals`에 의존하지 않는다.
 
@@ -112,8 +112,8 @@ R1/O1 뒤에는 사용 가능 700·예약 300이다. 새 R2/O2가 800을 요구�
 
 | 파일 | 역할 | 연결되는 흐름 |
 | --- | --- | --- |
-| [DevelopmentOrderClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt) | 개발 실행 도구. 컨테이너에서 실제 사용하는 main·연결·자원 소유 | 세 사례의 주문 송수신과 결과 미확인 |
-| [DevelopmentFundingEvents.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingEvents.kt) | 개발 실행 도구의 환경 설정·관찰 출력 | 작은 응답과 전체 업무 관찰의 구분 |
+| [DevelopmentOrderClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderClient.kt) | 개발 실행 도구. 컨테이너에서 실제 사용하는 main·연결·자원 소유 | 세 사례의 주문 송수신과 결과 미확인 |
+| [FundingEventLog.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/FundingEventLog.kt) | 개발 실행 도구의 환경 설정·관찰 출력 | 작은 응답과 전체 업무 관찰의 구분 |
 | [DockerFundingReplicationTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt) | 실제 Docker 테스트와 재사용 실행기 | 기존 P1 검사, 새 사례·단계·client·수집·종료 |
 | [DockerOrderReplicationTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerOrderReplicationTest.kt) | 실제 Docker 테스트 | 이미지 하나를 공유하는 세 독립 클러스터 실행 |
 | [OrderReplicationComparison.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderReplicationComparison.kt) | 테스트 도구. 출력 대조기 | 새 동일 L·응답·독립 기대값·오류 보존 |

@@ -95,7 +95,7 @@ R1 재전송은 응답만 같다고 새 처리가 끝난 것으로 보지 않는
 | 업무 해석 실패 앞뒤의 차이 | 정상 세 입력의 완전한 읽기 모델 준비 → 둘째 본문을 미지원 업무 종류/손상 Protobuf로 바꾸고, 첫째·셋째 기대 값도 변경 | 불일치이며 첫째·셋째 필드 차이, 둘째 바이트 차이·해석 실패 이유 네 가지를 모두 보존. 중간 오류로 뒤 입력을 생략하지 않음 |
 | 동일 바이트의 해석 실패와 뒤의 차이 | 첫째 입력의 기대/실제 바이트를 동일한 미지원 종류/손상 본문으로 변경 → 이후 셋째 기대 금액만 추가 변경 | 처음은 해석 실패 한 이유와 검증 불가. 이후에는 셋째 차이도 찾아 불일치로 판정하고 두 이유를 보존 |
 
-근거 파일: [RecordedClusterFrameParserTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedClusterFrameParserTest.kt), [RecordedArchiveReaderTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedArchiveReaderTest.kt).
+근거 파일: [RecordedClusterFrameParserTest.kt](../app-trading-engine/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedClusterFrameParserTest.kt), [RecordedArchiveReaderTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedArchiveReaderTest.kt).
 
 마지막 두 사례는 [RecordedInputComparisonTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedInputComparisonTest.kt)의 비교기 단위 검사다. 기존 코덱으로 정상 본문을 만들고 기대 필드 값은 리터럴로 준비한다. 미지원 업무 종류와 금지된 Protobuf tag 0을 각각 반복한다. 읽기 완료 모델의 본문만 통제하며, 실제 디스크 손상을 만들거나 돈을 다시 적용하지 않는다.
 
@@ -108,10 +108,10 @@ R1 재전송은 응답만 같다고 새 처리가 끝난 것으로 보지 않는
 
 | 성격 | 파일과 책임 |
 | --- | --- |
-| 기존 개발 실행 코드의 작은 보완 | [자금 Client](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClient.kt)·[주문 Client](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt): 양수 offer 때 원본 바이트 복사본·전송 위치를 선택적으로 관찰. 관찰자가 없으면 복사하지 않음 |
-| 기존 개발 노드의 작은 보완 | [Node](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt): 실제 로그 stream과 Aeron이 적용하는 기본 channel을 내부 getter로 제공. 실행 설정을 바꾸지 않음 |
+| 기존 개발 실행 코드의 작은 보완 | [자금 Client](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentFundingClient.kt)·[주문 Client](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderClient.kt): 양수 offer 때 원본 바이트 복사본·전송 위치를 선택적으로 관찰. 관찰자가 없으면 복사하지 않음 |
+| 기존 개발 노드의 작은 보완 | [Node](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt): 실제 로그 stream과 Aeron이 적용하는 기본 channel을 내부 getter로 제공. 실행 설정을 바꾸지 않음 |
 | 테스트 도구 | [RecordedArchiveReader](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedArchiveReader.kt): 활성 기록과 descriptor/counter 대조 → 유한 구간 읽기 → L 완료 확인 → 자신의 구독/replay 정리 |
-| 테스트 도구 | [RecordedClusterFrameParser](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedClusterFrameParser.kt): 조각 합치기, Cluster wrapper/제어 이벤트 구분, 원본 frame 추출 |
+| 테스트 도구 | [RecordedClusterFrameParser](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/recording/RecordedClusterFrameParser.kt): 조각 합치기, Cluster wrapper/제어 이벤트 구분, 원본 frame 추출 |
 | 테스트 도구 | [RecordedInputComparison](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/RecordedInputComparison.kt): 완전한 읽기와 기대 입력을 대조해 일치·불일치·검증 불가로 구분 |
 | 테스트 | 위의 실물 8개와 경계 17개 테스트. 새 돈 계산기·업무 상태·원장 생성 규칙은 추가하지 않음 |
 | 문서 | 합의한 상세 명세와 이 구현/테스트 설명 |

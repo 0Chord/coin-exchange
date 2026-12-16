@@ -55,7 +55,7 @@
 <details markdown="1">
 <summary>현재 코드 근거와 호출·테스트 수정 대상</summary>
 
-이동한 선언은 [매칭 Store](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventStore.kt), [Publisher](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventPublisher.kt), [Jpa Store](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt), [JPA Entity](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventEntity.kt), [Repository](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventRepository.kt), [Postgres 잔고](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt), [예약](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt), [원장](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt)에 있다.
+이동한 선언은 [매칭 Store](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventStore.kt), [Publisher](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventPublisher.kt), [Jpa Store](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt), [JPA Entity](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventEntity.kt), [Repository](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventRepository.kt), [Postgres 잔고](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt), [예약](../app-order/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt), [원장](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt)에 있다.
 
 - `MatchingCoordinator`와 `MatchingConfig`·`MatchingPersistenceConfig`·`LedgerPersistenceConfig`는 import/타입 연결을 함께 수정한다. Bean 메서드 이름·조건·종료 설정은 유지한다. `OrderApplicationConfig`의 업무 연결 구조는 유지한다.
 - 저장 구현 테스트 3개, 매칭 persistence 테스트 4개는 대상의 새 폴더를 따라 이동한다. Coordinator 실패 테스트·HTTP 테스트 등 다른 호출 테스트는 필요한 import만 갱신한다.
@@ -87,7 +87,7 @@
 
 `OrderApplicationConfig`의 마켓·수수료 정책 공급, `MatchingConfig`의 실행기 `destroyMethod="close"`, config 메서드와 Bean 이름을 유지한다. 업무 객체는 수동으로 `new`한 Store 대신 주입받은 계약을 사용하며, 실제 통합 검사에서는 트랜잭션 프록시 Bean을 거쳐 호출한다.
 
-근거: [MatchingConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt), [MatchingPersistenceConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingPersistenceConfig.kt), [LedgerPersistenceConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt), [Coordinator](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt).
+근거: [MatchingConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt), [MatchingPersistenceConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingPersistenceConfig.kt), [LedgerPersistenceConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt), [Coordinator](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt).
 
 ### 실패해도 새 보장을 만들지 않는 경계
 

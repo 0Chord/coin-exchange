@@ -24,7 +24,7 @@
 
 - [`OpeningBalance`](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/opening/OpeningBalance.kt)는 준비 ID·사용자·자산·양수 금액을 검증하고, OPENING 분개와 이력 없는 영 잔고의 개시 조건을 제공한다. [`OpeningBalanceResult`](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/opening/OpeningBalanceResult.kt)는 최초 지급 결과를 보존한다.
 - [`OrderAdmissionState`](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/OrderAdmissionState.kt)는 현재 사용자·자산 잔고, 예약 근거·대기 주문, 원장 ID 사용 이력과 요청 최초 결과를 소유한다. 생성자 초기 잔고는 있지만 명시적인 개발 자금 준비 입구는 없다.
-- [`PostgresDevelopmentBalanceStore`](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt)는 DB 트랜잭션과 행 잠금을 사용하며 ID·현재 시각을 내부에서 만든다. 이 저장 구현을 메모리 엔진에 연결하지 않는다.
+- [`PostgresDevelopmentBalanceStore`](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt)는 DB 트랜잭션과 행 잠금을 사용하며 ID·현재 시각을 내부에서 만든다. 이 저장 구현을 메모리 엔진에 연결하지 않는다.
 - [#88](https://github.com/0Chord/coin-exchange/issues/88)은 자금이 같은 실행 경로의 확정 입력으로 준비될 것을 요구한다. 이번 순수 코어 선행만 완료했다고 실제 전송·확정 기록까지 준비됐다고 표시하지 않는다.
 
 ## 책임·배치 제안

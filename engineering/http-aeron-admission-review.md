@@ -154,7 +154,7 @@ BTC 수량 단위가 scale 8이면 `quantity=100000000`은 BTC 1개다. `price`�
 
 ## 짧은 경계 검사: 기다리는 요청을 어떻게 보호하나
 
-[AeronOrderGatewayTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AeronOrderGatewayTest.kt)는 transport만 대역으로 바꾼다. 실제 gateway 소유 스레드와 실제 시간 제한은 실행한다. 따라서 실제 UDP 성능·복제 보장의 근거로 쓰지 않는다.
+[AeronOrderGatewayTest](../app-trading-gateway/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AeronOrderGatewayTest.kt)는 transport만 대역으로 바꾼다. 실제 gateway 소유 스레드와 실제 시간 제한은 실행한다. 따라서 실제 UDP 성능·복제 보장의 근거로 쓰지 않는다.
 
 | 준비 → 실행 | 실제 확인 |
 | --- | --- |

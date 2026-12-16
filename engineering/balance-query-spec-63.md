@@ -109,8 +109,8 @@ cd /Users/0chord/Desktop/exchange-core
 
 ## 구현 및 실행 결과
 
-- `c90a64d`에서 시작한 `feat/balance-query/63`에 구현했다. 검토한 코드·테스트 트리는 `19eb8fc48891ee127e37de255dd8aaf79db46b50`이다. [HTTP 진입점](../app-api/src/main/kotlin/com/exchange/core/api/trading/api/BalanceQueryController.kt#L18) · [WAS 반영 작업](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/ArchiveOrderQueryFeedWorker.kt#L266) · [잔고 쓰기 트랜잭션](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresBalanceProjection.kt#L76)
-- 실제 자금 1노드·매칭 1노드, WAS와 PostgreSQL에서 지급 → 미체결 매수 → 취소·반환을 확인했다. 이어 같은 취소 재전송, WAS 재시작 전후, 반영 지연의 202, 실제 PostgreSQL 중단과 복구를 확인했다. 잔고 테이블 쓰기만 실패하게 만든 뒤 잔고 GET은 503을 반환했고, 후속 주문 조회와 원장 순번은 진행했다. 시험용 WAS의 커넥션 획득 제한을 1.5초로 맞춰 실제 DB 중단 중 연결 실패 응답을 확인했다. [HTTP 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L136)
+- `c90a64d`에서 시작한 `feat/balance-query/63`에 구현했다. 검토한 코드·테스트 트리는 `19eb8fc48891ee127e37de255dd8aaf79db46b50`이다. [HTTP 진입점](../app-api/src/main/kotlin/com/exchange/core/api/trading/api/query/BalanceQueryController.kt#L17) · [WAS 반영 작업](../app-trading-feed/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/feed/archive/ArchiveOrderQueryFeedWorker.kt#L192) · [잔고 쓰기 트랜잭션](../app-trading-projection/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresBalanceProjection.kt#L79)
+- 실제 자금 1노드·매칭 1노드, WAS와 PostgreSQL에서 지급 → 미체결 매수 → 취소·반환을 확인했다. 이어 같은 취소 재전송, WAS 재시작 전후, 반영 지연의 202, 실제 PostgreSQL 중단과 복구를 확인했다. 잔고 테이블 쓰기만 실패하게 만든 뒤 잔고 GET은 503을 반환했고, 후속 주문 조회와 원장 순번은 진행했다. 시험용 WAS의 커넥션 획득 제한을 1.5초로 맞춰 실제 DB 중단 중 연결 실패 응답을 확인했다. [HTTP 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L164)
 - 관련 API 107건과 아키텍처 386건이 통과했다. 건너뜀은 0건이다. CI 테스트 분류 검사, 필수 운영 구조 검사와 `ktlintCheck`도 통과했다. 전체 회귀 뒤 시험용 DB 대기 설정만 변경하고 해당 HTTP 시험과 분류·스타일 검사를 다시 실행했다.
 - 작성 대화를 상속하지 않은 검토에서 HTTP 경계 타입, V17 검증 기준, 기존 사용자 식별자 호환, HTTP 오류 분기, 기존 상대 자산 보존을 점검했다. 지적을 수정하고 최종 코드와 시험 변경을 재검토했다. 검토 범위에서 확인된 미해결 결함은 없다.
 
@@ -125,7 +125,7 @@ PR 최초 커밋 `49e03a0`의 운영 소스에 있는 UseCase 9개는 모두 구
 
 이번 변경은 #63의 Controller가 `BalanceQueryUseCase` 인터페이스에 의존하도록 조립하고, 잔고를 읽고 쓰는 Spring 빈의 메서드에 선언적 트랜잭션을 적용한다. 구조 검사는 같은 모듈·패키지에서 계약을 직접 구현하는 구체 `UseCaseImpl`이 있을 때 그 인터페이스를 진입점으로 인식한다.
 
-선언적 트랜잭션 전환 후 API 108건, 구조 검사 388건이 실패·건너뜀 없이 통과했다. CI 테스트 분류, 필수 P01~P09, ktlint 검사도 통과했다. PostgreSQL 시험에서는 바깥 읽기 트랜잭션이 이전 시점을 유지하는 동안 새 쓰기가 독립 커밋되고, 바깥 트랜잭션을 롤백한 뒤에도 확인 순번과 잔고가 유지됨을 대조했다. 별도 컨텍스트의 코드 리뷰에서 위반을 확인하지 못했다. [독립 커밋 PostgreSQL 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt#L1116)
+선언적 트랜잭션 전환 후 API 108건, 구조 검사 388건이 실패·건너뜀 없이 통과했다. CI 테스트 분류, 필수 P01~P09, ktlint 검사도 통과했다. PostgreSQL 시험에서는 바깥 읽기 트랜잭션이 이전 시점을 유지하는 동안 새 쓰기가 독립 커밋되고, 바깥 트랜잭션을 롤백한 뒤에도 확인 순번과 잔고가 유지됨을 대조했다. 별도 컨텍스트의 코드 리뷰에서 위반을 확인하지 못했다. [독립 커밋 PostgreSQL 시험](../app-trading-projection/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt#L1188)
 
 ## 후속 명세 · 부분 체결과 잔량 반환의 잔고 HTTP 검증
 
@@ -178,7 +178,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 실행 결과 · 2026-11-25
 
-- `main` `c92c1f7`에서 만든 `feature/phase-3/integration`을 기준으로 `test/balance-query-lifecycle/63`의 변경을 검증했다. [새 HTTP 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L195)
+- `main` `c92c1f7`에서 만든 `feature/phase-3/integration`을 기준으로 `test/balance-query-lifecycle/63`의 변경을 검증했다. [새 HTTP 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L223)
 - 실제 WAS·Aeron·PostgreSQL로 새 시험 1건이 통과했다. 매수자 700/300 → 700/200 → 900/0, 매도자 BTC 2/1 → 2/0과 USDT 100/0을 확인했다. 같은 토큰으로 취소를 재전송하고 WAS를 재시작한 뒤에도 최종 잔고 네 행, 원장 6개 묶음, 잔고 반영 순번 6이 일치했다.
 - 회귀는 `SplitFundsTradingHttpTest` 31건, `PostgresOrderQueryFeedStoreTest` 34건, 아키텍처 388건이 실패·오류·건너뜀 없이 통과했다. 필수 운영 검사 P01~P09와 CI 테스트 분류도 통과했다. 새 사례가 포함된 클래스는 `general` 그룹이다.
 - 첫 스타일 검사에서 원장 JSON을 읽는 줄이 140자를 초과했다. JSON 값 조회와 변환을 두 줄로 분리했다. 수정 뒤 `-PciTestGroup=general`로 새 사례 1건과 `:app-api:verifyCiTestPartition`, `:app-api:ktlintCheck`를 다시 실행해 모두 통과했다.

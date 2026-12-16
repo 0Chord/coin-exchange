@@ -1743,11 +1743,11 @@ HTTP 취소 → 매칭 엔진에서 주문 제거 → 취소 이벤트 저장 �
 | 파일 | 종류·연결된 흐름 |
 | --- | --- |
 | [OrderReservation.kt](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt) | 제품의 순수 도메인: 반환액 보관·불변 전이 |
-| [LedgerTransactionStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/application/port/LedgerTransactionStore.kt) | 제품의 순수 포트: 원장 조회 계약 |
-| [OrderReservationReleaseService.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 제품: 최초 반환·반복 대조·트랜잭션 |
-| [PostgresOrderReservationStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt) | 제품 SQL: 새 필드 insert/select/update |
-| [PostgresLedgerTransactionStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt) | 제품 SQL: 원본 ID의 헤더·항목 한 번 조회 |
-| [LedgerPersistenceConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt) | 제품 조립: 기존 원장 Bean을 해제 서비스에 연결 |
+| [LedgerTransactionStore.kt](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/application/port/LedgerTransactionStore.kt) | 제품의 순수 포트: 원장 조회 계약 |
+| [OrderReservationReleaseService.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 제품: 최초 반환·반복 대조·트랜잭션 |
+| [PostgresOrderReservationStore.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt) | 제품 SQL: 새 필드 insert/select/update |
+| [PostgresLedgerTransactionStore.kt](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt) | 제품 SQL: 원본 ID의 헤더·항목 한 번 조회 |
+| [LedgerPersistenceConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt) | 제품 조립: 기존 원장 Bean을 해제 서비스에 연결 |
 | [V8 migration](../app-api/src/main/resources/db/migration/V8__add_order_reservation_released_amount.sql) | DB 변경: nullable 필드·범위 CHECK·기존 행 보존 |
 | 7개 변경 테스트 파일 | 테스트: 위 Given·When·Then과 실제 assertion 연결 |
 | cancellation-ledger-spec.md / review.md | 명세·학습 설명. 제품 실행 코드가 아님 |

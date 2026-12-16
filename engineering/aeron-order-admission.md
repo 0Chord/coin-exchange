@@ -18,10 +18,10 @@
 <details markdown="1">
 <summary>1. 어느 코드가 무엇을 하는가</summary>
 
-1. [DevelopmentOrderClient.main](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClient.kt)은 입력한 주문을 기존 Protobuf 바이트로 만들고 Aeron에 보낸다. 양수 offer는 전송 수용이며 아직 접수 승인이 아니다.
-2. 기존 [DevelopmentFundingNode](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt)가 만든 **한 개**의 OrderAdmissionState를 그대로 사용한다. 설정에는 고정 마켓과 수수료 정책을 추가했다.
-3. [DevelopmentFundingAdapter.onSessionMessage](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt)가 정확한 바이트 구간을 읽고 자금 준비와 주문 명령을 구분한다. 정상 주문을 미지원 메시지로 버리던 곳이 바뀌었다.
-4. 주문 분기는 [OrderAdmissionState.hasRequest](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L78)로 기존 요청 여부를 확인한다. 차단된 객체이면 이 조회도 실패한다. 기존 키는 기존 admit이 최초 결과·내용 충돌을 판단하고, 신규 키만 고정 설정을 검사한다.
+1. [DevelopmentOrderClient.main](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentOrderClient.kt)은 입력한 주문을 기존 Protobuf 바이트로 만들고 Aeron에 보낸다. 양수 offer는 전송 수용이며 아직 접수 승인이 아니다.
+2. 기존 [DevelopmentFundingNode](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt)가 만든 **한 개**의 OrderAdmissionState를 그대로 사용한다. 설정에는 고정 마켓과 수수료 정책을 추가했다.
+3. [DevelopmentFundingAdapter.onSessionMessage](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt)가 정확한 바이트 구간을 읽고 자금 준비와 주문 명령을 구분한다. 정상 주문을 미지원 메시지로 버리던 곳이 바뀌었다.
+4. 주문 분기는 [OrderAdmissionState.hasRequest](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L51)로 기존 요청 여부를 확인한다. 차단된 객체이면 이 조회도 실패한다. 기존 키는 기존 admit이 최초 결과·내용 충돌을 판단하고, 신규 키만 고정 설정을 검사한다.
 5. 설정이 맞으면 기존 admit이 최신 잔고에서 계산하고, 예약·대기·RESERVE·최초 결과를 기억한다. 응답 사유 변환과 전달은 app-api가 맡는다.
 6. 서비스는 완성된 상태 사본과 결과를 관찰값으로 공개한 뒤 응답한다. 외부 스레드는 그 사본을 읽고 가변 엔진을 직접 만지지 않는다.
 7. 클라이언트는 사용자·요청·마켓·주문 네 식별자를 대조한 뒤 접수 결과를 표시한다. 결과를 못 받으면 같은 사용자·요청 ID·원본으로 재확인하도록 안내한다.
@@ -112,7 +112,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 단일 개발 노드의 실제 통신과 메모리 상태를 읽는다. 실제 체결·정산, DB 반영, Archive 원문이나 재시작 후 복구는 확인하지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:42](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L42)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:50](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L50)
 
 </details>
 
@@ -127,7 +127,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 읽을 수 있는 문맥을 한 필드씩 바꾼 순차 재전송이다. 주문 원본 자체의 변경이나 여러 문맥을 동시에 바꾸는 모든 조합, 손상된 바이트, 병렬 요청은 이 사례의 대상이 아니다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:82](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L82)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:90](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L90)
 
 </details>
 
@@ -142,7 +142,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 같은 실행에서 잔고가 생긴 뒤에도 최초 거절이 유지되는지 확인한다. 재시작 후 이력을 복구하거나, 같은 요청을 여러 클라이언트가 동시에 보내는 상황은 다루지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:114](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L114)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:122](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L122)
 
 </details>
 
@@ -157,7 +157,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 각 필드를 하나씩 바꾸는 10종을 검사하며 모든 다중 필드 조합을 검사하지 않는다. 주문 marketId가 잘못된 경우에는 수정 과정에서 원본의 그 값도 바로잡는다. 자동 생성된 파라미터 테스트 10개가 아니라 한 테스트 안의 10회 반복이다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:160](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L160)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:168](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L168)
 
 </details>
 
@@ -172,7 +172,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 기존 요청의 원본 변경은 가격 한 필드로 확인한다. 원본의 다른 필드별 변경은 이 사례에서 모두 반복하지 않으며, 동시 접수나 마켓이 다른 주문 중복은 다루지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:206](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L206)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:214](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L214)
 
 </details>
 
@@ -187,7 +187,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 첫 거절 뒤 다음 정상 주문을 계속 처리하는 흐름이다. 이 거절의 재전송이나 다른 종류의 정상 거절, 병렬 주문 사이의 잔고 경합은 여기서 확인하지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:250](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L250)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:258](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L258)
 
 </details>
 
@@ -202,7 +202,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 요청 키가 사용자별로 나뉘는 사례이며 주문 ID는 O1과 O2로 다르게 쓴다. 서로 다른 사용자가 같은 마켓·주문 ID를 동시에 사용할 수 있다는 뜻은 아니다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:276](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L276)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:284](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L284)
 
 </details>
 
@@ -217,7 +217,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 형식상 전송할 수 있지만 업무 규칙에는 맞지 않는 빈 요청 ID와 65자 주문 ID를 사용한다. 잘못된 UTF-8·잘린 프레임처럼 코덱에서 먼저 거절하는 입력이나 모든 식별자 오류 조합을 다루지는 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:302](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L302)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:310](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L310)
 
 </details>
 
@@ -232,7 +232,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 한 가지 비영점 요율 조합의 전달과 고정 금액을 확인한다. 실제 체결의 maker/taker 판정이나 체결 수수료 차감, 모든 반올림 경계를 검사하지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:340](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L340)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:348](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L348)
 
 </details>
 
@@ -247,7 +247,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 매도 접수 시 BTC만 예약하는 범위를 확인한다. 매칭 이후 USDT 수취·매도 체결 수수료 공제·정산은 실행하지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:371](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L371)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:379](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L379)
 
 </details>
 
@@ -262,7 +262,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 통제하는 지점은 클라이언트가 수신 결과를 받아들이는 함수 하나다. 실제 UDP 패킷 손실·네트워크 단절·리더 종료를 주입한 검사는 아니며, 250ms를 운영 지연 보장으로 측정하지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:408](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L408)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:416](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L416)
 
 </details>
 
@@ -277,7 +277,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 잘림 한 종류와 미지원 명령 종류 한 가지를 실제 ingress에 넣는다. 모든 Protobuf 손상 조합이나 손상된 응답은 확인하지 않으며, 잘못된 바이트 전송에는 제품 클라이언트 대신 테스트의 raw 전송 함수를 쓴다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:438](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L438)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:446](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L446)
 
 </details>
 
@@ -292,7 +292,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 독립된 두 단일 노드를 순차 실행해 같은 입력의 결과를 비교한다. 하나의 클러스터에 속한 사본 복제·합의·리더 선출·장애 전환·Archive 재생을 검사하지 않으며, 로컬 전송 진단이나 Aeron 로그 위치를 서로 비교하지 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:468](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L468)
+[실제 검증문 보기 · DevelopmentOrderNodeTest.kt:476](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L476)
 
 </details>
 
@@ -312,7 +312,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** main과 정상 결과의 경로는 실제 노드·통신·코어를 사용하도록 작성된 테스트다. 이 메서드는 원장 두 분개의 계정·방향·거래 종류까지 직접 비교하지는 않는다.
 
-[실제 검증문 보기 · DevelopmentOrderClientTest.kt:56](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L56)
+[실제 검증문 보기 · DevelopmentOrderClientTest.kt:66](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L66)
 
 </details>
 
@@ -327,7 +327,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 정상 8개 주문과 올바른 응답은 실제 통신·코어 경로다. 잘못된 바이트는 수신 파서 경계에 직접 주입했으며 실제 서버가 손상 응답을 보냈거나 네트워크가 변조했다는 시험은 아니다. 반복 8개는 한 @Test 안의 사례이며 독립 JUnit 테스트 8개가 아니다. 실행 결과는 이번 설명에서 판단하지 않았다.
 
-[실제 검증문 보기 · DevelopmentOrderClientTest.kt:125](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L125)
+[실제 검증문 보기 · DevelopmentOrderClientTest.kt:135](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L135)
 
 </details>
 
@@ -342,7 +342,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 희귀 전송 반환값 처리만 통제한 클라이언트 검사다. 실제 네트워크 장애·노드 접수·금전 상태를 검증하지 않는다. 세 반복을 테스트 정의 3개로 세지 않으며 실행 통과 여부도 여기서 추정하지 않았다.
 
-[실제 검증문 보기 · DevelopmentOrderClientTest.kt:201](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L201)
+[실제 검증문 보기 · DevelopmentOrderClientTest.kt:211](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L211)
 
 </details>
 
@@ -357,7 +357,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** conductor 오류 통지의 소비와 표시만 통제한다. transportAccepted=true도 업무 승인을 뜻하지 않으며, 실제 네트워크 단절이나 노드 상태는 확인하지 않는다. 두 반복은 한 @Test의 입력이고 이번 설명에서 실행 판정을 하지 않았다.
 
-[실제 검증문 보기 · DevelopmentOrderClientTest.kt:229](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L229)
+[실제 검증문 보기 · DevelopmentOrderClientTest.kt:239](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L239)
 
 </details>
 
@@ -372,7 +372,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 클라이언트의 전송 예외 변환과 대기 상태 정리 경계다. 실제 업무 반영·서버 취소·롤백을 확인하지 않으며, 추가 awaitResult의 예외 메시지까지 비교하지는 않는다. 실행 결과는 이번 설명에서 확인하지 않았다.
 
-[실제 검증문 보기 · DevelopmentOrderClientTest.kt:262](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L262)
+[실제 검증문 보기 · DevelopmentOrderClientTest.kt:272](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderClientTest.kt#L272)
 
 </details>
 
@@ -392,7 +392,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 코어는 실제이며 callback과 전송 반환값만 통제한다. 실제 네트워크 역압력 시험은 아니다.
 
-[실제 검증문 보기 · DevelopmentFundingAdapterTest.kt:177](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L177)
+[실제 검증문 보기 · DevelopmentFundingAdapterTest.kt:179](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L179)
 
 </details>
 
@@ -407,7 +407,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 노드 선출·실제 소켓 단절·자동 재개를 증명하지 않는다.
 
-[실제 검증문 보기 · DevelopmentFundingAdapterTest.kt:231](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L231)
+[실제 검증문 보기 · DevelopmentFundingAdapterTest.kt:233](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L233)
 
 </details>
 
@@ -422,7 +422,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 메모리 쓰기 한 지점만 통제한다. 전체 롤백·실제 런타임 자원 종료·복구 검사는 아니다.
 
-[실제 검증문 보기 · DevelopmentFundingAdapterTest.kt:290](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L290)
+[실제 검증문 보기 · DevelopmentFundingAdapterTest.kt:292](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L292)
 
 </details>
 
@@ -442,7 +442,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 통신 없이 같은 JVM의 실제 코덱·코어를 검사한다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:22](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L22)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:25](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L25)
 
 </details>
 
@@ -457,7 +457,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** DB·실제 UDP 통신은 없다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:39](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L39)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:42](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L42)
 
 </details>
 
@@ -472,7 +472,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 설정 비교 자체나 네트워크 동작은 검사하지 않는다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:62](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L62)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:65](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L65)
 
 </details>
 
@@ -487,7 +487,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 도메인 계산이 각 거절을 내는 조건을 여기서 다시 검사하지 않는다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:78](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L78)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:81](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L81)
 
 </details>
 
@@ -502,7 +502,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 잘못된 금액 때문에 실패하는 사례가 아니라 사유와 상세 조합을 검사한다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:107](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L107)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:110](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L110)
 
 </details>
 
@@ -517,7 +517,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 새 사유가 추가돼도 임의 숫자를 허용하지 않는 변환 검사다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:131](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L131)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:134](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L134)
 
 </details>
 
@@ -532,7 +532,7 @@ cd /Users/0chord/Desktop/exchange-core-aeron-98
 
 **검사 경계:** 구버전 런타임 전체·혼합 배포를 시험한 것은 아니다.
 
-[실제 검증문 보기 · AdmissionResultCodecTest.kt:138](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L138)
+[실제 검증문 보기 · AdmissionResultCodecTest.kt:141](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionResultCodecTest.kt#L141)
 
 </details>
 

@@ -80,7 +80,7 @@ PriceLevel·OrderBook은 내부 타입으로만 바꿨다. firstOrder/get/find�
 
 before 없는 변경 전 엔진 검증 거절은 기존 테스트를 유지한다. 임의 엔진 예외가 전부 무변경이라고 설명하지 않는다. 다른 마켓은 실패 마켓과 분리된다. DB 내부 롤백은 기존 DB 테스트/#22의 경계이며, 새 테스트의 성공 표식을 실제 DB 커밋 근거로 확대하지 않는다.
 
-근거: [Processor 콜백·종료 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), [Coordinator 계약 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt), [기존 실제 저장 실패 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt).
+근거: [Processor 콜백·종료 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), [Coordinator 계약 테스트](../app-matching/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt), [기존 실제 저장 실패 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt).
 
 ## 4. 3초·interrupt·close는 worker의 작업 취소가 아니다
 
@@ -105,7 +105,7 @@ before 없는 변경 전 엔진 검증 거절은 기존 테스트를 유지한�
 | 제품 실행 설명 | [Processor](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) | 실패 마켓 판단과 자동 복구 부재를 정확히 주석으로 설명. 알고리즘 유지 |
 | 상태 테스트 | [MatchingStateOwnershipTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/book/MatchingStateOwnershipTest.kt) | 잔량 계산·거절·같은 참조·과거 이벤트 값 5개 |
 | 실행 테스트 | [MarketCommandProcessorTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt) | 콜백 순서·실패 위치·대기 요청·close 4개 추가, 기존 오류 원인·미실행 확인 보강 |
-| 조율 테스트 | [MatchingCoordinatorContractTest](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt) | publisher/after 실패·실제 3초·interrupt 4개 |
+| 조율 테스트 | [MatchingCoordinatorContractTest](../app-matching/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt) | publisher/after 실패·실제 3초·interrupt 4개 |
 | 컴파일 검사 예제 | [MatchingStateAccessCompilationTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/MatchingStateAccessCompilationTest.kt) | 기존 컴파일 도구로 별도 소비자 성공/접근 거절 6개. 제품 실행 코드가 아님 |
 | 정적 검사 | [MatchingStateBoundary](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/MatchingStateBoundary.kt) | 기존 app-api 수집 결과의 직접 참조 판단. 새 역할 플랫폼 없음 |
 | 검사 예제·실제 적용 | [ProductionBoundaryInputsTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt), [ProductionArchitectureTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt) | Java 위반 코드를 임시 컴파일해 검사기 검증 8개, 실제 main에는 P09 |

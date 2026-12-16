@@ -1,87 +1,411 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="399" viewBox="0 0 320 399" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1136" height="1172" viewBox="0 0 1136 1172" role="img" aria-labelledby="title description">
   <title id="title">Gradle 운영 모듈 직접 의존성</title>
-  <desc id="description">화살표는 사용하는 모듈에서 직접 가져오는 모듈로 향한다. app-api는 implementation으로 domain-trading, domain-matching, domain-order, domain-ledger, domain-common에 의존한다. domain-trading은 api로 domain-matching, domain-order, domain-fee, domain-ledger, domain-common에 의존한다. domain-matching은 domain-order와 domain-common, domain-order는 domain-fee와 domain-common, domain-fee와 domain-ledger는 각각 domain-common에 api로 의존한다. domain-common의 프로젝트 의존성은 없다.</desc>
+  <desc id="description">행의 모듈이 열의 모듈을 직접 참조합니다. 원은 api, 마름모는 implementation입니다. 앱에서 앱으로 38개, 앱에서 도메인으로 81개, 도메인 사이에 22개가 있습니다. 도메인에서 앱을 참조하는 선언은 없습니다.</desc>
   <style>
-    text { font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #202937; }
-    .heading, .source { font-weight: 650; }
-    .module { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; }
-    .target { text-anchor: middle; }
-    .chip { fill: #eff4f9; stroke: #d8dee7; }
-    .divider { fill: none; stroke: #d8dee7; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; fill: #16283e; font-size: 17px; }
+    .title { font-size: 25px; font-weight: 700; }
+    .heading { font-size: 18px; font-weight: 650; }
+    .module { font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 16px; }
+    .domain { fill: #064e6c; font-weight: 650; }
+    .number { font-size: 15px; fill: #516476; font-variant-numeric: tabular-nums; }
+    .sum { font-weight: 600; font-variant-numeric: tabular-nums; }
   </style>
   <defs>
-    <path id="arrow" d="M100 0 H117 M111 -5 L117 0 L111 5" fill="none" stroke="#54657d" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle id="api" r="6.6" fill="#195caa"/>
+    <path id="implementation" d="M 0 -7 L 7 0 L 0 7 L -7 0 Z" fill="#fff" stroke="#903d1b" stroke-width="2.6"/>
   </defs>
-  <rect x=".5" y=".5" width="319" height="398" rx="7" fill="#fff" stroke="#d8dee7"/>
-  <text class="heading" x="15" y="27">사용하는 모듈</text>
-  <text class="heading" x="128" y="27">직접 가져오는 모듈</text>
-  <path class="divider" d="M15 37 H305 M15 102 H305 M15 167 H305 M15 207 H305 M15 247 H305 M15 287 H305 M15 327 H305 M15 367 H305"/>
-
-  <g id="app-api" class="module">
-    <text class="source" x="15" y="75">app-api</text>
-    <use href="#arrow" y="70"/>
-    <rect class="chip" x="128" y="43" width="72" height="23" rx="4"/>
-    <rect class="chip" x="205" y="43" width="81" height="23" rx="4"/>
-    <rect class="chip" x="128" y="71" width="52" height="23" rx="4"/>
-    <rect class="chip" x="184" y="71" width="58" height="23" rx="4"/>
-    <rect class="chip" x="246" y="71" width="66" height="23" rx="4"/>
-    <text class="target" x="164" y="60">trading</text>
-    <text class="target" x="245.5" y="60">matching</text>
-    <text class="target" x="154" y="88">order</text>
-    <text class="target" x="213" y="88">ledger</text>
-    <text class="target" x="279" y="88">common</text>
+  <rect width="1136" height="1172" fill="#fff"/>
+  <text x="20" y="38" class="title">Gradle 직접 의존성</text>
+  <text x="1110" y="36" text-anchor="end">운영 모듈 24개　 직접 참조 141개</text>
+  <path d="M20 56H1112" stroke="#afbed0"/>
+  <text x="20" y="100" class="heading">행에서 열을 참조</text>
+  <use xlink:href="#api" x="30" y="135"/>
+  <text class="module" x="52" y="140">api</text>
+  <text class="sum" x="254" y="140" text-anchor="end">90</text>
+  <use xlink:href="#implementation" x="30" y="170"/>
+  <text class="module" x="52" y="175">implementation</text>
+  <text class="sum" x="254" y="175" text-anchor="end">51</text>
+  <text x="20" y="222">앱 → 앱</text><text class="sum" x="254" y="222" text-anchor="end">38</text>
+  <text x="20" y="247">앱 → 도메인</text><text class="sum" x="254" y="247" text-anchor="end">81</text>
+  <text x="20" y="272">도메인 → 도메인</text><text class="sum" x="254" y="272" text-anchor="end">22</text>
+  <text x="20" y="297">도메인 → 앱</text><text class="sum" x="254" y="297" text-anchor="end">0</text>
+  <text x="21" y="324" class="number">사용하는 모듈</text>
+  <text x="1089" y="324" class="number" text-anchor="middle">합계</text>
+  <rect x="287" y="333" width="768" height="768" fill="#fcfdff"/>
+  <rect x="287" y="813" width="480" height="288" fill="#f0f4f6"/>
+  <rect x="767" y="333" width="288" height="768" fill="#f0f8fe"/>
+  <rect x="15" y="813" width="272" height="288" fill="#f0f8fe"/>
+  <rect x="15" y="365" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="429" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="493" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="557" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="621" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="685" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="749" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="813" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="877" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="941" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="1005" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="15" y="1069" width="1096" height="32" fill="#1b4271" opacity=".04"/>
+  <rect x="287" y="333" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="319" y="365" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="351" y="397" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="383" y="429" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="415" y="461" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="447" y="493" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="479" y="525" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="511" y="557" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="543" y="589" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="575" y="621" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="607" y="653" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="639" y="685" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="671" y="717" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="703" y="749" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="735" y="781" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="767" y="813" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="799" y="845" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="831" y="877" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="863" y="909" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="895" y="941" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="927" y="973" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="959" y="1005" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="991" y="1037" width="32" height="32" fill="#d6dfe8"/>
+  <rect x="1023" y="1069" width="32" height="32" fill="#d6dfe8"/>
+  <path stroke="#d4dfea" stroke-width="0.8" d="M287 333H1055 M287 333V1101 M287 365H1055 M319 333V1101 M287 397H1055 M351 333V1101 M287 429H1055 M383 333V1101 M287 461H1055 M415 333V1101 M287 493H1055 M447 333V1101 M287 525H1055 M479 333V1101 M287 557H1055 M511 333V1101 M287 589H1055 M543 333V1101 M287 621H1055 M575 333V1101 M287 653H1055 M607 333V1101 M287 685H1055 M639 333V1101 M287 717H1055 M671 333V1101 M287 749H1055 M703 333V1101 M287 781H1055 M735 333V1101 M287 813H1055 M767 333V1101 M287 845H1055 M799 333V1101 M287 877H1055 M831 333V1101 M287 909H1055 M863 333V1101 M287 941H1055 M895 333V1101 M287 973H1055 M927 333V1101 M287 1005H1055 M959 333V1101 M287 1037H1055 M991 333V1101 M287 1069H1055 M1023 333V1101 M287 1101H1055 M1055 333V1101"/>
+  <path d="M767 303V1130 M15 813H1111" stroke="#7390a9" stroke-width="1.5"/>
+  <text transform="translate(307 296) rotate(-65)" class="module">app-api</text>
+  <text x="303" y="323" class="number" text-anchor="middle">01</text>
+  <text x="40" y="354" class="number" text-anchor="end">01</text>
+  <text x="54" y="354" class="module">app-api</text>
+  <text x="1089" y="354" class="sum" text-anchor="middle">23</text>
+  <text x="303" y="1124" class="sum" text-anchor="middle">0</text>
+  <g data-from="app-api">
+    <use data-to="app-trading-gateway" xlink:href="#implementation" x="335" y="349"/>
+    <use data-to="app-trading-feed" xlink:href="#implementation" x="367" y="349"/>
+    <use data-to="app-trading-projection" xlink:href="#implementation" x="399" y="349"/>
+    <use data-to="app-market-data" xlink:href="#implementation" x="431" y="349"/>
+    <use data-to="app-order" xlink:href="#implementation" x="463" y="349"/>
+    <use data-to="app-trading-recovery" xlink:href="#implementation" x="495" y="349"/>
+    <use data-to="app-trading-engine" xlink:href="#implementation" x="527" y="349"/>
+    <use data-to="app-trading-history" xlink:href="#implementation" x="559" y="349"/>
+    <use data-to="app-ledger-stream" xlink:href="#implementation" x="591" y="349"/>
+    <use data-to="app-trading-protocol" xlink:href="#implementation" x="623" y="349"/>
+    <use data-to="app-trading-query" xlink:href="#implementation" x="655" y="349"/>
+    <use data-to="app-market" xlink:href="#implementation" x="687" y="349"/>
+    <use data-to="app-matching" xlink:href="#implementation" x="719" y="349"/>
+    <use data-to="app-ledger" xlink:href="#implementation" x="751" y="349"/>
+    <use data-to="domain-trading" xlink:href="#implementation" x="783" y="349"/>
+    <use data-to="domain-settlement" xlink:href="#implementation" x="815" y="349"/>
+    <use data-to="domain-matching" xlink:href="#implementation" x="847" y="349"/>
+    <use data-to="domain-order" xlink:href="#implementation" x="879" y="349"/>
+    <use data-to="domain-fee" xlink:href="#implementation" x="911" y="349"/>
+    <use data-to="domain-ledger" xlink:href="#implementation" x="943" y="349"/>
+    <use data-to="domain-market-data" xlink:href="#implementation" x="975" y="349"/>
+    <use data-to="domain-market" xlink:href="#implementation" x="1007" y="349"/>
+    <use data-to="domain-common" xlink:href="#implementation" x="1039" y="349"/>
   </g>
-
-  <g id="domain-trading" class="module">
-    <text class="source" x="15" y="140">trading</text>
-    <use href="#arrow" y="135"/>
-    <rect class="chip" x="128" y="108" width="81" height="23" rx="4"/>
-    <rect class="chip" x="214" y="108" width="54" height="23" rx="4"/>
-    <rect class="chip" x="128" y="136" width="38" height="23" rx="4"/>
-    <rect class="chip" x="171" y="136" width="58" height="23" rx="4"/>
-    <rect class="chip" x="234" y="136" width="66" height="23" rx="4"/>
-    <text class="target" x="168.5" y="125">matching</text>
-    <text class="target" x="241" y="125">order</text>
-    <text class="target" x="147" y="153">fee</text>
-    <text class="target" x="200" y="153">ledger</text>
-    <text class="target" x="267" y="153">common</text>
+  <text transform="translate(339 296) rotate(-65)" class="module">app-trading-gateway</text>
+  <text x="335" y="323" class="number" text-anchor="middle">02</text>
+  <text x="40" y="386" class="number" text-anchor="end">02</text>
+  <text x="54" y="386" class="module">app-trading-gateway</text>
+  <text x="1089" y="386" class="sum" text-anchor="middle">11</text>
+  <text x="335" y="1124" class="sum" text-anchor="middle">1</text>
+  <g data-from="app-trading-gateway">
+    <use data-to="app-order" xlink:href="#api" x="463" y="381"/>
+    <use data-to="app-trading-recovery" xlink:href="#api" x="495" y="381"/>
+    <use data-to="app-trading-engine" xlink:href="#api" x="527" y="381"/>
+    <use data-to="app-trading-protocol" xlink:href="#api" x="623" y="381"/>
+    <use data-to="app-trading-query" xlink:href="#api" x="655" y="381"/>
+    <use data-to="app-market" xlink:href="#api" x="687" y="381"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="381"/>
+    <use data-to="domain-order" xlink:href="#implementation" x="879" y="381"/>
+    <use data-to="domain-fee" xlink:href="#implementation" x="911" y="381"/>
+    <use data-to="domain-market" xlink:href="#implementation" x="1007" y="381"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="381"/>
   </g>
-
-  <g id="domain-matching" class="module">
-    <text class="source" x="15" y="192">matching</text>
-    <use href="#arrow" y="187"/>
-    <rect class="chip" x="128" y="175" width="54" height="23" rx="4"/>
-    <rect class="chip" x="187" y="175" width="66" height="23" rx="4"/>
-    <text class="target" x="155" y="192">order</text>
-    <text class="target" x="220" y="192">common</text>
+  <text transform="translate(371 296) rotate(-65)" class="module">app-trading-feed</text>
+  <text x="367" y="323" class="number" text-anchor="middle">03</text>
+  <text x="40" y="418" class="number" text-anchor="end">03</text>
+  <text x="54" y="418" class="module">app-trading-feed</text>
+  <text x="1089" y="418" class="sum" text-anchor="middle">11</text>
+  <text x="367" y="1124" class="sum" text-anchor="middle">1</text>
+  <g data-from="app-trading-feed">
+    <use data-to="app-trading-recovery" xlink:href="#api" x="495" y="413"/>
+    <use data-to="app-trading-engine" xlink:href="#api" x="527" y="413"/>
+    <use data-to="app-ledger-stream" xlink:href="#api" x="591" y="413"/>
+    <use data-to="app-trading-protocol" xlink:href="#api" x="623" y="413"/>
+    <use data-to="app-trading-query" xlink:href="#api" x="655" y="413"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="413"/>
+    <use data-to="domain-order" xlink:href="#implementation" x="879" y="413"/>
+    <use data-to="domain-ledger" xlink:href="#implementation" x="943" y="413"/>
+    <use data-to="domain-market-data" xlink:href="#implementation" x="975" y="413"/>
+    <use data-to="domain-market" xlink:href="#implementation" x="1007" y="413"/>
+    <use data-to="domain-common" xlink:href="#implementation" x="1039" y="413"/>
   </g>
-
-  <g id="domain-order" class="module">
-    <text class="source" x="15" y="232">order</text>
-    <use href="#arrow" y="227"/>
-    <rect class="chip" x="128" y="215" width="38" height="23" rx="4"/>
-    <rect class="chip" x="171" y="215" width="66" height="23" rx="4"/>
-    <text class="target" x="147" y="232">fee</text>
-    <text class="target" x="204" y="232">common</text>
+  <text transform="translate(403 296) rotate(-65)" class="module">app-trading-projection</text>
+  <text x="399" y="323" class="number" text-anchor="middle">04</text>
+  <text x="40" y="450" class="number" text-anchor="end">04</text>
+  <text x="54" y="450" class="module">app-trading-projection</text>
+  <text x="1089" y="450" class="sum" text-anchor="middle">10</text>
+  <text x="399" y="1124" class="sum" text-anchor="middle">1</text>
+  <g data-from="app-trading-projection">
+    <use data-to="app-ledger-stream" xlink:href="#api" x="591" y="445"/>
+    <use data-to="app-trading-protocol" xlink:href="#implementation" x="623" y="445"/>
+    <use data-to="app-trading-query" xlink:href="#api" x="655" y="445"/>
+    <use data-to="domain-trading" xlink:href="#implementation" x="783" y="445"/>
+    <use data-to="domain-matching" xlink:href="#implementation" x="847" y="445"/>
+    <use data-to="domain-order" xlink:href="#implementation" x="879" y="445"/>
+    <use data-to="domain-ledger" xlink:href="#implementation" x="943" y="445"/>
+    <use data-to="domain-market-data" xlink:href="#implementation" x="975" y="445"/>
+    <use data-to="domain-market" xlink:href="#implementation" x="1007" y="445"/>
+    <use data-to="domain-common" xlink:href="#implementation" x="1039" y="445"/>
   </g>
-
-  <g id="domain-fee" class="module">
-    <text class="source" x="15" y="272">fee</text>
-    <use href="#arrow" y="267"/>
-    <rect class="chip" x="128" y="255" width="66" height="23" rx="4"/>
-    <text class="target" x="161" y="272">common</text>
+  <text transform="translate(435 296) rotate(-65)" class="module">app-market-data</text>
+  <text x="431" y="323" class="number" text-anchor="middle">05</text>
+  <text x="40" y="482" class="number" text-anchor="end">05</text>
+  <text x="54" y="482" class="module">app-market-data</text>
+  <text x="1089" y="482" class="sum" text-anchor="middle">5</text>
+  <text x="431" y="1124" class="sum" text-anchor="middle">1</text>
+  <g data-from="app-market-data">
+    <use data-to="app-trading-query" xlink:href="#api" x="655" y="477"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="477"/>
+    <use data-to="domain-market-data" xlink:href="#api" x="975" y="477"/>
+    <use data-to="domain-market" xlink:href="#implementation" x="1007" y="477"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="477"/>
   </g>
-
-  <g id="domain-ledger" class="module">
-    <text class="source" x="15" y="312">ledger</text>
-    <use href="#arrow" y="307"/>
-    <rect class="chip" x="128" y="295" width="66" height="23" rx="4"/>
-    <text class="target" x="161" y="312">common</text>
+  <text transform="translate(467 296) rotate(-65)" class="module">app-order</text>
+  <text x="463" y="323" class="number" text-anchor="middle">06</text>
+  <text x="40" y="514" class="number" text-anchor="end">06</text>
+  <text x="54" y="514" class="module">app-order</text>
+  <text x="1089" y="514" class="sum" text-anchor="middle">10</text>
+  <text x="463" y="1124" class="sum" text-anchor="middle">2</text>
+  <g data-from="app-order">
+    <use data-to="app-matching" xlink:href="#implementation" x="719" y="509"/>
+    <use data-to="app-ledger" xlink:href="#implementation" x="751" y="509"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="509"/>
+    <use data-to="domain-settlement" xlink:href="#implementation" x="815" y="509"/>
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="509"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="509"/>
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="509"/>
+    <use data-to="domain-ledger" xlink:href="#implementation" x="943" y="509"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="509"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="509"/>
   </g>
-
-  <g id="domain-common" class="module">
-    <text class="source" x="15" y="352">common</text>
-    <text x="128" y="352">없음</text>
+  <text transform="translate(499 296) rotate(-65)" class="module">app-trading-recovery</text>
+  <text x="495" y="323" class="number" text-anchor="middle">07</text>
+  <text x="40" y="546" class="number" text-anchor="end">07</text>
+  <text x="54" y="546" class="module">app-trading-recovery</text>
+  <text x="1089" y="546" class="sum" text-anchor="middle">6</text>
+  <text x="495" y="1124" class="sum" text-anchor="middle">3</text>
+  <g data-from="app-trading-recovery">
+    <use data-to="app-trading-engine" xlink:href="#api" x="527" y="541"/>
+    <use data-to="app-trading-history" xlink:href="#implementation" x="559" y="541"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="541"/>
+    <use data-to="domain-settlement" xlink:href="#implementation" x="815" y="541"/>
+    <use data-to="domain-order" xlink:href="#implementation" x="879" y="541"/>
+    <use data-to="domain-fee" xlink:href="#implementation" x="911" y="541"/>
   </g>
-  <text x="15" y="388"><tspan class="module">app-api</tspan> 외의 이름에는 <tspan class="module">domain-</tspan>을 붙입니다.</text>
+  <text transform="translate(531 296) rotate(-65)" class="module">app-trading-engine</text>
+  <text x="527" y="323" class="number" text-anchor="middle">08</text>
+  <text x="40" y="578" class="number" text-anchor="end">08</text>
+  <text x="54" y="578" class="module">app-trading-engine</text>
+  <text x="1089" y="578" class="sum" text-anchor="middle">11</text>
+  <text x="527" y="1124" class="sum" text-anchor="middle">4</text>
+  <g data-from="app-trading-engine">
+    <use data-to="app-trading-history" xlink:href="#api" x="559" y="573"/>
+    <use data-to="app-trading-protocol" xlink:href="#api" x="623" y="573"/>
+    <use data-to="app-market" xlink:href="#api" x="687" y="573"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="573"/>
+    <use data-to="domain-settlement" xlink:href="#api" x="815" y="573"/>
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="573"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="573"/>
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="573"/>
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="573"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="573"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="573"/>
+  </g>
+  <text transform="translate(563 296) rotate(-65)" class="module">app-trading-history</text>
+  <text x="559" y="323" class="number" text-anchor="middle">09</text>
+  <text x="40" y="610" class="number" text-anchor="end">09</text>
+  <text x="54" y="610" class="module">app-trading-history</text>
+  <text x="1089" y="610" class="sum" text-anchor="middle">9</text>
+  <text x="559" y="1124" class="sum" text-anchor="middle">3</text>
+  <g data-from="app-trading-history">
+    <use data-to="app-trading-protocol" xlink:href="#implementation" x="623" y="605"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="605"/>
+    <use data-to="domain-settlement" xlink:href="#implementation" x="815" y="605"/>
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="605"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="605"/>
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="605"/>
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="605"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="605"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="605"/>
+  </g>
+  <text transform="translate(595 296) rotate(-65)" class="module">app-ledger-stream</text>
+  <text x="591" y="323" class="number" text-anchor="middle">10</text>
+  <text x="40" y="642" class="number" text-anchor="end">10</text>
+  <text x="54" y="642" class="module">app-ledger-stream</text>
+  <text x="1089" y="642" class="sum" text-anchor="middle">2</text>
+  <text x="591" y="1124" class="sum" text-anchor="middle">3</text>
+  <g data-from="app-ledger-stream">
+    <use data-to="app-trading-protocol" xlink:href="#implementation" x="623" y="637"/>
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="637"/>
+  </g>
+  <text transform="translate(627 296) rotate(-65)" class="module">app-trading-protocol</text>
+  <text x="623" y="323" class="number" text-anchor="middle">11</text>
+  <text x="40" y="674" class="number" text-anchor="end">11</text>
+  <text x="54" y="674" class="module">app-trading-protocol</text>
+  <text x="1089" y="674" class="sum" text-anchor="middle">7</text>
+  <text x="623" y="1124" class="sum" text-anchor="middle">7</text>
+  <g data-from="app-trading-protocol">
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="669"/>
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="669"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="669"/>
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="669"/>
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="669"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="669"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="669"/>
+  </g>
+  <text transform="translate(659 296) rotate(-65)" class="module">app-trading-query</text>
+  <text x="655" y="323" class="number" text-anchor="middle">12</text>
+  <text x="40" y="706" class="number" text-anchor="end">12</text>
+  <text x="54" y="706" class="module">app-trading-query</text>
+  <text x="1089" y="706" class="sum" text-anchor="middle">6</text>
+  <text x="655" y="1124" class="sum" text-anchor="middle">5</text>
+  <g data-from="app-trading-query">
+    <use data-to="domain-trading" xlink:href="#api" x="783" y="701"/>
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="701"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="701"/>
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="701"/>
+    <use data-to="domain-market-data" xlink:href="#api" x="975" y="701"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="701"/>
+  </g>
+  <text transform="translate(691 296) rotate(-65)" class="module">app-market</text>
+  <text x="687" y="323" class="number" text-anchor="middle">13</text>
+  <text x="40" y="738" class="number" text-anchor="end">13</text>
+  <text x="54" y="738" class="module">app-market</text>
+  <text x="1089" y="738" class="sum" text-anchor="middle">3</text>
+  <text x="687" y="1124" class="sum" text-anchor="middle">3</text>
+  <g data-from="app-market">
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="733"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="733"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="733"/>
+  </g>
+  <text transform="translate(723 296) rotate(-65)" class="module">app-matching</text>
+  <text x="719" y="323" class="number" text-anchor="middle">14</text>
+  <text x="40" y="770" class="number" text-anchor="end">14</text>
+  <text x="54" y="770" class="module">app-matching</text>
+  <text x="1089" y="770" class="sum" text-anchor="middle">3</text>
+  <text x="719" y="1124" class="sum" text-anchor="middle">2</text>
+  <g data-from="app-matching">
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="765"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="765"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="765"/>
+  </g>
+  <text transform="translate(755 296) rotate(-65)" class="module">app-ledger</text>
+  <text x="751" y="323" class="number" text-anchor="middle">15</text>
+  <text x="40" y="802" class="number" text-anchor="end">15</text>
+  <text x="54" y="802" class="module">app-ledger</text>
+  <text x="1089" y="802" class="sum" text-anchor="middle">2</text>
+  <text x="751" y="1124" class="sum" text-anchor="middle">2</text>
+  <g data-from="app-ledger">
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="797"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="797"/>
+  </g>
+  <text transform="translate(787 296) rotate(-65)" class="module domain">domain-trading</text>
+  <text x="783" y="323" class="number" text-anchor="middle">16</text>
+  <text x="40" y="834" class="number" text-anchor="end">16</text>
+  <text x="54" y="834" class="module domain">domain-trading</text>
+  <text x="1089" y="834" class="sum" text-anchor="middle">7</text>
+  <text x="783" y="1124" class="sum" text-anchor="middle">12</text>
+  <g data-from="domain-trading">
+    <use data-to="domain-settlement" xlink:href="#api" x="815" y="829"/>
+    <use data-to="domain-matching" xlink:href="#api" x="847" y="829"/>
+    <use data-to="domain-order" xlink:href="#api" x="879" y="829"/>
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="829"/>
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="829"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="829"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="829"/>
+  </g>
+  <text transform="translate(819 296) rotate(-65)" class="module domain">domain-settlement</text>
+  <text x="815" y="323" class="number" text-anchor="middle">17</text>
+  <text x="40" y="866" class="number" text-anchor="end">17</text>
+  <text x="54" y="866" class="module domain">domain-settlement</text>
+  <text x="1089" y="866" class="sum" text-anchor="middle">5</text>
+  <text x="815" y="1124" class="sum" text-anchor="middle">6</text>
+  <g data-from="domain-settlement">
+    <use data-to="domain-order" xlink:href="#api" x="879" y="861"/>
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="861"/>
+    <use data-to="domain-ledger" xlink:href="#api" x="943" y="861"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="861"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="861"/>
+  </g>
+  <text transform="translate(851 296) rotate(-65)" class="module domain">domain-matching</text>
+  <text x="847" y="323" class="number" text-anchor="middle">18</text>
+  <text x="40" y="898" class="number" text-anchor="end">18</text>
+  <text x="54" y="898" class="module domain">domain-matching</text>
+  <text x="1089" y="898" class="sum" text-anchor="middle">3</text>
+  <text x="847" y="1124" class="sum" text-anchor="middle">9</text>
+  <g data-from="domain-matching">
+    <use data-to="domain-order" xlink:href="#api" x="879" y="893"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="893"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="893"/>
+  </g>
+  <text transform="translate(883 296) rotate(-65)" class="module domain">domain-order</text>
+  <text x="879" y="323" class="number" text-anchor="middle">19</text>
+  <text x="40" y="930" class="number" text-anchor="end">19</text>
+  <text x="54" y="930" class="module domain">domain-order</text>
+  <text x="1089" y="930" class="sum" text-anchor="middle">3</text>
+  <text x="879" y="1124" class="sum" text-anchor="middle">14</text>
+  <g data-from="domain-order">
+    <use data-to="domain-fee" xlink:href="#api" x="911" y="925"/>
+    <use data-to="domain-market" xlink:href="#api" x="1007" y="925"/>
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="925"/>
+  </g>
+  <text transform="translate(915 296) rotate(-65)" class="module domain">domain-fee</text>
+  <text x="911" y="323" class="number" text-anchor="middle">20</text>
+  <text x="40" y="962" class="number" text-anchor="end">20</text>
+  <text x="54" y="962" class="module domain">domain-fee</text>
+  <text x="1089" y="962" class="sum" text-anchor="middle">1</text>
+  <text x="911" y="1124" class="sum" text-anchor="middle">11</text>
+  <g data-from="domain-fee">
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="957"/>
+  </g>
+  <text transform="translate(947 296) rotate(-65)" class="module domain">domain-ledger</text>
+  <text x="943" y="323" class="number" text-anchor="middle">21</text>
+  <text x="40" y="994" class="number" text-anchor="end">21</text>
+  <text x="54" y="994" class="module domain">domain-ledger</text>
+  <text x="1089" y="994" class="sum" text-anchor="middle">1</text>
+  <text x="943" y="1124" class="sum" text-anchor="middle">11</text>
+  <g data-from="domain-ledger">
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="989"/>
+  </g>
+  <text transform="translate(979 296) rotate(-65)" class="module domain">domain-market-data</text>
+  <text x="975" y="323" class="number" text-anchor="middle">22</text>
+  <text x="40" y="1026" class="number" text-anchor="end">22</text>
+  <text x="54" y="1026" class="module domain">domain-market-data</text>
+  <text x="1089" y="1026" class="sum" text-anchor="middle">1</text>
+  <text x="975" y="1124" class="sum" text-anchor="middle">5</text>
+  <g data-from="domain-market-data">
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="1021"/>
+  </g>
+  <text transform="translate(1011 296) rotate(-65)" class="module domain">domain-market</text>
+  <text x="1007" y="323" class="number" text-anchor="middle">23</text>
+  <text x="40" y="1058" class="number" text-anchor="end">23</text>
+  <text x="54" y="1058" class="module domain">domain-market</text>
+  <text x="1089" y="1058" class="sum" text-anchor="middle">1</text>
+  <text x="1007" y="1124" class="sum" text-anchor="middle">14</text>
+  <g data-from="domain-market">
+    <use data-to="domain-common" xlink:href="#api" x="1039" y="1053"/>
+  </g>
+  <text transform="translate(1043 296) rotate(-65)" class="module domain">domain-common</text>
+  <text x="1039" y="323" class="number" text-anchor="middle">24</text>
+  <text x="40" y="1090" class="number" text-anchor="end">24</text>
+  <text x="54" y="1090" class="module domain">domain-common</text>
+  <text x="1089" y="1090" class="sum" text-anchor="middle">0</text>
+  <text x="1039" y="1124" class="sum" text-anchor="middle">21</text>
+  <g data-from="domain-common">
+  </g>
+  <text x="53" y="1124" class="number">이 모듈을 참조하는 모듈 수</text>
+  <text x="20" y="1156" class="number">직접 선언한 프로젝트 의존성만 표시합니다. 외부 라이브러리와 테스트 전용 의존성은 제외했습니다.</text>
 </svg>

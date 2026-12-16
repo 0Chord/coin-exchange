@@ -49,7 +49,7 @@ hold가 이미 Long 최대값인데1을 더하는 것은 금액 부족과 다르
 
 SQL 오류가 난 트랜잭션 안에서 바로 조회하면 조회 자체도 실패할 수 있다. 해당 테스트는 기존 동시성 사례처럼 테스트 전체 트랜잭션을 끄고, 저장소 호출의 실패·롤백이 끝난 뒤 원래 행을 조회한다. 제품 SQL과 트랜잭션 조립을 바꾸지 않는다.
 
-근거: [조건부 잔고 갱신](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt), [실제 DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStoreTest.kt).
+근거: [조건부 잔고 갱신](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt), [실제 DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStoreTest.kt).
 
 
 <details markdown="1">
@@ -130,7 +130,7 @@ Service의 rollback은 해당 DB 호출 안의 변경에 적용된다. 앞선 �
 
 취소 전에는 정산 원장1건·자산별 차대 균형을 확인한다. 원장 거래와 분개를 그대로 읽어 두고 취소 뒤 전체 목록이 같은지 비교한다. 개수만 유지하면서 기존 원장을 바꾸거나 새로 기록하는 결과도 실패해야 한다. 저장 이벤트는 SELL 진입 → 체결 → BUY 잔량 진입 → BUY 취소의4개다. 이벤트의 가격·주문 ID·잔량은 HTTP 응답에서, 저장 순서·타입은 실제 DB에서 확인한다. DB 이벤트 payload의 모든 필드까지 비교하는 테스트는 아니다.
 
-근거: [HTTP·DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt), [주문 제출](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [주문 취소](../app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt), [테스트의 고정 수수료 설정](../app-api/src/test/kotlin/com/exchange/core/support/ExchangeIntegrationTestConfiguration.kt). 실제 코드 발췌는 아래 접힌 근거에서 읽을 수 있다.
+근거: [HTTP·DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt), [주문 제출](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [주문 취소](../app-order/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt), [테스트의 고정 수수료 설정](../app-api/src/test/kotlin/com/exchange/core/support/ExchangeIntegrationTestConfiguration.kt). 실제 코드 발췌는 아래 접힌 근거에서 읽을 수 있다.
 
 <details markdown="1">
 <summary>근거 테스트 보기 · 취소 전후 원장을 그대로 비교</summary>

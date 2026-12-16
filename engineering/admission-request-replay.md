@@ -97,7 +97,7 @@ SELL도 같은 순서다. BTC 3개 중 2개 매도는 사용 가능 1 BTC·예�
 | [쓰기 전 계산과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L102) | 기존 주문 중복·최신 잔고·원장 ID·다음 순번 검증 |
 | [승인 결과와 요청 기록 반영](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L135) | 차단 표시를 켜고 돈·대기·ID·순번·첫 답을 쓰고, 모두 끝나야 차단을 해제 |
 | [정상 거절의 첫 답 기록](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L145) | 요청 기록도 반영 중 실패하면 차단 상태를 유지 |
-| [정상 조회와 이전 반환값](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L162) | 반환 목록을 복사하고 변경을 막음 |
+| [정상 조회와 이전 반환값](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionBook.kt#L102) | 반환 목록을 복사하고 변경을 막음 |
 
 ## 테스트를 하나씩 읽기
 
@@ -262,7 +262,7 @@ SELL도 같은 순서다. BTC 3개 중 2개 매도는 사용 가능 1 BTC·예�
 
 공통 검증문은 [BUY의 독립 금액·예약·두 원장 항목](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L637)과 [첫 부족 금액](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L680)을 비교한다. [요청 기록](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L689)과 [첫 결과의 의미 있는 필드](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L708)를 대조하며 후보 객체의 참조 동일성을 요구하지 않는다. [전체 snapshot 대조](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L741)는 돈·대기·이력·순번의 누락과 추가를 확인한다.
 
-[실패 뒤 차단 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L766)은 [테스트용 쓰기 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L807)만 주입한다. [후속 자금 준비](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L841)는 R05의 같은 객체 이력을 유지하기 위한 장치이며, 제품 입금·복구 기능이 아니다.
+[실패 뒤 차단 검증](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L766)은 [테스트용 쓰기 실패](../domain-trading/src/test/kotlin/com/exchange/core/trading/AdmissionBookTestAccess.kt#L29)만 주입한다. [후속 자금 준비](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionRequestTest.kt#L807)는 R05의 같은 객체 이력을 유지하기 위한 장치이며, 제품 입금·복구 기능이 아니다.
 
 ## 실행·독립 리뷰 상태
 

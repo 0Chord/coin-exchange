@@ -53,9 +53,9 @@ WAS 종료 시작 시 접수 차단을 먼저 실행하고, Spring의 웹 종료
 
 ## 구현 연결
 
-- 컨텍스트 종료 이벤트에서 새 접수를 막고, 웹 정상 종료 다음 단계에서 거래 종료 결과를 기다린다. 게이트웨이와 조회·보호 빈을 닫기 전에 이 단계가 실행된다. 설정 이름은 `TRADING_GATEWAY_DRAIN_TIMEOUT_MS`며 기본값은 10,000ms다. 이보다 길게 설정하면 Spring 종료 단계와 배포 환경의 종료 유예 시간도 맞춘다. [WAS 수명주기](../app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L97)
-- 기존 자금 진척 조회는 같은 Aeron 세션에서 전송한다. 주문·취소가 포함된 마켓별 순번은 분리 전송 v2 응답의 선택 필드로 전달한다. 기존 통합 스키마 지문과 스냅샷 형식은 유지된다. 진척 조회 자체에는 사용자 응답에 사용하는 원격 보관 확인을 걸지 않는다. [게이트웨이 종료 판단](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGateway.kt#L490) · [분리 전송 응답](../app-api/src/main/proto/split_order_delivery.proto)
-- 독립 검토에서 리더 변경으로 종료 경계를 잘못 잡는 경우, 기한 뒤 주문 응답·전송, 내부 조회의 원격 보호 대기를 재현했다. 접수를 닫을 때 본 임기로 확인 기준을 고정하고, 기한 검사를 실제 전송 직전과 응답 확인에 적용했다. 기존 #59 복구 판정의 잠금을 기다릴 때도 잠금을 얻은 뒤 기한을 다시 검사한다. [게이트웨이 회귀 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGatewayTest.kt#L61) · [실제 WAS 종료 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1904)
+- 컨텍스트 종료 이벤트에서 새 접수를 막고, 웹 정상 종료 다음 단계에서 거래 종료 결과를 기다린다. 게이트웨이와 조회·보호 빈을 닫기 전에 이 단계가 실행된다. 설정 이름은 `TRADING_GATEWAY_DRAIN_TIMEOUT_MS`며 기본값은 10,000ms다. 이보다 길게 설정하면 Spring 종료 단계와 배포 환경의 종료 유예 시간도 맞춘다. [WAS 수명주기](../app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L82)
+- 기존 자금 진척 조회는 같은 Aeron 세션에서 전송한다. 주문·취소가 포함된 마켓별 순번은 분리 전송 v2 응답의 선택 필드로 전달한다. 기존 통합 스키마 지문과 스냅샷 형식은 유지된다. 진척 조회 자체에는 사용자 응답에 사용하는 원격 보관 확인을 걸지 않는다. [게이트웨이 종료 판단](../app-trading-gateway/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/gateway/bounded/BoundedAeronGateway.kt#L285) · [분리 전송 응답](../app-trading-protocol/src/main/proto/split_order_delivery.proto)
+- 독립 검토에서 리더 변경으로 종료 경계를 잘못 잡는 경우, 기한 뒤 주문 응답·전송, 내부 조회의 원격 보호 대기를 재현했다. 접수를 닫을 때 본 임기로 확인 기준을 고정하고, 기한 검사를 실제 전송 직전과 응답 확인에 적용했다. 기존 #59 복구 판정의 잠금을 기다릴 때도 잠금을 얻은 뒤 기한을 다시 검사한다. [게이트웨이 회귀 시험](../app-trading-gateway/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGatewayTest.kt#L75) · [실제 WAS 종료 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1973)
 
 ## 실행과 독립 검토 결과
 
