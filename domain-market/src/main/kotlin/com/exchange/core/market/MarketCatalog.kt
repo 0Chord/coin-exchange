@@ -31,7 +31,9 @@ class MarketCatalog<T : ListedMarket>(
                 val previous = putIfAbsent(asset, scale)
                 require(previous == null || previous == scale) { "자산별 소수 자릿수가 다릅니다" }
             }
+            val policiesByQuote = markets.mapNotNull { it.market.orderPolicy }.distinct().groupBy { it.quoteAssetId }
             for (listing in markets) {
+                policiesByQuote[listing.market.quoteAssetId]?.forEach { it.requireQuoteScale(listing.quoteAssetScale) }
                 declare(listing.market.baseAssetId, listing.market.baseAssetScale)
                 listing.quoteAssetScale?.let { declare(listing.market.quoteAssetId, it) }
             }

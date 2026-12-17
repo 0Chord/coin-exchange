@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.infrastructure.configuration.MarketConfigurationDocument
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
 import com.exchange.core.fee.FeeRate
@@ -20,6 +21,30 @@ import kotlin.test.assertTrue
 class DevelopmentFundingRunTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `원화 주문 정책과 시장가 보호 비율은 버전 없는 기록과 스냅샷의 복구 설정에 속한다`() {
+        val markets = MarketConfigurationDocument.parse(MarketFixtures.krwDocument)
+        val config = DevelopmentFundingSettings(directory.resolve("krw"), markets = markets)
+        val original =
+            DevelopmentFundingRun.open(config).use { run ->
+                createRecordedDirectories(config)
+                run.identitySha256 to run.snapshotIdentitySha256
+            }
+        val (btc, pepe) = markets.all()
+        val changes = listOf(pepe.market.copy(orderPolicy = null), pepe.market.copy(marketOrderProtectionBps = 500))
+        changes.forEachIndexed { index, changed ->
+            val other = config.copy(markets = MarketRegistry(listOf(btc, pepe.copy(market = changed))))
+            assertFailsWith<IllegalArgumentException> { DevelopmentFundingRun.open(other.copy(recoverExisting = true)) }
+            DevelopmentFundingRun.open(other.copy(runRoot = directory.resolve("changed-$index"))).use { run ->
+                assertNotEquals(original.first, run.identitySha256)
+                assertNotEquals(original.second, run.snapshotIdentitySha256)
+            }
+        }
+        DevelopmentFundingRun.open(config.copy(recoverExisting = true)).use { run ->
+            assertEquals(original, run.identitySha256 to run.snapshotIdentitySha256)
+        }
+    }
 
     @Test
     fun `복구 잠금은 설정 검사와 이력 생성 전 같은 루트의 두 소유자를 막는다`() {

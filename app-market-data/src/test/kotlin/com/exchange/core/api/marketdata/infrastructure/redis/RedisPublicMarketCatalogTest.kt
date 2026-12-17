@@ -4,11 +4,16 @@ import com.exchange.core.api.marketdata.application.model.PublicMarket
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
+import com.exchange.core.api.marketdata.application.model.PublicOrderPolicy
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
 import com.exchange.core.api.trading.application.model.market.LatestSettledTradeQueryResult
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.marketdata.book.PublicOrderBookLevel
 import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.trading.request.topology.ClusterLineage
@@ -20,9 +25,49 @@ import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class RedisPublicMarketCatalogTest {
+    @Test
+    fun `공개 원화 정책은 Redis 왕복 후에도 정수 문자열을 유지하고 변조된 구간과 한도는 공개하지 않는다`() {
+        val definition = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), AssetId("KRW"), 0, orderPolicy = OrderPolicy.KRW_V1)
+        val policy = requireNotNull(PublicOrderPolicy.from(definition))
+        val market = PublicMarket("PEPE-KRW", "PEPE", "KRW", 0, 8, "1", "1", false, policy)
+        val catalog = PublicMarketCatalog("1", listOf(market))
+        val lineage = ClusterLineage(41, 42)
+        val json = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
+        CatalogRedis().use { redis ->
+            redis.start()
+            val url = "redis://${redis.host}:${redis.getMappedPort(6379)}"
+            RedisMarketDataCache(url, lineage, json).use { cache ->
+                publishEmptyMarket(cache, market.marketId, "1")
+                assertTrue(cache.publishCatalog(catalog))
+                assertEquals(PublicMarketCatalogRead.Ready(catalog), cache.catalog())
+                val key = MarketDataKeys(lineage).catalogKey
+                val raw = redis.execInContainer("redis-cli", "GET", key).stdout.trim()
+                val changes =
+                    listOf(
+                        raw.replace(",\"orderPolicy\":" + json.writeValueAsString(policy), ""),
+                        raw.replace("KRW_V1", "KRW_V2"),
+                        raw.replace(json.writeValueAsString(policy), "null"),
+                        raw.replace("\"500000000000\"", "\"500000000001\""),
+                        raw.replace("\"100000000000000000\"", "100000000000000000"),
+                        raw.replace("\"tick\":\"10\"", "\"tick\":\"11\""),
+                        raw.replace(json.writeValueAsString(policy.priceBands.first()) + ",", ""),
+                    )
+                for (changed in changes) {
+                    assertNotEquals(raw, changed)
+                    assertEquals(0, redis.execInContainer("redis-cli", "SET", key, changed).exitCode)
+                    assertEquals(PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_INCONSISTENT), cache.catalog())
+                    assertEquals(PublicMarketAccess.CATALOG_UNAVAILABLE, cache.marketAccess(market.marketId))
+                    assertTrue(cache.publishCatalog(catalog))
+                    assertEquals(PublicMarketCatalogRead.Ready(catalog), cache.catalog())
+                }
+            }
+        }
+    }
+
     @Test
     fun `새 마켓 시세가 저장 전이나 공개 직전에 손상되면 기존 목록을 유지한다`() {
         CatalogRedis().use { redis ->

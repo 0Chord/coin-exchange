@@ -178,35 +178,35 @@ internal class SettlementValidation(
             }
             return
         }
-        val unchangedQuantity = reservation.remainingQuantity == reservation.initialQuantity
-        val current =
-            if (unchangedQuantity) {
-                initial
-            } else {
-                reservationCalculator.calculate(
-                    market,
-                    reservation.side,
-                    reservation.limitPrice,
-                    reservation.remainingQuantity,
-                    reservation.feePolicySnapshot,
-                )
+        val remaining = requireNotNull(reservation.remainingQuantity)
+        market.requireQuantityUnits(remaining)
+        val unchanged = remaining == reservation.initialQuantity
+        val tradeReserve =
+            when {
+                unchanged -> initial.tradeReserveAmount
+                reservation.side == Side.SELL -> Amount(remaining.value)
+                else -> market.quoteAmount(requireNotNull(reservation.limitPrice), remaining)
             }
         val fee =
-            if (reservation.side == Side.BUY) {
-                if (reservation.feeRemainder == FeeRemainder.ZERO) {
-                    current.feeReserveAmount
-                } else {
+            when {
+                reservation.side == Side.SELL -> {
+                    Amount.ZERO
+                }
+
+                unchanged && reservation.feeRemainder == FeeRemainder.ZERO -> {
+                    initial.feeReserveAmount
+                }
+
+                else -> {
                     feeReserveCalculator.calculateReserve(
-                        current.tradeReserveAmount,
+                        tradeReserve,
                         reservation.feePolicySnapshot.maximumRate(),
                         reservation.feeRemainder,
                     )
                 }
-            } else {
-                Amount.ZERO
             }
         require(reservation.remainingFeeReserveAmount == fee)
-        require(reservation.remainingAmount.value == Math.addExact(current.tradeReserveAmount.value, fee.value)) {
+        require(reservation.remainingAmount.value == Math.addExact(tradeReserve.value, fee.value)) {
             "remaining settlement reservation amount mismatch"
         }
     }

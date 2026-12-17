@@ -160,6 +160,7 @@ internal class CompactDispatchCodec(
         if (order.side == Side.BUY) {
             if (order.quantity != null) return null
             amount = order.quoteBudget ?: return null
+            market.requireInitialBudget(amount)
             asset = market.quoteAssetId
         } else {
             if (order.quoteBudget != null) return null
@@ -229,6 +230,7 @@ internal class CompactDispatchCodec(
                     else -> Quantity(amount.value).also { anchor.context.market.requireQuantityUnits(it) }
                 }
             val budget = amount.takeIf { market && isBuy }
+            if (budget != null) anchor.context.market.requireInitialBudget(budget)
             val id = TradingIdentifiers.order(anchor.stream.fundsLineage, admissionSequence)
             val reservationOrder =
                 when (val order = anchor.reservation.order) {

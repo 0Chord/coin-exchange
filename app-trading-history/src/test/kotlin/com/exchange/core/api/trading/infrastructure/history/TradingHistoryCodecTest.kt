@@ -1,8 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.api.trading.infrastructure.history.record.TradingHistoryCodec
+import com.exchange.core.common.Price
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.OrderPolicy
+import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.admission.OrderAdmissionResult
@@ -16,6 +19,7 @@ import java.util.zip.CRC32C
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class TradingHistoryCodecTest {
@@ -36,6 +40,71 @@ class TradingHistoryCodecTest {
             assertEquals(fixture.time, request.occurredAt)
             assertEquals(AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), request.result)
             assertContentEquals(previous, codec.encodeRequest(request))
+        }
+    }
+
+    @Test
+    fun `일반 요청과 GTD 거절은 정책을 쓸 때만 v4와 v5로 기록하고 미지 코드는 체크섬이 맞아도 거절한다`() {
+        for (version in 2..5) {
+            val frame = originalRejectionFrame(version)
+            val restored = codec.decodeRequest(frame)
+            assertEquals(if (version >= 4) OrderPolicy.KRW_V1 else null, restored.market.orderPolicy)
+            assertEquals(if (version == 3 || version == 5) Long.MAX_VALUE else null, restored.order.expiresAtEpochMillis)
+            assertContentEquals(frame, codec.encodeRequest(restored))
+            if (version >= 4) {
+                for (code in listOf(-1, 0, 2, Int.MAX_VALUE)) {
+                    assertFailsWith<IllegalStateException> { codec.decodeRequest(originalRejectionFrame(version, code)) }
+                }
+                ByteBuffer.wrap(frame).putInt(4, version - 2)
+                assertFailsWith<IllegalStateException> { codec.decodeRequest(frame) }
+            }
+        }
+    }
+
+    @Test
+    fun `정책을 담은 원문과 참조는 정확히 왕복하고 같은 승인 순번의 고정 호가 원본은 거절한다`() {
+        val fixture = TradingHistoryFixture().apply { funding("seller", "BTC", 5_000) }
+        val market = fixture.market.copy(baseAssetScale = 8, priceTick = 100_000_000, orderPolicy = OrderPolicy.KRW_V1)
+        val order = fixture.order("btc", "seller", Side.SELL, 5_000).copy(price = Price(10_000_000_000_000_000))
+        val decision = fixture.state.admit("request", order, market, fixture.policy, "reserve", fixture.time)
+        val admission = assertIs<AdmissionDecision.Accepted>(decision).record
+        val request =
+            fixture.state
+                .snapshot()
+                .requests
+                .single()
+        val completion = fixture.execute(admission)
+        val admissionBytes = codec.encodeAdmission(admission)
+        val requestBytes = codec.encodeRequest(request)
+        val completionBytes = codec.encodeCompletion(completion)
+        val requestRef = codec.encodeReferencedRequest(request)
+        val completionRef = codec.encodeReferencedCompletion(completion)
+        for (bytes in listOf(admissionBytes, requestBytes, completionBytes, requestRef, completionRef)) {
+            assertEquals(4, ByteBuffer.wrap(bytes).getInt(4))
+        }
+        val restored = codec.decodeAdmission(admissionBytes)
+        assertEquals(market, restored.candidate.market)
+        assertEquals(market, codec.decodeRequest(requestBytes).market)
+        val full = codec.decodeCompletion(completionBytes)
+        val referenced = codec.decodeStoredCompletion(completionRef) { restored }
+        for (record in listOf(completion, full, referenced)) {
+            assertEquals(market, record.settlement.market)
+            assertEquals(market, assertIs<SubmitOrderCommand>(record.matchingResult.command).marketDefinition)
+        }
+        assertContentEquals(requestBytes, codec.encodeRequest(codec.decodeStoredRequest(requestRef) { restored }))
+        assertContentEquals(completionBytes, codec.encodeCompletion(referenced))
+
+        val fixed = TradingHistoryFixture().apply { funding("seller", "BTC", 5_000) }
+        val other = fixed.state.admit("request", order, market.copy(orderPolicy = null), fixed.policy, "reserve", fixed.time)
+        val sameSequence = assertIs<AdmissionDecision.Accepted>(other).record
+        assertEquals(admission.sequence, sameSequence.sequence)
+        val old = codec.decodeCompletion(codec.encodeCompletion(fixed.execute(sameSequence)))
+        assertEquals(null, assertIs<SubmitOrderCommand>(old.matchingResult.command).marketDefinition)
+        assertFailsWith<IllegalStateException> { codec.decodeStoredRequest(requestRef) { sameSequence } }
+        assertFailsWith<IllegalStateException> { codec.decodeStoredCompletion(completionRef) { sameSequence } }
+        for (version in listOf(3, 5)) {
+            ByteBuffer.wrap(admissionBytes).putInt(4, version)
+            assertFailsWith<IllegalStateException> { codec.decodeAdmission(admissionBytes) }
         }
     }
 
@@ -311,7 +380,10 @@ class TradingHistoryCodecTest {
         }
     }
 
-    private fun originalRejectionFrame(version: Int): ByteArray {
+    private fun originalRejectionFrame(
+        version: Int,
+        policyCode: Int = 1,
+    ): ByteArray {
         val payload = ByteArrayOutputStream()
         DataOutputStream(payload).use { out ->
             fun text(value: String) {
@@ -324,19 +396,22 @@ class TradingHistoryCodecTest {
             text("buyer")
             text("BUY")
             text("LIMIT")
-            text("GTC")
-            if (version == 2) out.writeBoolean(true)
+            val expires = version == 3 || version == 5
+            text(if (expires) "GTD" else "GTC")
+            if (version >= 2) out.writeBoolean(true)
             out.writeLong(1_000)
-            if (version == 2) out.writeBoolean(true)
+            if (version >= 2) out.writeBoolean(true)
             out.writeLong(2)
-            if (version == 2) out.writeBoolean(false)
+            if (version >= 2) out.writeBoolean(false)
+            if (expires) out.writeLong(Long.MAX_VALUE)
             text("BTC-KRW")
             text("BTC")
             text("KRW")
             out.writeInt(0)
             out.writeLong(1)
             out.writeLong(1)
-            if (version == 2) out.writeInt(-1)
+            if (version >= 2) out.writeInt(-1)
+            if (version >= 4) out.writeInt(policyCode)
             text("SPOT")
             text("NORMAL")
             out.writeLong(1)

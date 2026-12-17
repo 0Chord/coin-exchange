@@ -17,6 +17,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -71,6 +72,7 @@ class AdmissionCommandCodec {
                     command.order.quantity?.let { quantity = it.value }
                     command.order.quoteBudget?.let { quoteBudget = it.value }
                     command.market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it }
+                    command.market.orderPolicy?.let { orderPolicyCode = it.code }
                 }.build()
         return AdmissionMessageFormat.encode(AdmissionMessageFormat.COMMAND, message)
     }
@@ -102,6 +104,10 @@ class AdmissionCommandCodec {
                 message.hasPriceTick() == message.hasQuantityStep(),
                 "가격·수량 단위는 함께 존재하거나 함께 생략해야 합니다",
             )
+            if (message.hasOrderPolicyCode()) {
+                AdmissionMessageFormat.verify(message.hasPriceTick(), "주문 정책에는 가격·수량 단위가 필요합니다")
+                reader.verifyCodeField(AdmissionCommand.ORDER_POLICY_CODE_FIELD_NUMBER, allowDuplicate = false)
+            }
             AdmissionMessageFormat.verify(message.occurredAtNano in 0..999_999_999, "나노초 범위가 잘못됐습니다")
             val legacyOrderFields = message.hasPrice() && message.hasQuantity() && !message.hasQuoteBudget()
             if (!legacyOrderFields) {
@@ -147,12 +153,13 @@ class AdmissionCommandCodec {
         val priceTick = if (message.hasPriceTick()) message.priceTick else 1L
         val quantityStep = if (message.hasQuantityStep()) message.quantityStep else legacyQuantitySteps.getOrNull(scale)
         val protectionBps = if (message.hasMarketOrderProtectionBps()) message.marketOrderProtectionBps else null
+        val orderPolicy = if (message.hasOrderPolicyCode()) OrderPolicy.fromCode(message.orderPolicyCode) else null
         val previous = marketDefinitions
         for (definition in previous) {
             if (definition.marketId.value == marketId && definition.baseAssetId.value == baseAssetId &&
                 definition.quoteAssetId.value == quoteAssetId && definition.baseAssetScale == scale &&
                 definition.priceTick == priceTick && definition.quantityStep == quantityStep &&
-                definition.marketOrderProtectionBps == protectionBps
+                definition.marketOrderProtectionBps == protectionBps && definition.orderPolicy == orderPolicy
             ) {
                 return definition
             }
@@ -167,6 +174,7 @@ class AdmissionCommandCodec {
                     priceTick = message.priceTick,
                     quantityStep = message.quantityStep,
                     marketOrderProtectionBps = protectionBps,
+                    orderPolicy = orderPolicy,
                 )
             } else {
                 MarketDefinition(

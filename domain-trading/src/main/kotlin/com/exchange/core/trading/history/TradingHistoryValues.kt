@@ -89,7 +89,7 @@ object TradingHistoryValues {
         require(executionId == "EXECUTE:v1:${admission.sequence}" && matchingResult.commandId == executionId)
         require(admission.candidate.order == settlement.order && admission.candidate.market == settlement.market)
         val order = admission.candidate.order
-        require(matchingResult.command == admissionCommand(order))
+        require(matchingResult.command == admissionCommand(order, admission.candidate.market))
         val trades = matchingResult.events.filterIsInstance<TradeExecuted>()
         require(trades.size == settlement.settlements.size)
         trades.forEachIndexed { index, trade ->

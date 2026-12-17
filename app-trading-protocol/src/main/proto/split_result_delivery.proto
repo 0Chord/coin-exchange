@@ -170,6 +170,7 @@ enum SplitMarketTerminationReason {
   SPLIT_BUDGET_EXHAUSTED = 2;
   SPLIT_NO_LIQUIDITY = 3;
   SPLIT_PRICE_PROTECTION = 4;
+  SPLIT_ORDER_AMOUNT_OUT_OF_RANGE = 5;
 }
 
 message SplitLimitOrderTerminated {

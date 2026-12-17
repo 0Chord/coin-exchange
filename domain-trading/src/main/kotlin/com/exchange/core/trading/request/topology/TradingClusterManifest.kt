@@ -58,6 +58,10 @@ class TradingClusterManifest(
             require(asset in marketAssets && scale in 0..18) { "invalid configured asset scale" }
             addScale(asset, scale)
         }
+        for (context in markets) {
+            val market = context.market
+            market.orderPolicy?.requireQuoteScale(this.configuredAssetScales[market.quoteAssetId])
+        }
         assetScales = Collections.unmodifiableMap(scales)
     }
 

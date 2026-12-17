@@ -133,7 +133,7 @@ class NamingPlacementScopeTest {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(137, p.folders.size)
+        assertEquals(138, p.folders.size)
         assertEquals("com.exchange.core.marketdata.book", p.folders.single { it.id == "market-data-book" }.packageName)
         assertEquals("com.exchange.core.marketdata.candle", p.folders.single { it.id == "market-data-candle" }.packageName)
         assertEquals("com.exchange.core.market", p.folders.single { it.id == "domain-market" }.packageName)
@@ -184,6 +184,7 @@ class NamingPlacementScopeTest {
                 "matching",
                 "runtime",
                 "protocol",
+                "protocol.capacity",
                 "protocol.dispatch",
                 "protocol.result",
                 "funding",

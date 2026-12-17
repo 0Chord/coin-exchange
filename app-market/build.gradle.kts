@@ -4,6 +4,11 @@ plugins {
     `java-test-fixtures`
 }
 
+tasks.named<ProcessResources>("processTestFixturesResources") {
+    from(rootProject.layout.projectDirectory.file("engineering/examples/krw-markets.json"))
+    from(rootProject.layout.projectDirectory.file("engineering/examples/krw-v1.json"))
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.bom))
 

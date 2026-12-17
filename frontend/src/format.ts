@@ -15,6 +15,7 @@ export type Interval = keyof typeof intervals;
 
 export const priceText = (value: string | bigint, scale: number) => formatFixed(value, scale, 2);
 export const quantityText = (value: string | bigint, scale: number) => formatFixed(value, scale, 3);
+export const unitText = (value: string | bigint, scale: number) => formatFixed(value, scale, 0);
 
 function formatFixed(value: string | bigint, scale: number, minimumDecimals: number) {
   const text = value.toString();

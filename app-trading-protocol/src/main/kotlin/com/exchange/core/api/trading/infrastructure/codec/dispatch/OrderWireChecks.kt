@@ -1,6 +1,10 @@
 package com.exchange.core.api.trading.infrastructure.codec.dispatch
 
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionMessageFormat
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
 import com.google.protobuf.Descriptors.EnumValueDescriptor
 import com.google.protobuf.Message
 
@@ -12,6 +16,23 @@ internal object OrderWireChecks {
     fun text(value: String): String {
         require(value.isNotBlank() && '\u0000' !in value)
         return AdmissionMessageFormat.text(value)
+    }
+
+    /** 승인된 원주문만 검사한다. 취소·체결에서 바뀐 잔량은 최초 주문 한도와 무관하다. */
+    fun requireOrderPolicy(
+        market: MarketDefinition,
+        order: OrderAdmissionInput,
+    ) {
+        if (market.orderPolicy == null) return
+        if (order.orderType == OrderType.LIMIT) {
+            market.requireInitialLimit(requireNotNull(order.price), requireNotNull(order.quantity))
+        } else {
+            require(market.supportsMarketOrders())
+            when (order.side) {
+                Side.BUY -> market.requireInitialBudget(requireNotNull(order.quoteBudget))
+                Side.SELL -> market.requireQuantityUnits(requireNotNull(order.quantity))
+            }
+        }
     }
 
     fun complete(

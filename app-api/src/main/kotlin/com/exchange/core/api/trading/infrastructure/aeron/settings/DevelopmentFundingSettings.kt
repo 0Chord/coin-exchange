@@ -97,6 +97,10 @@ internal data class DevelopmentFundingSettings(
 
     companion object {
         fun marketsFrom(manifest: TradingClusterManifest): MarketRegistry =
-            MarketRegistry(manifest.markets.map { ConfiguredMarket(it.market, it.feePolicySnapshot) })
+            MarketRegistry(
+                manifest.markets.map { context ->
+                    ConfiguredMarket(context.market, context.feePolicySnapshot, manifest.assetScales[context.market.quoteAssetId])
+                },
+            )
     }
 }

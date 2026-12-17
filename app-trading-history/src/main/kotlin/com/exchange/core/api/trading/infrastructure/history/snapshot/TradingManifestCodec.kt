@@ -9,6 +9,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
@@ -42,6 +43,7 @@ internal object TradingManifestCodec {
         out.writeInt(MANIFEST_MAGIC)
         val manifestVersion =
             when {
+                m.markets.any { it.market.orderPolicy != null } -> 4
                 m.configurationMarkets.size > 1 || m.configuredAssetScales.isNotEmpty() -> 3
                 m.markets.any { it.market.marketOrderProtectionBps != null } -> 2
                 else -> 1
@@ -78,6 +80,7 @@ internal object TradingManifestCodec {
             out.writeLong(d.priceTick)
             out.writeLong(d.quantityStep)
             if (manifestVersion >= 2) out.writeInt(d.marketOrderProtectionBps ?: -1)
+            if (manifestVersion >= 4) out.writeInt(d.orderPolicy?.code ?: 0)
             val p = c.feePolicySnapshot
             out.text(p.productType.name)
             out.text(p.feeTier.name)
@@ -100,7 +103,7 @@ internal object TradingManifestCodec {
     private fun readManifest(input: SnapshotInput): TradingClusterManifest {
         require(input.readInt() == MANIFEST_MAGIC)
         val manifestVersion = input.readInt()
-        require(manifestVersion in 1..3)
+        require(manifestVersion in 1..4)
         val lineage = ClusterLineage(high = input.readLong(), low = input.readLong())
         val algorithm = input.text()
         val artifact = input.text()
@@ -137,6 +140,7 @@ internal object TradingManifestCodec {
                         input.readLong(),
                         input.readLong(),
                         if (manifestVersion >= 2) input.readInt().also { require(it >= -1) }.takeIf { it >= 0 } else null,
+                        if (manifestVersion >= 4) input.readInt().takeUnless { it == 0 }?.let(OrderPolicy::fromCode) else null,
                     )
                 val policy =
                     TradingFeePolicySnapshot(

@@ -11,6 +11,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderAmountOutOfRangeException
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -135,6 +136,8 @@ class OrderAdmissionCalculator(
                     orderType = order.orderType,
                     quoteBudget = order.quoteBudget,
                 )
+            } catch (_: OrderAmountOutOfRangeException) {
+                return AdmissionTransitionResult.Rejected(Reason.ORDER_AMOUNT_OUT_OF_RANGE)
             } catch (_: IllegalArgumentException) {
                 return AdmissionTransitionResult.Rejected(Reason.UNREPRESENTABLE_RESERVATION)
             }

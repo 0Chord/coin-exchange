@@ -11,10 +11,15 @@ import com.exchange.core.trading.admission.OrderAdmissionResult
 import java.time.Instant
 
 internal object TradingValueFields {
-    fun markets(markets: MarketRegistry): List<Map<String, Any?>> =
-        markets.all().map { context ->
-            market(context.market) + ("feePolicy" to feePolicy(context.feePolicySnapshot))
+    /** 고정 호가만 쓰면 기존 READY 형식을 유지한다. 혼합 구성은 같은 자산을 쓰는 마켓의 자릿수까지 복원해야 한다. */
+    fun markets(markets: MarketRegistry): List<Map<String, Any?>> {
+        val contexts = markets.all()
+        val includeOrderSettings = contexts.any { it.market.orderPolicy != null }
+        return contexts.map { context ->
+            marketFields(context.market, context.quoteAssetScale, includeOrderSettings) +
+                ("feePolicy" to feePolicy(context.feePolicySnapshot))
         }
+    }
 
     fun order(order: OrderAdmissionInput): Map<String, Any?> {
         val fields =
@@ -36,14 +41,26 @@ internal object TradingValueFields {
     }
 
     fun market(market: MarketDefinition): Map<String, Any?> =
-        mapOf(
-            "marketId" to market.marketId.value,
-            "baseAssetId" to market.baseAssetId.value,
-            "quoteAssetId" to market.quoteAssetId.value,
-            "baseQuantityScale" to market.baseAssetScale,
-            "priceTick" to market.priceTick,
-            "quantityStep" to market.quantityStep,
-        )
+        marketFields(market, market.orderPolicy?.quoteAssetScale, includeOrderSettings = market.orderPolicy != null)
+
+    private fun marketFields(
+        market: MarketDefinition,
+        quoteAssetScale: Int?,
+        includeOrderSettings: Boolean,
+    ): Map<String, Any?> =
+        buildMap {
+            put("marketId", market.marketId.value)
+            put("baseAssetId", market.baseAssetId.value)
+            put("quoteAssetId", market.quoteAssetId.value)
+            put("baseQuantityScale", market.baseAssetScale)
+            put("priceTick", market.priceTick)
+            put("quantityStep", market.quantityStep)
+            if (includeOrderSettings) {
+                market.orderPolicy?.let { put("orderPolicy", it.name) }
+                quoteAssetScale?.let { put("quoteAssetScale", it) }
+                market.marketOrderProtectionBps?.let { put("marketOrderProtectionBps", it) }
+            }
+        }
 
     fun feePolicy(policy: TradingFeePolicySnapshot): Map<String, Any?> =
         mapOf(

@@ -212,6 +212,14 @@ internal class DevelopmentFundingRun private constructor(
                 writeLong(policy.feeRates.makerFeeRate.partsPerMillion)
                 writeLong(policy.feeRates.takerFeeRate.partsPerMillion)
             }
+            // 기존 고정 호가 실행의 복구 지문을 유지하고 정책이 있을 때만 마켓 순서대로 확장한다.
+            if (contexts.any { it.market.orderPolicy != null }) {
+                writeUTF("order-policy-v1")
+                for ((market) in contexts) {
+                    writeInt(market.orderPolicy?.code ?: 0)
+                    writeInt(market.marketOrderProtectionBps ?: -1)
+                }
+            }
         }
 
         /** 확정 명령의 재생 결과에 영향을 주는 제어 설정도 기존 값과 대조한다. */

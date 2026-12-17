@@ -15,6 +15,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Instant
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -205,8 +207,8 @@ class AdmissionMessageBoundaryTest {
     @Test
     fun `명령의 필수 필드 하나라도 누락하면 0이나 빈 문자열로 채우지 않는다`() {
         val original = wireCommandBuilder().build()
-        assertEquals((1..25).toList(), original.descriptorForType.fields.map { it.number })
-        // 24번 예산과 25번 보호 설정은 기존 LIMIT 명령의 필수 입력이 아니다.
+        assertEquals((1..26).toList(), original.descriptorForType.fields.map { it.number })
+        // 24번 예산, 25번 보호 설정, 26번 주문 정책은 기존 LIMIT 명령에서 생략된다.
         assertEquals(
             (1..23).toList(),
             original.allFields.keys
@@ -236,6 +238,51 @@ class AdmissionMessageBoundaryTest {
         assertEquals(Instant.EPOCH, decoded.occurredAt)
         assertEquals("", decoded.requestId)
         assertEquals("", decoded.ledgerTransactionId)
+    }
+
+    @Test
+    fun `같은 마켓과 단위도 정책별로 구별하고 캐시 적중 뒤의 미지 코드도 거절한다`() {
+        val fixed =
+            wireCommandBuilder()
+                .setMarketId("PEPE-KRW")
+                .setDefinitionMarketId("PEPE-KRW")
+                .setBaseAssetId("PEPE")
+                .setQuoteAssetId("KRW")
+                .setBaseAssetScale(0)
+                .setPriceTick(1)
+                .setQuantityStep(1)
+                .setPrice(6_000)
+                .setQuantity(83_333_333)
+                .build()
+        val tiered = fixed.toBuilder().setOrderPolicyCode(1).build()
+        for (message in listOf(fixed, tiered, fixed, tiered)) {
+            val bytes = protobufFrame(1, message.toByteArray())
+            val command = commands.decode(bytes)
+            assertEquals(if (message.hasOrderPolicyCode()) OrderPolicy.KRW_V1 else null, command.market.orderPolicy)
+            assertContentEquals(bytes, commands.encode(command))
+        }
+        // 최초 금액 위반은 파싱 오류가 아니라 접수 결과로 남겨야 한다.
+        val decoded = commands.decode(protobufFrame(1, tiered.toByteArray()))
+        val rejected = assertIs<AdmissionDecision.Rejected>(admit(admissionState(), decoded))
+        assertEquals(OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE, rejected.reason)
+        for (code in listOf(-1, 0, 2, Int.MAX_VALUE)) {
+            val invalid = fixed.toBuilder().setOrderPolicyCode(code).build()
+            assertCommandRejected("주문 정책 코드 $code", protobufFrame(1, invalid.toByteArray()))
+        }
+        // 필드 26의 2^32 + 1을 Int로 자르면 기존 정책 1과 같아진다.
+        val overflow = fixed.toByteArray() + "d0018180808010".hexToByteArray()
+        assertCommandRejected("주문 정책 코드 초과", protobufFrame(1, overflow))
+        val duplicate = fixed.toByteArray() + "d00102d00101".hexToByteArray()
+        assertCommandRejected("알 수 없는 정책을 덮어쓴 명령", protobufFrame(1, duplicate))
+        val duplicatePrice = tiered.toByteArray() + "2064".hexToByteArray()
+        assertEquals(Price(100), commands.decode(protobufFrame(1, duplicatePrice)).order.price)
+        val missingUnits =
+            tiered
+                .toBuilder()
+                .clearPriceTick()
+                .clearQuantityStep()
+                .build()
+        assertCommandRejected("정책만 있고 단위가 없는 명령", protobufFrame(1, missingUnits.toByteArray()))
     }
 
     @Test

@@ -40,7 +40,13 @@ internal class MarketOrderMatcher {
         while (reason == null && makers.hasNext()) {
             val maker = makers.next()
             market.requireOrderUnits(maker.price, maker.remainingQuantity)
-            referencePrice = referencePrice ?: maker.price
+            if (referencePrice == null) {
+                referencePrice = maker.price
+                if (sell != null && !sell.acceptsReferencePrice(referencePrice)) {
+                    reason = MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE
+                    break
+                }
+            }
             if (!marketOrder.isPriceProtected(referencePrice, maker.price)) {
                 reason = MarketOrderTerminationReason.PRICE_PROTECTION
                 break
@@ -200,6 +206,10 @@ internal class MarketOrderMatcher {
         market.requireOrderUnits(boundaryMaker.price, boundaryMaker.remainingQuantity)
         val referencePrice = firstFillPrice ?: boundaryMaker.price
         check(ended.referencePrice == referencePrice) { "market matching reference price changed" }
+        if (ended.reason == MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE) {
+            check(firstFillPrice == null && marketOrder is ValidatedMarketSellOrder && !marketOrder.acceptsReferencePrice(referencePrice))
+            return
+        }
         if (!marketOrder.isPriceProtected(referencePrice, boundaryMaker.price)) {
             check(ended.reason == MarketOrderTerminationReason.PRICE_PROTECTION) { "market matching protection boundary changed" }
             return

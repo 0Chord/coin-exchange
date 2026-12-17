@@ -21,6 +21,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
@@ -108,7 +109,11 @@ internal class HistoryRecordReader(
             input.readLong(),
             input.readLong(),
             if (version >= 2) input.readInt().also { require(it >= -1) }.takeIf { it >= 0 } else null,
+            orderPolicy(),
         )
+
+    private fun orderPolicy(): OrderPolicy? =
+        if (version >= TradingHistoryCodec.POLICY_VERSION) OrderPolicy.fromCode(input.readInt()) else null
 
     fun nullableLong(): Long? = if (flag()) input.readLong() else null
 
@@ -123,7 +128,7 @@ internal class HistoryRecordReader(
             if (version >= 2) nullableLong()?.let(::Price) else Price(input.readLong()),
             if (version >= 2) nullableLong()?.let(::Quantity) else Quantity(input.readLong()),
             if (version >= 2) nullableLong()?.let(::Amount) else null,
-            expiresAtEpochMillis = if (version == TradingHistoryCodec.GTD_REJECTION_VERSION) input.readLong() else null,
+            expiresAtEpochMillis = if (TradingHistoryCodec.hasExpiry(version)) input.readLong() else null,
         )
 
     fun reservation() =
@@ -184,7 +189,7 @@ internal class HistoryRecordReader(
 
     fun request() =
         TradingHistoryValues.requestRecord(text(), order(), market(), policy(), text(), time(), result()).also {
-            if (version == TradingHistoryCodec.GTD_REJECTION_VERSION) {
+            if (TradingHistoryCodec.hasExpiry(version)) {
                 check(it.result is AdmissionDecision.Rejected) { "GTD history must describe a rejection" }
             }
         }
@@ -220,10 +225,15 @@ internal class HistoryRecordReader(
             list { ReservationChange(reservation(), reservation()) },
         )
 
-    fun command(): MatchingCommand =
+    private fun command(admissionMarket: MarketDefinition): MatchingCommand =
         when (input.readUnsignedByte()) {
             1 -> {
                 order().let {
+                    val definition =
+                        when (it.orderType) {
+                            OrderType.LIMIT -> admissionMarket.takeIf { market -> market.orderPolicy != null }
+                            OrderType.MARKET -> if (flag()) market() else null
+                        }
                     SubmitOrderCommand(
                         it.marketId,
                         it.orderId,
@@ -234,7 +244,7 @@ internal class HistoryRecordReader(
                         it.price,
                         it.quantity,
                         it.quoteBudget,
-                        if (it.orderType == OrderType.MARKET && flag()) market() else null,
+                        definition,
                         if (it.orderType == OrderType.MARKET) nullableLong() else null,
                     )
                 }
@@ -324,17 +334,26 @@ internal class HistoryRecordReader(
         }
     }
 
-    fun matching() =
-        TradingHistoryValues.matchingResult(text(), command(), input.readInt(), input.readLong(), input.readLong(), list(::event))
+    private fun matching(admissionMarket: MarketDefinition) =
+        TradingHistoryValues.matchingResult(
+            text(),
+            command(admissionMarket),
+            input.readInt(),
+            input.readLong(),
+            input.readLong(),
+            list(::event),
+        )
 
     fun referencedAdmission(lookup: (Long) -> AdmissionRecord?): AdmissionRecord {
         val sequence = input.readLong()
         check(sequence > 0) { "invalid history admission reference" }
+        val policy = orderPolicy()
         val record = checkNotNull(lookup(sequence)) { "history admission reference is missing" }
         check(record.sequence == sequence) { "history admission reference sequence mismatch" }
+        check(record.candidate.market.orderPolicy == policy) { "history admission reference policy mismatch" }
         return record
     }
 
     fun completion(admission: AdmissionRecord = record()) =
-        TradingHistoryValues.completion(admission, text(), time(), matching(), settlement())
+        TradingHistoryValues.completion(admission, text(), time(), matching(admission.candidate.market), settlement())
 }

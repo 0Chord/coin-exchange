@@ -17,6 +17,21 @@ internal value class BaseAssetScale private constructor(
         return minimumQuoteNumerator.mod(BigInteger.valueOf(unitsPerBaseAsset)) == BigInteger.ZERO
     }
 
+    fun quoteInRange(
+        price: Price,
+        quantity: Quantity,
+        range: LongRange,
+    ): Boolean {
+        if (price.value % unitsPerBaseAsset == 0L) {
+            val pricePerUnit = price.value / unitsPerBaseAsset
+            return quantity.value <= range.last / pricePerUnit && pricePerUnit * quantity.value >= range.first
+        }
+        if (quantity.value <= Long.MAX_VALUE / price.value) return quoteAmount(price, quantity).value in range
+
+        val quote = exactQuoteAsBigInteger(price, quantity)
+        return quote >= BigInteger.valueOf(range.first) && quote <= BigInteger.valueOf(range.last)
+    }
+
     fun quoteAmount(
         price: Price,
         quantity: Quantity,
@@ -27,6 +42,10 @@ internal value class BaseAssetScale private constructor(
             return Amount(divideExactlyByBaseUnit(numerator))
         }
 
+        if (price.value % unitsPerBaseAsset == 0L) {
+            val pricePerUnit = price.value / unitsPerBaseAsset
+            if (quantity.value <= Long.MAX_VALUE / pricePerUnit) return Amount(pricePerUnit * quantity.value)
+        }
         return quoteAmountBySplittingQuantity(price, quantity, maxQuantityForMultiplication)
     }
 
@@ -60,23 +79,23 @@ internal value class BaseAssetScale private constructor(
     private fun quoteAmountWithBigInteger(
         price: Price,
         quantity: Quantity,
-    ): Amount {
-        val numerator = BigInteger.valueOf(price.value).multiply(BigInteger.valueOf(quantity.value))
-        val quotientAndRemainder = numerator.divideAndRemainder(BigInteger.valueOf(unitsPerBaseAsset))
-        val quotient = quotientAndRemainder[0]
-        val remainder = quotientAndRemainder[1]
+    ): Amount =
+        try {
+            Amount(exactQuoteAsBigInteger(price, quantity).longValueExact())
+        } catch (error: ArithmeticException) {
+            throw IllegalArgumentException("reservation amount overflow", error)
+        }
 
+    private fun exactQuoteAsBigInteger(
+        price: Price,
+        quantity: Quantity,
+    ): BigInteger {
+        val numerator = BigInteger.valueOf(price.value).multiply(BigInteger.valueOf(quantity.value))
+        val (quotient, remainder) = numerator.divideAndRemainder(BigInteger.valueOf(unitsPerBaseAsset))
         require(remainder == BigInteger.ZERO) {
             "reservation amount must align with base asset scale"
         }
-
-        val amountValue =
-            try {
-                quotient.longValueExact()
-            } catch (error: ArithmeticException) {
-                throw IllegalArgumentException("reservation amount overflow", error)
-            }
-        return Amount(amountValue)
+        return quotient
     }
 
     companion object {

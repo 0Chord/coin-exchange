@@ -12,6 +12,8 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
 
 object MarketFixtures {
+    val krwDocument: String by lazy { requireNotNull(javaClass.getResource("/krw-markets.json")).readText() }
+
     const val BTC_DOCUMENT =
         """[{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,""" +
             """"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,""" +

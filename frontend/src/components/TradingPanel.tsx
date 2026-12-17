@@ -19,6 +19,8 @@ const historicalOrdersPerPoll = 4;
 
 const commandErrorLabel: Record<string, string> = {
   INSUFFICIENT_BALANCE: "주문에 필요한 잔고가 부족합니다.",
+  ORDER_AMOUNT_OUT_OF_RANGE: "주문 금액이 마켓의 허용 범위를 벗어났습니다.",
+  UNREPRESENTABLE_RESERVATION: "호가 간격과 수량 단위, 주문 금액을 확인하세요.",
   EXECUTION_CONTEXT_MISMATCH: "마켓 설정이 바뀌었습니다. 다시 확인한 뒤 주문해 주세요.",
   INVALID_INPUT: "주문 입력값을 확인하세요.",
   INVALID_REQUEST: "주문 조건과 입력값을 확인하세요.",

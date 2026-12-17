@@ -37,6 +37,8 @@ UTF-8 PostgreSQL에 기존 [V9 마이그레이션](../app-api/src/main/resources
 [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]
 ```
 
+[원화 마켓 등록 예시](examples/krw-markets.json)는 BTC-KRW와 PEPE-KRW에 `orderPolicy: "KRW_V1"`을 지정한다. 두 마켓 모두 원화 자릿수는 8이다. `priceTick`에는 해당 마켓에서 정확하게 정산할 수 있는 가장 작은 호가 간격을 넣는다. 주문할 때는 [단가에 따른 호가](krw-order-policy.md)를 적용한다. 이 파일은 새 환경에서 쓸 수 있는 전체 목록이다. 기존 환경에 마켓을 추가할 때는 현재 목록을 보존해야 한다. 자릿수가 다른 원화 잔고는 이 설정으로 변환할 수 없다.
+
 저장소에서 실행한다. `--document`에는 실제 JSON 파일의 절대 경로를 지정한다.
 
 ```sh

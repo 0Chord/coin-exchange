@@ -3,14 +3,21 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import com.exchange.core.api.market.application.model.ConfiguredMarket
 import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.infrastructure.configuration.MarketConfigurationDocument
+import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +38,44 @@ class DevelopmentFundingSettingsTest {
         (0..2).joinToString("|") { member ->
             "$member," + (0..4).joinToString(",") { "node$member:${19700 + it}" }
         }
+
+    @Test
+    fun `실행 구성과 READY 출력에서 원화 정책을 복원하고 자릿수가 없는 기존 마켓은 그대로 둔다`() {
+        val krw = MarketConfigurationDocument.parse(MarketFixtures.krwDocument)
+        val contexts = krw.all() + btc
+        val manifest =
+            TradingClusterManifest(
+                ClusterLineage(17, 1),
+                "krw-settings",
+                "a".repeat(64),
+                "b".repeat(64),
+                1,
+                contexts.mapIndexed { index, context -> TradingMarketContext(context.market, context.feePolicySnapshot, index) },
+                TradingResourceLimits(),
+                configuredAssetScales = krw.assetScales,
+            )
+        val restored = DevelopmentFundingSettings.marketsFrom(manifest)
+        assertEquals(krw.assetScales, restored.assetScales)
+        assertEquals(btc, restored[btc.market.marketId])
+        val ready = jacksonObjectMapper().writeValueAsString(TradingValueFields.markets(restored))
+        assertEquals(restored.all(), MarketConfigurationDocument.parse(ready).all())
+    }
+
+    @Test
+    fun `원화 호가 정책과 고정 호가를 함께 쓰는 READY 출력은 두 마켓의 자릿수와 보호 비율을 보존한다`() {
+        val (btcKrw, pepeKrw) = MarketConfigurationDocument.parse(MarketFixtures.krwDocument).all()
+        val fixed = pepeKrw.copy(market = pepeKrw.market.copy(orderPolicy = null, marketOrderProtectionBps = 0))
+        val registry = MarketRegistry(listOf(btcKrw, fixed))
+        val ready = jacksonObjectMapper().writeValueAsString(TradingValueFields.markets(registry))
+        assertEquals(registry.all(), MarketConfigurationDocument.parse(ready).all())
+    }
+
+    @Test
+    fun `고정 호가만 쓰면 시장가 보호가 설정돼도 기존 READY 출력 형식을 유지한다`() {
+        val fixed = btc.copy(market = btc.market.copy(marketOrderProtectionBps = 500), quoteAssetScale = 6)
+        val legacy = TradingValueFields.markets(MarketFixtures.btcOnly)
+        assertEquals(legacy, TradingValueFields.markets(MarketRegistry(listOf(fixed))))
+    }
 
     @Test
     fun `기존 단일 노드의 loopback 연결은 유지한다`() {

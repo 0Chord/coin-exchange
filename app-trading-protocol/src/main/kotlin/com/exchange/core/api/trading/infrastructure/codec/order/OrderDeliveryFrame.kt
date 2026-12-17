@@ -13,6 +13,7 @@ import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDelive
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MAX_MESSAGE_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SCHEMA
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.VERSION_OFFSET
+import com.exchange.core.api.trading.infrastructure.codec.requirePolicyCode
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 import com.google.protobuf.Descriptors.Descriptor
@@ -136,7 +137,8 @@ internal class OrderDeliveryFrame(
                 if (type.name == "SplitDispatchBatch") {
                     require(++dispatchEntries <= MAX_BATCH_ENTRIES) { "dispatch batch exceeds entry limit" }
                 }
-                if (inputContractVersion == 2 && !field.isRepeated) {
+                val policyCode = field.name == "order_policy_code"
+                if ((inputContractVersion == 2 || policyCode) && !field.isRepeated) {
                     require(!seen[field.index]) { "duplicate split field" }
                     seen[field.index] = true
                     field.containingOneof?.let {
@@ -145,10 +147,14 @@ internal class OrderDeliveryFrame(
                     }
                 }
                 val wireType = WireFormat.getTagWireType(tag)
-                if (inputContractVersion == 2) {
+                if (inputContractVersion == 2 || policyCode) {
                     require(wireType == field.liteType.wireType) { "wrong split field wire type" }
                 }
                 when {
+                    policyCode -> {
+                        input.requirePolicyCode()
+                    }
+
                     field.javaType == JavaType.MESSAGE && wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED -> {
                         val size = input.readRawVarint32()
                         require(size in 0..MAX_MESSAGE_BYTES)

@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderReservat
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketContext
 import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
 import com.exchange.core.api.trading.infrastructure.codec.ledger.SettlementFactCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.OrderDeliveryFrame
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
@@ -21,6 +22,7 @@ class OrderQuerySourceCodec(
     private val inputVersion: Int = 2,
 ) {
     private val marketFields = OrderReservationMapper(inputVersion)
+    private val contextFrame = OrderDeliveryFrame(inputVersion)
     private val orders = SplitOrderDeliveryCodec(inputVersion)
     private val results = SplitResultDeliveryCodec(inputVersion)
 
@@ -157,6 +159,7 @@ class OrderQuerySourceCodec(
                 val previousStream = streams.put(market, stream)
                 require(previousStream == null)
                 val contextBytes = blob()
+                contextFrame.scanContractFields(contextBytes, 0, contextBytes.size, SplitMarketContext.getDescriptor())
                 val wireContext = SplitMarketContext.parseFrom(contextBytes)
                 val context = marketFields.context(wireContext)
                 require(context.market.marketId.value == market)

@@ -41,7 +41,7 @@ internal class AdmissionExecution(
             check(first === record) { "승인 원본과 처리 대기가 연결되지 않습니다" }
             val original = record.candidate
             val order = original.order
-            val command = admissionCommand(order)
+            val command = admissionCommand(order, original.market)
             val plan =
                 phases.observedExecutionPhase(admissionSequence, TradingExecutionPhase.MATCHING_CANDIDATE, observer) {
                     engine.prepareSubmit(command)

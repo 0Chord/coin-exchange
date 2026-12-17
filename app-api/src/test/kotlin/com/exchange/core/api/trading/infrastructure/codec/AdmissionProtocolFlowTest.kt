@@ -262,6 +262,7 @@ class AdmissionProtocolFlowTest {
                 AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER to 7,
                 AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT to 8,
                 AdmissionResultPayload.Reason.EXECUTION_CONTEXT_MISMATCH to 9,
+                AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE to 10,
             )
         assertEquals(AdmissionResultPayload.Reason.entries.toSet(), expectedCodes.keys)
         expectedCodes.forEach { (reason, code) ->

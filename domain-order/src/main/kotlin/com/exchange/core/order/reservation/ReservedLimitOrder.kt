@@ -28,7 +28,7 @@ sealed class ReservedLimitOrder(
             quantity != null && initialQuantity == quantity && remainingQuantity == quantity
 
     override fun validateMarketUnits(market: MarketDefinition) {
-        market.requireOrderUnits(limitPrice, initialQuantity)
+        market.requireInitialLimit(limitPrice, initialQuantity)
         if (remainingQuantity != initialQuantity) {
             market.requireQuantityUnits(remainingQuantity)
         }

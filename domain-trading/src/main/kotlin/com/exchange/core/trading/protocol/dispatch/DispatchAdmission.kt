@@ -36,7 +36,8 @@ internal class DispatchAdmission(
         val reservationBytes = 81L + orderIdentifiers + reserveAssetBytes
         val contextBytes =
             56L + contextMarketBytes + baseBytes + quoteBytes +
-                if (market.marketOrderProtectionBps == null) 0L else 8L
+                (if (market.marketOrderProtectionBps == null) 0L else 8L) +
+                (if (market.orderPolicy == null) 0L else Int.SIZE_BYTES.toLong())
         activeBytes = 24L + orderBytes + reservationBytes + contextBytes
         dispatchBytes = activeBytes + (80L - 24L) + orderKeyBytes
     }

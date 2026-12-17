@@ -40,7 +40,7 @@ internal class RedisMarketCatalog(
                 listOf(CoercionInputShape.Integer, CoercionInputShape.Float, CoercionInputShape.Boolean)
                     .forEach { config.setCoercion(it, CoercionAction.Fail) }
             }.build()
-            .readerFor(PublicMarketCatalog::class.java)
+            .readerFor(RedisCatalogDocument::class.java)
 
     @Volatile
     private var catalogObserved = false
@@ -93,7 +93,7 @@ internal class RedisMarketCatalog(
                     ScriptOutputType.INTEGER,
                     publicationKeys.toTypedArray(),
                     version,
-                    json.writeValueAsString(catalog),
+                    json.writeValueAsString(RedisCatalogDocument.from(catalog)),
                     redisDeadline.toString(),
                     damaged.orEmpty(),
                 )
@@ -148,7 +148,7 @@ internal class RedisMarketCatalog(
     /** 새 목록을 한 번 받았다면 파싱이 실패해도 이전 마켓 목록으로 돌아가지 않는다. */
     private fun observeAndDecodeCatalog(encoded: String): PublicMarketCatalog {
         catalogObserved = true
-        return catalogReader.readValue<PublicMarketCatalog?>(encoded)
+        return catalogReader.readValue<RedisCatalogDocument?>(encoded)?.catalog()
             ?: throw InvalidMarketCatalogException()
     }
 

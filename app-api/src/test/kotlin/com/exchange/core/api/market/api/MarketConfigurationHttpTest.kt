@@ -1,7 +1,9 @@
 package com.exchange.core.api.market.api
 
+import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.MarketConfigurationDatabase
+import com.exchange.core.market.OrderPolicy
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -39,6 +41,29 @@ class MarketConfigurationHttpTest {
     fun stop() {
         if (::server.isInitialized) server.close()
         if (::database.isInitialized) database.close()
+    }
+
+    @Test
+    fun `원화 주문 정책은 관리 HTTP와 DB 원문 및 노드 설정에서 유지되고 같은 버전에서 제거할 수 없다`() {
+        val markets = mapper.readTree(MarketFixtures.krwDocument)
+        val request = """{"markets":$markets}"""
+        val created = server.put("5900", request)
+        assertEquals(200, created.statusCode(), created.body())
+        val detail = json(server.get("/5900"))
+        val document = detail.path("document").asString()
+        assertEquals(markets, mapper.readTree(document))
+        val settings = MarketSettingsLoader.load(database.environment(5900, document))
+        assertEquals(json(created).path("sha256").asString(), settings.contentSha256)
+        assertEquals(listOf("BTC-KRW", "PEPE-KRW"), settings.all().map { it.market.marketId.value })
+        assertTrue(settings.all().all { it.market.orderPolicy == OrderPolicy.KRW_V1 && it.quoteAssetScale == 8 })
+        assertEquals(200, server.put("5900", request).statusCode())
+        assertEquals(409, server.put("5900", request.replace("\"orderPolicy\":\"KRW_V1\",", "")).statusCode())
+        assertEquals(detail, json(server.get("/5900")))
+
+        assertInvalidRequest(5901, request.replace("\"KRW_V1\"", "null").toByteArray())
+        assertInvalidRequest(5902, request.replace("\"KRW_V1\"", "1").toByteArray())
+        assertInvalidRequest(5903, request.replace("KRW_V1", "KRW_V2").toByteArray(), expectedStage = "document")
+        assertInvalidRequest(5904, request.replace("\"quoteAssetScale\":8,", "").toByteArray(), expectedStage = "document")
     }
 
     @Test

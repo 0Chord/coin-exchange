@@ -1208,6 +1208,17 @@ class PostgresOrderQueryFeedStoreTest {
     fun `같은 원본 지문으로 재개방하고 다른 배치표 지문은 영구 차단한다`() {
         val f = fixture(sourceIdentity = "a".repeat(64))
         f.verify(1, 0)
+        val storedPolicyFields =
+            jdbc.queryForObject(
+                """
+                select count(*) from order_query.feed_consumer c,
+                    jsonb_each(c.configuration_payload -> 'contexts') as entry(key, value)
+                where c.namespace = :namespace and jsonb_exists(entry.value -> 'market', 'orderPolicy')
+                """.trimIndent(),
+                f.parameters,
+                Long::class.java,
+            )
+        assertEquals(0L, storedPolicyFields)
         val input = f.input(1)
         f.admit(input)
         val before = f.read(input)

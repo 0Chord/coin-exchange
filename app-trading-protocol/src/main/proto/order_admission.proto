@@ -35,6 +35,8 @@ message AdmissionCommand {
   optional int64 quantity_step = 23;
   optional int64 quote_budget = 24;
   optional int32 market_order_protection_bps = 25;
+  // 생략하면 고정 호가다. 명시한 코드는 등록된 양수만 허용한다.
+  optional int32 order_policy_code = 26;
 }
 
 message AdmissionAccepted {
@@ -109,6 +111,7 @@ enum RejectionReason {
   INVALID_REQUEST_IDENTIFIER = 7;
   REQUEST_CONTENT_CONFLICT = 8;
   EXECUTION_CONTEXT_MISMATCH = 9;
+  ORDER_AMOUNT_OUT_OF_RANGE = 10;
 }
 
 // 개발용 자금 준비는 주문 접수와 별도 종류(4·5·6)를 사용한다.

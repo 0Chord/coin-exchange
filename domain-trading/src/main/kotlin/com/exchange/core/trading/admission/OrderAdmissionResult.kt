@@ -31,5 +31,6 @@ sealed class OrderAdmissionResult {
         INVALID_REQUEST_IDENTIFIER,
         REQUEST_CONTENT_CONFLICT,
         EXPIRED_AT_ADMISSION,
+        ORDER_AMOUNT_OUT_OF_RANGE,
     }
 }

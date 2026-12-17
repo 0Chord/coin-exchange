@@ -162,16 +162,11 @@ internal object CompactResultRules {
         reason: MarketOrderTerminationReason,
         remaining: Long,
     ): Boolean =
-        when (side) {
-            Side.BUY -> {
-                reason != MarketOrderTerminationReason.QUANTITY_FILLED &&
-                    (remaining > 0 || reason == MarketOrderTerminationReason.BUDGET_EXHAUSTED)
-            }
-
-            Side.SELL -> {
-                reason != MarketOrderTerminationReason.BUDGET_EXHAUSTED &&
-                    (remaining == 0L) == (reason == MarketOrderTerminationReason.QUANTITY_FILLED)
-            }
+        when (reason) {
+            MarketOrderTerminationReason.QUANTITY_FILLED -> side == Side.SELL && remaining == 0L
+            MarketOrderTerminationReason.BUDGET_EXHAUSTED -> side == Side.BUY
+            MarketOrderTerminationReason.NO_LIQUIDITY, MarketOrderTerminationReason.PRICE_PROTECTION -> remaining > 0
+            MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE -> false
         }
 
     fun compactTerminationReason(reason: MarketOrderTerminationReason): Int =
@@ -180,6 +175,7 @@ internal object CompactResultRules {
             MarketOrderTerminationReason.BUDGET_EXHAUSTED -> SplitMarketTerminationReason.SPLIT_BUDGET_EXHAUSTED_VALUE
             MarketOrderTerminationReason.NO_LIQUIDITY -> SplitMarketTerminationReason.SPLIT_NO_LIQUIDITY_VALUE
             MarketOrderTerminationReason.PRICE_PROTECTION -> SplitMarketTerminationReason.SPLIT_PRICE_PROTECTION_VALUE
+            MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE -> throw IllegalArgumentException("compact results require a trade")
         }
 
     fun compactCount(count: Int): Boolean = count == MAX_BATCH_ENTRIES || count == MAX_COMPACT_BATCH_ENTRIES

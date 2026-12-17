@@ -117,6 +117,7 @@ internal class LimitOrderMatcher {
         val seenMakers = if (plan.fills.size > 1) HashSet.newHashSet<OrderId>(plan.fills.size) else null
         plan.fills.forEachIndexed { index, fill ->
             val maker = fill.currentMaker(book, makerCursor, seenMakers, command.orderId)
+            command.marketDefinition?.requireOrderUnits(fill.price, fill.filledQuantity)
             check(
                 fill.side != command.side && limitOrder.allowsExecutionPrice(fill.price),
             ) { "invalid matching plan price or side" }

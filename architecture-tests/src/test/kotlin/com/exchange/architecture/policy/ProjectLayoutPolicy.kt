@@ -60,6 +60,7 @@ object ProjectLayoutPolicy {
                     trading("history/query", "조회용 기록의 보존과 회수"),
                     trading("history/checkpoint", "거래 복원 데이터와 원본 대조"),
                     trading("protocol", "매칭 입력과 결과의 수신 조건 및 검증"),
+                    trading("protocol/capacity", "자금과 매칭이 공유하는 주문 메시지와 스냅샷의 크기 검사"),
                     trading("protocol/dispatch", "자금에서 매칭으로 전달하는 주문과 확인 응답"),
                     trading("protocol/result", "매칭에서 자금으로 전달하는 결과와 정산 확인 응답"),
                     trading("funding", "주문 접수와 취소, 정산 결과 적용"),

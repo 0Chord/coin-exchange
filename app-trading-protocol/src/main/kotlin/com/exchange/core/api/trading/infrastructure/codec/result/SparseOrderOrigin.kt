@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
+import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderWireChecks
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
@@ -26,6 +27,7 @@ internal object SparseOrderOrigin {
         val reservation = origin.reservation
         val market = anchor.context.market
         if (!hasSharedContext(anchor, origin) || !hasInitialReservation(anchor, origin)) return false
+        OrderWireChecks.requireOrderPolicy(market, order)
         return if (order.orderType == OrderType.MARKET) {
             allowMarket && market.marketOrderProtectionBps != null && order.timeInForce == TimeInForce.IOC && order.price == null &&
                 reservation.initialFeeReserveAmount == Amount.ZERO &&
@@ -98,6 +100,7 @@ internal object SparseOrderOrigin {
         val orderType = if (price == null) OrderType.MARKET else OrderType.LIMIT
         val duration = if (price == null) TimeInForce.IOC else timeInForce
         val order = OrderAdmissionInput(stream.marketId, orderId, userId, side, orderType, duration, price, quantity, quoteBudget)
+        OrderWireChecks.requireOrderPolicy(context.market, order)
         val reservation =
             OrderReservation.restore(
                 marketId = stream.marketId,

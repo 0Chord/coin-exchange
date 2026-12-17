@@ -54,6 +54,7 @@ internal sealed class ValidatedMarketOrder(
                     require(quantity == null && budget != null && budget.value > 0) {
                         "MARKET BUY requires only a positive quote budget"
                     }
+                    market.requireInitialBudget(budget)
                     ValidatedMarketBuyOrder(market, budget, basisPoints, feeRate)
                 }
 

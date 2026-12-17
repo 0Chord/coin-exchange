@@ -48,6 +48,7 @@ class AdmissionResultCodec {
                                 AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER -> 7
                                 AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT -> 8
                                 AdmissionResultPayload.Reason.EXECUTION_CONTEXT_MISMATCH -> 9
+                                AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE -> 10
                             },
                         ).setRequestId(requestId)
                         .setUserId(userId)
@@ -100,6 +101,7 @@ class AdmissionResultCodec {
 
     private fun decodeRejected(reader: AdmissionMessageReader): AdmissionResultPayload.Rejected {
         val message = reader.parse(AdmissionRejected.parser())
+        reader.verifyCodeField(AdmissionRejected.REASON_FIELD_NUMBER, allowDuplicate = true)
         AdmissionMessageFormat.verify(
             message.hasReason() && message.hasRequestId() && message.hasUserId() && message.hasMarketId() && message.hasOrderId(),
             "거절 응답의 필수 필드가 누락됐습니다",
@@ -115,6 +117,7 @@ class AdmissionResultCodec {
                 7 -> AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER
                 8 -> AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT
                 9 -> AdmissionResultPayload.Reason.EXECUTION_CONTEXT_MISMATCH
+                10 -> AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE
                 else -> throw AdmissionMessageException("지원하지 않는 거절 사유입니다")
             }
         val detail =

@@ -224,6 +224,9 @@ data class OrderQueryRecord(
                 require(actualFee <= executedQuoteAmount)
                 require(referencePrice == null || referencePrice > 0)
                 require(referencePrice != null || (terminationReason == MarketOrderTerminationReason.NO_LIQUIDITY && filledQuantity == 0L))
+                if (terminationReason == MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE) {
+                    require(side == Side.SELL && state == OrderQueryOrderState.TERMINATED && filledQuantity == 0L)
+                }
                 if (side == Side.BUY) {
                     require(state == OrderQueryOrderState.TERMINATED && terminationReason != MarketOrderTerminationReason.QUANTITY_FILLED)
                     val budget = requireNotNull(quoteBudget)

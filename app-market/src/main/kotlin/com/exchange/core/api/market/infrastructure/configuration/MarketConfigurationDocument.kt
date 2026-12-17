@@ -11,6 +11,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import tools.jackson.core.JacksonException
 import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
@@ -30,6 +31,7 @@ object MarketConfigurationDocument {
             .build()
     private val marketKeys = setOf("marketId", "baseAssetId", "quoteAssetId", "baseQuantityScale", "feePolicy")
     private val marketUnitKeys = setOf("priceTick", "quantityStep")
+    private val optionalMarketKeys = setOf("quoteAssetScale", "marketOrderProtectionBps", "orderPolicy")
     private val policyKeys = setOf("productType", "feeTier", "scheduleVersion", "makerPartsPerMillion", "takerPartsPerMillion")
 
     /** DB에서 읽은 원문을 검증한다. 공백·순서·식별자를 정규화하거나 다른 내용으로 대체하지 않는다. */
@@ -54,11 +56,17 @@ object MarketConfigurationDocument {
         location: String,
     ): ConfiguredMarket {
         require(node.isObject) { "$location: 객체가 필요합니다" }
-        val hasMarketUnits = marketUnitKeys.any(node::has)
-        val protectionKeys = if (node.has("marketOrderProtectionBps")) setOf("marketOrderProtectionBps") else emptySet()
-        val scaleKeys = if (node.has("quoteAssetScale")) setOf("quoteAssetScale") else emptySet()
-        requireFields(node, marketKeys + (if (hasMarketUnits) marketUnitKeys else emptySet()) + protectionKeys + scaleKeys, location)
-        val quoteScale = if (scaleKeys.isEmpty()) null else integer(node, "quoteAssetScale", location).also { require(it in 0..18) }.toInt()
+        val hasMarketUnits = node.has("orderPolicy") || marketUnitKeys.any(node::has)
+        val requiredKeys = if (hasMarketUnits) marketKeys + marketUnitKeys else marketKeys
+        requireFields(node, requiredKeys + optionalMarketKeys.filter(node::has), location)
+        val quoteScale =
+            if (node.has("quoteAssetScale")) {
+                val value = integer(node, "quoteAssetScale", location)
+                require(value in 0..18) { "$location.quoteAssetScale: 0~18 정수가 필요합니다" }
+                value.toInt()
+            } else {
+                null
+            }
         val protectionBps =
             if (node.has("marketOrderProtectionBps")) {
                 val value = integer(node, "marketOrderProtectionBps", location)
@@ -67,6 +75,7 @@ object MarketConfigurationDocument {
             } else {
                 null
             }
+        val orderPolicy = readOrderPolicy(node, location)
         val policy = node.path("feePolicy")
         val policyLocation = "$location.feePolicy"
         requireFields(policy, policyKeys, policyLocation)
@@ -83,6 +92,7 @@ object MarketConfigurationDocument {
                         priceTick = integer(node, "priceTick", location),
                         quantityStep = integer(node, "quantityStep", location),
                         marketOrderProtectionBps = protectionBps,
+                        orderPolicy = orderPolicy,
                     )
                 } else {
                     MarketDefinition(
@@ -108,6 +118,17 @@ object MarketConfigurationDocument {
             )
         } catch (error: IllegalArgumentException) {
             throw IllegalArgumentException("$location: ${error.message}", error)
+        }
+    }
+
+    private fun readOrderPolicy(
+        node: JsonNode,
+        location: String,
+    ): OrderPolicy? {
+        if (!node.has("orderPolicy")) return null
+        val name = text(node, "orderPolicy", location)
+        return requireNotNull(OrderPolicy.entries.find { it.name == name }) {
+            "$location.orderPolicy: 지원하지 않는 주문 정책입니다. 사용 가능한 정책은 ${OrderPolicy.entries.joinToString { it.name }}입니다"
         }
     }
 

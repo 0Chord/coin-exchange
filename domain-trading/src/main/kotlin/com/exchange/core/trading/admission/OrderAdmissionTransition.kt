@@ -29,10 +29,11 @@ internal fun validateAdmissionTransition(
 ): AssetId {
     if (order.orderType == OrderType.LIMIT) {
         require(order.timeInForce == TimeInForce.GTC || order.timeInForce == allowedImmediateLimit)
-        market.requireOrderUnits(requireNotNull(order.price), requireNotNull(order.quantity))
+        market.requireInitialLimit(requireNotNull(order.price), requireNotNull(order.quantity))
     } else {
         require(order.timeInForce == TimeInForce.IOC && market.supportsMarketOrders())
         order.quantity?.let(market::requireQuantityUnits)
+        order.quoteBudget?.let(market::requireInitialBudget)
     }
     val expectedAssetId = order.side.reservationAsset(market)
     require(order.marketId == market.marketId && order.matchesReservation(reservation))

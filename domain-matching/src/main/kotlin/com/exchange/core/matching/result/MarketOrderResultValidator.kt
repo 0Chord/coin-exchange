@@ -41,6 +41,7 @@ internal object MarketOrderResultValidator {
             "시장가 종료 대상이 원본 제출과 다릅니다",
         )
         ended.referencePrice?.let { reference -> market.requireOrderUnits(reference, Quantity.ZERO) }
+        validateInitialAmount(validatedOrder, ended, events.size)
 
         var totalQuantity = 0L
         var totalQuote = 0L
@@ -64,6 +65,20 @@ internal object MarketOrderResultValidator {
             is ValidatedMarketSellOrder -> validateSellQuantity(validatedOrder, ended)
         }
         validateTerminationReason(ended)
+    }
+
+    private fun validateInitialAmount(
+        order: ValidatedMarketOrder,
+        ended: MarketOrderTerminated,
+        eventCount: Int,
+    ) {
+        val reference = ended.referencePrice
+        val outsideLimits = order is ValidatedMarketSellOrder && reference != null && !order.acceptsReferencePrice(reference)
+        requireResult(
+            (ended.reason == MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE) == outsideLimits,
+            "시장가 주문의 기준가와 금액 한도 판정이 다릅니다",
+        )
+        requireResult(!outsideLimits || eventCount == 1, "주문 금액 한도를 벗어난 시장가 매도에 체결이 있습니다")
     }
 
     private fun validateTrade(

@@ -1,0 +1,38 @@
+[
+  {
+    "marketId": "BTC-KRW",
+    "baseAssetId": "BTC",
+    "quoteAssetId": "KRW",
+    "baseQuantityScale": 8,
+    "quoteAssetScale": 8,
+    "priceTick": 100000000,
+    "quantityStep": 1,
+    "orderPolicy": "KRW_V1",
+    "marketOrderProtectionBps": 1000,
+    "feePolicy": {
+      "productType": "SPOT",
+      "feeTier": "NORMAL",
+      "scheduleVersion": 1,
+      "makerPartsPerMillion": 333,
+      "takerPartsPerMillion": 333
+    }
+  },
+  {
+    "marketId": "PEPE-KRW",
+    "baseAssetId": "PEPE",
+    "quoteAssetId": "KRW",
+    "baseQuantityScale": 0,
+    "quoteAssetScale": 8,
+    "priceTick": 1,
+    "quantityStep": 1,
+    "orderPolicy": "KRW_V1",
+    "marketOrderProtectionBps": 1000,
+    "feePolicy": {
+      "productType": "SPOT",
+      "feeTier": "NORMAL",
+      "scheduleVersion": 1,
+      "makerPartsPerMillion": 333,
+      "takerPartsPerMillion": 333
+    }
+  }
+]

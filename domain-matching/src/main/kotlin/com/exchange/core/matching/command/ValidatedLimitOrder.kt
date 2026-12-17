@@ -24,6 +24,10 @@ internal class ValidatedLimitOrder private constructor(
             require(price != null && quantity != null) { "LIMIT requires price and quantity" }
             require(command.quoteBudget == null) { "LIMIT cannot carry a market budget" }
             require(command.timeInForce != TimeInForce.GTD) { "GTD requires an expiration check and conversion to GTC before matching" }
+            command.marketDefinition?.let { market ->
+                require(market.marketId == command.marketId) { "market definition does not match the command" }
+                market.requireInitialLimit(price, quantity)
+            }
             return ValidatedLimitOrder(price, quantity, command.side, command.timeInForce)
         }
     }

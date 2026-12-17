@@ -1,16 +1,15 @@
 import { isLosslessNumber, LosslessNumber, parse, stringify } from "lossless-json";
-import { marketPath } from "./market-catalog";
+import { marketPath, maxLong } from "./market-catalog";
 
 const api = "/api/trading/v3";
 const legacyMarketId = "BTC-USDT";
 const channel = 0;
 const channelPath = "/channels/" + channel;
-const maxLong = 9_223_372_036_854_775_807n;
 
 type JsonObject = Record<string, unknown>;
 type OptionalOrderAmount =
   "price" | "initialQuantity" | "remainingQuantity" | "notExecutedQuantity" | "quoteBudget" |
-  "executedQuoteAmount" | "unusedQuoteBudget" | "releasedAmount";
+  "executedQuoteAmount" | "unusedQuoteBudget" | "releasedAmount" | "referencePrice";
 
 export type OrderInput = {
   side: "BUY" | "SELL";
@@ -119,6 +118,7 @@ function readOrder(value: unknown): TradeOrder {
     executedQuoteAmount: optional(raw.executedQuoteAmount, integer),
     unusedQuoteBudget: optional(raw.unusedQuoteBudget, integer),
     releasedAmount: optional(raw.releasedAmount, integer),
+    referencePrice: optional(raw.referencePrice, integer),
     terminationReason: optional(raw.terminationReason, string),
     expiresAt: optional(raw.expiresAt, string),
   };

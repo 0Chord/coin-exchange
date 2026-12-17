@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "frontend/**"
+      - "engineering/examples/krw-v1.json"
       - ".github/workflows/frontend.yml"
 
 permissions:

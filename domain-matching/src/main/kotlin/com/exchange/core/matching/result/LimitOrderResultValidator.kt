@@ -7,6 +7,7 @@ import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.TimeInForce
 
 internal object LimitOrderResultValidator {
     fun validate(
@@ -39,7 +40,8 @@ internal object LimitOrderResultValidator {
                 invalidResult("지정가 주문의 가격·수량이 잘못됐습니다")
             }
             if (command.quoteBudget != null) invalidResult("지정가에 시장가 예산이 포함됐습니다")
-            invalidResult("GTD 지정가는 만료 여부를 확인한 뒤 GTC로 변환해야 합니다")
+            if (command.timeInForce == TimeInForce.GTD) invalidResult("GTD 지정가는 만료 여부를 확인한 뒤 GTC로 변환해야 합니다")
+            invalidResult("지정가 주문의 마켓, 호가 단위 또는 주문 금액이 잘못됐습니다")
         }
 
     private fun validatedLimitFillQuantity(
@@ -53,6 +55,11 @@ internal object LimitOrderResultValidator {
         )
         requireResult(trade.makerOrderId != command.orderId && trade.quantity.value > 0, "체결 상대 또는 수량이 잘못됐습니다")
         requireResult(limitOrder.allowsExecutionPrice(trade.price), "체결가가 지정가 조건을 위반합니다")
+        try {
+            command.marketDefinition?.requireOrderUnits(trade.price, trade.quantity)
+        } catch (_: IllegalArgumentException) {
+            invalidResult("지정가 체결의 가격이나 수량 단위가 잘못됐습니다")
+        }
         return trade.quantity
     }
 

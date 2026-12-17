@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.history.record
 
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.history.AdmissionDecision
@@ -23,18 +24,23 @@ internal class TradingHistoryCodec(
     }
 
     fun encodeRequest(value: AdmissionRequestRecord): ByteArray {
-        if (value.order.expiresAtEpochMillis == null) return encode(REQUEST) { request(value) }
-        require(value.result is AdmissionDecision.Rejected) { "GTD admissions require the split trading engine" }
-        return encode(REQUEST, GTD_REJECTION_VERSION) { request(value) }
+        val expires = value.order.expiresAtEpochMillis != null
+        require(!expires || value.result is AdmissionDecision.Rejected) { "GTD admissions require the split trading engine" }
+        val version =
+            when {
+                !expires -> marketVersion(value.market)
+                value.market.orderPolicy == null -> GTD_REJECTION_VERSION
+                else -> POLICY_GTD_REJECTION_VERSION
+            }
+        return encode(REQUEST, version) { request(value) }
     }
 
     fun decodeRequest(bytes: ByteArray): AdmissionRequestRecord = decode(bytes, REQUEST) { request() }
 
     fun encodeReferencedRequest(value: AdmissionRequestRecord): ByteArray =
-        encode(7, 1) {
+        encode(REFERENCED_REQUEST, marketVersion(value.market, fixedVersion = 1)) {
             val accepted = value.result as? AdmissionDecision.Accepted ?: error("referenced request must be accepted")
             val candidate = accepted.record.candidate
-            check(accepted.record.sequence > 0)
             check(
                 value.order == candidate.order &&
                     value.market == candidate.market &&
@@ -43,7 +49,7 @@ internal class TradingHistoryCodec(
             check(value.ledgerTransactionId == candidate.reserveTransaction.ledgerTransactionId)
             check(value.occurredAt == candidate.reserveTransaction.occurredAt)
             text(value.requestId)
-            out.writeLong(accepted.record.sequence)
+            referencedAdmission(accepted.record)
         }
 
     fun decodeStoredRequest(
@@ -55,8 +61,8 @@ internal class TradingHistoryCodec(
                 decodeRequest(bytes)
             }
 
-            7 -> {
-                decode(bytes, 7) {
+            REFERENCED_REQUEST -> {
+                decode(bytes, REFERENCED_REQUEST) {
                     val requestId = text()
                     val record = referencedAdmission(admission)
                     val candidate = record.candidate
@@ -77,18 +83,18 @@ internal class TradingHistoryCodec(
             }
         }
 
-    fun encodeAdmission(value: AdmissionRecord): ByteArray = encode(2) { record(value) }
+    fun encodeAdmission(value: AdmissionRecord): ByteArray = encode(ADMISSION, marketVersion(value.candidate.market)) { record(value) }
 
-    fun decodeAdmission(bytes: ByteArray): AdmissionRecord = decode(bytes, 2) { record() }
+    fun decodeAdmission(bytes: ByteArray): AdmissionRecord = decode(bytes, ADMISSION) { record() }
 
-    fun encodeCompletion(value: TradingCompletion): ByteArray = encode(3) { completion(value) }
+    fun encodeCompletion(value: TradingCompletion): ByteArray =
+        encode(COMPLETION, marketVersion(value.admission.candidate.market)) { completion(value) }
 
-    fun decodeCompletion(bytes: ByteArray): TradingCompletion = decode(bytes, 3) { completion() }
+    fun decodeCompletion(bytes: ByteArray): TradingCompletion = decode(bytes, COMPLETION) { completion() }
 
     fun encodeReferencedCompletion(value: TradingCompletion): ByteArray =
-        encode(8) {
-            check(value.admission.sequence > 0)
-            out.writeLong(value.admission.sequence)
+        encode(REFERENCED_COMPLETION, marketVersion(value.admission.candidate.market)) {
+            referencedAdmission(value.admission)
             completionDetails(value)
         }
 
@@ -97,23 +103,41 @@ internal class TradingHistoryCodec(
         admission: (Long) -> AdmissionRecord?,
     ): TradingCompletion =
         when (frameKind(bytes)) {
-            3 -> decodeCompletion(bytes)
-            8 -> decode(bytes, 8) { completion(referencedAdmission(admission)) }
+            COMPLETION -> decodeCompletion(bytes)
+            REFERENCED_COMPLETION -> decode(bytes, REFERENCED_COMPLETION) { completion(referencedAdmission(admission)) }
             else -> error("unsupported stored completion frame")
         }
 
-    fun encodePreparation(value: BalancePreparationRecord): ByteArray = encode(4, 1) { preparation(value) }
+    fun encodePreparation(value: BalancePreparationRecord): ByteArray = encode(PREPARATION, 1) { preparation(value) }
 
-    fun decodePreparation(bytes: ByteArray): BalancePreparationRecord = decode(bytes, 4) { preparation() }
+    fun decodePreparation(bytes: ByteArray): BalancePreparationRecord = decode(bytes, PREPARATION) { preparation() }
 
     fun encodeReservation(value: OrderReservation): ByteArray =
-        encode(5, if (value.orderType == OrderType.LIMIT) 1 else VERSION) { reservation(value) }
+        encode(RESERVATION, if (value.orderType == OrderType.LIMIT) 1 else MARKET_ORDER_VERSION) { reservation(value) }
 
-    fun decodeReservation(bytes: ByteArray): OrderReservation = decode(bytes, 5) { reservation() }
+    fun decodeReservation(bytes: ByteArray): OrderReservation = decode(bytes, RESERVATION) { reservation() }
 
-    fun encodeTransaction(value: LedgerTransaction): ByteArray = encode(6, 1) { transaction(value) }
+    fun encodeTransaction(value: LedgerTransaction): ByteArray = encode(TRANSACTION, 1) { transaction(value) }
 
-    fun decodeTransaction(bytes: ByteArray): LedgerTransaction = decode(bytes, 6) { transaction() }
+    fun decodeTransaction(bytes: ByteArray): LedgerTransaction = decode(bytes, TRANSACTION) { transaction() }
+
+    private fun marketVersion(
+        market: MarketDefinition,
+        fixedVersion: Int = MARKET_ORDER_VERSION,
+    ): Int = if (market.orderPolicy == null) fixedVersion else POLICY_VERSION
+
+    private fun supportedVersion(
+        kind: Int,
+        version: Int,
+    ): Boolean =
+        when (kind) {
+            REQUEST -> version in 1..POLICY_GTD_REJECTION_VERSION
+            ADMISSION, COMPLETION, REFERENCED_COMPLETION -> version in 1..MARKET_ORDER_VERSION || version == POLICY_VERSION
+            REFERENCED_REQUEST -> version == 1 || version == POLICY_VERSION
+            PREPARATION, TRANSACTION -> version == 1
+            RESERVATION -> version in 1..MARKET_ORDER_VERSION
+            else -> false
+        }
 
     private fun frameKind(bytes: ByteArray): Int {
         check(bytes.size in FRAME_BYTES..maximumValueBytes) { "invalid history value length" }
@@ -122,7 +146,7 @@ internal class TradingHistoryCodec(
 
     private fun encode(
         kind: Int,
-        version: Int = VERSION,
+        version: Int,
         write: HistoryRecordWriter.() -> Unit,
     ): ByteArray {
         val frame = HistoryFrameBuffer(maximumValueBytes)
@@ -140,9 +164,7 @@ internal class TradingHistoryCodec(
             val input = DataInputStream(ByteArrayInputStream(bytes))
             check(input.readInt() == MAGIC) { "unsupported history frame" }
             val version = input.readInt()
-            val lastVersion = if (kind == REQUEST) GTD_REJECTION_VERSION else VERSION
-            check(version in 1..lastVersion && input.readInt() == kind) { "unsupported history frame" }
-            if (kind == 4 || kind == 6 || kind == 7) check(version == 1) { "unsupported history frame version for its kind" }
+            check(supportedVersion(kind, version) && input.readInt() == kind) { "unsupported history frame" }
             val length = input.readInt()
             check(length == bytes.size - FRAME_BYTES) { "invalid history payload length" }
             val crc = CRC32C().apply { update(bytes, HEADER_BYTES, length) }.value.toInt()
@@ -159,10 +181,21 @@ internal class TradingHistoryCodec(
 
     companion object {
         private const val REQUEST = 1
-        const val GTD_REJECTION_VERSION = 3
+        private const val ADMISSION = 2
+        private const val COMPLETION = 3
+        private const val PREPARATION = 4
+        private const val RESERVATION = 5
+        private const val TRANSACTION = 6
+        private const val REFERENCED_REQUEST = 7
+        private const val REFERENCED_COMPLETION = 8
         const val MAGIC = 0x54484831
-        const val VERSION = 2
+        private const val MARKET_ORDER_VERSION = 2
+        private const val GTD_REJECTION_VERSION = 3
+        const val POLICY_VERSION = 4
+        private const val POLICY_GTD_REJECTION_VERSION = 5
         const val HEADER_BYTES = 16
         const val FRAME_BYTES = HEADER_BYTES + Int.SIZE_BYTES
+
+        fun hasExpiry(version: Int): Boolean = version == GTD_REJECTION_VERSION || version == POLICY_GTD_REJECTION_VERSION
     }
 }

@@ -20,6 +20,7 @@ sealed interface AdmissionResultPayload {
         INVALID_REQUEST_IDENTIFIER,
         REQUEST_CONTENT_CONFLICT,
         EXECUTION_CONTEXT_MISMATCH,
+        ORDER_AMOUNT_OUT_OF_RANGE,
     }
 
     data class Accepted(
@@ -72,6 +73,7 @@ sealed interface AdmissionResultPayload {
                             OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER -> Reason.INVALID_REQUEST_IDENTIFIER
                             OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT -> Reason.REQUEST_CONTENT_CONFLICT
                             OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION -> error("GTD requires split input contract 2")
+                            OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE -> Reason.ORDER_AMOUNT_OUT_OF_RANGE
                         },
                         result.insufficientBalance,
                     )

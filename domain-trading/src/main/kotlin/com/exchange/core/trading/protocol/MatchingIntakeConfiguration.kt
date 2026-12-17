@@ -1,8 +1,6 @@
 package com.exchange.core.trading.protocol
 
-import com.exchange.core.common.Amount
 import com.exchange.core.common.MarketId
-import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeProductType
@@ -14,6 +12,8 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.history.query.QueryRetentionConfiguration
+import com.exchange.core.trading.protocol.capacity.ManifestSnapshotSize
+import com.exchange.core.trading.protocol.capacity.OrderSizeProbe
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
@@ -117,20 +117,7 @@ class MatchingIntakeConfiguration(
                 require(tradingTextBytes(text) <= manifest.limits.maxIdentifierBytes)
             }
         }
-        var manifestBytes =
-            120L + tradingTextBytes(manifest.algorithmId) + tradingTextBytes(manifest.executionArtifactSha256) +
-                tradingTextBytes(manifest.schemaSha256)
-        for (context in manifest.markets) {
-            manifestBytes =
-                Math.addExact(
-                    manifestBytes,
-                    68L + tradingTextBytes(context.market.marketId.value) +
-                        tradingTextBytes(context.market.baseAssetId.value) + tradingTextBytes(context.market.quoteAssetId.value) +
-                        tradingTextBytes(context.feePolicySnapshot.productType.name) +
-                        tradingTextBytes(context.feePolicySnapshot.feeTier.name),
-                )
-        }
-        require(manifestBytes <= 3_072L) { "matching manifest exceeds snapshot-v1 bound" }
+        require(ManifestSnapshotSize.fits(manifest)) { "matching manifest exceeds snapshot-v1 bound" }
     }
 
     private fun validateResultLimits(context: TradingMarketContext) {
@@ -267,6 +254,7 @@ class MatchingIntakeConfiguration(
         side: Side,
         orderType: OrderType,
     ): FundsOrderDispatch {
+        val probe = OrderSizeProbe(context.market)
         val order =
             OrderAdmissionInput(
                 context.market.marketId,
@@ -275,9 +263,9 @@ class MatchingIntakeConfiguration(
                 side,
                 orderType,
                 if (orderType == OrderType.LIMIT) TimeInForce.GTC else TimeInForce.IOC,
-                if (orderType == OrderType.LIMIT) Price(context.market.priceTick) else null,
-                if (orderType == OrderType.MARKET && side == Side.BUY) null else Quantity(context.market.quantityStep),
-                if (orderType == OrderType.MARKET && side == Side.BUY) Amount(1) else null,
+                if (orderType == OrderType.LIMIT) probe.price else null,
+                if (orderType == OrderType.MARKET && side == Side.BUY) null else probe.quantity,
+                if (orderType == OrderType.MARKET && side == Side.BUY) probe.budget else null,
             )
         val reservation =
             reservationCalculator.open(

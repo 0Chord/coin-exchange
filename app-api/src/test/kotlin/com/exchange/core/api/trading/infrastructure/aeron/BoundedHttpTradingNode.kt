@@ -1,7 +1,5 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.model.ConfiguredMarket
-import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
 import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
 import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
@@ -352,7 +350,7 @@ internal fun boundedHttpManifestFields(
         "javaVendor" to System.getProperty("java.vendor"),
         "markets" to
             TradingValueFields.markets(
-                MarketRegistry(manifest.markets.map { ConfiguredMarket(it.market, it.feePolicySnapshot) }),
+                DevelopmentFundingSettings.marketsFrom(manifest),
             ),
     )
 

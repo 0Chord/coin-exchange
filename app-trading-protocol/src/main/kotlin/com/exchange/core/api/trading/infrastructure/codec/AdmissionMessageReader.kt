@@ -1,7 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.google.protobuf.CodedInputStream
 import com.google.protobuf.Message
 import com.google.protobuf.Parser
+import com.google.protobuf.WireFormat
 
 /** 전달받은 한 프레임의 구간만 읽는다. 본문 길이로 잘림·이어 붙은 데이터를 구분한다. */
 class AdmissionMessageReader(
@@ -26,6 +28,27 @@ class AdmissionMessageReader(
     }
 
     private fun unsignedShort(index: Int): Int = (bytes[index].toInt() and 0xFF) or ((bytes[index + 1].toInt() and 0xFF) shl 8)
+
+    /** 기존 거절 사유는 마지막 값으로 복원하고, 새 주문 정책은 한 번만 허용한다. */
+    internal fun verifyCodeField(
+        fieldNumber: Int,
+        allowDuplicate: Boolean,
+    ) {
+        val headerLength = AdmissionMessageFormat.HEADER_LENGTH
+        val input = CodedInputStream.newInstance(bytes, offset + headerLength, length - headerLength)
+        var seen = false
+        while (!input.isAtEnd) {
+            val tag = input.readTag()
+            if (WireFormat.getTagFieldNumber(tag) == fieldNumber) {
+                require(WireFormat.getTagWireType(tag) == WireFormat.WIRETYPE_VARINT)
+                require(allowDuplicate || !seen) { "duplicate code field" }
+                seen = true
+                input.readNonNegativeCode()
+            } else {
+                require(input.skipField(tag))
+            }
+        }
+    }
 
     fun <T : Message> parse(parser: Parser<T>): T {
         val message = parser.parseFrom(bytes, offset + AdmissionMessageFormat.HEADER_LENGTH, length - AdmissionMessageFormat.HEADER_LENGTH)

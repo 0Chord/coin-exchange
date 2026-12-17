@@ -72,12 +72,14 @@ internal class FundsResultTestFixture(
     marketProtectionBps: Int? = null,
     private val inputContractVersion: Int = 1,
     firstMarketVersion: Long = 7,
+    firstMarket: MarketDefinition? = null,
+    secondMarket: MarketDefinition? = null,
 ) {
     val buyer = UserId("buyer")
     val seller = UserId("seller")
-    val quote = AssetId("QUOTE")
+    val quote = firstMarket?.quoteAssetId ?: AssetId("QUOTE")
     val a =
-        MarketDefinition(
+        firstMarket ?: MarketDefinition(
             MarketId("A-QUOTE"),
             AssetId("A"),
             quote,
@@ -85,7 +87,7 @@ internal class FundsResultTestFixture(
             marketOrderProtectionBps = marketProtectionBps,
         )
     val b =
-        MarketDefinition(
+        secondMarket ?: MarketDefinition(
             MarketId("B-QUOTE"),
             AssetId("B"),
             quote,
@@ -115,6 +117,7 @@ internal class FundsResultTestFixture(
                     if (firstMarketVersion < 7) put(firstMarketVersion, setOf(a.marketId))
                     put(7L, setOf(a.marketId, b.marketId))
                 },
+            configuredAssetScales = a.orderPolicy?.let { mapOf(quote to it.quoteAssetScale) }.orEmpty(),
         )
     val topology =
         TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, ClusterLineage(3, 4), 1) })

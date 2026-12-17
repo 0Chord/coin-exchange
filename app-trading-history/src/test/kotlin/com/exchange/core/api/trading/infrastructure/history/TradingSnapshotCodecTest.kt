@@ -2,6 +2,13 @@ package com.exchange.core.api.trading.infrastructure.history
 
 import com.exchange.core.api.trading.infrastructure.history.record.TradingHistoryCodec
 import com.exchange.core.api.trading.infrastructure.history.storage.TradingHistoryStorageLimits
+import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
+import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.Side
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.runtime.TradingSnapshot
@@ -85,6 +92,53 @@ class TradingSnapshotCodecTest {
                 assertNotNull(restoredStore.findAdmission(pending.sequence))
                 assertFalse(restored.state.isBlocked)
             }
+        }
+    }
+
+    @Test
+    fun `원화 정책의 한 개 남은 PEPE 주문은 참조 이력과 함께 복구하고 다음 주문으로 체결한다`() {
+        val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), AssetId("KRW"), 0, orderPolicy = OrderPolicy.KRW_V1)
+        val minimum = 83_333_334L
+
+        fun TradingHistoryFixture.remaining() = state.book(pepe.marketId).single().remainingQuantity
+
+        fun TradingHistoryFixture.executeLimit(
+            id: String,
+            side: Side,
+            quantity: Long,
+        ) {
+            val user = if (side == Side.SELL) "seller" else "buyer"
+            val input = order(id, user, side, quantity).copy(marketId = pepe.marketId, price = Price(6_000))
+            val decision = state.admit("request-$id", input, pepe, policy, "reserve-$id", time)
+            execute(assertIs<AdmissionDecision.Accepted>(decision).record)
+        }
+
+        val bytes = ByteArrayOutputStream()
+        lateinit var before: TradingSnapshot
+        lateinit var after: TradingSnapshot
+        RocksDbTradingHistoryStore.create(directory.resolve("pepe-source"), limits).use { store ->
+            val source = TradingHistoryFixture(store)
+            source.funding("seller", "PEPE", minimum + 1)
+            source.funding("buyer", "KRW", 2_000_000_000_000)
+            source.executeLimit("maker", Side.SELL, minimum + 1)
+            source.executeLimit("first", Side.BUY, minimum)
+            assertEquals(Quantity(1), source.remaining())
+            before = source.state.snapshot()
+            TradingSnapshotCodec(store, identity).write(source.state, 0, bytes)
+            source.executeLimit("next", Side.BUY, minimum)
+            after = source.state.snapshot()
+        }
+        RocksDbTradingHistoryStore.create(directory.resolve("pepe-target"), limits).use { store ->
+            val target = TradingHistoryFixture(store)
+            TradingSnapshotCodec(store, identity).read(target.state, ByteArrayInputStream(bytes.toByteArray()))
+            assertSnapshot(before, target.state.snapshot())
+            assertEquals(pepe, assertNotNull(store.findAdmission(1)).candidate.market)
+            val result = assertNotNull(store.findCompletion(1)).matchingResult
+            assertEquals(pepe, assertIs<SubmitOrderCommand>(result.command).marketDefinition)
+            assertEquals(Quantity(1), target.remaining())
+            target.executeLimit("next", Side.BUY, minimum)
+            assertEquals(Quantity(minimum - 1), target.remaining())
+            assertSnapshot(after, target.state.snapshot())
         }
     }
 

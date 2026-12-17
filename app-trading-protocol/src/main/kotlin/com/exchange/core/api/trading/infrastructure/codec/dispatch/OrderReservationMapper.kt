@@ -20,6 +20,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
@@ -139,8 +140,10 @@ internal class OrderReservationMapper(
             .setQuantityStep(market.quantityStep)
             .setFeePolicy(fee(value.feePolicySnapshot))
             .setOrdinal(value.ordinal)
-            .apply { market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it } }
-            .build()
+            .apply {
+                market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it }
+                market.orderPolicy?.let { orderPolicyCode = it.code }
+            }.build()
     }
 
     fun context(wire: SplitMarketContext): TradingMarketContext {
@@ -158,6 +161,7 @@ internal class OrderReservationMapper(
                 wire.priceTick,
                 wire.quantityStep,
                 if (wire.hasMarketOrderProtectionBps()) wire.marketOrderProtectionBps else null,
+                if (wire.hasOrderPolicyCode()) OrderPolicy.fromCode(wire.orderPolicyCode) else null,
             ),
             fee(wire.feePolicy),
             wire.ordinal,

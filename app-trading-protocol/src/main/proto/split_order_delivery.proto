@@ -168,6 +168,7 @@ message SplitMarketContext {
   optional SplitFeePolicy fee_policy = 7;
   optional int32 ordinal = 8;
   optional int32 market_order_protection_bps = 9;
+  optional int32 order_policy_code = 10;
 }
 
 enum SplitReservationStatus {

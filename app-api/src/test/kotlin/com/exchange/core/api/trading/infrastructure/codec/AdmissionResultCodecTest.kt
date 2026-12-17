@@ -89,6 +89,7 @@ class AdmissionResultCodecTest {
                 OrderAdmissionResult.Reason.DUPLICATE_ORDER to AdmissionResultPayload.Reason.DUPLICATE_ORDER,
                 OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER to AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER,
                 OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT to AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT,
+                OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE to AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE,
             )
         assertEquals(
             OrderAdmissionResult.Reason.entries.toSet() - OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION,
@@ -144,9 +145,22 @@ class AdmissionResultCodecTest {
     }
 
     @Test
-    fun `새 사유 다음의 미지원 숫자 10은 정상 식별자와 부족 상세 없이도 거절한다`() {
-        val unsupportedReason = "0e00030057000200080a1a01722201752a016d32016f".hexToByteArray()
+    fun `주문 금액 범위 거절은 코드 10으로 왕복하고 미지원 코드 11은 거절한다`() {
+        val golden = "0e00030057000200080a1a01722201752a016d32016f".hexToByteArray()
+        val decoded = assertIs<AdmissionResultPayload.Rejected>(results.decode(golden))
+        assertEquals(AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE, decoded.reason)
+        assertContentEquals(golden, results.encode(decoded))
 
+        val unsupportedReason = "0e00030057000200080b1a01722201752a016d32016f".hexToByteArray()
         assertFailsWith<AdmissionMessageException> { results.decode(unsupportedReason) }
+    }
+
+    @Test
+    fun `금액 범위 거절 사유 10으로 잘리는 잘못된 정수 인코딩을 거절한다`() {
+        for (code in listOf("8a00", "8a80808010", "8a808080808080808002")) {
+            val frame = "000003005700020008${code}1a01722201752a016d32016f".hexToByteArray()
+            frame[0] = (frame.size - AdmissionMessageFormat.HEADER_LENGTH).toByte()
+            assertFailsWith<AdmissionMessageException> { results.decode(frame) }
+        }
     }
 }

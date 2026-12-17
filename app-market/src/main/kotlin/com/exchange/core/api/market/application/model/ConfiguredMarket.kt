@@ -13,6 +13,7 @@ data class ConfiguredMarket(
 ) : ListedMarket {
     init {
         require(quoteAssetScale == null || quoteAssetScale in 0..18)
+        market.orderPolicy?.requireQuoteScale(quoteAssetScale)
         require(feePolicySnapshot.productType == FeeProductType.SPOT) { "개발 접수에는 현물 수수료 정책이 필요합니다" }
         listOf(market.marketId.value, market.baseAssetId.value, market.quoteAssetId.value).forEach {
             require(Charsets.UTF_8.newEncoder().canEncode(it)) { "잘못된 UTF-8 원본 문자열입니다" }

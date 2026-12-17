@@ -5,6 +5,7 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
@@ -95,10 +96,16 @@ internal class HistoryRecordWriter(
         out.writeLong(value.priceTick)
         out.writeLong(value.quantityStep)
         if (version >= 2) out.writeInt(value.marketOrderProtectionBps ?: -1)
+        orderPolicy(value.orderPolicy)
+    }
+
+    private fun orderPolicy(value: OrderPolicy?) {
+        require((value != null) == (version >= TradingHistoryCodec.POLICY_VERSION)) { "order policy does not match the history format" }
+        if (value != null) out.writeInt(value.code)
     }
 
     fun order(value: OrderAdmissionInput) {
-        require((value.expiresAtEpochMillis != null) == (version == TradingHistoryCodec.GTD_REJECTION_VERSION)) {
+        require((value.expiresAtEpochMillis != null) == TradingHistoryCodec.hasExpiry(version)) {
             "order expiry does not match the history format"
         }
         text(value.marketId.value)
@@ -181,6 +188,12 @@ internal class HistoryRecordWriter(
         check(value.sequence > 0) { "history admission sequence must be positive" }
         out.writeLong(value.sequence)
         candidate(value.candidate)
+    }
+
+    fun referencedAdmission(value: AdmissionRecord) {
+        check(value.sequence > 0) { "history admission sequence must be positive" }
+        out.writeLong(value.sequence)
+        orderPolicy(value.candidate.market.orderPolicy)
     }
 
     fun result(value: AdmissionDecision) {
@@ -384,6 +397,12 @@ internal class HistoryRecordWriter(
     }
 
     fun completionDetails(value: TradingCompletion) {
+        // 지정가 명령은 마켓 정의를 따로 쓰지 않으므로 복원에 쓰는 승인 원본과 같아야 한다.
+        val command = value.matchingResult.command
+        if (command is SubmitOrderCommand && command.orderType == OrderType.LIMIT) {
+            val market = value.admission.candidate.market
+            check(command.marketDefinition == market.takeIf { it.orderPolicy != null }) { "limit command differs from admission market" }
+        }
         text(value.executionId)
         time(value.occurredAt)
         matching(value.matchingResult)

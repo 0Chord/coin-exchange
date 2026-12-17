@@ -6,11 +6,13 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.matching.event.LimitFokTerminated
 import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.OrderCancelRejected
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
@@ -123,12 +125,37 @@ internal class ResultContract(
                     require(value.input.order.orderType == OrderType.MARKET && it === value.events.last())
                     require(it.orderId == value.input.order.orderId && it.userId == value.input.order.userId)
                     require(value.effects.first().disposition == MatchingOrderDisposition.MARKET_TERMINATED)
+                    requireMarketAmount(value, it)
                 }
 
                 else -> {
                     throw IllegalArgumentException("unsupported result event")
                 }
             }
+        }
+    }
+
+    private fun requireMarketAmount(
+        value: MatchingResultEnvelope,
+        terminal: MarketOrderTerminated,
+    ) {
+        val order = value.input.order
+        val market = value.input.context.market
+        val outOfRange = terminal.reason == MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE
+        val reference = terminal.referencePrice
+        if (market.orderPolicy == null || order.side != Side.SELL || reference == null) {
+            require(!outOfRange)
+            return
+        }
+        val quantity = requireNotNull(order.quantity)
+        market.requireOrderUnits(reference, quantity)
+        require(outOfRange == !market.acceptsOrderAmount(reference, quantity))
+        if (outOfRange) {
+            require(terminal.side == Side.SELL && value.eventCount == 1)
+            require(terminal.executedQuantity.isZero() && terminal.executedQuoteAmount.isZero() && terminal.actualFee.isZero())
+            require(terminal.remainingQuantity == quantity && terminal.unusedQuoteBudget == null)
+            val effect = value.effects.single()
+            require(effect.beforeQuantity == quantity && effect.afterQuantity == quantity)
         }
     }
 

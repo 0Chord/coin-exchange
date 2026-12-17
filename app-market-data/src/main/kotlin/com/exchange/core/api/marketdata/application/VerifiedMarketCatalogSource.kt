@@ -2,6 +2,7 @@ package com.exchange.core.api.marketdata.application
 
 import com.exchange.core.api.marketdata.application.model.PublicMarket
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
+import com.exchange.core.api.marketdata.application.model.PublicOrderPolicy
 import com.exchange.core.api.marketdata.application.port.PublicMarketCatalogSource
 import com.exchange.core.api.trading.application.port.MarketCatalogPublicationGuard
 import com.exchange.core.common.AssetId
@@ -60,6 +61,7 @@ class VerifiedMarketCatalogSource(
                     priceTick = definition.priceTick.toString(),
                     quantityStep = definition.quantityStep.toString(),
                     marketOrderEnabled = definition.supportsMarketOrders(),
+                    orderPolicy = PublicOrderPolicy.from(definition),
                 )
             }
         if (markets.size != manifest.markets.size) return null

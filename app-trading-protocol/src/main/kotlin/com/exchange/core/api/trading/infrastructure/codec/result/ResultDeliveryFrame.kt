@@ -3,6 +3,8 @@ package com.exchange.core.api.trading.infrastructure.codec.result
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionMessageFormat
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
+import com.exchange.core.api.trading.infrastructure.codec.readNonNegativeCode
+import com.exchange.core.api.trading.infrastructure.codec.requirePolicyCode
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.HEADER_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.INDEPENDENT_SEQUENCES_FLAG
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.LZ4_FLAG
@@ -192,14 +194,8 @@ internal class ResultDeliveryFrame(
 
                     JavaType.ENUM -> {
                         require(wireType == WireFormat.WIRETYPE_VARINT)
-                        val value =
-                            if (inputContractVersion == 1) {
-                                input.readEnum()
-                            } else {
-                                val raw = input.readInt64()
-                                require(raw in 1..Int.MAX_VALUE.toLong()) { "result enum exceeds int32" }
-                                raw.toInt()
-                            }
+                        val minimum = if (inputContractVersion == 1) 0L else 1L
+                        val value = input.readNonNegativeCode("result enum", minimum)
                         require(value != 0 && field.enumType.findValueByNumber(value) != null) { "unknown result enum" }
                     }
 
@@ -215,6 +211,10 @@ internal class ResultDeliveryFrame(
 
                     JavaType.INT, JavaType.BOOLEAN -> {
                         require(wireType == WireFormat.WIRETYPE_VARINT)
+                        if (field.name == "order_policy_code") {
+                            input.requirePolicyCode()
+                            continue
+                        }
                         val value = input.readInt64()
                         if (field.javaType == JavaType.BOOLEAN) {
                             require(value == 0L || value == 1L)

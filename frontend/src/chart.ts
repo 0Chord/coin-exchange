@@ -1,5 +1,7 @@
 import { intervals, priceText, quantityText, type Interval } from "./format";
+import { maxLong, type OrderPolicy } from "./market-catalog";
 import type { Candle, CandleSeries } from "./market-data";
+import { tickAt } from "./order-policy";
 
 const minute = 60_000;
 const fixedIntervals = {
@@ -55,12 +57,15 @@ function ratio(numerator: bigint, denominator: bigint) {
   return Number(numerator * 1_000_000n / denominator) / 1_000_000;
 }
 
-function priceTicks(lower: bigint, upper: bigint) {
+function priceTicks(lower: bigint, upper: bigint, policy?: OrderPolicy) {
   const target = (upper - lower + 3n) / 4n;
   const unit = 10n ** BigInt(target.toString().length - 1);
-  const step = [unit, 2n * unit, 5n * unit, 10n * unit].find((candidate) => candidate >= target)!;
+  const grid = [unit, 2n * unit, 5n * unit, 10n * unit].find((candidate) => candidate >= target)!;
+  const tick = policy ? tickAt(policy, upper) : 1n;
+  const step = (grid + tick - 1n) / tick * tick;
   const values: bigint[] = [];
   for (let value = (lower + step - 1n) / step * step; value <= upper; value += step) {
+    if (policy && (value < policy.priceBands[0].fromInclusive || value > maxLong)) continue;
     values.push(value);
   }
   return values;
@@ -72,6 +77,7 @@ export function createChart(
   readout: HTMLElement,
   baseAssetScale: number,
   quoteAssetScale: number,
+  policy?: OrderPolicy,
 ) {
   let series: CandleSeries | undefined;
   let interval: Interval = "1m";
@@ -95,10 +101,12 @@ export function createChart(
     const high = candles.reduce((value, item) => BigInt(item.high) > value ? BigInt(item.high) : value, 0n);
     const low = candles.reduce((value, item) => BigInt(item.low) < value ? BigInt(item.low) : value, high);
     const volume = candles.reduce((value, item) => BigInt(item.volume) > value ? BigInt(item.volume) : value, 1n);
-    const padding = (high - low) / 12n || 1n;
+    const tick = policy ? tickAt(policy, high) : 1n;
+    const margin = (high - low) / 12n;
+    const padding = margin > tick ? margin : tick;
     const upper = high + padding;
     const lower = low > padding ? low - padding : 0n;
-    const prices = priceTicks(lower, upper);
+    const prices = priceTicks(lower, upper, policy);
     const longestLabel = Math.max(...prices.map((price) => priceText(price, quoteAssetScale).length), priceText(latest.close, quoteAssetScale).length);
     const axisWidth = longestLabel * 6.6 + 12;
     const edge = width - axisWidth;

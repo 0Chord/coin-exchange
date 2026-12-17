@@ -30,6 +30,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderPolicy
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderAdmissionInput
@@ -107,6 +108,23 @@ class OrderQuerySourceCodecTest {
             val padded = ByteArray(7) + bytes + ByteArray(3)
             assertTrue(OrderQuerySourceCodec.isQueryFrame(UnsafeBuffer(padded), 7, bytes.size))
             assertFalse(OrderQuerySourceCodec.isQueryFrame(UnsafeBuffer(padded), 7, 3))
+        }
+    }
+
+    @Test
+    fun `조회 등록 시 호가 정책 코드의 중복과 잘못된 인코딩을 고정 호가나 정상 코드로 해석하지 않는다`() {
+        val fixed = context.copy(market = context.market.copy(quoteAssetId = AssetId("KRW")))
+        val tiered = fixed.copy(market = fixed.market.copy(orderPolicy = OrderPolicy.KRW_V1))
+        for (version in 1..2) {
+            val decoder = OrderQuerySourceCodec(version)
+            val legacy = metadata().copy(contexts = mapOf(fixed.market.marketId.value to fixed), inputContractVersion = version)
+            val frame = decoder.encodeReply(legacy)
+            assertEquals(legacy, decoder.decodeReply(frame))
+            val expected = legacy.copy(contexts = mapOf(tiered.market.marketId.value to tiered))
+            assertEquals(expected, decoder.decodeReply(appendContextField(frame, "5001")))
+            for (code in listOf("508180808010", "508100", "50025001", "520101", "50015001")) {
+                assertFailsWith<IllegalArgumentException>(code) { decoder.decodeReply(appendContextField(frame, code)) }
+            }
         }
     }
 
@@ -458,6 +476,29 @@ class OrderQuerySourceCodecTest {
         offset: Int,
         value: Long,
     ): ByteArray = bytes.copyOf().also { ByteBuffer.wrap(it).putLong(offset, value) }
+
+    private fun appendContextField(
+        bytes: ByteArray,
+        hex: String,
+    ): ByteArray {
+        val field =
+            java.util.HexFormat
+                .of()
+                .parseHex(hex)
+        val offset =
+            DataInputStream(ByteArrayInputStream(bytes)).use {
+                it.skipNBytes(streamCountOffset(bytes).toLong())
+                check(it.readInt() == 1)
+                it.readUTF()
+                it.skipNBytes(6L * Long.SIZE_BYTES)
+                bytes.size - it.available()
+            }
+        val size = ByteBuffer.wrap(bytes).getInt(offset)
+        val end = offset + Int.SIZE_BYTES + size
+        val result = bytes.copyOf(end) + field + bytes.copyOfRange(end, bytes.size)
+        ByteBuffer.wrap(result).putInt(offset, size + field.size)
+        return result
+    }
 
     private fun streamCountOffset(bytes: ByteArray): Int =
         DataInputStream(ByteArrayInputStream(bytes)).use {

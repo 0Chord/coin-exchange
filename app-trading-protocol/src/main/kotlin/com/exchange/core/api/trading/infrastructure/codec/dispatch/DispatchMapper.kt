@@ -33,6 +33,7 @@ internal class DispatchMapper(
     fun dispatch(input: FundsOrderDispatch): SplitDispatch {
         require(input.formatVersion == inputContractVersion) { "split input contract differs" }
         require(input.dispatchSequence > 0 && input.admissionSequence > 0 && input.marketAdmissionSequence > 0)
+        OrderWireChecks.requireOrderPolicy(input.context.market, input.order)
         val builder =
             SplitDispatch
                 .newBuilder()
@@ -100,7 +101,10 @@ internal class DispatchMapper(
             reservations.context(wire.context),
             cancel,
             inputContractVersion,
-        ).also { if (inputContractVersion == 2) requireCancellation(it) }
+        ).also {
+            OrderWireChecks.requireOrderPolicy(it.context.market, it.order)
+            if (inputContractVersion == 2) requireCancellation(it)
+        }
     }
 
     private fun requireCancellation(input: FundsOrderDispatch) {

@@ -23,7 +23,7 @@ data class ReservedMarketBuy(
         quoteBudget: Amount?,
     ): Boolean = limitPrice == null && quantity == null && quoteBudget != null && this.quoteBudget == quoteBudget
 
-    override fun validateMarketUnits(market: MarketDefinition) = Unit
+    override fun validateMarketUnits(market: MarketDefinition) = market.requireInitialBudget(quoteBudget)
 
     override fun validateExecution(
         executionPrice: Price,

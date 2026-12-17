@@ -51,7 +51,7 @@ internal class BoundedExecution(
                 check(live.phase == LiveOrderPhase.PENDING)
             }
             val order = live.order
-            val matchingCommand = admissionCommand(order)
+            val matchingCommand = admissionCommand(order, context.market)
             val plan =
                 phases.observedExecutionPhase(command.admissionSequence, TradingExecutionPhase.MATCHING_CANDIDATE, observer) {
                     validateBoundedStage(TradingInvariantReason.MATCHING_CANDIDATE_INVALID, TradingExecutionPhase.MATCHING_CANDIDATE) {

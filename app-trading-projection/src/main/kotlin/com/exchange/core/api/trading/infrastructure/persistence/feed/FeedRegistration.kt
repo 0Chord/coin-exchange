@@ -5,6 +5,7 @@ import com.exchange.core.trading.protocol.result.MatchingResultStream
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ObjectNode
 
 internal class FeedRegistration(
     private val session: OrderFeedSession,
@@ -54,7 +55,14 @@ internal class FeedRegistration(
                 "sourceIdentity" to sourceIdentity,
             )
         if (subscription.settlementEnabled) sourceConfiguration["settlementEnabled"] = true
-        return mapper.writeValueAsString(sourceConfiguration)
+        val payload: ObjectNode = mapper.valueToTree(sourceConfiguration)
+        for ((id, context) in subscription.contexts) {
+            if (context.market.orderPolicy == null) {
+                val market = payload.path("contexts").path(id).path("market") as ObjectNode
+                market.remove("orderPolicy")
+            }
+        }
+        return mapper.writeValueAsString(payload)
     }
 
     private fun registerConsumer(
