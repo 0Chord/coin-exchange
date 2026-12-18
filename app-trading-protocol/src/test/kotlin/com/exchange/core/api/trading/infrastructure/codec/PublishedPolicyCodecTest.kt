@@ -40,7 +40,9 @@ import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.google.protobuf.ByteString
 import org.junit.jupiter.api.Test
+import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -198,6 +200,64 @@ class PublishedPolicyCodecTest {
         val takerBytes = PolicyCodec.encodeContext(taker.context).size - PolicyCodec.encodeContext(result.input.context).size
         val makerBytes = PolicyCodec.encodeContext(maker.context).size - PolicyCodec.encodeContext(result.effects[1].origin.context).size
         assertTrue(delta >= 2L * takerBytes + makerBytes)
+    }
+
+    @Test
+    fun `검증한 원본을 복사해 주문이나 정책을 바꿔도 이전 검증 결과를 쓸 수 없다`() {
+        val mapper = DispatchMapper(2)
+        val approved = dispatch(2, Side.SELL, 2)
+        val received = mapper.dispatch(mapper.dispatch(approved))
+        val stamp = requireNotNull(received.context.stamp)
+        val changed =
+            listOf(
+                received.copy(order = received.order.copy(userId = UserId("another"))),
+                received.copy(order = received.order.copy(price = Price(120))),
+                received.copy(admissionSequence = 3),
+                received.copy(marketAdmissionSequence = 1),
+                received.copy(stream = dispatchStream.copy(fundsLineage = ClusterLineage(1, 99))),
+                received.copy(context = received.context.copy(stamp = stamp.copy(memberRevision = 3))),
+                received.copy(context = received.context.copy(stamp = stamp.copy(termsHash = "0".repeat(64)))),
+                received.copy(context = received.context.copy(market = received.context.market.copy(entryStep = 1))),
+            )
+        repeat(2) {
+            assertEquals(approved, mapper.dispatch(mapper.dispatch(received)))
+            for (item in changed) assertFailsWith<IllegalArgumentException> { mapper.dispatch(item) }
+        }
+    }
+
+    @Test
+    fun `같은 정책이 이어져도 전달된 모든 바이트와 각 주문의 지문을 검증한다`() {
+        val mapper = DispatchMapper(2)
+        val input = dispatch(1, Side.BUY, 2)
+        val wire = mapper.dispatch(input)
+        val bytes = wire.context.policyContext.toByteArray()
+        for (index in bytes.indices) {
+            assertEquals(input, mapper.dispatch(wire))
+            val damaged = bytes.clone()
+            damaged[index] = (damaged[index].toInt() xor 1).toByte()
+            val changed = wire.context.toBuilder().setPolicyContext(ByteString.copyFrom(damaged))
+            assertFailsWith<IllegalArgumentException>("byte $index") { mapper.dispatch(wire.toBuilder().setContext(changed).build()) }
+        }
+        assertEquals(input, mapper.dispatch(wire))
+    }
+
+    @Test
+    fun `전달기를 공유한 주문들의 정책 버전과 주문 지문이 섞이지 않는다`() {
+        val mapper = DispatchMapper(2)
+        val inputs = List(12) { dispatch(it + 1L, Side.BUY, it / 4L) }
+        val messages = inputs.map { mapper.dispatch(it) }
+        Executors.newFixedThreadPool(4).use { workers ->
+            val tasks =
+                List(4) { worker ->
+                    workers.submit {
+                        repeat(120) {
+                            val index = (it + worker) % inputs.size
+                            assertEquals(inputs[index], mapper.dispatch(messages[index]))
+                        }
+                    }
+                }
+            tasks.forEach { it.get() }
+        }
     }
 
     private fun largest(input: FundsOrderDispatch): FundsOrderDispatch {

@@ -28,8 +28,10 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyContextDecoder
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.google.protobuf.ByteString
+import com.google.protobuf.CodedOutputStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.FeeTier as WireFeeTier
 import com.exchange.core.api.trading.infrastructure.codec.generated.OrderType as WireOrderType
 import com.exchange.core.api.trading.infrastructure.codec.generated.ProductType as WireProductType
@@ -39,6 +41,8 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.TimeInForce 
 internal class OrderReservationMapper(
     private val inputContractVersion: Int,
 ) {
+    private val policyDecoder = PolicyContextDecoder()
+
     fun order(value: OrderAdmissionInput): SplitOrderInput {
         if (value.timeInForce == TimeInForce.FOK) {
             require(inputContractVersion == 2 && value.orderType == OrderType.LIMIT) { "FOK requires split limit order contract 2" }
@@ -126,7 +130,9 @@ internal class OrderReservationMapper(
             .build()
 
     private fun fee(wire: SplitFeePolicy): TradingFeePolicySnapshot {
-        OrderWireChecks.complete(wire, setOf("fee_tier", "tier_id"))
+        require(wire.hasProductType() && wire.hasScheduleVersion() && wire.hasMakerPpm() && wire.hasTakerPpm()) {
+            "missing split SplitFeePolicy field"
+        }
         require(wire.hasFeeTier() != wire.hasTierId())
         val tier =
             if (wire.hasTierId()) {
@@ -171,9 +177,10 @@ internal class OrderReservationMapper(
 
     fun context(wire: SplitMarketContext): TradingMarketContext {
         if (wire.hasPolicyContext()) {
-            require(inputContractVersion == 2 && wire.allFields.size == 1) { "ambiguous policy context" }
             require(wire.policyContext.size() in 1..PolicyCodec.MAX_CONTEXT_BYTES)
-            return PolicyCodec.decodeContext(wire.policyContext.toByteArray()).also { require(it.stamp != null) }
+            val policyOnlySize = CodedOutputStream.computeBytesSize(SplitMarketContext.POLICY_CONTEXT_FIELD_NUMBER, wire.policyContext)
+            require(inputContractVersion == 2 && wire.serializedSize == policyOnlySize) { "ambiguous policy context" }
+            return policyDecoder.decode(wire.policyContext.toByteArray())
         }
         require(!wire.feePolicy.hasTierId())
         require(

@@ -19,10 +19,12 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyContextDecoder
 import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
+import java.nio.charset.CharacterCodingException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -63,6 +65,50 @@ class PolicyOriginTest {
                     assertEquals(context, PolicyCodec.decodeContext(bytes))
                 }
             }
+        }
+    }
+
+    @Test
+    fun `ASCII와 다국어 요율표의 길이와 지문을 보존하고 잘못된 UTF-8은 거절한다`() {
+        for (name in listOf("SPOT", "한글-😀", "A\uFFFD")) {
+            val original = context(2, true, 50, "VIP", name)
+            val bytes = PolicyCodec.encodeContext(original)
+            val decoded = PolicyCodec.decodeContext(bytes)
+            assertEquals(original, decoded)
+            assertEquals(bytes.size, PolicyCodec.contextSize(decoded))
+            val scheduleOffset = bytes.size - 3 * 32 - name.toByteArray().size
+            bytes[scheduleOffset] = 0xff.toByte()
+            assertFailsWith<IllegalArgumentException> { PolicyCodec.decodeContext(bytes) }
+            assertFailsWith<IllegalArgumentException> { PolicyCodec.decodeContext(PolicyCodec.encodeContext(original) + 0) }
+        }
+        assertFailsWith<CharacterCodingException> { PolicyCodec.encodeContext(context(1, false, null, "VIP", "X\uD800")) }
+    }
+
+    @Test
+    fun `어디서 잘린 정책이든 승인하지 않는다`() {
+        val bytes = PolicyCodec.encodeContext(context(2, true, 50, "VIP", "기본"))
+        for (length in bytes.indices) {
+            assertFailsWith<IllegalArgumentException>("length $length") { PolicyCodec.decodeContext(bytes.copyOf(length)) }
+        }
+    }
+
+    @Test
+    fun `같은 버전의 여러 정책과 개별 주문 지문을 섞어 읽어도 입력 배열을 붙잡지 않는다`() {
+        val decoder = PolicyContextDecoder()
+        val first = context(1, true, null, "VIP", "기본")
+        val second = context(1, true, null, "VIP", "추가")
+        val third = context(32, false, 20, "VIP", "기본")
+        val reused = PolicyCodec.encodeContext(first)
+        assertEquals(first, decoder.decode(reused))
+        PolicyCodec.encodeContext(second).copyInto(reused)
+        assertEquals(second, decoder.decode(reused))
+
+        for ((index, template) in listOf(first, second, third, first, third, second).withIndex()) {
+            val stamp = requireNotNull(template.stamp).copy(termsHash = index.toString().repeat(64))
+            val order = template.copy(stamp = stamp)
+            val bytes = PolicyCodec.encodeContext(order)
+            assertEquals(order, decoder.decode(bytes))
+            assertEquals(PolicyCodec.decodeContext(bytes), decoder.decode(bytes))
         }
     }
 

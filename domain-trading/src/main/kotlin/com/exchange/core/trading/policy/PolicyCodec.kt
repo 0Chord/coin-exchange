@@ -4,6 +4,7 @@ import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.request.tradingTextBytes
 import java.io.IOException
+import java.nio.BufferUnderflowException
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -113,6 +114,8 @@ object PolicyCodec {
                 require(int() == kind) { "unknown policy format" }
                 parse().also { end() }
             }
+        } catch (truncated: BufferUnderflowException) {
+            throw IllegalArgumentException("truncated policy", truncated)
         } catch (invalid: IOException) {
             throw IllegalArgumentException("malformed policy", invalid)
         }

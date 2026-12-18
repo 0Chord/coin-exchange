@@ -7,7 +7,6 @@ import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.TradingIdentifiers
@@ -56,7 +55,8 @@ internal object MatchingInputValidation {
         require(context.accepts(input.context) && order.marketId == input.stream.marketId)
         if (input.context.stamp != null) {
             require(inputContractVersion == 2 && manifest.supportsCommandVersion(order.marketId, input.context.stamp.configurationVersion))
-            PolicyOrigin.requireBound(input.context, order, manifest.lineage, input.admissionSequence, input.marketAdmissionSequence)
+            require(input.stream.fundsLineage == manifest.lineage) { "matching funds lineage differs" }
+            input.requirePolicyOrigin()
         }
         require(TradingIdentifiers.matchesOrder(order.orderId, manifest.lineage, input.admissionSequence)) {
             "matching approval identity differs"

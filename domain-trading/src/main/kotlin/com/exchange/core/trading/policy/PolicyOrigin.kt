@@ -5,8 +5,6 @@ import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingMarketContext
 
 object PolicyOrigin {
-    private val emptyHash = "0".repeat(64)
-
     fun bind(
         context: TradingMarketContext,
         order: OrderAdmissionInput,
@@ -45,9 +43,9 @@ object PolicyOrigin {
                 long(order.quoteBudget?.value ?: -1L)
                 bool(order.expiresAtEpochMillis != null)
                 order.expiresAtEpochMillis?.let(::long)
-                context(context, termsHash = emptyHash)
+                context(context, includeTermsHash = false)
             }
-        return PolicyCodec.hash(proof.bytes())
+        return proof.sha256()
     }
 
     fun requireBound(

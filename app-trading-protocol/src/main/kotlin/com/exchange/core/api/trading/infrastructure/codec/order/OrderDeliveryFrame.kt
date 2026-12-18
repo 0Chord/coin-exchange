@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.order
 
+import com.exchange.core.api.trading.infrastructure.codec.DeliveryFields
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderWireChecks
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDeliveryCommand
@@ -17,6 +18,7 @@ import com.exchange.core.api.trading.infrastructure.codec.requirePolicyCode
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 import com.google.protobuf.Descriptors.Descriptor
+import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.Descriptors.FieldDescriptor.JavaType
 import com.google.protobuf.Message
 import com.google.protobuf.WireFormat
@@ -109,6 +111,21 @@ internal class OrderDeliveryFrame(
         ) { "unsupported split header" }
     }
 
+    private fun requiresVersionTwo(
+        type: Descriptor,
+        field: FieldDescriptor,
+    ): Boolean =
+        when (type.name) {
+            "SplitDeliveryCommand" -> field.name == "cancel" || field.name == "apply_batch" || field.name == "apply_policy"
+            "SplitDeliveryReply" -> field.name == "cancellation" || field.name == "settlement_progress" || field.name == "policy"
+            "SplitDispatch" -> field.number >= 9
+            "BoundedOrderCommand" -> field.number >= 16
+            "BoundedAdmissionReceipt" -> field.name == "policy_stamp"
+            "SplitFeePolicy" -> field.name == "tier_id"
+            "SplitMarketContext" -> field.name == "policy_context"
+            else -> false
+        }
+
     /** v1의 기존 해석은 유지하고 v2는 문자열·enum·타입까지 한 번의 스캔에서 검증한다. */
     fun scanContractFields(
         bytes: ByteArray,
@@ -119,61 +136,18 @@ internal class OrderDeliveryFrame(
         val input = CodedInputStream.newInstance(bytes, offset, length)
 
         fun visit(type: Descriptor) {
-            val seen = BooleanArray(type.fields.size)
-            val oneofs = BooleanArray(type.oneofs.size)
+            val fields = DeliveryFields(type, "split")
             var dispatchEntries = 0
             while (!input.isAtEnd) {
                 val tag = input.readTag()
                 require(tag != 0)
-                val field = requireNotNull(type.findFieldByNumber(WireFormat.getTagFieldNumber(tag))) { "unknown split field" }
-                val newer =
-                    when (type.name) {
-                        "SplitDeliveryCommand" -> {
-                            field.name == "cancel" || field.name == "apply_batch" || field.name == "apply_policy"
-                        }
-
-                        "SplitDeliveryReply" -> {
-                            field.name == "cancellation" || field.name == "settlement_progress" ||
-                                field.name == "policy"
-                        }
-
-                        "SplitDispatch" -> {
-                            field.number >= 9
-                        }
-
-                        "BoundedOrderCommand" -> {
-                            field.number >= 16
-                        }
-
-                        "BoundedAdmissionReceipt" -> {
-                            field.name == "policy_stamp"
-                        }
-
-                        "SplitFeePolicy" -> {
-                            field.name == "tier_id"
-                        }
-
-                        "SplitMarketContext" -> {
-                            field.name == "policy_context"
-                        }
-
-                        else -> {
-                            false
-                        }
-                    }
-                require(inputContractVersion == 2 || !newer) { "new fields require split wire contract 2" }
+                val field = fields.find(WireFormat.getTagFieldNumber(tag))
+                require(inputContractVersion == 2 || !requiresVersionTwo(type, field)) { "new fields require split wire contract 2" }
                 if (type.name == "SplitDispatchBatch") {
                     require(++dispatchEntries <= MAX_BATCH_ENTRIES) { "dispatch batch exceeds entry limit" }
                 }
                 val policyCode = field.name == "order_policy_code"
-                if ((inputContractVersion == 2 || policyCode) && !field.isRepeated) {
-                    require(!seen[field.index]) { "duplicate split field" }
-                    seen[field.index] = true
-                    field.containingOneof?.let {
-                        require(!oneofs[it.index]) { "duplicate split oneof" }
-                        oneofs[it.index] = true
-                    }
-                }
+                if ((inputContractVersion == 2 || policyCode) && !field.isRepeated) fields.requireUnique(field)
                 val wireType = WireFormat.getTagWireType(tag)
                 if (inputContractVersion == 2 || policyCode) {
                     require(wireType == field.liteType.wireType) { "wrong split field wire type" }

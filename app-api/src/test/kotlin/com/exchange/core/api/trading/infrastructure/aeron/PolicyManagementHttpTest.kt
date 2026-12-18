@@ -692,11 +692,21 @@ class PolicyManagementHttpTest {
         assertEquals(listOf(1L, 1L, 2L), versions)
         assertEquals(2L, jdbc.queryForObject("select count(*) from trading_policy.policy_decision", Long::class.java))
 
+        val ledgerThrough = checkNotNull(jdbc.queryForObject("select max(sequence) from order_query.funds_ledger_batch", Long::class.java))
+
         fun balance(
             user: String,
             asset: String,
             expected: Long,
         ) {
+            val path = "/api/trading/v3/users/$user/balances/$asset"
+            for (was in listOf(first, second)) {
+                val snapshot = poll({ request(was + path, user, pending = true) }) { !it.has("pending") }
+                assertEquals("BALANCE_FOUND", snapshot.path("code").asString())
+                assertEquals(ledgerThrough, snapshot.path("asOfLedgerSequence").longValue())
+                assertEquals(expected, snapshot.path("available").longValue())
+                assertEquals(0L, snapshot.path("reserved").longValue())
+            }
             val row =
                 jdbc.queryForMap(
                     "select available,reserved from order_query.balance_projection where user_id=? and asset_id=?",
@@ -709,6 +719,7 @@ class PolicyManagementHttpTest {
         balance("bob", "BTC", 2)
         balance("alice", "BTC", 1)
         balance("alice", "USDT", 10005)
+        reporter.publishEntry("balanceLedgerSequence", ledgerThrough.toString())
         reporter.publishEntry("orderPolicies", versions.toString())
         reporter.publishEntry("settlement", settlement.toString())
     }

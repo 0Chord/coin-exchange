@@ -14,7 +14,6 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitRole
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
-import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
@@ -110,15 +109,7 @@ internal class DispatchMapper(
 
     private fun requireTerms(input: FundsOrderDispatch) {
         require(input.context.feePolicySnapshot == input.reservation.feePolicySnapshot) { "dispatch fee terms differ" }
-        if (input.context.stamp != null) {
-            PolicyOrigin.requireBound(
-                input.context,
-                input.order,
-                input.stream.fundsLineage,
-                input.admissionSequence,
-                input.marketAdmissionSequence,
-            )
-        }
+        input.requirePolicyOrigin()
         OrderWireChecks.requireOrderPolicy(input.context.market, input.order)
     }
 

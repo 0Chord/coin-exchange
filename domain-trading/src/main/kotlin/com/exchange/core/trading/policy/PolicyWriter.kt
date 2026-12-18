@@ -4,35 +4,66 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.market.PriceTickBand
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Arrays
 import java.util.HexFormat
 
-internal class PolicyWriter(
-    private val output: ByteArrayOutputStream = ByteArrayOutputStream(512),
-) {
-    private val data = DataOutputStream(output)
+internal class PolicyWriter {
+    private var buffer = ByteBuffer.allocate(512)
     private val utf8 = Comparator<String> { left, right -> Arrays.compareUnsigned(left.encodeToByteArray(), right.encodeToByteArray()) }
 
-    fun bytes(): ByteArray = output.toByteArray()
+    fun bytes(): ByteArray = buffer.array().copyOf(buffer.position())
 
-    fun int(value: Int) = data.writeInt(value)
+    fun sha256(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(buffer.array(), 0, buffer.position())
+        return HexFormat.of().formatHex(digest.digest())
+    }
 
-    fun long(value: Long) = data.writeLong(value)
+    private fun space(size: Int): ByteBuffer {
+        if (size > buffer.remaining()) {
+            val required = Math.addExact(buffer.position(), size)
+            val capacity = maxOf(required, buffer.capacity() * 2)
+            buffer = ByteBuffer.allocate(capacity).put(buffer.flip())
+        }
+        return buffer
+    }
 
-    fun bool(value: Boolean) = data.writeBoolean(value)
+    fun int(value: Int) {
+        space(Int.SIZE_BYTES).putInt(value)
+    }
 
-    fun text(value: String) = block(value.encodeToByteArray(throwOnInvalidSequence = true))
+    fun long(value: Long) {
+        space(Long.SIZE_BYTES).putLong(value)
+    }
+
+    fun bool(value: Boolean) {
+        space(1).put(if (value) 1 else 0)
+    }
+
+    private fun raw(bytes: ByteArray) {
+        space(bytes.size).put(bytes)
+    }
+
+    fun text(value: String) {
+        if (value.any { it.code >= 128 }) {
+            block(value.encodeToByteArray(throwOnInvalidSequence = true))
+            return
+        }
+        val out = space(Int.SIZE_BYTES + value.length)
+        out.putInt(value.length)
+        for (char in value) out.put(char.code.toByte())
+    }
 
     fun digest(value: String) {
         require(value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' })
-        data.write(HexFormat.of().parseHex(value))
+        raw(HexFormat.of().parseHex(value))
     }
 
     fun block(value: ByteArray) {
         int(value.size)
-        data.write(value)
+        raw(value)
     }
 
     private fun <T : Any> optional(
@@ -140,7 +171,7 @@ internal class PolicyWriter(
 
     fun stamp(
         value: PolicyStamp,
-        termsHash: String = value.termsHash,
+        includeTermsHash: Boolean = true,
     ) {
         long(value.configurationVersion)
         long(value.policyVersion)
@@ -149,14 +180,14 @@ internal class PolicyWriter(
         text(value.tierId)
         bool(value.assigned)
         text(value.scheduleId)
-        digest(value.releaseHash)
-        digest(value.configurationHash)
-        digest(termsHash)
+        raw(HexFormat.of().parseHex(value.releaseHash))
+        raw(HexFormat.of().parseHex(value.configurationHash))
+        raw(if (includeTermsHash) HexFormat.of().parseHex(value.termsHash) else EMPTY_DIGEST)
     }
 
     fun context(
         value: TradingMarketContext,
-        termsHash: String = requireNotNull(value.stamp).termsHash,
+        includeTermsHash: Boolean = true,
     ) {
         val market = value.market
         val rules = requireNotNull(market.rules)
@@ -178,7 +209,7 @@ internal class PolicyWriter(
         text(fees.feeTier.name)
         long(fees.scheduleVersion)
         rates(fees.feeRates)
-        stamp(requireNotNull(value.stamp), termsHash)
+        stamp(requireNotNull(value.stamp), includeTermsHash)
     }
 
     fun decision(value: PolicyDecision) {
@@ -229,5 +260,9 @@ internal class PolicyWriter(
     fun reply(value: PolicyReply) {
         text(value.status)
         optional(value.decision, ::decision)
+    }
+
+    private companion object {
+        val EMPTY_DIGEST = ByteArray(32)
     }
 }

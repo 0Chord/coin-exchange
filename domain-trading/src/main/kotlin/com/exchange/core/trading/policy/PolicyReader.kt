@@ -16,32 +16,49 @@ import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import java.io.ByteArrayInputStream
-import java.io.DataInputStream
+import java.nio.ByteBuffer
 import java.util.HexFormat
 
 internal class PolicyReader(
     bytes: ByteArray,
 ) {
-    private val data = DataInputStream(ByteArrayInputStream(bytes))
+    private val data = ByteBuffer.wrap(bytes)
 
-    fun end() = require(data.available() == 0) { "trailing policy bytes" }
+    fun end() = require(!data.hasRemaining()) { "trailing policy bytes" }
 
-    fun int(): Int = data.readInt()
+    fun int(): Int = data.int
 
-    private fun long(): Long = data.readLong()
+    private fun long(): Long = data.long
 
-    private fun bool(): Boolean = data.readUnsignedByte().also { require(it <= 1) } == 1
+    private fun bool(): Boolean =
+        when (data.get().toInt()) {
+            0 -> false
+            1 -> true
+            else -> throw IllegalArgumentException("invalid policy boolean")
+        }
 
-    private fun text(max: Int = 256): String = block(max).decodeToString(throwOnInvalidSequence = true)
-
-    private fun digest(): String = HexFormat.of().formatHex(ByteArray(32).also(data::readFully))
-
-    private fun block(max: Int): ByteArray {
-        val size = int()
-        require(size in 0..minOf(max, data.available()))
-        return ByteArray(size).also(data::readFully)
+    private fun text(max: Int = 256): String {
+        val size = blockSize(max)
+        val start = data.position()
+        val end = start + size
+        val bytes = data.array()
+        data.position(end)
+        for (i in start until end) {
+            if (bytes[i] < 0) return bytes.decodeToString(start, end, throwOnInvalidSequence = true)
+        }
+        return bytes.decodeToString(start, end)
     }
+
+    private fun digest(): String {
+        require(data.remaining() >= 32)
+        val start = data.position()
+        data.position(start + 32)
+        return HexFormat.of().formatHex(data.array(), start, data.position())
+    }
+
+    private fun blockSize(max: Int): Int = int().also { require(it in 0..minOf(max, data.remaining())) }
+
+    private fun block(max: Int) = ByteArray(blockSize(max)).also { data.get(it) }
 
     private fun <T> optional(read: () -> T): T? = if (bool()) read() else null
 
@@ -50,7 +67,7 @@ internal class PolicyReader(
         read: () -> T,
     ): List<T> {
         val count = int()
-        require(count in 0..minOf(max, data.available()))
+        require(count in 0..minOf(max, data.remaining()))
         return java.util.Collections.unmodifiableList(List(count) { read() })
     }
 

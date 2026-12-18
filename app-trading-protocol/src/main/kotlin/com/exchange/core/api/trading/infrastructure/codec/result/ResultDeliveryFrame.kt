@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionMessageFormat
+import com.exchange.core.api.trading.infrastructure.codec.DeliveryFields
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.codec.readNonNegativeCode
@@ -151,14 +152,12 @@ internal class ResultDeliveryFrame(
             depth: Int,
         ) {
             require(depth <= 16)
-            val counts = IntArray(type.fields.size)
-            val oneofs = BooleanArray(type.oneofs.size)
+            val fields = DeliveryFields(type, "result")
             while (!input.isAtEnd) {
                 val tag = input.readTag()
                 require(tag != 0)
-                val field = requireNotNull(type.findFieldByNumber(WireFormat.getTagFieldNumber(tag))) { "unknown result field" }
+                val field = fields.find(WireFormat.getTagFieldNumber(tag))
                 if (type.name == "SplitResultCommand" && field.name == "apply_batch") require(inputContractVersion == 2)
-                counts[field.index]++
                 if (field.isRepeated) {
                     val maximum =
                         when (field.name) {
@@ -166,13 +165,9 @@ internal class ResultDeliveryFrame(
                             "effects" -> MAX_RESULT_EVENTS + 1
                             else -> MAX_RESULT_EVENTS
                         }
-                    require(counts[field.index] <= maximum) { "result repeated field exceeds bound" }
+                    fields.requireWithin(field, maximum)
                 } else {
-                    require(counts[field.index] == 1) { "duplicate result field" }
-                    field.containingOneof?.let {
-                        require(!oneofs[it.index]) { "duplicate result oneof" }
-                        oneofs[it.index] = true
-                    }
+                    fields.requireUnique(field)
                 }
                 val wireType = WireFormat.getTagWireType(tag)
                 when (field.javaType) {
