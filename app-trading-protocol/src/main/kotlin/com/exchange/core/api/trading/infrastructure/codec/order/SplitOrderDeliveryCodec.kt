@@ -93,6 +93,9 @@ class SplitOrderDeliveryCodec
                 if (encodedBatchKind == (COMPACT_LIMIT_DISPATCH_VERSION ushr Byte.SIZE_BITS)) {
                     return@readValues compact.decodeCompactDispatch(bytes, offset, length, COMPACT_LIMIT_DISPATCH_VERSION)
                 }
+                if (encodedBatchKind == (POLICY_LIMIT_DISPATCH_VERSION ushr Byte.SIZE_BITS)) {
+                    return@readValues compact.decodeCompactDispatch(bytes, offset, length, POLICY_LIMIT_DISPATCH_VERSION)
+                }
                 val compressed = encodedBatchKind == (COMPRESSED_BATCH_VERSION ushr Byte.SIZE_BITS)
                 commands.decode(bytes, offset, length, compressed)
             }
@@ -180,6 +183,7 @@ class SplitOrderDeliveryCodec
             internal const val COMPRESSED_BATCH_VERSION = 0x4002
             internal const val COMPACT_MARKET_DISPATCH_VERSION = 0x4102
             internal const val COMPACT_LIMIT_DISPATCH_VERSION = 0x4202
+            internal const val POLICY_LIMIT_DISPATCH_VERSION = 0x4302
             internal const val MIN_COMPACT_DISPATCH_ENTRIES = 8
 
             // 시장가 묶음을 이전 지정가 전용 헤더에서 해석하지 않는다.

@@ -9,6 +9,13 @@ data class TradingMarketContext(
     val ordinal: Int,
     val stamp: PolicyStamp? = null,
 ) {
+    fun hasSamePolicy(other: TradingMarketContext): Boolean {
+        if (this === other) return true
+        if (ordinal != other.ordinal || market != other.market || feePolicySnapshot != other.feePolicySnapshot) return false
+        if (stamp == null || other.stamp == null) return stamp === other.stamp
+        return stamp.hasSamePolicy(other.stamp)
+    }
+
     fun accepts(other: TradingMarketContext): Boolean =
         if (other.stamp == null || stamp != null) {
             this == other

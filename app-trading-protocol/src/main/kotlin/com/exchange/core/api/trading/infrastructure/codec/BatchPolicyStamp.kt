@@ -15,10 +15,7 @@ internal object BatchPolicyStamp {
         next: PolicyStamp?,
     ): Boolean {
         if (first == null || next == null) return first === next
-        return first.configurationVersion == next.configurationVersion && first.policyVersion == next.policyVersion &&
-            first.marketRevision == next.marketRevision && first.memberRevision == next.memberRevision &&
-            first.tierId == next.tierId && first.assigned == next.assigned && first.scheduleId == next.scheduleId &&
-            first.releaseHash == next.releaseHash && first.configurationHash == next.configurationHash
+        return first.hasSamePolicy(next)
     }
 
     fun writeHash(

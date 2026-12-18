@@ -26,9 +26,18 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.policy.PolicyMemberChange
+import com.exchange.core.trading.policy.PolicyOutcome
+import com.exchange.core.trading.policy.PolicyTier
+import com.exchange.core.trading.policy.PolicyTopology
+import com.exchange.core.trading.policy.PolicyTransfer
+import com.exchange.core.trading.policy.PolicyValidation
+import com.exchange.core.trading.policy.TradingPolicyChange
 import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
 import com.exchange.core.trading.protocol.MatchingIntakeLimits
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
@@ -40,6 +49,7 @@ import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
 import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
 import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.request.AdmissionCode
 import com.exchange.core.trading.request.AdmissionReply
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
@@ -53,6 +63,7 @@ import com.exchange.core.trading.request.topology.TradingRoleTopology
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Publication
 import org.junit.jupiter.api.Test
+import java.math.BigInteger
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -83,6 +94,74 @@ class FundsOrderDeliveryAgentTest {
         assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxReadEntries = 257) }
         assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxReadBytes = 256L * 1_024 + 1) }
         assertFailsWith<IllegalArgumentException> { FundsOrderDeliveryLimits(maxInFlightBytes = 512L * 1_024 + 1) }
+    }
+
+    @Test
+    fun `묶음 전송을 켜도 한 건을 읽은 즉시 같은 시각에 매칭으로 보낸다`() {
+        val f = Fixture(batchEnabled = true, compactLimit = true)
+        f.publishInitialPolicy()
+        f.admit(1, revision = 1)
+        f.agent.use {
+            val start = f.now
+            repeat(10) { if (f.source.queries.isEmpty()) f.agent.doWork() }
+            assertEquals(listOf(1L), f.source.queries)
+            f.agent.doWork()
+            val frame = f.transport.applies.single()
+            val input = assertIs<SplitOrderDeliveryCommand.Apply>(frame.command).input
+            assertEquals(1L, input.dispatchSequence)
+            assertEquals(1L, input.context.stamp?.policyVersion)
+            assertEquals(start, f.now)
+        }
+    }
+
+    @Test
+    fun `전송 대기 중 등급과 요율이 바뀌어도 같은 가격의 체결 순서와 주문별 수수료를 유지한다`() {
+        val f = Fixture(batchEnabled = true, compactLimit = true)
+        val seller = UserId("seller")
+        val base = f.market.baseAssetId
+        f.funds.prepareDevelopmentBalance(OpeningBalance("seller-opening", seller, base, Amount(10)), Instant.EPOCH)
+        f.funds.rotateEpoch(seller, 0, 0)
+        val initial = f.publishInitialPolicy()
+        repeat(8) { f.admit(1, 50, revision = 1) }
+        f.changeBuyerTier(initial)
+        repeat(2) { f.admit(1, 50, revision = 2) }
+        val sell =
+            OrderIntent(
+                f.market.marketId,
+                7,
+                Side.SELL,
+                OrderType.LIMIT,
+                TimeInForce.GTC,
+                Price(50),
+                Quantity(10),
+                expectedMarketRevision = 2,
+                expectedMemberRevision = 0,
+            )
+        val accepted = f.funds.admit(RequestToken(seller, 0, 1, 1), sell, Instant.EPOCH)
+        assertEquals(AdmissionCode.ACCEPTED, assertIs<AdmissionReply.Recorded>(accepted).receipt.code)
+        val expected = f.pending().entries
+        assertEquals(List(8) { 1L } + List(3) { 2L }, expected.map { it.context.stamp?.policyVersion })
+        assertEquals(List(8) { "NORMAL" } + listOf("PARTNER", "PARTNER", "NORMAL"), expected.map { it.context.stamp?.tierId })
+        f.agent.use {
+            f.cycles(20)
+            assertNull(f.agent.failure)
+            val batches = f.transport.applies.map { assertIs<SplitOrderDeliveryCommand.ApplyBatch>(it.command).inputs }
+            assertEquals(listOf(8, 3), batches.map { it.size })
+            assertEquals(expected, batches.flatten())
+        }
+        val stream = f.config.matchingConfiguration.resultStream(f.market.marketId)
+        val results = f.matching.readResults(stream, 1, 64, 1_048_576).entries
+        assertEquals(expected, results.map { it.input })
+        val trades = results.last().events.filterIsInstance<TradeExecuted>()
+        assertEquals(expected.take(10).map { it.order.orderId }, trades.map { it.makerOrderId })
+        val calculator = f.config.settlementCalculator()
+        val settled = f.funds.applyMatchingResultBatch(results, Instant.EPOCH, calculator, 100)
+        assertEquals(FundsResultStatus.APPLIED, settled.status)
+        assertEquals(FundsResultStatus.DUPLICATE, f.funds.applyMatchingResult(results.last(), Instant.EPOCH, calculator, 101).status)
+        assertEquals(Balance(f.user, f.quote, Amount(498), Amount.ZERO), f.funds.currentBalance(f.user, f.quote))
+        assertEquals(Balance(seller, f.quote, Amount(480), Amount.ZERO), f.funds.currentBalance(seller, f.quote))
+        val recovery = f.funds.fundsRecoveryState()
+        assertEquals(BigInteger.valueOf(22), recovery.financial.feeRevenueByAsset[f.quote])
     }
 
     @Test
@@ -781,6 +860,7 @@ class FundsOrderDeliveryAgentTest {
         activeOrders: Int = 8_192,
         userName: String = "buyer",
         batchEnabled: Boolean = false,
+        compactLimit: Boolean = false,
         dispatchBytes: Long = 65_536,
     ) {
         val quote = AssetId("QUOTE")
@@ -801,6 +881,7 @@ class FundsOrderDeliveryAgentTest {
                 7,
                 listOf(context),
                 TradingResourceLimits(),
+                configuredAssetScales = if (compactLimit) mapOf(quote to 0) else emptyMap(),
             )
         private val topology = TradingRoleTopology(manifest, listOf(TradingMarketAssignment(market.marketId, ClusterLineage(3, 4), 1)))
         private val fundsDeclaration =
@@ -848,6 +929,7 @@ class FundsOrderDeliveryAgentTest {
                 deliveryLimits = limits,
                 inputContractVersion = if (batchEnabled) 2 else 1,
                 transferBatchEnabled = batchEnabled,
+                compactLimitDispatchEnabled = compactLimit,
             )
         val funds =
             config.funds().also {
@@ -871,14 +953,63 @@ class FundsOrderDeliveryAgentTest {
                 nanoTime = { now },
             )
 
+        fun publishInitialPolicy(): TradingPolicyChange {
+            val seed = PolicyTopology.seed(manifest, topology.assignments)
+            val release = PolicyValidation.revise(seed, seed.copy(version = 1))
+            val first = TradingPolicyChange("1:2", 1, "first", "", 7, 0, release)
+            val replies = PolicyTransfer.transfer(first).mapIndexed { index, frame -> funds.policy(frame, 1L + index) }
+            assertEquals(PolicyOutcome.APPLIED, replies.last().decision?.outcome)
+            return first
+        }
+
+        fun changeBuyerTier(first: TradingPolicyChange) {
+            val initial = requireNotNull(first.release)
+            val rates =
+                mapOf(
+                    "NORMAL" to MakerTakerFeeRates(FeeRate(40_000), FeeRate(40_000)),
+                    "PARTNER" to MakerTakerFeeRates(FeeRate(20_000), FeeRate(20_000)),
+                )
+            val revised =
+                initial.copy(
+                    version = 2,
+                    parentVersion = 1,
+                    tiers = initial.tiers + PolicyTier("PARTNER", "Partner", true),
+                    markets = initial.markets.map { it.copy(scheduleVersion = 2, rates = rates) },
+                )
+            val change =
+                TradingPolicyChange(
+                    "1:2",
+                    2,
+                    "change",
+                    PolicyTransfer.transfer(first).last().commandHash,
+                    7,
+                    1,
+                    PolicyValidation.revise(initial, revised),
+                    listOf(PolicyMemberChange(user, 0, "PARTNER")),
+                )
+            val replies = PolicyTransfer.transfer(change).mapIndexed { index, frame -> funds.policy(frame, 20L + index) }
+            assertEquals(PolicyOutcome.APPLIED, replies.last().decision?.outcome)
+        }
+
         fun admit(
             quantity: Long,
             price: Long = 100,
+            revision: Long? = null,
         ) {
             val reply =
                 funds.admit(
                     RequestToken(user, 0, 1, nextToken++),
-                    OrderIntent(market.marketId, 7, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(price), Quantity(quantity)),
+                    OrderIntent(
+                        market.marketId,
+                        7,
+                        Side.BUY,
+                        OrderType.LIMIT,
+                        TimeInForce.GTC,
+                        Price(price),
+                        Quantity(quantity),
+                        expectedMarketRevision = revision,
+                        expectedMemberRevision = revision?.minus(1),
+                    ),
                     Instant.EPOCH,
                 )
             assertIs<AdmissionReply.Recorded>(reply, "fixture admission: $reply")

@@ -32,7 +32,8 @@ object PolicyCodec {
 
     fun decodeChange(bytes: ByteArray) = decode(bytes, COMMAND, MAX_CHANGE_BYTES, ::encodeChange, PolicyReader::change)
 
-    fun encodeContext(context: TradingMarketContext) = encode(CONTEXT, MAX_CONTEXT_BYTES) { context(context) }
+    fun encodeContext(context: TradingMarketContext): ByteArray =
+        PolicyContextBody.forOrder(context).encode(CONTEXT, requireNotNull(context.stamp).termsHash)
 
     /** 전달 용량 계산 중에는 같은 주문의 정책을 반복해서 직렬화하지 않는다. */
     internal fun contextSize(context: TradingMarketContext): Int {

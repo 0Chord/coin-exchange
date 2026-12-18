@@ -1,8 +1,10 @@
 package com.exchange.core.trading.policy
 
 import com.exchange.core.order.OrderAdmissionInput
+import com.exchange.core.trading.encoding.TradingDigest
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingMarketContext
+import java.util.HexFormat
 
 object PolicyOrigin {
     fun bind(
@@ -26,26 +28,26 @@ object PolicyOrigin {
     ): String {
         require(context.market.marketId == order.marketId && context.stamp?.tierId == context.feePolicySnapshot.feeTier.name)
         val proof =
-            PolicyWriter().apply {
-                text("order-terms-v1")
-                long(lineage.high)
-                long(lineage.low)
-                long(admissionSequence)
-                long(marketAdmissionSequence)
-                text(order.userId.value)
-                text(order.orderId.value)
-                text(order.marketId.value)
-                text(order.orderType.name)
-                text(order.side.name)
-                text(order.timeInForce.name)
-                long(order.price?.value ?: 0L)
-                long(order.quantity?.value ?: -1L)
-                long(order.quoteBudget?.value ?: -1L)
-                bool(order.expiresAtEpochMillis != null)
-                order.expiresAtEpochMillis?.let(::long)
-                context(context, includeTermsHash = false)
+            TradingDigest.sha256 { output ->
+                output.writeText("order-terms-v1")
+                output.writeLong(lineage.high)
+                output.writeLong(lineage.low)
+                output.writeLong(admissionSequence)
+                output.writeLong(marketAdmissionSequence)
+                output.writeText(order.userId.value, strict = true)
+                output.writeText(order.orderId.value, strict = true)
+                output.writeText(order.marketId.value, strict = true)
+                output.writeText(order.orderType.name)
+                output.writeText(order.side.name)
+                output.writeText(order.timeInForce.name)
+                output.writeLong(order.price?.value ?: 0L)
+                output.writeLong(order.quantity?.value ?: -1L)
+                output.writeLong(order.quoteBudget?.value ?: -1L)
+                output.writeByte(if (order.expiresAtEpochMillis == null) 0 else 1)
+                order.expiresAtEpochMillis?.let(output::writeLong)
+                PolicyContextBody.forOrder(context).writeTo(output)
             }
-        return proof.sha256()
+        return HexFormat.of().formatHex(proof)
     }
 
     fun requireBound(

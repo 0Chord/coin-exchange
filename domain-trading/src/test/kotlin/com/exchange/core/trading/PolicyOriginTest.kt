@@ -21,11 +21,14 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.policy.PolicyContextDecoder
 import com.exchange.core.trading.policy.PolicyOrigin
+import com.exchange.core.trading.policy.PolicyWriter
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import java.nio.charset.CharacterCodingException
+import java.util.concurrent.Executors
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -52,6 +55,99 @@ class PolicyOriginTest {
         PolicyOrigin.requireBound(bound, order, lineage, 9, 5)
         assertFailsWith<IllegalArgumentException> { PolicyOrigin.requireBound(bound, order.copy(price = Price(999)), lineage, 9, 5) }
         assertFailsWith<IllegalArgumentException> { PolicyOrigin.requireBound(bound, order, lineage, 9, 4) }
+        assertFailsWith<CharacterCodingException> {
+            PolicyOrigin.bind(context, order.copy(userId = UserId("bad\uD800")), lineage, 9, 5)
+        }
+        assertEquals(bound, PolicyOrigin.bind(context, order, lineage, 9, 5))
+    }
+
+    @Test
+    fun `같은 발행본에서 정책 한 항목만 달라도 공통 바이트와 주문 지문을 다시 계산한다`() {
+        val original = context(1, true, 50, "VIP", "기본")
+        val stamp = requireNotNull(original.stamp)
+        val fees = original.feePolicySnapshot
+        val revisions =
+            listOf(
+                stamp.copy(configurationVersion = 2),
+                stamp.copy(policyVersion = 3),
+                stamp.copy(marketRevision = 2),
+                stamp.copy(memberRevision = 3),
+                stamp.copy(assigned = false),
+                stamp.copy(scheduleId = "추가"),
+                stamp.copy(releaseHash = "c".repeat(64)),
+                stamp.copy(configurationHash = "d".repeat(64)),
+            ).map { original.copy(stamp = it) }
+        val alternatives =
+            revisions +
+                listOf(
+                    original.copy(ordinal = 1),
+                    original.copy(feePolicySnapshot = fees.copy(scheduleVersion = 4)),
+                    original.copy(feePolicySnapshot = fees.copy(feeRates = MakerTakerFeeRates(FeeRate(2), FeeRate(7)))),
+                    context(1, true, 50, "NORMAL", "기본"),
+                    context(1, false, 50, "VIP", "기본"),
+                    context(1, true, 51, "VIP", "기본"),
+                    context(32, true, 50, "VIP", "기본"),
+                )
+        val order =
+            OrderAdmissionInput(
+                original.market.marketId,
+                OrderId("주문-1"),
+                UserId("회원"),
+                Side.BUY,
+                OrderType.LIMIT,
+                TimeInForce.GTC,
+                Price(1000),
+                Quantity(10),
+            )
+        val bound = PolicyOrigin.bind(original, order, lineage, 5, 3)
+        for (changed in alternatives) {
+            val expected =
+                PolicyWriter()
+                    .apply {
+                        int(0x43545801)
+                        context(changed)
+                    }.bytes()
+            val bytes = PolicyCodec.encodeContext(changed)
+            assertContentEquals(expected, bytes)
+            bytes.fill(0)
+            assertContentEquals(expected, PolicyCodec.encodeContext(changed))
+            val forged = changed.copy(stamp = requireNotNull(changed.stamp).copy(termsHash = requireNotNull(bound.stamp).termsHash))
+            assertFailsWith<IllegalArgumentException> { PolicyOrigin.requireBound(forged, order, lineage, 5, 3) }
+            PolicyOrigin.requireBound(bound, order, lineage, 5, 3)
+        }
+    }
+
+    @Test
+    fun `긴 주문과 짧은 주문을 여러 스레드에서 번갈아 계산해도 개별 지문을 보존한다`() {
+        val policy = context(32, true, 50, "VIP", "기본")
+        val orders =
+            List(8) { index ->
+                OrderAdmissionInput(
+                    policy.market.marketId,
+                    OrderId("주문-$index"),
+                    UserId("가".repeat(if (index % 2 == 0) 200 else 1)),
+                    Side.SELL,
+                    OrderType.MARKET,
+                    TimeInForce.IOC,
+                    null,
+                    Quantity(10),
+                )
+            }
+        val expected = orders.mapIndexed { i, order -> PolicyOrigin.bind(policy, order, lineage, i + 1L, 1) }
+        Executors.newFixedThreadPool(4).use { pool ->
+            val tasks =
+                List(4) { worker ->
+                    pool.submit {
+                        repeat(100) {
+                            val i = (it + worker) % orders.size
+                            val actual = PolicyOrigin.bind(policy, orders[i], lineage, i + 1L, 1)
+                            assertEquals(expected[i], PolicyCodec.decodeContext(PolicyCodec.encodeContext(actual)))
+                            PolicyOrigin.requireBound(actual, orders[i], lineage, i + 1L, 1)
+                        }
+                    }
+                }
+            tasks.forEach { it.get() }
+        }
     }
 
     @Test

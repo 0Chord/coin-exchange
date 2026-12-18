@@ -62,12 +62,7 @@ internal object SparseOrderOrigin {
         val order = origin.order
         val sequence = origin.dispatchSequence
         val shared = anchor.context
-        val context = origin.context
-        if (context.market != shared.market || context.ordinal != shared.ordinal ||
-            context.feePolicySnapshot != shared.feePolicySnapshot || !BatchPolicyStamp.canShare(shared.stamp, context.stamp)
-        ) {
-            return false
-        }
+        if (!shared.hasSamePolicy(origin.context)) return false
         return origin.inputContractVersion == 2 && !origin.isCancellation && origin.stream == anchor.stream &&
             sequence > 0 && origin.admissionSequence == sequence &&
             origin.marketAdmissionSequence == sequence && order.marketId == anchor.stream.marketId &&

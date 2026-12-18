@@ -29,9 +29,12 @@ internal class TradingDigest private constructor() {
         if (bytes.size > buffer.capacity()) digest.update(bytes) else buffer.put(bytes)
     }
 
-    fun writeText(value: String) {
+    fun writeText(
+        value: String,
+        strict: Boolean = false,
+    ) {
         if (value.length <= buffer.capacity() - Int.SIZE_BYTES && writeAscii(value)) return
-        val bytes = value.toByteArray(Charsets.UTF_8)
+        val bytes = value.encodeToByteArray(throwOnInvalidSequence = strict)
         writeInt(bytes.size)
         writeBytes(bytes)
     }

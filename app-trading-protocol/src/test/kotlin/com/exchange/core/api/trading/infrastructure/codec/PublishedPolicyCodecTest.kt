@@ -137,6 +137,84 @@ class PublishedPolicyCodecTest {
     }
 
     @Test
+    fun `단건과 여덟 건 미만은 기다리지 않고 일반 형식으로 보낸다`() {
+        val inputs = List(7) { dispatch(it + 1L, Side.BUY, 1) }
+        for (size in 1..7) {
+            val batch = inputs.take(size)
+            val (frame, count) = prefix(batch)
+            val command = if (size == 1) SplitOrderDeliveryCommand.Apply(inputs.first()) else SplitOrderDeliveryCommand.ApplyBatch(batch)
+            assertEquals(size, count)
+            assertEquals(command, orders.decode(frame).command)
+            assertTrue(orders.encode(1, command).contentEquals(frame))
+        }
+    }
+
+    @Test
+    fun `같은 정책의 지정가는 각 주문의 지문과 독립된 접수 순번을 보존한다`() {
+        for (side in Side.entries) {
+            val inputs =
+                List(64) {
+                    val original = dispatch(100L + 2 * it, side, 1)
+                    val context = PolicyOrigin.bind(original.context, original.order, funds, original.admissionSequence, it + 1L)
+                    original.copy(dispatchSequence = it + 11L, marketAdmissionSequence = it + 1L, context = context)
+                }
+            val (frame, count) = prefix(inputs)
+            assertEquals(64, count)
+            val header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(0x4302, header.getShort(6).toInt())
+            val padded = byteArrayOf(9) + frame + byteArrayOf(7)
+            assertEquals(SplitOrderDeliveryCommand.ApplyBatch(inputs), orders.decode(padded, 1, frame.size).command)
+            assertEquals(63, prefix(inputs, frame.size - 1).second)
+            assertEquals(64, prefix(inputs, frame.size).second)
+            assertNull(orders.encodeApplyPrefix(1, inputs, 0, 64, 1, compactLimitBatch = true))
+            val legacy = assertNotNull(orders.encodeApplyPrefix(1, inputs, 0, 64, 32_768))
+            assertTrue(frame.size < legacy.first.size)
+            assertEquals(SplitOrderDeliveryCommand.ApplyBatch(inputs.take(legacy.second)), orders.decode(legacy.first).command)
+        }
+    }
+
+    @Test
+    fun `등급과 발행본이 교차해도 뒤의 주문을 앞당기지 않고 승인 당시 원문을 복원한다`() {
+        val inputs =
+            List(24) { index ->
+                val version = if (index in 9..12) index % 3L else 1L
+                val input = dispatch(index + 1L, Side.SELL, version)
+                if (index != 8) return@List input
+                val stamp = assertNotNull(input.context.stamp).copy(memberRevision = 3)
+                val context = input.context.copy(stamp = stamp)
+                input.copy(context = PolicyOrigin.bind(context, input.order, funds, input.admissionSequence, input.marketAdmissionSequence))
+            }
+        val (first, count) = prefix(inputs)
+        assertEquals(8, count)
+        val next = assertNotNull(orders.encodeApplyPrefix(2, inputs, count, 64, 32_768, compressBatch = true, compactLimitBatch = true))
+        val firstOrders = (orders.decode(first).command as SplitOrderDeliveryCommand.ApplyBatch).inputs
+        val remaining = (orders.decode(next.first).command as SplitOrderDeliveryCommand.ApplyBatch).inputs
+        assertEquals(inputs, firstOrders + remaining)
+    }
+
+    @Test
+    fun `주문 지문을 바꾸거나 누락하거나 이전 형식의 헤더를 쓰면 묶음을 거절한다`() {
+        val inputs = List(8) { dispatch(it + 1L, Side.BUY, 1) }
+        val (frame, _) = prefix(inputs)
+        val invalid = inputs.last().copy(context = inputs.first().context)
+        assertFailsWith<IllegalArgumentException> { prefix(inputs.dropLast(1) + invalid) }
+        val wrongHash = HexFormat.of().parseHex(assertNotNull(inputs.first().context.stamp).termsHash)
+        val damaged = frame.copyOf().also { wrongHash.copyInto(it, it.size - wrongHash.size) }
+        val old = frame.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putShort(6, 0x4202) }
+        val short = frame.copyOf(frame.size - 1)
+        ByteBuffer.wrap(short).order(ByteOrder.LITTLE_ENDIAN).putShort(0, (short.size - 8).toShort())
+        for (bytes in listOf(damaged, old, short)) {
+            assertFailsWith<AdmissionMessageException> { orders.decode(bytes) }
+        }
+        assertEquals(SplitOrderDeliveryCommand.ApplyBatch(inputs), orders.decode(frame).command)
+    }
+
+    private fun prefix(
+        inputs: List<FundsOrderDispatch>,
+        budget: Int = SplitOrderDeliveryCodec.MAX_MESSAGE_BYTES,
+    ) = assertNotNull(orders.encodeApplyPrefix(1, inputs, 0, inputs.size, budget, compactLimitBatch = true))
+
+    @Test
     fun `접수 원본을 바꾸거나 정적 설정과 섞으면 주문을 거부한다`() {
         val mapper = DispatchMapper(2)
         val first = dispatch(1, Side.BUY, 2)

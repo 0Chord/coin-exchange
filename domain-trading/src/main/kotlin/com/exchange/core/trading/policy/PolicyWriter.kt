@@ -5,7 +5,6 @@ import com.exchange.core.market.PriceTickBand
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.Arrays
 import java.util.HexFormat
 
@@ -14,12 +13,6 @@ internal class PolicyWriter {
     private val utf8 = Comparator<String> { left, right -> Arrays.compareUnsigned(left.encodeToByteArray(), right.encodeToByteArray()) }
 
     fun bytes(): ByteArray = buffer.array().copyOf(buffer.position())
-
-    fun sha256(): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update(buffer.array(), 0, buffer.position())
-        return HexFormat.of().formatHex(digest.digest())
-    }
 
     private fun space(size: Int): ByteBuffer {
         if (size > buffer.remaining()) {

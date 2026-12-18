@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.order
 
+import com.exchange.core.api.trading.infrastructure.codec.BatchPolicyStamp
 import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderWireChecks
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMMAND_KIND
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMPACT_LIMIT_DISPATCH_VERSION
@@ -7,6 +8,7 @@ import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDelive
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.HEADER_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MAX_BATCH_ENTRIES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MIN_COMPACT_DISPATCH_ENTRIES
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.POLICY_LIMIT_DISPATCH_VERSION
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SCHEMA
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SHARED_BATCH_PREFIX_BYTES
 import com.exchange.core.common.Amount
@@ -39,8 +41,10 @@ internal class CompactDispatchCodec(
         frameLimit: Int,
     ): Pair<ByteArray, Int>? {
         val anchor = inputs[fromIndex]
-        if (anchor.context.stamp != null) return null
         val market = anchor.order.orderType == OrderType.MARKET
+        val stamped = anchor.context.stamp != null
+        if (market && stamped) return null
+        val policyBytes = if (stamped) BatchPolicyStamp.HASH_BYTES else 0
         val limitRequirement =
             if (market) {
                 if (compactMarketDispatchAmount(anchor, anchor) == null) return null
@@ -65,6 +69,7 @@ internal class CompactDispatchCodec(
                     compactMarketDispatchAmount(anchor, entry) ?: break
                 } else {
                     if (!compactLimitDispatchMatches(anchor, entry, limitRequirement)) break
+                    if (stamped) entry.requirePolicyOrigin()
                     null
                 }
             val commonBytes =
@@ -72,7 +77,7 @@ internal class CompactDispatchCodec(
                     CodedOutputStream.computeStringSizeNoTag(OrderWireChecks.text(entry.order.userId.value))
             val rowBytes =
                 if (amount == null) {
-                    commonBytes
+                    commonBytes + policyBytes
                 } else {
                     commonBytes + CodedOutputStream.computeUInt64SizeNoTag(entry.marketAdmissionSequence) +
                         CodedOutputStream.computeUInt64SizeNoTag(amount)
@@ -82,7 +87,12 @@ internal class CompactDispatchCodec(
             count++
         }
         if (count < MIN_COMPACT_DISPATCH_ENTRIES) return null
-        val version = if (market) COMPACT_MARKET_DISPATCH_VERSION else COMPACT_LIMIT_DISPATCH_VERSION
+        val version =
+            when {
+                market -> COMPACT_MARKET_DISPATCH_VERSION
+                stamped -> POLICY_LIMIT_DISPATCH_VERSION
+                else -> COMPACT_LIMIT_DISPATCH_VERSION
+            }
         val bytes = ByteArray(length)
         val prefix =
             ByteBuffer
@@ -102,6 +112,7 @@ internal class CompactDispatchCodec(
             if (market) output.writeUInt64NoTag(entry.marketAdmissionSequence)
             output.writeStringNoTag(entry.order.userId.value)
             if (market) output.writeUInt64NoTag(entry.reservation.reservedAmount.value)
+            if (stamped) BatchPolicyStamp.writeHash(output, requireNotNull(entry.context.stamp))
         }
         output.checkNoSpaceLeft()
         return bytes to count
@@ -122,7 +133,8 @@ internal class CompactDispatchCodec(
         requirement: ReservationRequirement,
     ): Boolean {
         val order = entry.order
-        return entry.formatVersion == 2 && !entry.isCancellation && entry.stream == anchor.stream && entry.context == anchor.context &&
+        if (!entry.context.hasSamePolicy(anchor.context)) return false
+        return entry.formatVersion == 2 && !entry.isCancellation && entry.stream == anchor.stream &&
             order.marketId == anchor.stream.marketId && order.marketId == anchor.context.market.marketId &&
             order.orderType == OrderType.LIMIT && order.timeInForce == TimeInForce.GTC && order.expiresAtEpochMillis == null &&
             order.side == anchor.order.side && order.price != null && order.price == anchor.order.price &&
@@ -205,7 +217,8 @@ internal class CompactDispatchCodec(
         frame.validate(bytes, prefix.position(), seedLength, COMMAND_KIND)
         val seed = single.decode(bytes, prefix.position(), seedLength)
         val anchor = requireNotNull((seed.command as? SplitOrderDeliveryCommand.Apply)?.input) { "compact dispatch seed is not an Apply" }
-        require(anchor.context.stamp == null) { "terms bound to one order cannot be shared" }
+        val stamp = anchor.context.stamp
+        require((stamp != null) == (version == POLICY_LIMIT_DISPATCH_VERSION)) { "dispatch policy and batch version differ" }
         val eligible = if (market) compactMarketDispatchAmount(anchor, anchor) != null else compactLimitRequirement(anchor) != null
         require(eligible && anchor.dispatchSequence <= Long.MAX_VALUE - (count - 1))
         val rowsOffset = prefix.position() + seedLength
@@ -240,8 +253,10 @@ internal class CompactDispatchCodec(
                     is ReservedMarketBuy -> ReservedMarketBuy(amount)
                     is ReservedMarketSell -> ReservedMarketSell(requireNotNull(quantity))
                 }
-            entries.add(
+            val context = if (stamp == null) anchor.context else anchor.context.copy(stamp = BatchPolicyStamp.readWithHash(input, stamp))
+            val entry =
                 anchor.copy(
+                    context = context,
                     dispatchSequence = dispatchSequence,
                     admissionSequence = admissionSequence,
                     marketAdmissionSequence = marketSequence,
@@ -254,8 +269,9 @@ internal class CompactDispatchCodec(
                             reservedAmount = amount,
                             remainingAmount = amount,
                         ),
-                ),
-            )
+                )
+            if (stamp != null) entry.requirePolicyOrigin()
+            entries.add(entry)
             previousAdmission = admissionSequence
             previousMarketAdmission = marketSequence
         }
