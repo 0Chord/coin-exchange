@@ -35,6 +35,7 @@ import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.AdmissionReceipt
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
@@ -101,6 +102,7 @@ private class ComparisonService(
     private var checkpoint: String? = null
     private var diagnosticCheckpoint: String? = null
     private var compactFokResultBatches = 0L
+    private val resultFrameCounts = LongArray(64)
 
     override fun onStart(
         cluster: Cluster,
@@ -145,8 +147,8 @@ private class ComparisonService(
             buffer.getShort(offset, ByteOrder.LITTLE_ENDIAN).toInt() == 89 &&
             buffer.getShort(offset + 4, ByteOrder.LITTLE_ENDIAN).toInt() == 1
         ) {
-            // Decode only the schema 89 command header to count compact FOK frames without replaying each result.
             val flags = buffer.getShort(offset + 6, ByteOrder.LITTLE_ENDIAN).toInt()
+            if (flags in resultFrameCounts.indices) resultFrameCounts[flags]++
             if (flags == 16 || flags == 17) compactFokResultBatches++
         }
         val requested = comparisonCapture
@@ -180,6 +182,14 @@ private class ComparisonService(
             )
         if (settings.role == TradingServiceRole.FUNDS) {
             val saved = checkNotNull(SplitServiceInspection.funds(delegate)).fundsRecoveryState()
+            if (System.getenv("COMPARISON_POLICY_MODE") != null) {
+                val release = saved.financial.policySnapshot?.release
+                common["policyVersion"] = release?.version
+                common["releaseHash"] = release?.let { PolicyCodec.hash(PolicyCodec.encodeRelease(it)) }
+                val maker = saved.approvalInputs.single()
+                common["makerReleaseHash"] = maker.context.stamp?.releaseHash
+                common["resultFrameCounts"] = resultFrameCounts.withIndex().filter { it.value > 0 }.associate { it.index to it.value }
+            }
             common["balances"] =
                 saved.financial.balances.map {
                     mapOf(
@@ -428,8 +438,12 @@ private fun comparisonSetup() {
                 maxMarkets = 1,
                 maxAssets = 2,
             ),
+            configuredAssetScales =
+                if (System.getenv("COMPARISON_POLICY_MODE") != null) mapOf(context.market.quoteAssetId to 0) else emptyMap(),
         )
-    SplitClusterSettings(System.getenv()).configuration(manifest).requireResultDeliveryCompatible()
+    val configuration = SplitClusterSettings(System.getenv()).configuration(manifest)
+    configuration.requireResultDeliveryCompatible()
+    if (System.getenv("COMPARISON_POLICY_MODE") == "published") ComparisonPolicy(manifest, configuration).sign(comparisonControl)
     Files.write(comparisonControl.resolve("manifest.bin"), BoundedTradingStateCodec().encodeManifest(manifest))
 }
 
@@ -498,6 +512,8 @@ private fun comparisonLoad(
     val env = System.getenv()
     val phaseTimeout = env["COMPARISON_TIMEOUT_SECONDS"]?.toLong() ?: 120L
     require(phaseTimeout in 1..120)
+    val warmupTimeout = env["COMPARISON_WARMUP_TIMEOUT_SECONDS"]?.toLong() ?: phaseTimeout
+    require(warmupTimeout in 1..600)
     require(warmupOrders > 0 && durationSeconds in 0..3600)
     require((durationSeconds > 0 && measureOrders == 0 && httpUrl == null) || (durationSeconds == 0 && measureOrders > 0))
     require(targetRate in 0..1_000_000 && (targetRate == 0 || durationSeconds > 0))
@@ -511,6 +527,16 @@ private fun comparisonLoad(
     require(!includeSettlementProgress || batchAdmissionReplies)
     val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(comparisonControl.resolve("manifest.bin")))
     val configuration = SplitClusterSettings(env).configuration(manifest)
+    val policyMode = env["COMPARISON_POLICY_MODE"]
+    val policy = if (policyMode == "published") ComparisonPolicy(manifest, configuration) else null
+    var verifiedReceipts = 0L
+
+    fun verifyReceipt(receipt: AdmissionReceipt) {
+        if (policyMode == null) return
+        if (policy == null) check(receipt.stamp == null) else policy.verify(receipt)
+        verifiedReceipts++
+    }
+
     env["COMPARISON_EXPECT_FUNDS_LEDGER_RING_NONCE"]?.let { requireFollowerRingClaim(it, configuration) }
     val compactGtcAdmission64 = env["COMPARISON_COMPACT_GTC_ADMISSION_64"] == "true"
     require(!compactGtcAdmission64 || configuration.compactGtcAdmission64Enabled)
@@ -555,6 +581,7 @@ private fun comparisonLoad(
                         )
                     }
                 }
+                policy?.publish(control, comparisonControl)
                 for ((index, user) in (users + maker).withIndex()) {
                     val asset = if ((user == maker) == sell) AssetId("USDT") else AssetId("BTC")
                     // The buy maker reserves 101 units per coin including the fee limit.
@@ -577,14 +604,15 @@ private fun comparisonLoad(
                         TimeInForce.GTC,
                         Price(100),
                         Quantity(makerQuantity),
+                        expectedMarketRevision = policy?.marketRevision,
+                        expectedMemberRevision = policy?.memberRevision,
                     )
-                check(
-                    control
-                        .request(
-                            SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(RequestToken(maker, 0, 1, 1), makerIntent)),
-                        ).code ==
-                        "ACCEPTED",
-                )
+                val makerReply =
+                    control.request(
+                        SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Admit(RequestToken(maker, 0, 1, 1), makerIntent)),
+                    )
+                check(makerReply.code == "ACCEPTED") { makerReply }
+                verifyReceipt(checkNotNull(makerReply.control?.admission))
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
                 while (true) {
                     val progress =
@@ -623,6 +651,8 @@ private fun comparisonLoad(
                     if (market) null else Price(100),
                     if (kind == "MARKET_BUY") null else Quantity(takerQuantity),
                     if (kind == "MARKET_BUY") Amount(101) else null,
+                    expectedMarketRevision = policy?.marketRevision,
+                    expectedMemberRevision = policy?.memberRevision,
                 )
             val limitIocIntent = if (market) null else standardIntent.copy(timeInForce = TimeInForce.IOC)
             val limitIocUsers =
@@ -766,6 +796,7 @@ private fun comparisonLoad(
                                 codes[reply.code] = (codes[reply.code] ?: 0) + 1
                                 if (reply.code == "ACCEPTED") {
                                     val receipt = checkNotNull(reply.control?.admission)
+                                    verifyReceipt(receipt)
                                     // This workload starts with an empty market and submits no cancellations.
                                     // Each market admission, including the maker, produces one result in the same sequence.
                                     val sequence = checkNotNull(receipt.marketAdmissionSequence)
@@ -819,7 +850,8 @@ private fun comparisonLoad(
                     start = System.nanoTime()
                     lastProgress = start - progressTimeoutNs
                     if (timed) end = start + TimeUnit.SECONDS.toNanos(seconds.toLong())
-                    drainDeadline = (if (timed) end else start) + TimeUnit.SECONDS.toNanos(phaseTimeout)
+                    val timeoutSeconds = if (name == "warmup") warmupTimeout else phaseTimeout
+                    drainDeadline = (if (timed) end else start) + TimeUnit.SECONDS.toNanos(timeoutSeconds)
                     var nextHeartbeat = start + TimeUnit.SECONDS.toNanos(15)
                     var userCursor = 0
                     var unoffered = emptyList<Pair<Long, ComparisonAttempt>>()
@@ -1167,6 +1199,9 @@ private fun comparisonLoad(
             val result =
                 mapOf(
                     "kind" to kind,
+                    "policyMode" to policyMode,
+                    "releaseHash" to policy?.releaseHash,
+                    "verifiedReceipts" to verifiedReceipts,
                     "admissionBatchEnabled" to admissionBatchEnabled,
                     "batchAdmissionReplies" to batchAdmissionReplies,
                     "admissionSettlementProgress" to includeSettlementProgress,
@@ -1484,6 +1519,11 @@ fun main(args: Array<String>) {
 
         "node" -> {
             comparisonNode()
+        }
+
+        "audit-ledger" -> {
+            val audit = ComparisonLedgerAudit().replay(args[1].toLong())
+            println("LEDGER_AUDIT " + comparisonJson.writeValueAsString(audit))
         }
 
         "load" -> {

@@ -56,6 +56,19 @@ def kafka_services(leader, leader_inspect, image, cpu_set, grouped_ledger_values
                                       'JAVA_TOOL_OPTIONS': '-Xms128m -Xmx512m -XX:+UseG1GC -XX:ActiveProcessorCount=2'}},
     }
 
+def verify_gtc_postings(report, result, expected):
+    orders = sum(result['acceptedByUser'])
+    fills = result['totalFills']
+    assert report['transactionTypes'] == {'OPENING': len(result['acceptedByUser']) + 1,
+                                          'RESERVE': orders + 1, 'SETTLEMENT': fills}, report
+    postings = {account: amount for account, amount in report['accountPostings'].items()
+                if amount and (account.startswith('USER:') or account.endswith(':FEE_REVENUE'))}
+    expected_postings = {f'USER:{user}:{asset}:{bucket}': amount
+                         for (user, asset), balance in expected.items()
+                         for bucket, amount in zip(('AVAILABLE', 'HOLD'), balance) if amount}
+    expected_postings['SYSTEM:USDT:FEE_REVENUE'] = 2 * fills
+    assert postings == expected_postings, (postings, expected_postings)
+
 def kafka_measurement(control, result):
     path = control / 'kafka-samples.jsonl'
     samples = []
@@ -143,6 +156,10 @@ def main():
     p.add_argument('--image', required=True)
     p.add_argument('--label', required=True)
     p.add_argument('--kind', choices=('GTC', 'GTC_SELL', *MARKET_KINDS, *LIMIT_IOC_KINDS, *LIMIT_FOK_KINDS, 'MIXED_LIMIT_BUY'), required=True)
+    p.add_argument('--audit-policy-ledger', action='store_true',
+                   help='replay the funds leader archive after timing and reconcile ledger postings with balances')
+    p.add_argument('--policy-mode', choices=('static', 'published'),
+                   help='verify equivalent static or signed policy settings with the direct timed GTC workload')
     p.add_argument('--warmup-orders', type=int, default=2000)
     measurement = p.add_mutually_exclusive_group()
     measurement.add_argument('--measure-orders', type=int)
@@ -191,6 +208,7 @@ def main():
     p.add_argument('--records-storage', choices=['volume','bind'], default='volume')
     p.add_argument('--shm-mib', type=int, choices=[256, 512, 640], default=512)
     p.add_argument('--phase-timeout', type=int, default=120)
+    p.add_argument('--warmup-timeout', type=int, help='separate timeout for a fixed order count before timed measurement')
     p.add_argument('--kafka-publication', action='store_true', help='also publish committed GTC funds ledger to a disposable Kafka broker')
     p.add_argument('--kafka-cpu-set', help='VM CPUs for the Kafka broker and publisher')
     p.add_argument('--kafka-grouped-ledger-values', action='store_true',
@@ -200,6 +218,13 @@ def main():
     p.add_argument('--kafka-drain-timeout', type=int, default=600, help='seconds to await final Kafka read_committed audit')
     a = p.parse_args()
     timed = a.duration_seconds is not None
+    if a.audit_policy_ledger and not a.policy_mode:
+        p.error('archive ledger audit requires --policy-mode')
+    if a.policy_mode and (not timed or a.kind != 'GTC' or a.kafka_publication):
+        p.error('policy comparison requires direct timed GTC without Kafka')
+    if a.warmup_timeout is not None and (not timed or not 1 <= a.warmup_timeout <= 600):
+        p.error('warmup timeout requires timed measurement and 1–600s')
+    warmup_timeout = a.warmup_timeout or a.phase_timeout
     if a.warmup_orders <= 0 or not 1 <= a.phase_timeout <= 120:
         p.error('warmup orders must be positive and phase timeout must be 1–120s')
     if timed and not 1 <= a.duration_seconds <= 3600:
@@ -296,7 +321,9 @@ def main():
             'SPLIT_MAX_FUNDS_DISPATCH_BYTES': '1048576', 'SPLIT_MAX_FUNDS_ACTIVE_BYTES': '1048576',
             'FUNDING_CONTROL_DIRECTORY': '/control',
             'SETTLEMENT_PROBE': str(a.settlement_probe).lower(),
+            **({'COMPARISON_POLICY_MODE': a.policy_mode} if a.policy_mode else {}),
             'COMPARISON_TIMEOUT_SECONDS': str(a.phase_timeout),
+            **({'COMPARISON_WARMUP_TIMEOUT_SECONDS': str(warmup_timeout)} if a.warmup_timeout else {}),
             'COMPARISON_ADMISSION_BATCH': str(a.admission_batch).lower(),
             'COMPARISON_BATCH_ADMISSION_REPLIES': str(a.batch_admission_replies).lower(),
             'COMPARISON_ADMISSION_SETTLEMENT_PROGRESS': str(a.admission_settlement_progress).lower(),
@@ -400,6 +427,11 @@ def main():
         evidence['dockerInfo'] = json.loads(run(['docker', 'info', '--format', '{{json .}}']).stdout)
         evidence['image'] = json.loads(run(['docker', 'image', 'inspect', a.image]).stdout)[0]
         tool('setup')
+        if a.policy_mode == 'published':
+            public_key = (control / 'policy-public.key').read_text()
+            for service in override_settings['services'].values():
+                service['environment']['TRADING_POLICY_PUBLIC_KEY'] = public_key
+            override.write_text(json.dumps(override_settings))
         first = [f'funds{a.expected_funds_leader}', f'matching{a.expected_matching_leader}']
         second = [next(s for s in SERVICES if s.startswith(role) and s not in first) for role in ('funds', 'matching')]
         run(compose + ['up', '-d', '--no-deps'] + first)
@@ -429,7 +461,7 @@ def main():
         if timed:
             tool('timed-load', a.kind, str(a.warmup_orders), str(a.duration_seconds), str(a.target_rate),
                  str(a.pending_response_headroom),
-                 timeout=a.duration_seconds + 2 * a.phase_timeout + 180)
+                 timeout=a.duration_seconds + a.phase_timeout + warmup_timeout + 180)
         else:
             tool('load', a.kind, str(a.warmup_orders), str(a.measure_orders), timeout=300)
         result = json.loads((control / 'result.json').read_text())
@@ -440,12 +472,19 @@ def main():
             assert result['phases'][1]['compactGtcAdmissionBatches'] > 0, result
         if a.admission_settlement_progress:
             assert result['admissionSettlementProgress'], result
-            assert all(phase['pushedProgressReplies'] > 0 for phase in result['phases'] if phase['admissionBatches'] > 0), result
+            for phase in result['phases']:
+                if phase['admissionBatches'] > 0:
+                    if a.policy_mode == 'published':
+                        # Stamped receipts can fall back to individual replies and explicit progress reads.
+                        assert phase['pushedProgressReplies'] + phase['progressReplies'] > 0, phase
+                    else:
+                        assert phase['pushedProgressReplies'] > 0, phase
         for phase, target in zip(result['phases'], [a.warmup_orders] if timed else [a.warmup_orders, a.measure_orders]):
             assert phase['finalAccepted'] == phase['finalSettled'] == target, phase
             assert phase['admissionLatency']['samples'] == phase['settlementLatency']['samples'] == target, phase
             assert phase['maxOutstanding'] <= 1024, phase
-            assert 0 < phase['admissionSeconds'] <= phase['settlementSeconds'] < 120, phase
+            timeout = warmup_timeout if phase['phase'] == 'warmup' else a.phase_timeout
+            assert 0 < phase['admissionSeconds'] <= phase['settlementSeconds'] < timeout, phase
         histograms = [phase[key] for phase in result['phases'] for key in ('admissionLatency', 'settlementLatency')]
         if timed:
             phase = result['phases'][1]
@@ -481,6 +520,22 @@ def main():
         fills = result['totalFills']
         orders = sum(result['acceptedByUser'])
         assert orders == sum(phase['finalSettled'] for phase in result['phases']), result
+        if a.policy_mode:
+            assert result['policyMode'] == a.policy_mode and result['verifiedReceipts'] == orders + 1, result
+            published = a.policy_mode == 'published'
+            release = result['releaseHash']
+            if published:
+                assert isinstance(release, str) and len(release) == 64
+            else:
+                assert release is None
+            if a.admission_batch and not a.target_rate:
+                assert result['phases'][1]['admissionBatches'] > 0, result
+            funds = [state for name, state in states.items() if name.startswith('funds')]
+            assert len(funds) == 3
+            for state in funds:
+                assert state['policyVersion'] == (1 if published else None), state
+                assert state['makerReleaseHash'] == state['releaseHash'] == release, state
+            assert all(state['resultFrameCounts'] == funds[0]['resultFrameCounts'] for state in funds), funds
         insufficient = a.kind == 'LIMIT_FOK_BUY_INSUFFICIENT'
         assert fills == (0 if insufficient else orders), result
         if a.kind in LIMIT_FOK_KINDS and a.admission_batch and timed and not a.target_rate:
@@ -535,6 +590,28 @@ def main():
         after = {s: json.loads((control / f'runtime-{s}.json').read_text()) for s in SERVICES}
         assert all(after[s]['bootId'] == runtime[s]['bootId'] and after[s]['clusterRole'] == runtime[s]['clusterRole'] for s in SERVICES)
         evidence.update(states=states, runtimeAfter=after, financialInvariantPassed=True)
+        if a.audit_policy_ledger:
+            leader = leaders['funds'][0]
+            log_position = states[leader]['logPosition']
+            node = evidence['containersBefore'][SERVICES.index(leader)]
+            node_env = dict(item.split('=', 1) for item in node['Config']['Env'])
+            override_settings['services']['audit'] = {
+                'image': a.image, 'command': [MAIN, 'audit-ledger', str(log_position)],
+                'ipc': 'service:' + leader, 'networks': ['delivery'], 'volumes_from': [leader + ':ro'],
+                'mem_limit': '768m',
+                'environment': {**node_env, 'JAVA_TOOL_OPTIONS': '-Xms64m -Xmx384m -XX:ActiveProcessorCount=2'},
+            }
+            override.write_text(json.dumps(override_settings))
+            started = time.monotonic()
+            output = run(compose + ['run', '--rm', '-T', '--no-deps', 'audit'], timeout=3600)
+            evidence['archiveAuditSeconds'] = time.monotonic() - started
+            line, = [line for line in output.stdout.splitlines() if line.startswith('LEDGER_AUDIT ')]
+            audit = json.loads(line.removeprefix('LEDGER_AUDIT '))
+            evidence['archiveAudit'] = audit
+            assert audit['logThrough'] == log_position, audit
+            assert audit['ledgerThrough'] == len(result['acceptedByUser']) + 2 + 2 * fills, audit
+            verify_gtc_postings(audit, result, expected)
+            evidence['archiveAuditPassed'] = True
         if a.kafka_publication:
             # Give the publisher an exact terminal target only after the engine checks pass.
             expected_through = len(result['acceptedByUser']) + 2 + 2 * fills
@@ -547,15 +624,7 @@ def main():
                 evidence['kafkaAudit'] = report
                 assert report['verifiedThrough'] == report['committedThrough'] == report['positionThrough'] == expected_through, report
                 assert report['ledgerRecords'] == expected_through, report
-                assert report['transactionTypes'] == {'OPENING': len(result['acceptedByUser']) + 1,
-                                                      'RESERVE': orders + 1, 'SETTLEMENT': fills}, report
-                postings = {account: amount for account, amount in report['accountPostings'].items()
-                            if amount and (account.startswith('USER:') or account.endswith(':FEE_REVENUE'))}
-                expected_postings = {f'USER:{user}:{asset}:{bucket}': amount
-                                     for (user, asset), balance in expected.items()
-                                     for bucket, amount in zip(('AVAILABLE', 'HOLD'), balance) if amount}
-                expected_postings['SYSTEM:USDT:FEE_REVENUE'] = 2 * fills
-                assert postings == expected_postings, (postings, expected_postings)
+                verify_gtc_postings(report, result, expected)
                 evidence['kafkaAuditPassed'] = True
                 if 'caughtUpEpochMillis' in report:
                     measurement = result['phases'][1]
