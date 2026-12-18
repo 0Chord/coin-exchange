@@ -103,6 +103,9 @@ private class ComparisonService(
     private var diagnosticCheckpoint: String? = null
     private var compactFokResultBatches = 0L
     private val resultFrameCounts = LongArray(64)
+    private val orderFrameCounts = LongArray(256)
+    private val orderFrameBytes = LongArray(256)
+    private var compactPolicyRows = 0L
 
     override fun onStart(
         cluster: Cluster,
@@ -150,6 +153,15 @@ private class ComparisonService(
             val flags = buffer.getShort(offset + 6, ByteOrder.LITTLE_ENDIAN).toInt()
             if (flags in resultFrameCounts.indices) resultFrameCounts[flags]++
             if (flags == 16 || flags == 17) compactFokResultBatches++
+        }
+        if (settings.role == TradingServiceRole.MATCHING && length > SplitOrderDeliveryCodec.HEADER_BYTES &&
+            buffer.getShort(offset + 2, ByteOrder.LITTLE_ENDIAN).toInt() == 1 &&
+            buffer.getShort(offset + 4, ByteOrder.LITTLE_ENDIAN).toInt() == 88
+        ) {
+            val kind = buffer.getByte(offset + 7).toInt() and 255
+            orderFrameCounts[kind]++
+            orderFrameBytes[kind] += length.toLong()
+            if (kind == 0x43) compactPolicyRows += (buffer.getByte(offset + SplitOrderDeliveryCodec.HEADER_BYTES).toInt() and 255).toLong()
         }
         val requested = comparisonCapture
         if (requested != null && requested != checkpoint && delegate.lifecycle == TradingLifecycle.RUNNING) {
@@ -217,6 +229,9 @@ private class ComparisonService(
             common["compactGtcProofRows"] = (proof?.provenRows ?: 0L)
         } else {
             val saved = checkNotNull(SplitServiceInspection.matching(delegate)).recoveryState()
+            common["orderFrameCounts"] = orderFrameCounts.withIndex().filter { it.value > 0 }.associate { it.index to it.value }
+            common["orderFrameBytes"] = orderFrameBytes.withIndex().filter { it.value > 0 }.associate { it.index to it.value }
+            common["compactPolicyRows"] = compactPolicyRows
             common["orders"] =
                 saved.matching.markets.flatMap { it.orders }.map {
                     mapOf("side" to it.side, "remainingQuantity" to it.remainingQuantity.value)
