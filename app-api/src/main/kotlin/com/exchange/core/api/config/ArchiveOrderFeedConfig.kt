@@ -3,6 +3,7 @@ package com.exchange.core.api.config
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.market.AppliedTradingConfigurations
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresBalanceProjection
 import com.exchange.core.api.trading.infrastructure.recovery.protection.SplitRecoveryDurabilityGate
@@ -25,9 +26,10 @@ internal class ArchiveOrderFeedConfig {
         balances: PostgresBalanceProjection,
         archiveNodes: OrderQueryArchiveNodes,
         protection: ObjectProvider<SplitRecoveryDurabilityGate>,
+        applied: ObjectProvider<AppliedTradingConfigurations>,
     ): ArchiveOrderQueryFeedWorker {
         val configuration = archiveNodes.funds.first().configuration
-        val contexts = configuration.topology.fundsManifest.markets
+        val registry = applied.ifAvailable
         return ArchiveOrderQueryFeedWorker(
             store = feed,
             namespace = namespace,
@@ -35,7 +37,8 @@ internal class ArchiveOrderFeedConfig {
             configuration = configuration,
             fundsSource = archiveNodes.openFundsSource(),
             matchingSources = archiveNodes.matchingByLineage.keys.associateWith { archiveNodes.openMatchingSource(it) },
-            applyBalances = { balances.hasPendingPage() && balances.applyNextPage(contexts) },
+            applyBalances = { active -> balances.hasPendingPage() && balances.applyNextPage(active.topology.fundsManifest.markets) },
+            currentConfiguration = registry?.let { it::current },
             protection = protection.ifAvailable,
         )
     }

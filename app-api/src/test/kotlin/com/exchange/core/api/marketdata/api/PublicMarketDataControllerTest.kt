@@ -49,6 +49,15 @@ class PublicMarketDataControllerTest {
                 .andReturn()
                 .response
         val json = jacksonObjectMapper()
+        val policyRepresentation = "application/vnd.exchange.trading-policy.v1+json"
+        val optedIn =
+            http
+                .perform(get("/api/trading/v3/markets").accept(policyRepresentation))
+                .andExpect(status().isOk)
+                .andReturn()
+                .response
+        assertEquals(policyRepresentation, optedIn.contentType)
+        assertEquals(json.readTree(response.contentAsByteArray), json.readTree(optedIn.contentAsByteArray))
         val markets = json.readTree(response.contentAsByteArray).path("markets").associateBy { it.path("marketId").asString() }
         assertEquals(setOf("BTC-KRW", "BTC-USDT", "PEPE-KRW"), markets.keys)
         assertFalse(markets.getValue("BTC-USDT").has("orderPolicy"))

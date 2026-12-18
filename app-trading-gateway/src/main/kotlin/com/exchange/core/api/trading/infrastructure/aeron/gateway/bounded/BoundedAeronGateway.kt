@@ -98,6 +98,8 @@ class BoundedAeronGateway(
                     submission.quantity?.let(::Quantity),
                     submission.quoteBudget?.let(::Amount),
                     submission.expiresAtEpochMillis,
+                    submission.expectedMarketRevision,
+                    submission.expectedMemberRevision,
                 ),
                 allowLimitIoc = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.IOC,
                 allowLimitFok = submission.orderType == OrderType.LIMIT && submission.timeInForce == TimeInForce.FOK,
@@ -149,6 +151,14 @@ class BoundedAeronGateway(
     ): BoundedTradingResult {
         if (failure != null) return failedResult(failure)
         val value = checkNotNull(reply)
+        if (value.code == "MARKET_PREPARING") {
+            return BoundedTradingResult(
+                code = "NOT_SUBMITTED",
+                reason = value.code,
+                protection = protectionProfile,
+                failureCode = value.code,
+            )
+        }
         val receipt = value.admission
         return BoundedTradingResult(
             code = value.code,
@@ -156,6 +166,10 @@ class BoundedAeronGateway(
             orderId = receipt?.orderId?.value,
             admissionSequence = receipt?.admissionSequence,
             marketAdmissionSequence = receipt?.marketAdmissionSequence,
+            policyVersion = receipt?.stamp?.policyVersion,
+            marketRevision = receipt?.stamp?.marketRevision,
+            memberRevision = receipt?.stamp?.memberRevision,
+            policyConfigurationVersion = receipt?.stamp?.configurationVersion,
             reason =
                 receipt?.reason?.name ?: value.code.takeIf {
                     receipt == null && value.code !in setOf("ACKNOWLEDGED", "ISSUED", "ALREADY_ISSUED")

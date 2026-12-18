@@ -2,6 +2,7 @@ package com.exchange.core.api.marketdata.api.websocket
 
 import com.exchange.core.api.marketdata.application.PublicMarketDataUseCase
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
+import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
 import com.exchange.core.marketdata.candle.CandleInterval
 import jakarta.websocket.Session
 import org.apache.tomcat.websocket.Constants
@@ -51,6 +52,7 @@ internal class MarketDataWebSocketHandler(
         try {
             orderBooks.scheduleWithFixedDelay(::publishOrderBooks, 0L, 100L, TimeUnit.MILLISECONDS)
             candles.scheduleWithFixedDelay(::publishCandles, 0L, 500L, TimeUnit.MILLISECONDS)
+            candles.scheduleWithFixedDelay(::publishMarketRevisions, 0L, 1L, TimeUnit.SECONDS)
             orderBooks.scheduleAtFixedRate(::publishHeartbeat, 10L, 10L, TimeUnit.SECONDS)
             started = true
         } catch (failure: Throwable) {
@@ -134,6 +136,19 @@ internal class MarketDataWebSocketHandler(
         for ((market, group) in groups) {
             publish(group, MarketDataTopic.ORDER_BOOK) { MarketDataUpdate.orderBook(marketData.orderBook(market)) }
         }
+    }
+
+    private fun publishMarketRevisions() {
+        if (connections.isEmpty()) return
+        val ready =
+            try {
+                marketData.catalog() as? PublicMarketCatalogRead.Ready
+            } catch (_: RuntimeException) {
+                null
+            } ?: return
+        if (ready.catalog.policyVersion == null) return
+        val revisions = ready.catalog.markets.associate { it.marketId to checkNotNull(it.rules).marketRevision }
+        connections.values.forEach { it.marketRevision(revisions) }
     }
 
     private fun publishCandles() {

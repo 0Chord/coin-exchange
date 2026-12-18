@@ -63,6 +63,7 @@ internal class MarketDataQueryConfig {
         orderQuery: OrderQueryUseCase,
         candleQuery: CandleQueryUseCase,
         projection: CandlePublicationProgressReader,
+        environment: Environment,
         catalogSource: ObjectProvider<PublicMarketCatalogSource>,
     ): RedisMarketDataCacheWorker =
         RedisMarketDataCacheWorker(
@@ -72,6 +73,9 @@ internal class MarketDataQueryConfig {
             candleQuery,
             projection,
             catalogSource.ifAvailable?.takeIf { it.enabled },
+            publishStaticCatalog =
+                !environment.getProperty("exchange.policy-admin.enabled", Boolean::class.java, false) &&
+                    !environment.getProperty("exchange.policy-publication.enabled", Boolean::class.java, false),
         )
 }
 

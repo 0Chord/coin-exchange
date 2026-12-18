@@ -19,4 +19,6 @@ data class BoundedTradingOrderSubmission(
     val quantity: Long? = null,
     val quoteBudget: Long? = null,
     val expiresAtEpochMillis: Long? = null,
+    val expectedMarketRevision: Long? = null,
+    val expectedMemberRevision: Long? = null,
 )

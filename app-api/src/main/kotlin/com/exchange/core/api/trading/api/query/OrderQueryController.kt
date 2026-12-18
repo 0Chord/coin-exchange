@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.api.query
 
 import com.exchange.core.api.common.TradingQueryHttp
+import com.exchange.core.api.trading.api.TradingUserAuthentication
 import com.exchange.core.api.trading.application.OrderQueryUseCase
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.fill.OrderFillCursor
@@ -11,11 +12,13 @@ import com.exchange.core.api.trading.application.model.order.OrderQueryRecord
 import com.exchange.core.api.trading.application.model.order.OrderQueryResult
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.core.env.Environment
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.util.MultiValueMap
@@ -31,13 +34,18 @@ import java.time.Instant
 @RequestMapping("/api/trading/v3")
 internal class OrderQueryController(
     private val useCase: OrderQueryUseCase,
+    environment: Environment,
 ) {
+    private val authentication = TradingUserAuthentication(environment)
+
     @GetMapping("/markets/{marketId}/orders/{orderId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun get(
+        http: HttpServletRequest,
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
         @PathVariable @NotBlank @Size(min = 34, max = 34) @Pattern(regexp = "O2[A-Za-z0-9_-]{32}") orderId: String,
         @RequestParam(defaultValue = "0") @PositiveOrZero minAdmissionSequence: Long,
     ): ResponseEntity<OrderQueryResponse> {
+        val userId = if (authentication.required) authentication.owner(http) else null
         useCase.validateInput(marketId, orderId, minAdmissionSequence)
         val result =
             try {
@@ -45,14 +53,17 @@ internal class OrderQueryController(
             } catch (error: RuntimeException) {
                 OrderQueryResult(TradingQueryHttp.failure(error))
             }
+        if (userId != null && result.record != null && result.record?.userId != userId) return ResponseEntity.notFound().build()
         return ResponseEntity.status(TradingQueryHttp.status(result.code)).body(response(result))
     }
 
     @GetMapping("/orders", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getUserOrders(
+        http: HttpServletRequest,
         @RequestParam parameters: MultiValueMap<String, String>,
     ): ResponseEntity<OrderListResponse> {
         val requestedUserId = requireNotNull(parameters["userId"]?.singleOrNull()) { "exactly one user ID is required" }
+        authentication.requireOwner(http, requestedUserId)
         val limit = parameters["limit"]
         val pageSize = if (limit == null) 50 else requireNotNull(limit.singleOrNull()?.toIntOrNull()) { "invalid order page size" }
         val before =
@@ -106,6 +117,7 @@ internal class OrderQueryController(
 
     @GetMapping("/markets/{marketId}/orders/{orderId}/fills", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getFills(
+        http: HttpServletRequest,
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
         @PathVariable @NotBlank @Size(min = 34, max = 34) @Pattern(regexp = "O2[A-Za-z0-9_-]{32}") orderId: String,
         @RequestParam(defaultValue = "0") @PositiveOrZero minAdmissionSequence: Long,
@@ -123,9 +135,15 @@ internal class OrderQueryController(
                 val engineSequence = requireNotNull(afterEngineSequence?.toLongOrNull()) { "invalid engine sequence in fill cursor" }
                 OrderFillCursor(resultSequence = resultSequence, engineSequence = engineSequence)
             }
+        val userId = if (authentication.required) authentication.owner(http) else null
         useCase.validateInput(marketId, orderId, minAdmissionSequence)
         val result =
             try {
+                if (userId != null) {
+                    val owner = useCase.get(marketId, orderId, minAdmissionSequence)
+                    if (owner.record == null) return ResponseEntity.status(TradingQueryHttp.status(owner.code)).build()
+                    if (owner.record?.userId != userId) return ResponseEntity.notFound().build()
+                }
                 useCase.getFills(marketId, orderId, minAdmissionSequence, pageSize, after)
             } catch (error: RuntimeException) {
                 OrderFillQueryResult(TradingQueryHttp.failure(error))

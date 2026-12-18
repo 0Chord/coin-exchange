@@ -6,6 +6,7 @@ import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.port.OrderQueryStore
+import com.exchange.core.api.trading.infrastructure.aeron.market.AppliedTradingConfigurations
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import org.springframework.beans.factory.ObjectProvider
@@ -40,6 +41,7 @@ class OrderQueryConfig {
         jdbc: NamedParameterJdbcTemplate,
         transactionManager: PlatformTransactionManager,
         archiveNodes: ObjectProvider<OrderQueryArchiveNodes>,
+        applied: ObjectProvider<AppliedTradingConfigurations>,
     ): PostgresOrderQueryStore {
         val store = PostgresOrderQueryStore(namespace, jdbc, transactionManager)
         val priorConfiguration =
@@ -48,7 +50,7 @@ class OrderQueryConfig {
                 ?.first()
                 ?.configuration
                 ?.previousConfiguration
-        if (priorConfiguration == null) store.initialize()
+        if (priorConfiguration == null && applied.ifAvailable == null) store.initialize()
         store.suspendSourceReads()
         return store
     }

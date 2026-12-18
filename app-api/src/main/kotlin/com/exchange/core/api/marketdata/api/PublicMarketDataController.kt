@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController
 internal class PublicMarketDataController(
     private val marketData: PublicMarketDataUseCase,
 ) {
-    @GetMapping("/markets", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @GetMapping("/markets", produces = [MediaType.APPLICATION_JSON_VALUE, "application/vnd.exchange.trading-policy.v1+json"])
     fun getMarkets(): ResponseEntity<Any> =
         when (val result = marketData.catalog()) {
             is PublicMarketCatalogRead.Ready -> {

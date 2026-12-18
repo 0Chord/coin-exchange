@@ -15,6 +15,8 @@ internal class MarketDataConnection(
     private val published = mutableMapOf<MarketDataTopic, MarketDataUpdate>()
     private var subscription: MarketDataSubscription? = null
     private var heartbeat = false
+    private var notifiedRevision: String? = null
+    private var revisionUpdate: Map<String, Any>? = null
     private var closing: CloseStatus? = null
     private var rateWindow = System.nanoTime()
     private var requests = 0
@@ -36,6 +38,8 @@ internal class MarketDataConnection(
                 return false
             }
             subscription = next
+            notifiedRevision = null
+            revisionUpdate = null
             pending.clear()
             published.clear()
             controls.addLast(mapOf("type" to "subscribed", "subscriptionId" to next.id))
@@ -78,6 +82,17 @@ internal class MarketDataConnection(
         }
     }
 
+    fun marketRevision(revisions: Map<String, String>) {
+        synchronized(lock) {
+            val current = subscription ?: return
+            val revision = revisions[current.marketId] ?: return
+            if (closing != null || revision == notifiedRevision) return
+            notifiedRevision = revision
+            revisionUpdate = mapOf("type" to "marketRevision", "marketId" to current.marketId, "marketRevision" to revision)
+            wake.offer(Unit)
+        }
+    }
+
     fun heartbeat() {
         synchronized(lock) {
             if (closing != null) return
@@ -91,6 +106,10 @@ internal class MarketDataConnection(
             synchronized(lock) {
                 if (closing != null) return null
                 controls.removeFirstOrNull()?.let { return it }
+                revisionUpdate?.let {
+                    revisionUpdate = null
+                    return it
+                }
                 if (heartbeat) {
                     heartbeat = false
                     return mapOf("type" to "heartbeat")

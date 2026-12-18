@@ -7,12 +7,10 @@ import com.exchange.core.api.trading.infrastructure.aeron.feed.PublicOrderBookWo
 internal class PublicOrderBooks(
     private val workers: List<PublicOrderBookWorker>,
 ) : AutoCloseable {
-    private val byMarket = workers.flatMap { worker -> worker.markets.map { market -> market to worker } }.toMap()
-
     fun start() = workers.forEach { it.start() }
 
     fun read(market: String): PublicOrderBookQueryResult =
-        byMarket[market]?.read(market) ?: PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
+        workers.firstOrNull { market in it.markets }?.read(market) ?: PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
 
     override fun close() {
         var failure: RuntimeException? = null

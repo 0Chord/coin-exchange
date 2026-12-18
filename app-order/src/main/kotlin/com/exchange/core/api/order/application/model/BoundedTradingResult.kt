@@ -16,4 +16,8 @@ data class BoundedTradingResult(
     val possiblySubmitted: Boolean = false,
     val cancellationCode: String? = null,
     val cancelId: String? = null,
+    val policyVersion: Long? = null,
+    val marketRevision: Long? = null,
+    val memberRevision: Long? = null,
+    val policyConfigurationVersion: Long? = null,
 )

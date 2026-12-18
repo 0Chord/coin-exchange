@@ -23,6 +23,8 @@ data class BoundedTradingOrderRequest(
     @field:Positive val quantity: Long? = null,
     @field:Positive val quoteBudget: Long? = null,
     val expiresAt: String? = null,
+    @field:Positive val expectedMarketRevision: Long? = null,
+    @field:PositiveOrZero val expectedMemberRevision: Long? = null,
 ) {
     private val expiresAtEpochMillis =
         expiresAt?.let {
@@ -32,6 +34,7 @@ data class BoundedTradingOrderRequest(
         }
 
     init {
+        require((expectedMarketRevision == null) == (expectedMemberRevision == null))
         val validFields =
             when (orderType) {
                 OrderType.LIMIT -> {
@@ -67,5 +70,7 @@ data class BoundedTradingOrderRequest(
             quantity,
             quoteBudget,
             expiresAtEpochMillis,
+            expectedMarketRevision,
+            expectedMemberRevision,
         )
 }

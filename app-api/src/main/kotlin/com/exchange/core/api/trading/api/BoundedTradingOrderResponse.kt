@@ -1,5 +1,7 @@
 package com.exchange.core.api.trading.api
 
+import com.fasterxml.jackson.annotation.JsonInclude
+
 /** 전달 결과를 알 수 없어도 token은 그대로 반환한다. */
 data class BoundedTradingOrderResponse(
     val status: String,
@@ -15,4 +17,8 @@ data class BoundedTradingOrderResponse(
     val retiredThrough: Long? = null,
     val appliedLogPosition: Long? = null,
     val protection: String = "LOCAL_QUORUM",
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val configurationVersion: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val policyVersion: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val marketRevision: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val memberRevision: String? = null,
 )
