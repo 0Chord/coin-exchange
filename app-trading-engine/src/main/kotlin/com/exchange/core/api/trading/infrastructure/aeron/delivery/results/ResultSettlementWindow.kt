@@ -22,7 +22,7 @@ internal class ResultSettlementWindow(
         }
     private val transmission = ResultTransmission(configuration, source, limits, transport, streams)
     private val acknowledgements = SettlementAcknowledgements(limits, streams, transport, transmission, nanoTime)
-    private val reads = ResultReadQueue(source, limits, streams)
+    private val reads = ResultReadQueue(source, limits, streams, transport::acceptsResultStream)
     private val readProcessor = ResultReadProcessor(limits, acknowledgements, ::failStream)
     private var progressRequest: FundsProgressQuery? = null
     var generation: Long? = null

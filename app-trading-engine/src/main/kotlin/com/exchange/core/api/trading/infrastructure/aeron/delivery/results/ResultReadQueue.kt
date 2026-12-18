@@ -2,11 +2,13 @@ package com.exchange.core.api.trading.infrastructure.aeron.delivery.results
 
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.MatchingResultDeliveryLimits
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.MatchingResultSource
+import com.exchange.core.trading.protocol.result.MatchingResultStream
 
 internal class ResultReadQueue(
     private val source: MatchingResultSource,
     private val limits: MatchingResultDeliveryLimits,
     private val streams: List<SettlementStream>,
+    private val canSend: (MatchingResultStream) -> Boolean,
 ) {
     var pending: PendingResultRead? = null
         private set
@@ -51,7 +53,7 @@ internal class ResultReadQueue(
             val stream = streams[nextStream]
             nextStream = (nextStream + 1) % streams.size
             val cursor = stream.cursor
-            if (stream.failure != null || cursor == null || stream.needsProgress) return@repeat
+            if (stream.failure != null || cursor == null || stream.needsProgress || !canSend(stream.identity)) return@repeat
             val active = checkNotNull(generation)
             val waiting = stream.retryAt?.let { now - it < 0 } == true
             if (!waiting || (stream.emptyTailCursor == cursor && source.hasResultAt(active, stream.identity, cursor))) {

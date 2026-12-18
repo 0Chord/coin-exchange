@@ -4,6 +4,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.configuration.FundsOrd
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.DeliveryWorker
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.FundsDispatchSource
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.successorOf
 import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
@@ -16,16 +17,21 @@ import java.util.concurrent.TimeUnit
  * 이 객체의 cursor·batch·correlation은 세대 변경이나 재연결 때 버릴 수 있다.
  */
 class FundsOrderDeliveryAgent(
-    internal val configuration: SplitTradingConfiguration,
+    configuration: SplitTradingConfiguration,
     internal val source: FundsDispatchSource,
-    fundsEndpoint: SplitOrderDeliveryEndpoint,
-    matchingEndpoint: SplitOrderDeliveryEndpoint,
+    private val fundsEndpoint: SplitOrderDeliveryEndpoint,
+    private val matchingEndpoint: SplitOrderDeliveryEndpoint,
     private val limits: FundsOrderDeliveryLimits = configuration.orderDeliveryLimits(),
-    connectionFactory: SplitOrderDeliveryConnectionFactory = AeronSplitOrderDeliveryConnectionFactory,
+    private val connectionFactory: SplitOrderDeliveryConnectionFactory = AeronSplitOrderDeliveryConnectionFactory,
     onFailure: (Throwable) -> Unit = {},
     private val nanoTime: () -> Long = System::nanoTime,
 ) : DeliveryWorker("funds-order-delivery", limits.shutdownTimeoutMs, onFailure) {
-    private val transport =
+    internal var configuration = configuration
+        private set
+    private var transport: FundsOrderDeliveryTransport = openTransport()
+    private var window: OrderDispatchWindow = openWindow()
+
+    private fun openTransport() =
         FundsOrderDeliveryTransport(
             configuration,
             fundsEndpoint,
@@ -37,8 +43,11 @@ class FundsOrderDeliveryAgent(
             ::receiveMatching,
             ::reconnect,
             nanoTime,
+            { source.preparedConfiguration },
         )
-    private val window: OrderDispatchWindow = OrderDispatchWindow(configuration, source, limits, transport, nanoTime, ::failDelivery)
+
+    private fun openWindow() = OrderDispatchWindow(configuration, source, limits, transport, nanoTime, ::failDelivery)
+
     internal val matchingEpoch: Long get() = transport.matchingEpoch
     override val passive: Boolean get() = configuration.directResultReads && window.generation == null
 
@@ -77,6 +86,15 @@ class FundsOrderDeliveryAgent(
         val active = source.activeGeneration()
         if (active != window.generation) {
             clearGeneration()
+            if (active != null) {
+                val next = source.successorOf(configuration)
+                if (next != null) {
+                    configuration = next.forMatching(configuration.matchingLineage)
+                    require(limits == configuration.orderDeliveryLimits())
+                    transport = openTransport()
+                    window = openWindow()
+                }
+            }
             window.startGeneration(active)
         }
         if (active == null || isStopping) return 0

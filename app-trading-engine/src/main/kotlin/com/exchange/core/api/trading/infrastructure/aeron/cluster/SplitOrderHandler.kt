@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron.cluster
 
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.PolicySignature
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
 import com.exchange.core.trading.protocol.MatchingIntakeReply
@@ -17,6 +18,7 @@ internal class SplitOrderHandler(
     private val replies: SplitClusterReplies,
     private val delivery: SplitDeliveryReads,
 ) {
+    private val policies = SplitPolicyHandler(node, delivery)
     private val funding = SplitFundingControl(node)
     private val batch = SplitAdmissionBatch(node, replies, funding)
 
@@ -42,6 +44,10 @@ internal class SplitOrderHandler(
 
                 is SplitOrderDeliveryCommand.InitializeRole -> {
                     initialize(correlation, command)
+                }
+
+                is SplitOrderDeliveryCommand.ApplyPolicy -> {
+                    applyPolicy(correlation, command)
                 }
 
                 is SplitOrderDeliveryCommand.ActivateMarkets -> {
@@ -77,6 +83,19 @@ internal class SplitOrderHandler(
             }
         node.refreshReadiness()
         replies.send(session, reply)
+    }
+
+    private fun applyPolicy(
+        correlation: Long,
+        command: SplitOrderDeliveryCommand.ApplyPolicy,
+    ): SplitOrderDeliveryReply {
+        val key = node.configuration.policyPublicKey
+        if (key == null || !PolicySignature.verify(command.frame, command.signature, key)) {
+            return replies.response(correlation, "POLICY_FORBIDDEN")
+        }
+        if (!node.tradingReady) return replies.response(correlation, "NOT_READY")
+        val result = policies.apply(command)
+        return replies.response(correlation, "POLICY").copy(policy = result)
     }
 
     private fun describe(correlation: Long): SplitOrderDeliveryReply {
@@ -198,6 +217,7 @@ internal class SplitOrderHandler(
     }
 
     private fun activateMarkets(command: SplitOrderDeliveryCommand.ActivateMarkets): String {
+        if (node.configuration.policyPublicKey != null) return "TOPOLOGY_CONFLICT"
         val next = node.configurationHistory.singleOrNull { it.topologySha256 == command.nextTopologySha256 }
         checkNotNull(next) { "확정 마켓 활성화에 필요한 구성 이력이 없습니다" }
         val previous = checkNotNull(next.previousConfiguration) { "선행 마켓 구성이 없습니다" }

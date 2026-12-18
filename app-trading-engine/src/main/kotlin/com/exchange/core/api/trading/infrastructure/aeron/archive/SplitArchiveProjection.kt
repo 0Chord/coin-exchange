@@ -34,6 +34,7 @@ class SplitArchiveProjection(
 
     val isReady: Boolean get() = service.tradingReady
     val activeConfigurationVersion: Long? get() = service.activeConfigurationVersion
+    val hasLockedExpansion: Boolean get() = service.preparedConfiguration != null
 
     init {
         require(configuration.archiveQueryEnabled && configuration.queryRetention == null)

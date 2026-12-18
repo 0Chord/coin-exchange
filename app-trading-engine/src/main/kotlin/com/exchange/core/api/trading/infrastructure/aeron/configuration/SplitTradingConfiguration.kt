@@ -17,6 +17,7 @@ import com.exchange.core.trading.funding.state.FundsResultLimits
 import com.exchange.core.trading.history.query.QueryRetentionConfiguration
 import com.exchange.core.trading.history.query.QueryRetentionLimits
 import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.MatchingIntakeLimits
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
@@ -64,6 +65,7 @@ class SplitTradingConfiguration(
     val compactGtcResult32Enabled: Boolean = false,
     val compactGtcAdmission64Enabled: Boolean = false,
     val previousConfiguration: SplitTradingConfiguration? = null,
+    val policyPublicKey: String? = null,
 ) {
     val matchingDeclarations: List<TradingRoleDeclaration> =
         Collections.unmodifiableList(matchingDeclarations.sortedWith(compareBy({ it.lineage.high }, { it.lineage.low })))
@@ -113,6 +115,7 @@ class SplitTradingConfiguration(
             compactGtcResult32Enabled,
             compactGtcAdmission64Enabled,
             previousConfiguration?.forMatching(lineage),
+            policyPublicKey,
         )
     }
 
@@ -169,6 +172,18 @@ class SplitTradingConfiguration(
                 "Archive 조회는 입력 계약 2에서 실시간 원본 보관 없이 사용합니다"
             }
         }
+        if (policyPublicKey != null) {
+            require(inputContractVersion == 2)
+            val key =
+                java.security.spec.X509EncodedKeySpec(
+                    java.util.Base64
+                        .getDecoder()
+                        .decode(policyPublicKey),
+                )
+            java.security.KeyFactory
+                .getInstance("Ed25519")
+                .generatePublic(key)
+        }
         validateRoleAssembly()
         previousConfiguration?.let(::requireAppendOnlyActivation)
             ?: require(topology.fundsManifest.configurationMarkets.size == 1) { "마켓 구성 이력에 선행 증명이 필요합니다" }
@@ -186,7 +201,7 @@ class SplitTradingConfiguration(
             "마켓 추가는 기존 매칭 담당에서 실행해야 합니다"
         }
         require(previous.topology.assignments.all { it in topology.assignments }) { "기존 매칭 담당이나 소유 epoch가 다릅니다" }
-        require(previous.inputContractVersion == inputContractVersion)
+        require(previous.inputContractVersion == inputContractVersion && previous.policyPublicKey == policyPublicKey)
         require(
             previous.resultLimits == resultLimits && previous.deliveryLimits == deliveryLimits &&
                 previous.resultDeliveryLimits == resultDeliveryLimits,
@@ -300,11 +315,21 @@ class SplitTradingConfiguration(
         matching()
         for (declaration in matchingDeclarations) {
             val limits = matchingLimitsByLineage.getValue(declaration.lineage)
-            TradingRoleAssembly.reservedMatching(topology, declaration, limits, inputContractVersion, queryRetention, archiveQueryEnabled)
+            val state =
+                TradingRoleAssembly.reservedMatching(
+                    topology,
+                    declaration,
+                    limits,
+                    inputContractVersion,
+                    queryRetention,
+                    archiveQueryEnabled,
+                )
+            if (policyPublicKey != null) state.configuration.requirePolicyCapacity()
             resultLimits.requireCompatible(limits)
         }
         val cancellationBytes = if (inputContractVersion == 2) 96L + 256L else 0L
         val workerLimits = orderDeliveryLimits()
+        if (policyPublicKey != null) dispatchConfiguration.requirePolicyCapacity(workerLimits.maxReadBytes)
         require(workerLimits.maxReadBytes >= 245L + 12L * (4L + 256L) + cancellationBytes) { "단일 정상 승인 원본을 조회할 공간이 필요합니다" }
         require(SplitOrderDeliveryCodec.maximumDispatchFrameBytes(inputContractVersion) <= SplitOrderDeliveryCodec.MAX_MESSAGE_BYTES)
         if (matchingDeclarations.size > 1) {
@@ -340,7 +365,8 @@ fun splitQueryRetentionConfiguration(
         FundsResultLimits().snapshotByteUpperBound(FundsDispatchConfiguration(topology, dispatchLimits, inputContractVersion))
     val sourceCount = if (persistSettlements) 1 + topology.fundsManifest.markets.size else 1
     val ledgerBytes = if (persistSettlements && topology.fundsManifest.markets.size == 1) FundsLedgerRecovery.SNAPSHOT_BYTES else 0L
-    val room = (FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES - baseBytes - ledgerBytes) / (4L * sourceCount)
+    val policyBytes = if (environment["TRADING_POLICY_PUBLIC_KEY"].isNullOrBlank()) 0L else PolicyCodec.MAX_SNAPSHOT_BYTES + 4L
+    val room = (FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES - baseBytes - ledgerBytes - policyBytes) / (4L * sourceCount)
     val defaultBytes = minOf(4L * 1_024 * 1_024, room)
     require(defaultBytes > 0) { "자금 snapshot 예산에 조회 원본을 보관할 여유가 없습니다" }
     val marketEntries = environment["EXCHANGE_ORDER_QUERY_MAX_MARKET_ENTRIES"]?.toInt() ?: 2_048

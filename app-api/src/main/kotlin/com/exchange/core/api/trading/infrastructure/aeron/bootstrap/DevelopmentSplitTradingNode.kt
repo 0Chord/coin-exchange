@@ -4,10 +4,8 @@ import com.exchange.core.api.trading.infrastructure.aeron.cluster.FundsArchiveCa
 import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.orders.FundsOrderDeliveryAgent
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
-import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_ARCHIVE_APPLIED_TYPE_ID
 import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_QUERY_REPLAY_ALIAS_PREFIX
 import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_QUERY_REPLAY_STREAM_ID
-import com.exchange.core.api.trading.infrastructure.aeron.recording.splitArchiveAppliedLabel
 import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
 import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
@@ -17,7 +15,6 @@ import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultD
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Aeron
-import io.aeron.Counter
 import io.aeron.archive.Archive
 import io.aeron.archive.ArchiveThreadingMode
 import io.aeron.archive.client.ArchiveException
@@ -63,7 +60,7 @@ internal class DevelopmentSplitTradingNode private constructor(
 
     @Volatile private var tasks: SplitTradingDeliveryTasks? = null
     private var archiveProgressClient: Aeron? = null
-    private var archiveApplied: Counter? = null
+    private var archiveApplied: SplitArchiveProgress? = null
     private val service =
         SplitTradingClusterAdapter(
             settings.role,
@@ -97,7 +94,7 @@ internal class DevelopmentSplitTradingNode private constructor(
     }
 
     private fun publishArchiveApplied(position: Long) {
-        checkNotNull(archiveApplied).setRelease(position)
+        checkNotNull(archiveApplied).publish(service.runtimeConfiguration, position)
     }
 
     private fun fail(error: Throwable) {
@@ -152,14 +149,9 @@ internal class DevelopmentSplitTradingNode private constructor(
     }
 
     private fun registerArchiveProgress(errors: ErrorHandler) {
-        val config = settings.transport
-        val client = Aeron.connect(Aeron.Context().aeronDirectoryName(config.driverDirectory).errorHandler(errors))
+        val client = Aeron.connect(Aeron.Context().aeronDirectoryName(settings.transport.driverDirectory).errorHandler(errors))
         archiveProgressClient = client
-        archiveApplied =
-            client.addCounter(
-                SPLIT_ARCHIVE_APPLIED_TYPE_ID,
-                splitArchiveAppliedLabel(settings.clusterId, config.memberId, settings.configuration.resultTopologySha256),
-            )
+        archiveApplied = SplitArchiveProgress(client, settings)
     }
 
     /** 자금 노드에서는 원장 재생과 새 로그 기록의 스레드를 분리한다. */

@@ -61,6 +61,7 @@ internal class SplitConfigurationDigest(
             if (configuration.compactGtcAdmission64Enabled) out.writeUTF("compact-gtc-admission-64-v1;version=0x5402")
             if (configuration.compactResultBatchEnabled) out.writeUTF("limit-ioc-admission-batch-v1")
             if (configuration.inputContractVersion == 2) out.writeUTF("limit-fok-admission-batch-v1")
+            configuration.policyPublicKey?.let { out.writeUTF("trading-policy-v1:$it") }
         }
     }
 

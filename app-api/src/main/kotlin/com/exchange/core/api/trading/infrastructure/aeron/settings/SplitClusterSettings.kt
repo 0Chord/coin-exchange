@@ -143,6 +143,7 @@ internal class SplitClusterSettings(
             compactGtcResult32Enabled = environment["SPLIT_COMPACT_GTC_RESULT_32"]?.toBooleanStrict() ?: false,
             compactGtcAdmission64Enabled = environment["SPLIT_COMPACT_GTC_ADMISSION_64"]?.toBooleanStrict() ?: false,
             previousConfiguration = previous,
+            policyPublicKey = environment["TRADING_POLICY_PUBLIC_KEY"]?.takeIf { it.isNotBlank() },
         )
     }
 

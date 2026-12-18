@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron.cluster
 
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.PolicyExpansion
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
 import com.exchange.core.api.trading.infrastructure.aeron.snapshot.AeronSnapshotInput
 import com.exchange.core.api.trading.infrastructure.aeron.snapshot.AeronSnapshotOutput
@@ -17,11 +18,17 @@ internal class SplitRoleSnapshots(
     fun restore(snapshotImage: Image) {
         val source = AeronSnapshotInput(snapshotImage, node.cluster)
         val input =
-            if (node.configurationHistory.size == 1) {
+            if (node.configurationHistory.size == 1 && node.configuration.policyPublicKey == null) {
                 source
             } else {
                 BufferedInputStream(source).also { buffered ->
-                    val savedConfiguration = snapshotConfiguration(buffered)
+                    val savedConfiguration =
+                        node.expansions.read(
+                            buffered,
+                            node.configuration,
+                            node.role,
+                            node.appliedLogPosition,
+                        ) ?: snapshotConfiguration(buffered)
                     if (savedConfiguration !== node.configuration) {
                         node.useConfiguration(
                             savedConfiguration,
@@ -40,7 +47,9 @@ internal class SplitRoleSnapshots(
                         node.appliedLogPosition,
                         node.configuration.resultLimits,
                     )
-                checkNotNull(node.funds).restoreFundsRecoveryState(state, node.configuration.settlementCalculator())
+                val owner = checkNotNull(node.funds)
+                owner.restoreFundsRecoveryState(state, node.configuration.settlementCalculator())
+                owner.sealedPolicyChange()?.let { node.preparedConfiguration = PolicyExpansion.next(node.configuration, it) }
             }
 
             TradingServiceRole.MATCHING -> {
@@ -56,6 +65,7 @@ internal class SplitRoleSnapshots(
 
     fun save(snapshotPublication: ExclusivePublication) {
         val output = AeronSnapshotOutput(snapshotPublication, node.cluster)
+        node.expansions.write(output)
         when (node.role) {
             TradingServiceRole.FUNDS -> {
                 FundsRoleSnapshotCodec().write(

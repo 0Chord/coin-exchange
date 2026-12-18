@@ -83,7 +83,7 @@ internal class ResultReadProcessor(
         var expected: Long? = from
         var bytes = 0L
         for (input in result.entries) {
-            if (input.stream != stream.identity || input.input.context != stream.context || input.resultSequence != expected ||
+            if (input.stream != stream.identity || !stream.context.accepts(input.input.context) || input.resultSequence != expected ||
                 input.resultSequence > result.resultIssued
             ) {
                 failStream(stream, "source result batch is not a continuous configured stream")

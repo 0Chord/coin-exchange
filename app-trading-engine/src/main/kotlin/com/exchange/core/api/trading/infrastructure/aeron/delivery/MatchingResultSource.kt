@@ -5,7 +5,7 @@ import com.exchange.core.trading.protocol.result.MatchingResultStream
 import java.util.concurrent.CompletableFuture
 
 /** 매칭 서비스 소유 스레드가 복원과 tail replay를 마친 세대의 불변 결과만 게시한다. */
-interface MatchingResultSource {
+interface MatchingResultSource : DeliveryConfigurationSource {
     fun activeResultGeneration(): Long?
 
     fun expirationDeadline(generation: Long): Long? = null

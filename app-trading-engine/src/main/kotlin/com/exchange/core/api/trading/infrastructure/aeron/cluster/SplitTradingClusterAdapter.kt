@@ -57,6 +57,8 @@ class SplitTradingClusterAdapter(
     val started: Boolean get() = node.started
     val tradingReady: Boolean get() = node.tradingReady
     val activeConfigurationVersion: Long? get() = node.activeConfigurationVersion
+    override val runtimeConfiguration: SplitTradingConfiguration get() = node.configuration
+    override val preparedConfiguration: SplitTradingConfiguration? get() = node.preparedConfiguration
     val targetConfigurationReady: Boolean get() = node.targetConfigurationReady
     val failure: Throwable? get() = node.failure
     val lifecycle: TradingLifecycle get() = node.lifecycle

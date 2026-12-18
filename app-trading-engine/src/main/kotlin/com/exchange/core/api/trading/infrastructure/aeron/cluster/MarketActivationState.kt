@@ -6,6 +6,7 @@ import com.exchange.core.trading.funding.state.FundsResultRecoveryState
 import com.exchange.core.trading.funding.state.FundsResultStreamRecovery
 import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
+import com.exchange.core.trading.policy.PolicySnapshot
 import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
 import com.exchange.core.trading.protocol.MatchingStreamRecovery
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
@@ -16,7 +17,10 @@ import com.exchange.core.trading.protocol.result.MatchingResultStream
 internal class MarketActivationState(
     private val next: SplitTradingConfiguration,
 ) {
-    fun expandFunds(current: FundsRoleRecoveryState): FundsRoleRecoveryState {
+    fun expandFunds(
+        current: FundsRoleRecoveryState,
+        policy: PolicySnapshot? = current.financial.policySnapshot,
+    ): FundsRoleRecoveryState {
         require(current.configuration == checkNotNull(next.previousConfiguration).dispatchConfiguration)
         val nextDispatch = next.dispatchConfiguration
         val before = current.financial
@@ -44,6 +48,7 @@ internal class MarketActivationState(
                 lastPreparationSequence = before.lastPreparationSequence,
                 preparationCanonicalBytes = before.preparationCanonicalBytes,
                 incident = before.incident,
+                policySnapshot = policy,
             )
         val expandedDispatch =
             FundsDispatchSnapshot(

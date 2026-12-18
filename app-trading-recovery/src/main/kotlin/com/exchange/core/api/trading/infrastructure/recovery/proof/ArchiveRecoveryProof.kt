@@ -299,6 +299,10 @@ class ArchiveRecoveryProof private constructor(
                 TradingServiceRole.FUNDS -> {
                     val snapshot =
                         FundsRoleSnapshotCodec().read(input, configuration.dispatchConfiguration, position, configuration.resultLimits)
+                    val policy = snapshot.financial.policySnapshot
+                    require(policy?.pending?.locked != true) {
+                        "단일 마켓 복구 증명에 신규 마켓 전환 예약을 포함할 수 없습니다"
+                    }
                     val funds = configuration.funds(persistRecoveryLedger = configuration.recoveryLedgerConfigured)
                     funds.restoreFundsRecoveryState(snapshot, configuration.settlementCalculator())
                 }

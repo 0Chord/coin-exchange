@@ -11,6 +11,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitCancelI
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatchBatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketActivation
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitPolicyCommand
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMMAND_KIND
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMPRESSED_BATCH_VERSION
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.HEADER_BYTES
@@ -18,8 +19,10 @@ import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDelive
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.CancelIntent
+import com.google.protobuf.ByteString
 import com.exchange.core.api.trading.infrastructure.codec.generated.BoundedTradingCommand as WireControl
 
 internal class OrderCommandCodec(
@@ -40,6 +43,16 @@ internal class OrderCommandCodec(
 
             is SplitOrderDeliveryCommand.InitializeRole -> {
                 builder.initializeTopologySha256 = OrderWireChecks.fingerprint(command.topologySha256)
+            }
+
+            is SplitOrderDeliveryCommand.ApplyPolicy -> {
+                require(inputContractVersion == 2 && command.signature.size == PolicySignature.SIGNATURE_BYTES)
+                builder.applyPolicy =
+                    SplitPolicyCommand
+                        .newBuilder()
+                        .setFrame(ByteString.copyFrom(PolicyCodec.encodeFrame(command.frame)))
+                        .setSignature(ByteString.copyFrom(command.signature))
+                        .build()
             }
 
             is SplitOrderDeliveryCommand.ActivateMarkets -> {
@@ -129,6 +142,15 @@ internal class OrderCommandCodec(
                         SplitOrderDeliveryCommand.InitializeRole(OrderWireChecks.fingerprint(wire.initializeTopologySha256))
                     }
 
+                    SplitDeliveryCommand.BodyCase.APPLY_POLICY -> {
+                        val policy = wire.applyPolicy
+                        require(inputContractVersion == 2 && policy.signature.size() == PolicySignature.SIGNATURE_BYTES)
+                        SplitOrderDeliveryCommand.ApplyPolicy(
+                            PolicyCodec.decodeFrame(policy.frame.toByteArray()),
+                            policy.signature.toByteArray(),
+                        )
+                    }
+
                     SplitDeliveryCommand.BodyCase.ACTIVATE_MARKETS -> {
                         require(inputContractVersion == 2)
                         OrderWireChecks.complete(wire.activateMarkets)
@@ -191,7 +213,9 @@ internal class OrderCommandCodec(
         previous: FundsOrderDispatch,
         next: FundsOrderDispatch,
     ) {
-        require(next.stream == first.stream && next.context == first.context) { "dispatch batch stream or context differs" }
+        require(next.stream == first.stream && OrderWireChecks.sameStreamMarket(first.context, next.context)) {
+            "dispatch batch stream or context differs"
+        }
         require(next.dispatchSequence - 1 == previous.dispatchSequence) { "dispatch batch sequence is not continuous" }
     }
 
@@ -201,6 +225,7 @@ internal class OrderCommandCodec(
         }
         when (command) {
             is BoundedTradingCommand.Admit -> {
+                require(command.intent.expectedMarketRevision == null || inputContractVersion == 2)
                 require(!command.allowLimitFok || inputContractVersion == 2) { "FOK requires split input contract 2" }
                 require(command.intent.timeInForce != TimeInForce.GTD || inputContractVersion == 2) {
                     "GTD requires split input contract 2"

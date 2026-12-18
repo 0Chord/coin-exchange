@@ -5,6 +5,7 @@ import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTra
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.DeliveryWorker
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.MatchingResultSource
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryTransport.Frame
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.successorOf
 import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitResultDeliveryConnectionFactory
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
@@ -19,16 +20,20 @@ import java.util.concurrent.TimeUnit
  * 자금 로그의 정산 확인을 매칭 로그에 되돌린다. 로컬 cursor와 전송 자료는 복구 원본이 아니다.
  */
 class MatchingResultDeliveryAgent(
-    private val configuration: SplitTradingConfiguration,
+    configuration: SplitTradingConfiguration,
     internal val source: MatchingResultSource,
-    fundsEndpoint: SplitOrderDeliveryEndpoint,
-    matchingEndpoint: SplitOrderDeliveryEndpoint,
+    private val fundsEndpoint: SplitOrderDeliveryEndpoint,
+    private val matchingEndpoint: SplitOrderDeliveryEndpoint,
     private val limits: MatchingResultDeliveryLimits = configuration.resultDeliveryLimits,
-    connectionFactory: SplitResultDeliveryConnectionFactory = AeronSplitResultDeliveryConnectionFactory,
+    private val connectionFactory: SplitResultDeliveryConnectionFactory = AeronSplitResultDeliveryConnectionFactory,
     onFailure: (Throwable) -> Unit = {},
     private val nanoTime: () -> Long = System::nanoTime,
 ) : DeliveryWorker("matching-result-delivery", limits.shutdownTimeoutMs, onFailure) {
-    private val transport =
+    private var configuration = configuration
+    private var transport: MatchingResultDeliveryTransport = openTransport()
+    private var window: ResultSettlementWindow = openWindow()
+
+    private fun openTransport() =
         MatchingResultDeliveryTransport(
             configuration = configuration,
             fundsEndpoint = fundsEndpoint,
@@ -41,8 +46,9 @@ class MatchingResultDeliveryAgent(
             onReconnectRequired = ::reconnect,
             nanoTime = nanoTime,
         )
-    private val window: ResultSettlementWindow =
-        ResultSettlementWindow(configuration, source, limits, transport, nanoTime, ::failDelivery, ::reconnect)
+
+    private fun openWindow() = ResultSettlementWindow(configuration, source, limits, transport, nanoTime, ::failDelivery, ::reconnect)
+
     private var expiryRequest: Frame? = null
     private var retryExpiryAt: Long? = null
     override val passive: Boolean get() = configuration.directResultReads && window.generation == null
@@ -82,6 +88,16 @@ class MatchingResultDeliveryAgent(
         val active = source.activeResultGeneration()
         if (active != window.generation) {
             clearGeneration()
+            if (active != null) {
+                val next = source.successorOf(configuration)
+                if (next != null) {
+                    require(next.matchingLineage == configuration.matchingLineage)
+                    limits.requireCompatible(next)
+                    configuration = next
+                    transport = openTransport()
+                    window = openWindow()
+                }
+            }
             window.startGeneration(active)
         }
         if (active == null || isStopping) return 0

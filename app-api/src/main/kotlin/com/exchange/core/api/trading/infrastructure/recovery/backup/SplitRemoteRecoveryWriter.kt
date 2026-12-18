@@ -1,6 +1,5 @@
 package com.exchange.core.api.trading.infrastructure.recovery.backup
 
-import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
@@ -51,8 +50,8 @@ internal class SplitRemoteRecoveryWriter(
     private val results = SplitResultDeliveryCodec(configuration.inputContractVersion)
     private val dispatches = SplitRecoverySequence()
     private val settlements = SplitRecoverySequence()
-    private val fundsReplay = SplitArchiveProjection(TradingServiceRole.FUNDS, configuration, captureRecoveryFacts = true)
-    private val matchingReplay = SplitArchiveProjection(TradingServiceRole.MATCHING, configuration)
+    private val fundsReplay = SingleMarketRecoveryReplay(TradingServiceRole.FUNDS, configuration)
+    private val matchingReplay = SingleMarketRecoveryReplay(TradingServiceRole.MATCHING, configuration)
     private val ownership: FileChannel
     private var fundsPosition = 0L
     private var matchingPosition = 0L

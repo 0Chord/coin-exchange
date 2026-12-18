@@ -20,10 +20,13 @@ internal class SplitTradingSession(
     val onMatchingArchiveResult: ((MatchingResultEnvelope) -> Unit)?,
 ) {
     val fundsArchiveFacts: FundsArchiveFacts? = fundsCapture?.facts
+    val expansions = MarketExpansionHistory()
     val configurationHistory = generateSequence(targetConfiguration) { it.previousConfiguration }.toList()
 
     @Volatile var configuration = targetConfiguration.genesisConfiguration
         private set
+
+    @Volatile var preparedConfiguration: SplitTradingConfiguration? = null
     val recoveryLedgerEnabled = resultDeliveryEnabled && targetConfiguration.recoveryLedgerConfigured
     val directDispatchReads =
         role == TradingServiceRole.FUNDS && resultDeliveryEnabled && configuration.directResultReads &&
@@ -59,7 +62,9 @@ internal class SplitTradingSession(
     val activeConfigurationVersion: Long? get() =
         configuration.topology.fundsManifest.configurationVersion
             .takeIf { tradingReady }
-    val targetConfigurationReady: Boolean get() = tradingReady && configuration === targetConfiguration
+    val targetConfigurationReady: Boolean get() =
+        tradingReady &&
+            configuration.topology.fundsManifest.configurationVersion >= targetConfiguration.topology.fundsManifest.configurationVersion
 
     @Volatile
     var failure: Throwable? = null
@@ -111,6 +116,16 @@ internal class SplitTradingSession(
         nextFunds: BoundedFundingState?,
         nextMatching: ReservedMatchingState?,
     ) {
+        val targetVersion = targetConfiguration.topology.fundsManifest.configurationVersion
+        val sameHistory =
+            if (next.topology.fundsManifest.configurationVersion >= targetVersion) {
+                generateSequence(next) { it.previousConfiguration }.any {
+                    it.resultTopologySha256 == targetConfiguration.resultTopologySha256
+                }
+            } else {
+                configurationHistory.any { it.resultTopologySha256 == next.resultTopologySha256 }
+            }
+        require(sameHistory) { "market expansion differs from the configured history" }
         funds = nextFunds
         matching = nextMatching
         queryContexts = queryContexts(next)

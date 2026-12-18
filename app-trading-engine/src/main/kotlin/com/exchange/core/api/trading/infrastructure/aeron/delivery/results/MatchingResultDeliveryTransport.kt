@@ -10,6 +10,7 @@ import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeli
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingServiceRole
@@ -54,6 +55,17 @@ class MatchingResultDeliveryTransport(
     private val funds = Peer(fundsEndpoint, TradingServiceRole.FUNDS, configuration.fundsLineage)
     private val matching = Peer(matchingEndpoint, TradingServiceRole.MATCHING, configuration.matchingLineage)
     private var nextCorrelation = 1L
+    private val currentStreams = configuration.matchingConfiguration.run { markets.mapTo(hashSetOf()) { resultStream(it.market.marketId) } }
+    private val sharedStreams =
+        configuration.previousConfiguration
+            ?.matchingConfiguration
+            ?.run { markets.map { resultStream(it.market.marketId) }.intersect(currentStreams) }
+            .orEmpty()
+    private var fundsAtCurrentConfiguration = false
+
+    /** 이전 자금 구성에서는 소유 계보·epoch·최초 등록 버전까지 동일한 스트림만 전달한다. */
+    fun acceptsResultStream(stream: MatchingResultStream): Boolean =
+        funds.verified && stream in (if (fundsAtCurrentConfiguration) currentStreams else sharedStreams)
 
     val ready: Boolean get() = funds.verified && matchingReady
     val matchingReady: Boolean get() = matching.verified
@@ -120,10 +132,13 @@ class MatchingResultDeliveryTransport(
                 if (now - peer.lastKeepAlive >= limits.keepAliveNs) {
                     connection.keepAlive()
                     peer.lastKeepAlive = now
+                    if (peer === funds && peer.verified && !fundsAtCurrentConfiguration && peer.description == null) {
+                        peer.description = newFrame(SplitResultDeliveryCommand.DescribePeer, now)
+                    }
                     work++
                 }
                 val description = peer.description
-                if (!peer.verified && description != null) {
+                if (description != null) {
                     if (now - description.createdAt >= limits.attemptTimeoutNs) {
                         onReconnectRequired(now, "split result peer description timed out", peer.role)
                         work++
@@ -147,24 +162,30 @@ class MatchingResultDeliveryTransport(
     ) {
         require(reply.role == peer.role && reply.lineage == peer.lineage) { "split result peer role or lineage does not match" }
         val description = peer.description
-        val describing = !peer.verified && description?.correlation == reply.correlationId
-        val predecessor = configuration.previousConfiguration
-        if (describing && peer === funds && reply.code == "DESCRIBED" && reply.topologySha256 == predecessor?.resultTopologySha256) {
+        val describing = description?.correlation == reply.correlationId
+        val predecessor =
+            peer === funds && !fundsAtCurrentConfiguration &&
+                reply.topologySha256 == configuration.previousConfiguration?.resultTopologySha256
+        if (predecessor && configuration.policyPublicKey == null && describing && reply.code == "DESCRIBED") {
             onReconnectRequired(nanoTime(), "split result funds peer is preparing the new market configuration", peer.role)
             return
         }
-        require(reply.topologySha256 == configuration.resultTopologySha256) { "split result peer topology does not match" }
+        require(reply.topologySha256 == configuration.resultTopologySha256 || (predecessor && configuration.policyPublicKey != null)) {
+            "split result peer topology does not match"
+        }
         if (describing) {
             require(reply.code == "DESCRIBED") { "unexpected split result peer description: ${reply.code}" }
             if (reply.lifecycle != TradingLifecycle.RUNNING) {
                 onReconnectRequired(nanoTime(), "split result peer is not initialized: ${reply.lifecycle}", peer.role)
                 return
             }
+            if (peer === funds && !predecessor) fundsAtCurrentConfiguration = true
             peer.verified = true
             peer.description = null
             return
         }
         if (!peer.verified) return
+        if (peer === funds && !predecessor) fundsAtCurrentConfiguration = true
         if (peer === matching) onMatchingReply(reply) else onFundsReply(reply)
     }
 

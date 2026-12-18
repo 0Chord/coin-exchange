@@ -2021,7 +2021,28 @@ class SplitTradingClusterAdapterTest {
 
     @Test
     fun `매칭이 먼저 활성화되면 이전 자금 배치 확인은 재연결하고 두 배치가 같아진 뒤 정산 전송을 연다`() {
-        val previous = configuration(inputContractVersion = 2, archiveQueryEnabled = true)
+        checkFundsBridge(false)
+    }
+
+    @Test
+    fun `실시간 마켓 추가는 자금이 전환할 때까지 기존 정산만 계속하고 확인한 버전에서 후퇴하지 않는다`() {
+        checkFundsBridge(true)
+    }
+
+    private fun checkFundsBridge(live: Boolean) {
+        val key =
+            if (live) {
+                val pair =
+                    java.security.KeyPairGenerator
+                        .getInstance("Ed25519")
+                        .generateKeyPair()
+                java.util.Base64
+                    .getEncoder()
+                    .encodeToString(pair.public.encoded)
+            } else {
+                null
+            }
+        val previous = configuration(inputContractVersion = 2, archiveQueryEnabled = true, policyPublicKey = key)
         val market = MarketDefinition(MarketId("SECOND-QUOTE"), AssetId("SECOND"), quote, 0)
         val next = addMarket(previous, market)
         val fundsEndpoint = SplitOrderDeliveryEndpoint("/unused-driver", "0=localhost:9000", "localhost:0", 198, 2)
@@ -2093,15 +2114,27 @@ class SplitTradingClusterAdapterTest {
             )
         transport.use {
             repeat(2) { transport.poll(now) }
-            assertEquals(1, retries)
-            assertFalse(transport.ready)
+            assertEquals(if (live) 0 else 1, retries)
+            assertEquals(live, transport.ready)
             assertTrue(transport.matchingReady)
+            val current = next.matchingConfiguration.resultStream(this.market.marketId)
+            val appended = next.matchingConfiguration.resultStream(market.marketId)
+            if (live) {
+                assertTrue(transport.acceptsResultStream(current))
+                assertFalse(transport.acceptsResultStream(appended))
+            }
 
             fundsTopology = next.resultTopologySha256
-            now += 2
+            now += next.resultDeliveryLimits.keepAliveNs
             repeat(2) { transport.poll(now) }
             assertTrue(transport.ready)
-            assertEquals(1, retries)
+            assertTrue(transport.acceptsResultStream(appended))
+            assertEquals(if (live) 0 else 1, retries)
+            if (live) {
+                fundsTopology = previous.resultTopologySha256
+                transport.close(TradingServiceRole.FUNDS)
+                assertFailsWith<IllegalArgumentException> { repeat(2) { transport.poll(now) } }
+            }
         }
     }
 
@@ -2163,6 +2196,7 @@ class SplitTradingClusterAdapterTest {
             inputContractVersion = 2,
             archiveQueryEnabled = true,
             previousConfiguration = previous,
+            policyPublicKey = previous.policyPublicKey,
         )
     }
 
@@ -2488,6 +2522,7 @@ class SplitTradingClusterAdapterTest {
         maxFundsDispatchEntries: Int = 2_048,
         compactGtcAdmission64Enabled: Boolean = false,
         feeRates: MakerTakerFeeRates = MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO),
+        policyPublicKey: String? = null,
     ): SplitTradingConfiguration {
         val context =
             TradingMarketContext(
@@ -2529,6 +2564,7 @@ class SplitTradingClusterAdapterTest {
             declaration(TradingServiceRole.MATCHING, matchingLineage),
             inputContractVersion = inputContractVersion,
             archiveQueryEnabled = archiveQueryEnabled,
+            policyPublicKey = policyPublicKey,
             dispatchLimits =
                 if (inputContractVersion == 2) {
                     FundsDispatchLimits(

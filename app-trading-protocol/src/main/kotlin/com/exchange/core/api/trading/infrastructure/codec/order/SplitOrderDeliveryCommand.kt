@@ -2,6 +2,7 @@ package com.exchange.core.api.trading.infrastructure.codec.order
 
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedCommandEnvelope
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.trading.policy.PolicyFrame
 import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.CancelIntent
@@ -12,6 +13,11 @@ sealed interface SplitOrderDeliveryCommand {
 
     data class InitializeRole(
         val topologySha256: String,
+    ) : SplitOrderDeliveryCommand
+
+    class ApplyPolicy(
+        val frame: PolicyFrame,
+        val signature: ByteArray,
     ) : SplitOrderDeliveryCommand
 
     data class ActivateMarkets(

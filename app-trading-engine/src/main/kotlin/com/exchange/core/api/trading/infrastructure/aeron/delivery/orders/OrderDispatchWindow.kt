@@ -15,6 +15,7 @@ internal class OrderDispatchWindow(
     private val nanoTime: () -> Long,
     private val onFailure: (String) -> Unit,
 ) {
+    private val configured = configuration.matchingDeclaration.markets.associateBy { it.market.marketId }
     private val streams =
         configuration.matchingDeclaration.markets.map {
             OrderDispatchStream(configuration.dispatchConfiguration.stream(it.market.marketId))
@@ -124,7 +125,9 @@ internal class OrderDispatchWindow(
     private fun validMatchingAck(
         flight: OrderFlight,
         ack: FundsMatchingAppliedAck,
-    ): Boolean = ack.stream == flight.stream.identity && ack.context == flight.input.context && ack.through <= flight.stream.issued
+    ): Boolean =
+        ack.stream == flight.stream.identity && ack.context == configured[ack.stream.marketId] &&
+            ack.context.accepts(flight.input.context) && ack.through <= flight.stream.issued
 
     private fun rememberMatchingAck(
         stream: OrderDispatchStream,

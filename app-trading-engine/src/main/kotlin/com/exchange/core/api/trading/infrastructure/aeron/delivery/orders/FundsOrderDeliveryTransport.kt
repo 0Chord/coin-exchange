@@ -21,12 +21,14 @@ internal class FundsOrderDeliveryTransport(
     private val onMatchingReply: (SplitOrderDeliveryReply) -> Unit,
     private val reconnect: (Long, String) -> Unit,
     private val nanoTime: () -> Long,
+    private val preparedConfiguration: () -> SplitTradingConfiguration?,
 ) : AutoCloseable {
     private val codec = SplitOrderDeliveryCodec(configuration.inputContractVersion)
     private val funds = OrderDeliveryPeer(fundsEndpoint, TradingServiceRole.FUNDS, configuration.fundsLineage)
     private val matching = OrderDeliveryPeer(matchingEndpoint, TradingServiceRole.MATCHING, configuration.matchingLineage)
     private val peers = listOf(funds, matching)
     private var nextCorrelation = 1L
+    private var matchingAdvanced = false
     val matchingEpoch: Long get() = matching.epoch
     val ready: Boolean get() = funds.verified && matching.verified
 
@@ -129,8 +131,21 @@ internal class FundsOrderDeliveryTransport(
         peer: OrderDeliveryPeer,
         reply: SplitOrderDeliveryReply,
     ) {
-        require(reply.role == peer.role && reply.lineage == peer.lineage && reply.topologySha256 == configuration.topologySha256) {
-            "split peer role, lineage or topology does not match"
+        require(reply.role == peer.role && reply.lineage == peer.lineage) { "split peer role or lineage does not match" }
+        // 자금이 잠근 다음 배치의 매칭만 먼저 넘어갈 수 있다. 현재 창에는 기존 스트림만 있다.
+        if (peer === matching && reply.topologySha256 != configuration.topologySha256) {
+            val next = preparedConfiguration()
+            if (!isCurrentGeneration()) return
+            require(
+                configuration.policyPublicKey != null &&
+                    next?.previousConfiguration?.resultTopologySha256 == configuration.resultTopologySha256 &&
+                    next.topologySha256 == reply.topologySha256,
+            ) { "split matching peer has no prepared successor" }
+            matchingAdvanced = true
+        } else {
+            require(reply.topologySha256 == configuration.topologySha256 && (peer !== matching || !matchingAdvanced)) {
+                "split peer topology does not match"
+            }
         }
         val description = peer.description
         if (!peer.verified && description?.correlation == reply.correlationId) {
