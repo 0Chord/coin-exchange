@@ -58,12 +58,13 @@ object ModuleDependencyDirection {
                 ),
             "app-ledger" to setOf("domain-common", "domain-ledger"),
             "app-ledger-stream" to setOf("domain-trading", "app-trading-protocol"),
-            "app-market" to setOf("domain-common", "domain-fee", "domain-market"),
+            "app-market" to setOf("domain-common", "domain-fee", "domain-market", "domain-order", "domain-trading"),
             "app-market-data" to
                 setOf(
                     "domain-common",
                     "domain-market",
                     "domain-market-data",
+                    "domain-order",
                     "domain-trading",
                     "app-trading-query",
                 ),
@@ -161,7 +162,9 @@ object ModuleDependencyDirection {
             "app-trading-query" to
                 setOf(
                     "domain-common",
+                    "domain-fee",
                     "domain-ledger",
+                    "domain-market",
                     "domain-market-data",
                     "domain-matching",
                     "domain-order",

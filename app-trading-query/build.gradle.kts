@@ -8,6 +8,8 @@ dependencies {
     implementation(platform(libs.spring.boot.bom))
 
     api(project(":domain-common"))
+    api(project(":domain-fee"))
+    api(project(":domain-market"))
     api(project(":domain-ledger"))
     api(project(":domain-market-data"))
     api(project(":domain-trading"))
@@ -18,7 +20,6 @@ dependencies {
     implementation("com.fasterxml.jackson.core:jackson-annotations")
 
     testImplementation("org.junit.jupiter:junit-jupiter-api")
-    testImplementation(project(":domain-fee"))
 
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

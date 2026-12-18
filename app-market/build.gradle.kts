@@ -15,6 +15,8 @@ dependencies {
     api(project(":domain-common"))
     api(project(":domain-fee"))
     api(project(":domain-market"))
+    api(project(":domain-trading"))
+    implementation(project(":domain-order"))
 
     implementation("tools.jackson.core:jackson-databind")
 

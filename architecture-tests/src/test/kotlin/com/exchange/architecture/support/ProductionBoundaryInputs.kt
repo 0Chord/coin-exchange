@@ -50,6 +50,16 @@ object ProductionBoundaryInputs {
             .map { "$MARKET_APPLICATION.model.MarketConfiguration$it" }
             .toSet() +
             setOf(
+                "$MARKET_APPLICATION.model.MemberTradingTerms",
+                "$MARKET_APPLICATION.model.PolicyApproval",
+                "$MARKET_APPLICATION.model.PolicyCommandKey",
+                "$MARKET_APPLICATION.model.PolicyConflict",
+                "$MARKET_APPLICATION.model.PolicyDraft",
+                "$MARKET_APPLICATION.model.PolicyOperator",
+                "$MARKET_APPLICATION.model.PolicyStatus",
+                "$MARKET_APPLICATION.model.PolicyTemplate",
+                "$MARKET_APPLICATION.model.PolicyUnavailable",
+                "$MARKETDATA_APPLICATION.model.PublicMarketRules",
                 "$ORDER_APPLICATION.model.TradingAdmissionResult",
                 "$ORDER_APPLICATION.model.TradingOrderSubmission",
                 "$ORDER_APPLICATION.model.BoundedTradingResult",
@@ -107,6 +117,8 @@ object ProductionBoundaryInputs {
             "app-market" to
                 setOf(
                     "$MARKET_APPLICATION.MarketConfigurationUseCase",
+                    "$MARKET_APPLICATION.MemberTermsUseCase",
+                    "$MARKET_APPLICATION.PolicyAdminUseCase",
                 ),
             "app-market-data" to
                 setOf(

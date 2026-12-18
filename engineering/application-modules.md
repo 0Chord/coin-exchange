@@ -100,11 +100,11 @@
 | 모듈 | 애플리케이션 | 도메인 |
 | --- | --- | --- |
 | [`app-order`](../app-order/build.gradle.kts) | `app-matching`, `app-ledger` | `domain-trading`, `domain-settlement`, `domain-matching`, `domain-order`, `domain-fee`, `domain-ledger`, `domain-market`, `domain-common` |
-| [`app-market`](../app-market/build.gradle.kts) | 없음 | `domain-fee`, `domain-market`, `domain-common` |
+| [`app-market`](../app-market/build.gradle.kts) | 없음 | `domain-trading`, `domain-order`, `domain-fee`, `domain-market`, `domain-common` |
 | [`app-matching`](../app-matching/build.gradle.kts) | 없음 | `domain-matching`, `domain-order`, `domain-common` |
 | [`app-ledger`](../app-ledger/build.gradle.kts) | 없음 | `domain-ledger`, `domain-common` |
-| [`app-market-data`](../app-market-data/build.gradle.kts) | `app-trading-query` | `domain-trading`, `domain-market-data`, `domain-market`, `domain-common` |
-| [`app-trading-query`](../app-trading-query/build.gradle.kts) | 없음 | `domain-trading`, `domain-matching`, `domain-order`, `domain-ledger`, `domain-market-data`, `domain-common` |
+| [`app-market-data`](../app-market-data/build.gradle.kts) | `app-trading-query` | `domain-trading`, `domain-order`, `domain-market-data`, `domain-market`, `domain-common` |
+| [`app-trading-query`](../app-trading-query/build.gradle.kts) | 없음 | `domain-trading`, `domain-matching`, `domain-order`, `domain-fee`, `domain-ledger`, `domain-market-data`, `domain-market`, `domain-common` |
 | [`app-ledger-stream`](../app-ledger-stream/build.gradle.kts) | `app-trading-protocol` | `domain-trading` |
 | [`app-trading-gateway`](../app-trading-gateway/build.gradle.kts) | `app-order`, `app-trading-recovery`, `app-trading-engine`, `app-trading-protocol`, `app-trading-query`, `app-market` | `domain-trading`, `domain-order`, `domain-fee`, `domain-market`, `domain-common` |
 | [`app-trading-engine`](../app-trading-engine/build.gradle.kts) | `app-trading-history`, `app-trading-protocol`, `app-market` | `domain-trading`, `domain-settlement`, `domain-matching`, `domain-order`, `domain-fee`, `domain-ledger`, `domain-market`, `domain-common` |
