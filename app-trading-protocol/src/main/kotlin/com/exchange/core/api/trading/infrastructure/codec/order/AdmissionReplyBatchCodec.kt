@@ -50,6 +50,8 @@ internal class AdmissionReplyBatchCodec(
             val control = reply.control ?: return null
             if (reply.correlationId <= previous || !sharesHeader(reply, common) || !matchesControl(control, reply)) return null
             val receipt = control.admission
+            // The legacy row has no space for terms. Use complete individual replies.
+            if (receipt?.stamp != null) return null
             previous = reply.correlationId
             size += CodedOutputStream.computeUInt64SizeNoTag(reply.correlationId)
             if (reply.code == AdmissionCode.ACCEPTED.name && receipt?.code == AdmissionCode.ACCEPTED) {
@@ -68,7 +70,7 @@ internal class AdmissionReplyBatchCodec(
     }
 
     private fun isAdmissionReply(reply: SplitOrderDeliveryReply): Boolean =
-        reply.role == TradingServiceRole.FUNDS && reply.lifecycle != null &&
+        reply.role == TradingServiceRole.FUNDS && reply.lifecycle != null && reply.policy == null &&
             reply.ack == null && reply.expectedSequence == null && reply.cancellation == null && reply.settlementProgress == null
 
     private fun sharesHeader(

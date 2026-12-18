@@ -10,8 +10,10 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketS
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.HEADER_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MAX_MARKETS
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.REPLY_KIND
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.google.protobuf.ByteString
 import com.exchange.core.api.trading.infrastructure.codec.generated.BoundedTradingReply as WireControlReply
 
 internal class OrderReplyCodec(
@@ -30,6 +32,8 @@ internal class OrderReplyCodec(
                 .setLineage(fields.lineage(reply.lineage))
                 .setTopologySha256(OrderWireChecks.fingerprint(reply.topologySha256))
                 .setAppliedLogPosition(reply.appliedLogPosition)
+        requirePolicyReply(reply)
+        reply.policy?.let { builder.policy = ByteString.copyFrom(PolicyCodec.encodeReply(it)) }
         reply.ack?.let { builder.ack = fields.ack(it) }
         reply.expectedSequence?.let {
             require(it > 0)
@@ -38,6 +42,7 @@ internal class OrderReplyCodec(
         val control = reply.control
         if (control != null) {
             require(control.correlationId == reply.correlationId) { "nested control correlation differs" }
+            require(control.admission?.stamp == null || inputContractVersion == 2)
             require(control.markets.size <= MAX_MARKETS)
             val wire = BoundedResponseMapper.toWire(control)
             BoundedResponseMapper.fromWire(wire)
@@ -98,6 +103,7 @@ internal class OrderReplyCodec(
                     "cancellation",
                     "settlement_progress",
                     "prepared_activation_sha256",
+                    "policy",
                 ),
             )
             require(!wire.hasPreparedActivationSha256() || (inputContractVersion == 2 && wire.code == "DESCRIBED"))
@@ -123,8 +129,19 @@ internal class OrderReplyCodec(
                     } else {
                         null
                     },
-            )
+                policy = if (wire.hasPolicy()) PolicyCodec.decodeReply(wire.policy.toByteArray()) else null,
+            ).also(::requirePolicyReply)
         }
+
+    private fun requirePolicyReply(reply: SplitOrderDeliveryReply) {
+        require((reply.code == "POLICY") == (reply.policy != null))
+        if (reply.policy == null) return
+        require(inputContractVersion == 2 && reply.role != TradingServiceRole.INTEGRATED)
+        if (reply.role == TradingServiceRole.MATCHING) {
+            require(reply.policy.status in setOf("DECIDED", "READY", "CONFLICT", "INVALID", "UNSUPPORTED"))
+        }
+        require(reply.ack == null && reply.expectedSequence == null && reply.control == null && reply.cancellation == null)
+    }
 
     private fun decodeControlReply(
         wire: SplitDeliveryReply,

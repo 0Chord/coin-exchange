@@ -40,6 +40,31 @@ class BoundedTradingCodecTest {
     private val intent = OrderIntent(MarketId("BTC-USDT"), 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(200_000_000))
 
     @Test
+    fun `시장 버전과 회원 버전 0을 모두 재생하고 한 쪽만 있는 요청은 거부한다`() {
+        val old = BoundedCommandMapper.toWire(17, BoundedTradingCommand.Admit(token, intent))
+
+        fun revised(vararg bytes: Byte): WireCommand = old.toBuilder().setAdmission(old.admission.toBuilder().mergeFrom(bytes)).build()
+
+        // int64 fields 16 and 17. Presence of member revision zero matters.
+        val wire = revised(0x80.toByte(), 1, 4, 0x88.toByte(), 1, 0)
+        val decoded = BoundedCommandMapper.fromWire(wire)
+        assertEquals(wire, BoundedCommandMapper.toWire(decoded.correlationId, decoded.command))
+        assertFailsWith<AdmissionMessageException> { BoundedCommandMapper.fromWire(revised(0x80.toByte(), 1, 4)) }
+        assertFailsWith<AdmissionMessageException> { BoundedCommandMapper.fromWire(revised(0x88.toByte(), 1, 0)) }
+    }
+
+    @Test
+    fun `정책 변경 재확인과 정책에 따른 최종 거절을 구분한다`() {
+        val retry = BoundedTradingReply(17, "POLICY_CHANGED", 88)
+        assertEquals(retry, codec.decodeResponse(codec.encode(retry)))
+        for (reason in listOf(OrderAdmissionResult.Reason.MARKET_CLOSED, OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)) {
+            val receipt = AdmissionReceipt(AdmissionCode.REJECTED, reason = reason)
+            val rejection = BoundedTradingReply(17, "REJECTED", 88, receipt)
+            assertEquals(rejection, codec.decodeResponse(codec.encode(rejection)))
+        }
+    }
+
+    @Test
     fun `body 매핑과 공개 v3 wrapper는 같은 원본과 golden 바이트를 유지한다`() {
         val progress = codec.encode(17, BoundedTradingCommand.Progress)
         assertContentEquals(byteArrayOf(5, 0, 20, 0, 87, 0, 3, 0, 8, 17, 0x80.toByte(), 1, 1), progress)

@@ -183,6 +183,8 @@ internal object BoundedCommandMapper {
                 intent.quantity?.let { quantity = it.value }
                 intent.quoteBudget?.let { quoteBudget = it.value }
                 intent.expiresAtEpochMillis?.let { expiresAtEpochMillis = it }
+                intent.expectedMarketRevision?.let { expectedMarketRevision = it }
+                intent.expectedMemberRevision?.let { expectedMemberRevision = it }
                 if (command.allowLimitIoc) allowLimitIoc = true
                 if (command.allowLimitFok) allowLimitFok = true
             }.build()
@@ -217,6 +219,8 @@ internal object BoundedCommandMapper {
                 if (message.hasQuantity()) Quantity(message.quantity) else null,
                 if (message.hasQuoteBudget()) Amount(message.quoteBudget) else null,
                 if (message.hasExpiresAtEpochMillis()) message.expiresAtEpochMillis else null,
+                if (message.hasExpectedMarketRevision()) message.expectedMarketRevision else null,
+                if (message.hasExpectedMemberRevision()) message.expectedMemberRevision else null,
             ),
             allowLimitIoc = message.allowLimitIoc,
             allowLimitFok = message.allowLimitFok,

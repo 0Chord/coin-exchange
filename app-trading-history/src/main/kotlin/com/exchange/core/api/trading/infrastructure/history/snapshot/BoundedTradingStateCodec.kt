@@ -19,6 +19,7 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
@@ -32,7 +33,7 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.time.Instant
 
-/** 지정가부터 만료 주문까지 스냅샷 형식 2~5를 읽고, 상태 복원에 필요한 가장 낮은 버전으로 쓴다. */
+/** 지정가부터 만료 주문까지 스냅샷 형식 2~6을 읽고, 상태 복원에 필요한 가장 낮은 버전으로 쓴다. */
 class BoundedTradingStateCodec {
     private val reservations = TradingHistoryCodec(64 * 1024)
 
@@ -47,13 +48,15 @@ class BoundedTradingStateCodec {
     ) {
         require(position >= 0)
         val version = snapshotVersion(state)
+        if (version >= POLICY_VERSION) SnapshotTerms(state).verify()
         val digest = MessageDigest.getInstance("SHA-256")
-        val checked = DigestOutputStream(target, digest)
+        val checked = DigestOutputStream(SnapshotLimitOutput(target, MAX_SNAPSHOT_BYTES, "bounded"), digest)
         val out = SnapshotOutput(checked)
         out.writeInt(MAGIC)
         out.writeInt(version)
         out.writeLong(position)
         out.blob(encodeManifest(state.manifest))
+        state.policySnapshot?.let { out.blob(PolicyCodec.encodeSnapshot(it), PolicyCodec.MAX_SNAPSHOT_BYTES) }
         out.text(state.lifecycle.name)
         out.writeLong(state.lastAdmissionSequence)
         out.writeLong(state.lastPreparationSequence)
@@ -75,6 +78,13 @@ class BoundedTradingStateCodec {
     }
 
     private fun snapshotVersion(state: TradingRecoveryState): Int {
+        if (state.policySnapshot != null) return POLICY_VERSION
+        require(state.liveOrders.none { it.appliedContext != null }) { "live order terms without policy snapshot" }
+        require(
+            state.inbox.channels.none { channel ->
+                channel.entries.any { it.intent.expectedMarketRevision != null || it.receipt.stamp != null || it.appliedContext != null }
+            },
+        ) { "request terms without policy snapshot" }
         val hasMarketOrders =
             state.liveOrders.any { it.order.orderType == OrderType.MARKET } ||
                 state.inbox.channels.any { channel -> channel.entries.any { it.intent.orderType == OrderType.MARKET } }
@@ -130,6 +140,7 @@ class BoundedTradingStateCodec {
             SnapshotOrderCodec.writeOrder(out, o.order)
             out.blob(reservations.encodeReservation(o.reservation))
             out.text(o.phase.name)
+            if (state.policySnapshot != null) SnapshotOrderCodec.writeAppliedContext(out, o.appliedContext)
         }
         out.rows(state.markets) { m ->
             out.text(m.marketId.value)
@@ -167,10 +178,12 @@ class BoundedTradingStateCodec {
         val input = SnapshotInput(checked, "bounded")
         require(input.readInt() == MAGIC) { "unsupported bounded snapshot" }
         val version = input.readInt()
-        require(version in 2..5) { "unsupported bounded snapshot" }
+        require(version in 2..POLICY_VERSION) { "unsupported bounded snapshot" }
         require(input.readLong() == expectedPosition) { "snapshot framework position differs" }
         val manifest = decodeManifest(input.blob(MAX_MANIFEST_BYTES))
         require(manifest == expected) { "snapshot execution manifest differs" }
+        val policy =
+            if (version >= POLICY_VERSION) PolicyCodec.decodeSnapshot(input.blob(PolicyCodec.MAX_SNAPSHOT_BYTES)) else null
         val limits = manifest.limits
         val lifecycle = TradingLifecycle.valueOf(input.text())
         val lastAdmission = input.readLong()
@@ -210,7 +223,8 @@ class BoundedTradingStateCodec {
             lastPreparation,
             preparationBytes,
             incident,
-        )
+            policy,
+        ).also { if (version >= POLICY_VERSION) SnapshotTerms(it).verify() }
     }
 
     private fun readPreparations(
@@ -239,6 +253,7 @@ class BoundedTradingStateCodec {
                 SnapshotOrderCodec.readOrder(input, version),
                 reservations.decodeReservation(input.blob(64 * 1024)),
                 LiveOrderPhase.valueOf(input.text()),
+                SnapshotOrderCodec.readAppliedContext(input, version),
             )
         }
 
@@ -285,6 +300,7 @@ class BoundedTradingStateCodec {
         const val MAX_MANIFEST_BYTES = com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec.MAX_MANIFEST_BYTES
         private const val MAX_SNAPSHOT_BYTES =
             128L * 1024 * 1024
+        internal const val POLICY_VERSION = 6
         private const val MAGIC = 0x42545350
         private const val END = 0x454e4432
     }

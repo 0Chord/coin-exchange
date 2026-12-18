@@ -7,11 +7,13 @@ internal class SnapshotInput(
     stream: InputStream,
     private val role: String,
 ) : DataInputStream(stream) {
-    fun nullableLong(): Long? {
-        val presence = readUnsignedByte()
-        require(presence in 0..1) { "invalid optional number presence" }
-        return if (presence == 1) readLong() else null
+    fun presence(): Boolean {
+        val tag = readUnsignedByte()
+        require(tag in 0..1) { "invalid optional field presence" }
+        return tag == 1
     }
+
+    fun nullableLong(): Long? = if (presence()) readLong() else null
 
     inline fun <reified E : Enum<E>> enum(): E =
         enumValues<E>().getOrNull(readInt())

@@ -10,9 +10,11 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.AdmissionCode
 import com.exchange.core.trading.request.AdmissionReceipt
 import com.exchange.core.trading.request.topology.ClusterLineage
+import com.google.protobuf.ByteString
 import java.time.Instant
 import com.exchange.core.api.trading.infrastructure.codec.generated.BoundedTradingReply as WireResponse
 
@@ -30,6 +32,7 @@ internal object BoundedResponseMapper {
             r.orderId?.let { a.orderId = AdmissionMessageFormat.text(it.value) }
             r.admissionSequence?.let { a.admissionSequence = it }
             r.marketAdmissionSequence?.let { a.marketSequence = it }
+            r.stamp?.let { a.policyStamp = ByteString.copyFrom(PolicyCodec.encodeStamp(it)) }
             r.reason?.let { a.reason = it.name }
             r.insufficientBalance?.let { v ->
                 a.insufficientBalance =
@@ -111,6 +114,7 @@ internal object BoundedResponseMapper {
                         if (a.hasMarketSequence()) a.marketSequence else null,
                         shortage,
                         if (a.hasReason()) OrderAdmissionResult.Reason.valueOf(a.reason) else null,
+                        if (a.hasPolicyStamp()) PolicyCodec.decodeStamp(a.policyStamp.toByteArray()) else null,
                     )
                 } else {
                     null

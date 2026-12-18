@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
+import com.exchange.core.api.trading.infrastructure.codec.dispatch.PolicyDispatchSizing
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLimitOrderTerminated
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMarketOrderTerminated
@@ -24,9 +25,19 @@ internal class ResultSizingContract(
     fun verify() {
         val dispatch = maximum(SplitDispatch.getDefaultInstance())
         verifyDispatch(dispatch)
+        if (inputContractVersion == 2) verifyPolicyDispatch(dispatch as SplitDispatch)
         verifyEvents()
         val effect = maximum(SplitMatchingEffect.getDefaultInstance())
         check(effect.serializedSize - dispatch.serializedSize + 4 - 20 <= 32)
+        if (inputContractVersion == 2) {
+            val shared =
+                (effect as SplitMatchingEffect)
+                    .toBuilder()
+                    .clearOrigin()
+                    .setInputOrigin(true)
+                    .build()
+            check(shared.serializedSize <= effect.serializedSize)
+        }
         verifyEnvelope()
     }
 
@@ -39,6 +50,12 @@ internal class ResultSizingContract(
             check(stringFieldCount(dispatch.descriptorForType) == 13)
             check(dispatch.serializedSize - 12 * 256 - (293 + 96 + 72) <= 256)
         }
+    }
+
+    /** 동적 원본에서는 기존 마켓 필드가 사라지고 정책 원문과 등급 문자열은 논리 비용에 별도로 포함된다. */
+    private fun verifyPolicyDispatch(legacy: SplitDispatch) {
+        val dynamic = PolicyDispatchSizing.maximum(legacy)
+        check(dynamic.serializedSize - PolicyDispatchSizing.chargedBytes - 9 * 256 - (293 + 96 + 72) <= 256)
     }
 
     private fun verifyEvents() {
@@ -86,13 +103,16 @@ internal class ResultSizingContract(
         check(stream.serializedSize + 4 + 9 * 11 + 4 + 4 + 11 + HEADER_BYTES <= 1_024)
     }
 
-    private fun included(field: FieldDescriptor): Boolean =
-        inputContractVersion == 2 ||
+    private fun included(field: FieldDescriptor): Boolean {
+        if (PolicyDispatchSizing.isDynamic(field)) return false
+        if (field.containingType == SplitMatchingEffect.getDescriptor() && field.name == "input_origin") return false
+        return inputContractVersion == 2 ||
             when (field.containingType) {
                 SplitDispatch.getDescriptor() -> field.number < 9
                 SplitOrderInput.getDescriptor() -> field.number < 10
                 else -> true
             }
+    }
 
     private fun maximum(message: Message): Message {
         val builder = message.toBuilder()

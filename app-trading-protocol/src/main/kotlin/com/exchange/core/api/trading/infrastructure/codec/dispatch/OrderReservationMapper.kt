@@ -27,7 +27,9 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.google.protobuf.ByteString
 import com.exchange.core.api.trading.infrastructure.codec.generated.FeeTier as WireFeeTier
 import com.exchange.core.api.trading.infrastructure.codec.generated.OrderType as WireOrderType
 import com.exchange.core.api.trading.infrastructure.codec.generated.ProductType as WireProductType
@@ -111,17 +113,31 @@ internal class OrderReservationMapper(
         SplitFeePolicy
             .newBuilder()
             .setProductType(WireProductType.valueOf(value.productType.name))
-            .setFeeTier(WireFeeTier.valueOf(value.feeTier.name))
-            .setScheduleVersion(value.scheduleVersion)
+            .apply {
+                if (value.feeTier in FeeTier.entries) {
+                    feeTier = WireFeeTier.valueOf(value.feeTier.name)
+                } else {
+                    require(inputContractVersion == 2)
+                    tierId = OrderWireChecks.text(value.feeTier.name)
+                }
+            }.setScheduleVersion(value.scheduleVersion)
             .setMakerPpm(value.feeRates.makerFeeRate.partsPerMillion)
             .setTakerPpm(value.feeRates.takerFeeRate.partsPerMillion)
             .build()
 
     private fun fee(wire: SplitFeePolicy): TradingFeePolicySnapshot {
-        OrderWireChecks.complete(wire)
+        OrderWireChecks.complete(wire, setOf("fee_tier", "tier_id"))
+        require(wire.hasFeeTier() != wire.hasTierId())
+        val tier =
+            if (wire.hasTierId()) {
+                require(inputContractVersion == 2)
+                FeeTier.of(wire.tierId).also { require(it !in FeeTier.entries) }
+            } else {
+                FeeTier.valueOf(wire.feeTier.name)
+            }
         return TradingFeePolicySnapshot(
             FeeProductType.valueOf(wire.productType.name),
-            FeeTier.valueOf(wire.feeTier.name),
+            tier,
             wire.scheduleVersion,
             MakerTakerFeeRates(FeeRate(wire.makerPpm), FeeRate(wire.takerPpm)),
         )
@@ -130,6 +146,13 @@ internal class OrderReservationMapper(
     fun context(value: TradingMarketContext): SplitMarketContext {
         require(value.ordinal >= 0)
         val market = value.market
+        if (value.stamp != null) {
+            require(inputContractVersion == 2)
+            val bytes = PolicyCodec.encodeContext(value)
+            require(bytes.size in 1..PolicyCodec.MAX_CONTEXT_BYTES)
+            return SplitMarketContext.newBuilder().setPolicyContext(ByteString.copyFrom(bytes)).build()
+        }
+        require(market.rules == null && market.entryStep == market.quantityStep && value.feePolicySnapshot.feeTier in FeeTier.entries)
         return SplitMarketContext
             .newBuilder()
             .setMarketId(OrderWireChecks.text(market.marketId.value))
@@ -147,6 +170,12 @@ internal class OrderReservationMapper(
     }
 
     fun context(wire: SplitMarketContext): TradingMarketContext {
+        if (wire.hasPolicyContext()) {
+            require(inputContractVersion == 2 && wire.allFields.size == 1) { "ambiguous policy context" }
+            require(wire.policyContext.size() in 1..PolicyCodec.MAX_CONTEXT_BYTES)
+            return PolicyCodec.decodeContext(wire.policyContext.toByteArray()).also { require(it.stamp != null) }
+        }
+        require(!wire.feePolicy.hasTierId())
         require(
             wire.hasMarketId() && wire.hasBaseAssetId() && wire.hasQuoteAssetId() && wire.hasBaseAssetScale() &&
                 wire.hasPriceTick() && wire.hasQuantityStep() && wire.hasFeePolicy() && wire.hasOrdinal(),

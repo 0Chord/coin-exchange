@@ -19,7 +19,13 @@ message SplitDeliveryCommand {
     SplitCancelCommand cancel = 15;
     SplitDispatchBatch apply_batch = 16;
     SplitMarketActivation activate_markets = 17;
+    SplitPolicyCommand apply_policy = 18;
   }
+}
+
+message SplitPolicyCommand {
+  optional bytes frame = 1;
+  optional bytes signature = 2;
 }
 
 message SplitMarketActivation {
@@ -45,6 +51,7 @@ message SplitDeliveryReply {
   optional SplitCancelReceipt cancellation = 11;
   repeated SplitMarketSettlementProgress settlement_progress = 12;
   optional string prepared_activation_sha256 = 13;
+  optional bytes policy = 14;
 }
 
 message SplitMarketSettlementProgress {
@@ -156,6 +163,7 @@ message SplitFeePolicy {
   optional int64 schedule_version = 3;
   optional int64 maker_ppm = 4;
   optional int64 taker_ppm = 5;
+  optional string tier_id = 6;
 }
 
 message SplitMarketContext {
@@ -169,6 +177,8 @@ message SplitMarketContext {
   optional int32 ordinal = 8;
   optional int32 market_order_protection_bps = 9;
   optional int32 order_policy_code = 10;
+  // Exclusive with all legacy fields. Carries the versioned terms fixed at admission.
+  optional bytes policy_context = 11;
 }
 
 enum SplitReservationStatus {

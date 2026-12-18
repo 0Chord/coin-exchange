@@ -55,6 +55,7 @@ internal object SparseOrderOrigin {
     ): Boolean {
         val order = origin.order
         val sequence = origin.dispatchSequence
+        if (anchor.context.stamp != null) return false
         return origin.inputContractVersion == 2 && !origin.isCancellation && origin.stream == anchor.stream &&
             origin.context == anchor.context && sequence > 0 && origin.admissionSequence == sequence &&
             origin.marketAdmissionSequence == sequence && order.marketId == anchor.stream.marketId &&
@@ -95,6 +96,7 @@ internal object SparseOrderOrigin {
     ): FundsOrderDispatch {
         val stream = anchor.stream
         val context = anchor.context
+        require(context.stamp == null) { "terms bound to one order cannot be shared" }
         val orderId = TradingIdentifiers.order(stream.fundsLineage, sequence)
         val asset = if (side == Side.BUY) context.market.quoteAssetId else context.market.baseAssetId
         val orderType = if (price == null) OrderType.MARKET else OrderType.LIMIT

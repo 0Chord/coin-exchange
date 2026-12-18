@@ -12,6 +12,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultD
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Quantity
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
 import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
@@ -51,7 +52,10 @@ internal class ResultMapper(
         }
         value.expiredAtEpochMillis?.let { builder.expiredAtEpochMillis = it }
         value.events.forEach { builder.addEvents(events.toWire(it)) }
-        value.effects.forEach { builder.addEffects(effect(it)) }
+        val shared = sharedOrigin(value.input, value.outcome)
+        value.effects.forEachIndexed { index, item ->
+            builder.addEffects(effect(item, index == 0 && shared != null && item.origin == shared))
+        }
         return builder.build()
     }
 
@@ -67,17 +71,20 @@ internal class ResultMapper(
                 wire.reason == SplitNotExecutedReason.SPLIT_EXPIRED_AT_MATCHING -> MatchingNotExecutedReason.EXPIRED
                 else -> MatchingNotExecutedReason.valueOf(wire.reason.name.removePrefix("SPLIT_"))
             }
+        val input = fields.dispatch(wire.input)
+        val outcome = MatchingOutcome.valueOf(wire.outcome.name.removePrefix("SPLIT_"))
+        val shared = sharedOrigin(input, outcome)
         val result =
             MatchingResultEnvelope(
                 stream(wire.stream),
                 wire.resultSequence,
-                fields.dispatch(wire.input),
-                MatchingOutcome.valueOf(wire.outcome.name.removePrefix("SPLIT_")),
+                input,
+                outcome,
                 reason,
                 wire.engineSequenceBefore,
                 wire.engineSequenceAfter,
                 wire.eventsList.map(events::fromWire),
-                wire.effectsList.map(::effect),
+                wire.effectsList.mapIndexed { index, item -> effect(item, if (index == 0) shared else null) },
                 expiredAtEpochMillis = if (wire.hasExpiredAtEpochMillis()) wire.expiredAtEpochMillis else null,
             )
         contract.requireResult(result)
@@ -129,12 +136,23 @@ internal class ResultMapper(
         }
     }
 
-    private fun effect(value: MatchingOrderEffect): SplitMatchingEffect =
+    private fun sharedOrigin(
+        input: FundsOrderDispatch,
+        outcome: MatchingOutcome,
+    ): FundsOrderDispatch? =
+        input.takeIf {
+            inputContractVersion == 2 && it.context.stamp != null && !it.isCancellation &&
+                (outcome == MatchingOutcome.MATCHED || outcome == MatchingOutcome.NOT_EXECUTED)
+        }
+
+    private fun effect(
+        value: MatchingOrderEffect,
+        shareInput: Boolean,
+    ): SplitMatchingEffect =
         SplitMatchingEffect
             .newBuilder()
-            .setOrigin(
-                fields.dispatch(value.origin),
-            ).apply {
+            .apply {
+                if (shareInput) inputOrigin = true else origin = fields.dispatch(value.origin)
                 value.beforeQuantity?.let { beforeQuantity = it.value }
                 value.afterQuantity?.let { afterQuantity = it.value }
             }.setDisposition(
@@ -177,10 +195,21 @@ internal class ResultMapper(
                 },
             ).build()
 
-    private fun effect(wire: SplitMatchingEffect): MatchingOrderEffect {
-        require(wire.hasOrigin() && wire.hasDisposition()) { "missing result SplitMatchingEffect field" }
+    private fun effect(
+        wire: SplitMatchingEffect,
+        shared: FundsOrderDispatch?,
+    ): MatchingOrderEffect {
+        require(wire.hasDisposition() && (wire.hasOrigin() || wire.hasInputOrigin())) { "missing result SplitMatchingEffect field" }
+        require(!(wire.hasOrigin() && wire.hasInputOrigin())) { "ambiguous effect origin" }
+        val origin =
+            if (wire.hasInputOrigin()) {
+                require(wire.inputOrigin && shared != null) { "invalid input origin reference" }
+                shared
+            } else {
+                fields.dispatch(wire.origin)
+            }
         return MatchingOrderEffect(
-            fields.dispatch(wire.origin),
+            origin,
             if (wire.hasBeforeQuantity()) Quantity(wire.beforeQuantity) else null,
             if (wire.hasAfterQuantity()) Quantity(wire.afterQuantity) else null,
             when (wire.disposition) {

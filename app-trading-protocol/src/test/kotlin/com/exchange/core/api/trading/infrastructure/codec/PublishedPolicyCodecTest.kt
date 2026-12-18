@@ -1,0 +1,278 @@
+package com.exchange.core.api.trading.infrastructure.codec
+
+import com.exchange.core.api.trading.infrastructure.codec.dispatch.DispatchMapper
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingOutcome
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingResult
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.OrderDeliveryFrame
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.ResultDeliveryFrame
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.common.AssetId
+import com.exchange.core.common.MarketId
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
+import com.exchange.core.common.UserId
+import com.exchange.core.fee.FeeTier
+import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyOrigin
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.PolicyStamp
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PublishedPolicyCodecTest {
+    private val orders = SplitOrderDeliveryCodec(2)
+    private val funds = ClusterLineage(1, 2)
+    private val matching = ClusterLineage(3, 4)
+    private val market = MarketDefinition(MarketId("A-B"), AssetId("A"), AssetId("B"), 0)
+    private val dispatchStream = FundsDispatchStream(funds, matching, market.marketId, 1, 1)
+    private val resultStream = MatchingResultStream(matching, funds, market.marketId, 1, 1)
+    private val quantity = Quantity(4)
+
+    @Test
+    fun `신규 승인 결과는 발행된 주문 원문을 한 번만 보내고 상대 주문의 원문을 보존한다`() {
+        val command = SplitResultDeliveryCommand.Apply(trade(1))
+        val codec = SplitResultDeliveryCodec(2)
+        val encoded = codec.encode(1, command)
+        val result = extract(encoded)
+        val taker = result.getEffects(0)
+        assertTrue(taker.hasInputOrigin() && taker.inputOrigin && !taker.hasOrigin())
+        assertTrue(result.getEffects(1).hasOrigin() && !result.getEffects(1).hasInputOrigin())
+        val old = result.toBuilder().setEffects(0, taker.toBuilder().clearInputOrigin().setOrigin(result.input))
+        val expanded = frame(old)
+        assertTrue(expanded.size > encoded.size + result.input.serializedSize - 2)
+        assertEquals(command, codec.decode(encoded).command)
+        assertEquals(command, codec.decode(expanded).command)
+    }
+
+    @Test
+    fun `중복 또는 빈 주문 참조와 상대 주문의 원문 대체는 거절한다`() {
+        val codec = SplitResultDeliveryCodec(2)
+        val result = extract(codec.encode(1, SplitResultDeliveryCommand.Apply(trade(1))))
+        val first = result.getEffects(0)
+        val second = result.getEffects(1)
+        val legacy = extract(codec.encode(1, SplitResultDeliveryCommand.Apply(trade(2, 0))))
+        assertTrue(legacy.effectsList.all { it.hasOrigin() && !it.hasInputOrigin() })
+        val damaged =
+            listOf(
+                result.toBuilder().setEffects(0, first.toBuilder().setOrigin(result.input)),
+                result.toBuilder().setEffects(0, first.toBuilder().clearInputOrigin()),
+                result.toBuilder().setEffects(0, first.toBuilder().setInputOrigin(false)),
+                result.toBuilder().setEffects(1, second.toBuilder().clearOrigin().setInputOrigin(true)),
+                result.toBuilder().setEffects(1, second.toBuilder().setOrigin(result.input)),
+                result.toBuilder().setEffects(0, first.toBuilder().clearInputOrigin().setOrigin(second.origin)),
+                result.toBuilder().setOutcome(SplitMatchingOutcome.SPLIT_EXPIRED),
+                result.toBuilder().setOutcome(SplitMatchingOutcome.SPLIT_CANCELLED),
+                legacy.toBuilder().setEffects(
+                    0,
+                    legacy
+                        .getEffects(0)
+                        .toBuilder()
+                        .clearOrigin()
+                        .setInputOrigin(true),
+                ),
+            )
+        for (wire in damaged) assertFailsWith<AdmissionMessageException> { codec.decode(frame(wire)) }
+    }
+
+    private fun extract(encoded: ByteArray): SplitMatchingResult =
+        SplitResultCommand.parseFrom(encoded.copyOfRange(SplitResultDeliveryCodec.HEADER_BYTES, encoded.size)).apply
+
+    private fun frame(wire: SplitMatchingResult.Builder): ByteArray =
+        ResultDeliveryFrame(2).frame(
+            1,
+            SplitResultCommand
+                .newBuilder()
+                .setCorrelationId(1)
+                .setApply(wire)
+                .build(),
+        )
+
+    @Test
+    fun `압축 입력에서 기존 주문과 다른 등급과 발행본의 원문을 복원하고 비압축 길이를 제한한다`() {
+        val inputs = List(16) { index -> dispatch(index + 1L, Side.SELL, index % 3L) }
+        val batch = SplitOrderDeliveryCommand.ApplyBatch(inputs)
+        val plain = orders.encode(1, batch)
+        val (compressed, count) =
+            assertNotNull(orders.encodeApplyPrefix(1, inputs, 0, inputs.size, plain.size, compressBatch = true, compactLimitBatch = true))
+        assertEquals(inputs.size, count)
+        assertTrue(compressed.size < plain.size)
+        assertEquals(batch, orders.decode(compressed).command)
+        assertEquals(batch, orders.decode(plain).command)
+        val limited = assertNotNull(orders.encodeApplyPrefix(1, inputs, 0, inputs.size, plain.size - 1, compressBatch = true))
+        assertEquals(inputs.lastIndex, limited.second)
+        assertEquals(SplitOrderDeliveryCommand.ApplyBatch(inputs.dropLast(1)), orders.decode(limited.first).command)
+    }
+
+    @Test
+    fun `접수 원본을 바꾸거나 정적 설정과 섞으면 주문을 거부한다`() {
+        val mapper = DispatchMapper(2)
+        val first = dispatch(1, Side.BUY, 2)
+        val second = dispatch(2, Side.BUY, 2)
+        val wire = mapper.dispatch(first)
+        assertEquals("PARTNER_2", wire.reservation.feePolicy.tierId)
+        assertFailsWith<IllegalArgumentException> { mapper.dispatch(first.copy(context = second.context)) }
+        assertFailsWith<IllegalArgumentException> { mapper.dispatch(first.copy(context = first.context.copy(stamp = null))) }
+        val forged =
+            listOf(
+                mapper.dispatch(second).context,
+                wire.context
+                    .toBuilder()
+                    .setPriceTick(1)
+                    .build(),
+                wire.context
+                    .toBuilder()
+                    .setPolicyContext(wire.context.policyContext.substring(1))
+                    .build(),
+            )
+        for (context in forged) {
+            val body =
+                SplitDeliveryCommand
+                    .newBuilder()
+                    .setCorrelationId(1)
+                    .setApply(wire.toBuilder().setContext(context))
+                    .build()
+            assertFailsWith<AdmissionMessageException> { orders.decode(OrderDeliveryFrame(2).frame(1, body)) }
+        }
+    }
+
+    @Test
+    fun `호가표와 등급이 다른 양쪽 체결 원본을 일반과 LZ4 결과 배치에 보존한다`() {
+        val results = List(32) { index -> trade(index.toLong() + 1) }
+        val codec = SplitResultDeliveryCodec(2, batchCompressionEnabled = true)
+        val batch = SplitResultDeliveryCommand.ApplyBatch(results)
+        assertNull(codec.tryEncodeCompactBatch(1, results, 32_768, allowCompactGtc32 = true))
+        val plain = SplitResultDeliveryCodec(2).encode(1, batch)
+        val compressed = codec.encode(1, batch)
+        assertTrue(compressed.size < plain.size)
+        assertEquals(batch, codec.decode(plain).command)
+        assertEquals(batch, codec.decode(compressed).command)
+        val single = results.first()
+        val encoded = codec.encode(1, SplitResultDeliveryCommand.Apply(single))
+        assertTrue(encoded.size <= SplitResultDeliveryCodec.maximumResultFrameBytes(single.canonicalBytes, 1, 2))
+    }
+
+    @Test
+    fun `최대 호가표와 긴 등급은 입력과 매칭 결과의 원본별 전송 예산에 포함한다`() {
+        val result = trade(1)
+        val taker = largest(result.input)
+        val maker = largest(result.effects[1].origin)
+        val effects = listOf(taker, maker).map { MatchingOrderEffect(it, quantity, Quantity.ZERO, MatchingOrderDisposition.TERMINAL) }
+        val expanded =
+            MatchingResultEnvelope(resultStream, 33, taker, result.outcome, null, 32, 33, result.events, effects)
+        val inputBytes = orders.encode(1, SplitOrderDeliveryCommand.Apply(taker))
+        assertTrue(inputBytes.size <= SplitOrderDeliveryCodec.maximumDispatchFrameBytes(2))
+        val codec = SplitResultDeliveryCodec(2)
+        val expected = SplitResultDeliveryCommand.Apply(expanded)
+        val bytes = codec.encode(1, expected)
+        assertEquals(expected, codec.decode(bytes).command)
+        assertTrue(bytes.size <= SplitResultDeliveryCodec.maximumResultFrameBytes(expanded.canonicalBytes, 1, 2))
+        val delta = expanded.canonicalBytes - result.canonicalBytes
+        val takerBytes = PolicyCodec.encodeContext(taker.context).size - PolicyCodec.encodeContext(result.input.context).size
+        val makerBytes = PolicyCodec.encodeContext(maker.context).size - PolicyCodec.encodeContext(result.effects[1].origin.context).size
+        assertTrue(delta >= 2L * takerBytes + makerBytes)
+    }
+
+    private fun largest(input: FundsOrderDispatch): FundsOrderDispatch {
+        val context = input.context
+        val tier = FeeTier.of("A".repeat(64))
+        val fees = context.feePolicySnapshot.copy(feeTier = tier)
+        val stamp = requireNotNull(context.stamp).copy(tierId = tier.name, scheduleId = "S".repeat(64))
+        val tick = context.market.priceTick
+        val rules = OrderRules(List(32) { PriceTickBand((it + 1L) * tick, tick) }, 1, 1_000_000)
+        val updated = context.copy(market = context.market.copy(rules = rules), feePolicySnapshot = fees, stamp = stamp)
+        val bound = PolicyOrigin.bind(updated, input.order, funds, input.admissionSequence, input.marketAdmissionSequence)
+        return input.copy(context = bound, reservation = input.reservation.copy(feePolicySnapshot = fees))
+    }
+
+    private fun dispatch(
+        sequence: Long,
+        side: Side,
+        version: Long,
+    ): FundsOrderDispatch {
+        val id = TradingIdentifiers.order(funds, sequence)
+        val user = UserId("user-$sequence")
+        val price = if (version == 2L) Price(110) else Price(101)
+        val order = OrderAdmissionInput(market.marketId, id, user, side, OrderType.LIMIT, TimeInForce.GTC, price, quantity)
+        val context = context(order, version, sequence)
+        val reservation =
+            OrderReservationCalculator(TradingFeeReserveCalculator())
+                .open(context.market, id, user, side, price, quantity, context.feePolicySnapshot)
+        return FundsOrderDispatch(dispatchStream, sequence, sequence, sequence, order, reservation, context, inputContractVersion = 2)
+    }
+
+    private fun context(
+        order: OrderAdmissionInput,
+        version: Long,
+        sequence: Long,
+    ): TradingMarketContext {
+        val fees = admissionCommand().feePolicySnapshot
+        if (version == 0L) return TradingMarketContext(market, fees, 0)
+        val tier = FeeTier.of("PARTNER_$version")
+        val tick = if (version == 1L) 1L else 10L
+        val rules = OrderRules(listOf(PriceTickBand(tick, tick), PriceTickBand(1_000, 100)), 1, 1_000_000)
+        val published = market.copy(priceTick = tick, rules = rules, entryStep = 2)
+        val stamp = PolicyStamp(1, version, version, version, tier.name, true, "SPOT", "a".repeat(64), "b".repeat(64), "0".repeat(64))
+        val context = TradingMarketContext(published, fees.copy(feeTier = tier, scheduleVersion = version), 0, stamp)
+        return PolicyOrigin.bind(context, order, funds, sequence, sequence)
+    }
+
+    private fun trade(
+        index: Long,
+        takerVersion: Long = 2,
+    ): MatchingResultEnvelope {
+        val maker = dispatch(index, Side.SELL, index % 2)
+        val taker = dispatch(index + 32, Side.BUY, takerVersion)
+        val trade =
+            TradeExecuted(
+                market.marketId,
+                index + 32,
+                maker.order.orderId,
+                taker.order.orderId,
+                maker.order.userId,
+                taker.order.userId,
+                Side.BUY,
+                requireNotNull(maker.order.price),
+                quantity,
+            )
+        val effects = listOf(taker, maker).map { MatchingOrderEffect(it, quantity, Quantity.ZERO, MatchingOrderDisposition.TERMINAL) }
+        return MatchingResultEnvelope(
+            resultStream,
+            index + 32,
+            taker,
+            MatchingOutcome.MATCHED,
+            null,
+            index + 31,
+            index + 32,
+            listOf(trade),
+            effects,
+        )
+    }
+}

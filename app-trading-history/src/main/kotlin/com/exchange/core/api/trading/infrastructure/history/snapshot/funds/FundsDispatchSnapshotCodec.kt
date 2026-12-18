@@ -84,7 +84,7 @@ internal class FundsDispatchSnapshotCodec(
             )
             output.writeInt(saved.outstanding.size)
             for (entry in saved.outstanding) {
-                require(entry.stream == saved.stream && entry.context == context) { "funds snapshot envelope configuration differs" }
+                require(entry.stream == saved.stream && context.accepts(entry.context)) { "funds snapshot envelope configuration differs" }
                 if (configuration.inputContractVersion == 2) {
                     results.writeDispatch(output, entry, 2)
                 } else {

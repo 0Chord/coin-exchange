@@ -17,6 +17,7 @@ import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
 import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
 import com.exchange.core.trading.funding.state.FundsResultLimits
 import com.exchange.core.trading.history.query.QueryFactsRecovery
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
@@ -75,11 +76,12 @@ class FundsRoleSnapshotCodec {
                 ledger != null -> FUNDS_LEDGER_VERSION
                 else -> snapshotVersion(saved.configuration)
             }
-        val maximum = snapshotLimit(saved.configuration, resultState.limits, ledger != null)
+        val hasPolicy = saved.financial.policySnapshot != null
+        val maximum = snapshotLimit(saved.configuration, resultState.limits, ledger != null, hasPolicy)
         val checked = DigestOutputStream(SnapshotLimitOutput(target, maximum, "funds"), digest)
         val output = SnapshotOutput(checked)
         output.writeInt(MAGIC)
-        output.writeInt(version)
+        output.writeInt(if (hasPolicy) version or POLICY_FLAG else version)
         output.writeLong(position)
         output.blob(configuration, MAX_CONFIGURATION_BYTES)
         output.blob(base, MAX_SNAPSHOT_BYTES.toInt())
@@ -126,7 +128,9 @@ class FundsRoleSnapshotCodec {
         val checked = DigestInputStream(limited, digest)
         val input = SnapshotInput(checked, "funds")
         require(input.readInt() == MAGIC) { "unsupported funds snapshot" }
-        val version = input.readInt()
+        val encodedVersion = input.readInt()
+        val hasPolicy = encodedVersion and POLICY_FLAG != 0
+        val version = encodedVersion and POLICY_FLAG.inv()
         val hasLedger = version == FUNDS_LEDGER_VERSION || version == GTD_LEDGER_VERSION
         val hasExpiryProgress = version == GTD_VERSION || version == GTD_LEDGER_VERSION
         val legacyCompatible = version == LEGACY_VERSION && expected.queryRetention == null && expected.inputContractVersion == 1
@@ -135,12 +139,13 @@ class FundsRoleSnapshotCodec {
             version == snapshotVersion(expected) || legacyCompatible || supportedLedger || version == GTD_VERSION,
         ) { "unsupported funds snapshot" }
         require(!hasExpiryProgress || expected.inputContractVersion == 2) { "GTD snapshot requires split input contract 2" }
-        limited.restrictTo(snapshotLimit(expected, expectedResultLimits, hasLedger))
+        limited.restrictTo(snapshotLimit(expected, expectedResultLimits, hasLedger, hasPolicy))
         require(input.readLong() == expectedPosition) { "funds snapshot framework position differs" }
         require(input.blob(MAX_CONFIGURATION_BYTES).contentEquals(configurationBytes(expected))) {
             "funds snapshot configuration differs"
         }
-        val saved = financial.read(ByteArrayInputStream(input.blob(MAX_SNAPSHOT_BYTES.toInt())), expected.manifest, expectedPosition)
+        val saved = financial.read(ByteArrayInputStream(input.blob(limited.remaining.toInt())), expected.manifest, expectedPosition)
+        require(hasPolicy == (saved.policySnapshot != null)) { "funds policy section differs" }
         require(saved.matching.markets.isEmpty()) { "funds snapshot must not contain a matching checkpoint" }
         require(saved.lifecycle != TradingLifecycle.UNINITIALIZED) { "funds snapshot is not initialized" }
         val totals = readAssetTotals(input, expected)
@@ -270,9 +275,14 @@ class FundsRoleSnapshotCodec {
         configuration: FundsDispatchConfiguration,
         limits: FundsResultLimits,
         hasLedger: Boolean,
+        hasPolicy: Boolean,
     ): Long {
-        val base = limits.snapshotByteUpperBound(configuration)
-        val maximum = if (hasLedger) Math.addExact(base, FundsLedgerRecovery.SNAPSHOT_BYTES) else base
+        var maximum = limits.snapshotByteUpperBound(configuration)
+        if (hasLedger) maximum = Math.addExact(maximum, FundsLedgerRecovery.SNAPSHOT_BYTES)
+        if (hasPolicy) {
+            require(configuration.inputContractVersion == 2)
+            maximum = Math.addExact(maximum, PolicyCodec.MAX_SNAPSHOT_BYTES.toLong() + Int.SIZE_BYTES)
+        }
         require(maximum in 1..MAX_SNAPSHOT_BYTES)
         return maximum
     }
@@ -286,6 +296,7 @@ class FundsRoleSnapshotCodec {
         }
 
     companion object {
+        private const val POLICY_FLAG = 0x100
         private const val MAGIC = 0x46525350
         private const val VERSION = 2
         private const val LEGACY_VERSION = 1

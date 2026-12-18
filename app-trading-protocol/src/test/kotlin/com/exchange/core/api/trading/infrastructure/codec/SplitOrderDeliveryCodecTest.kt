@@ -972,7 +972,7 @@ class SplitOrderDeliveryCodecTest {
                 "SplitDispatch" to setOf("input_kind", "cancellation"),
                 "SplitDispatchStream" to emptySet(),
                 "SplitOrderInput" to setOf("price", "quantity", "quote_budget", "expires_at_epoch_millis"),
-                "SplitMarketContext" to setOf("market_order_protection_bps", "order_policy_code"),
+                "SplitMarketContext" to setOf("market_order_protection_bps", "order_policy_code", "policy_context"),
                 "SplitReservation" to
                     setOf("released_amount", "limit_price", "initial_quantity", "remaining_quantity", "order_type", "quote_budget"),
                 "SplitLineage" to emptySet(),

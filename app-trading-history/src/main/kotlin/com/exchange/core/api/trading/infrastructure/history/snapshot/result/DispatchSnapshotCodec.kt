@@ -13,6 +13,8 @@ import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
@@ -29,9 +31,24 @@ internal class DispatchSnapshotCodec {
     ) {
         require(version in 1..2 && value.inputContractVersion == version) { "matching input contract differs" }
         require(version == 2 || !value.isCancellation) { "legacy input cannot contain a cancellation" }
+        val context = value.context
+        if (context.stamp == null) {
+            require(context.market.rules == null && context.market.entryStep == context.market.quantityStep)
+        } else {
+            require(version == 2 && value.reservation.feePolicySnapshot == context.feePolicySnapshot)
+            PolicyOrigin.requireBound(
+                context,
+                value.order,
+                value.stream.fundsLineage,
+                value.admissionSequence,
+                value.marketAdmissionSequence,
+            )
+        }
         if (version == 2) {
             output.writeInt(version)
-            output.writeInt(if (value.isCancellation) CANCEL_INPUT else NEW_INPUT)
+            val kind = if (value.isCancellation) CANCEL_INPUT else NEW_INPUT
+            output.writeInt(if (context.stamp == null) kind else kind or POLICY_FLAG)
+            if (context.stamp != null) output.blob(PolicyCodec.encodeContext(context), PolicyCodec.MAX_CONTEXT_BYTES)
         }
         output.text(value.stream.marketId.value)
         output.writeLong(value.dispatchSequence)
@@ -78,11 +95,22 @@ internal class DispatchSnapshotCodec {
         val kind =
             if (version == 2) {
                 require(input.readInt() == version) { "matching input version differs" }
-                input.readInt().also { require(it == NEW_INPUT || it == CANCEL_INPUT) { "invalid matching input kind" } }
+                input.readInt()
             } else {
                 NEW_INPUT
             }
+        val inputKind = kind and POLICY_FLAG.inv()
+        require(inputKind == NEW_INPUT || inputKind == CANCEL_INPUT) { "invalid matching input kind" }
+        val applied =
+            if (kind and POLICY_FLAG != 0) {
+                PolicyCodec.decodeContext(input.blob(PolicyCodec.MAX_CONTEXT_BYTES)).also { require(it.stamp != null) }
+            } else {
+                null
+            }
         val market = MarketId(input.text())
+        val static = contextFor(market)
+        val context = applied ?: static
+        require(static.accepts(context)) { "dispatch market differs from configured execution units" }
         val stream = streamFor(market)
         val dispatch = input.readLong()
         val admission = input.readLong()
@@ -117,9 +145,10 @@ internal class DispatchSnapshotCodec {
                 budget,
                 expiresAtEpochMillis = expiresAt,
             )
+        if (applied != null) PolicyOrigin.requireBound(applied, order, stream.fundsLineage, admission, marketAdmission)
         val reservation = reservations.decodeReservation(input.blob(MAX_RESERVATION_BYTES))
         val cancel =
-            if (kind == CANCEL_INPUT) {
+            if (inputKind == CANCEL_INPUT) {
                 FundsCancelDispatch(
                     input.text(),
                     RequestToken(UserId(input.text()), input.readInt(), input.readLong(), input.readLong()),
@@ -129,11 +158,13 @@ internal class DispatchSnapshotCodec {
             } else {
                 null
             }
-        return FundsOrderDispatch(stream, dispatch, admission, marketAdmission, order, reservation, contextFor(market), cancel, version)
+        require(context.feePolicySnapshot == reservation.feePolicySnapshot) { "snapshot dispatch fee terms differ" }
+        return FundsOrderDispatch(stream, dispatch, admission, marketAdmission, order, reservation, context, cancel, version)
     }
 
     companion object {
         const val MAX_RESERVATION_BYTES = 64 * 1_024
+        private const val POLICY_FLAG = 4
         private const val NEW_INPUT = 1
         private const val CANCEL_INPUT = 2
     }

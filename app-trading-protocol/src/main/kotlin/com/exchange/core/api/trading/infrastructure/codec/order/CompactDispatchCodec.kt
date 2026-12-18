@@ -39,6 +39,7 @@ internal class CompactDispatchCodec(
         frameLimit: Int,
     ): Pair<ByteArray, Int>? {
         val anchor = inputs[fromIndex]
+        if (anchor.context.stamp != null) return null
         val market = anchor.order.orderType == OrderType.MARKET
         val limitRequirement =
             if (market) {
@@ -165,7 +166,7 @@ internal class CompactDispatchCodec(
         } else {
             if (order.quoteBudget != null) return null
             val quantity = order.quantity ?: return null
-            if (quantity.value % market.quantityStep != 0L) return null
+            if (quantity.value % market.entryStep != 0L) return null
             amount = Amount(quantity.value)
             asset = market.baseAssetId
         }
@@ -204,6 +205,7 @@ internal class CompactDispatchCodec(
         frame.validate(bytes, prefix.position(), seedLength, COMMAND_KIND)
         val seed = single.decode(bytes, prefix.position(), seedLength)
         val anchor = requireNotNull((seed.command as? SplitOrderDeliveryCommand.Apply)?.input) { "compact dispatch seed is not an Apply" }
+        require(anchor.context.stamp == null) { "terms bound to one order cannot be shared" }
         val eligible = if (market) compactMarketDispatchAmount(anchor, anchor) != null else compactLimitRequirement(anchor) != null
         require(eligible && anchor.dispatchSequence <= Long.MAX_VALUE - (count - 1))
         val rowsOffset = prefix.position() + seedLength
@@ -227,7 +229,7 @@ internal class CompactDispatchCodec(
                 when {
                     !market -> anchor.order.quantity
                     isBuy -> null
-                    else -> Quantity(amount.value).also { anchor.context.market.requireQuantityUnits(it) }
+                    else -> Quantity(amount.value).also { anchor.context.market.requireEntryQuantity(it) }
                 }
             val budget = amount.takeIf { market && isBuy }
             if (budget != null) anchor.context.market.requireInitialBudget(budget)

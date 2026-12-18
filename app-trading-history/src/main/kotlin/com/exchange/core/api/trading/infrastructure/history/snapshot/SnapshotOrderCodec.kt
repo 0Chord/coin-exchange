@@ -12,11 +12,13 @@ import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.AdmissionCode
 import com.exchange.core.trading.request.AdmissionReceipt
 import com.exchange.core.trading.request.CancelCode
 import com.exchange.core.trading.request.CancelReceipt
 import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.topology.TradingMarketContext
 
 internal object SnapshotOrderCodec {
     fun writeOrder(
@@ -70,9 +72,29 @@ internal object SnapshotOrderCodec {
         )
     }
 
+    fun writeAppliedContext(
+        out: SnapshotOutput,
+        context: TradingMarketContext?,
+    ) {
+        out.writeBoolean(context != null)
+        if (context != null) {
+            require(context.stamp != null)
+            out.blob(PolicyCodec.encodeContext(context), PolicyCodec.MAX_CONTEXT_BYTES)
+        }
+    }
+
+    fun readAppliedContext(
+        input: SnapshotInput,
+        version: Int,
+    ): TradingMarketContext? {
+        if (version < BoundedTradingStateCodec.POLICY_VERSION || !input.presence()) return null
+        return PolicyCodec.decodeContext(input.blob(PolicyCodec.MAX_CONTEXT_BYTES)).also { require(it.stamp != null) }
+    }
+
     fun writeIntent(
         o: SnapshotOutput,
         i: OrderIntent,
+        version: Int,
     ) {
         o.text(i.marketId.value)
         o.writeLong(i.expectedConfigurationVersion)
@@ -83,6 +105,10 @@ internal object SnapshotOrderCodec {
         o.writeLong(i.quantity?.value ?: -1L)
         if (i.orderType == OrderType.MARKET) o.nullableLong(i.quoteBudget?.value)
         if (i.timeInForce == TimeInForce.GTD) o.writeLong(requireNotNull(i.expiresAtEpochMillis))
+        if (version >= BoundedTradingStateCodec.POLICY_VERSION) {
+            o.nullableLong(i.expectedMarketRevision)
+            o.nullableLong(i.expectedMemberRevision)
+        }
     }
 
     fun readIntent(
@@ -115,12 +141,15 @@ internal object SnapshotOrderCodec {
             quantity.takeIf { it != -1L }?.let(::Quantity),
             budget,
             expiresAtEpochMillis = expiresAt,
+            expectedMarketRevision = if (version >= BoundedTradingStateCodec.POLICY_VERSION) i.nullableLong() else null,
+            expectedMemberRevision = if (version >= BoundedTradingStateCodec.POLICY_VERSION) i.nullableLong() else null,
         )
     }
 
     fun writeReceipt(
         o: SnapshotOutput,
         r: AdmissionReceipt,
+        version: Int,
     ) {
         o.text(r.code.name)
         o.writeBoolean(r.orderId != null)
@@ -138,9 +167,16 @@ internal object SnapshotOrderCodec {
             o.writeLong(b.required.value)
             o.writeLong(b.shortfall.value)
         }
+        if (version >= BoundedTradingStateCodec.POLICY_VERSION) {
+            o.writeBoolean(r.stamp != null)
+            r.stamp?.let { o.blob(PolicyCodec.encodeStamp(it), PolicyCodec.MAX_STAMP_BYTES) }
+        }
     }
 
-    fun readReceipt(i: SnapshotInput): AdmissionReceipt {
+    fun readReceipt(
+        i: SnapshotInput,
+        version: Int,
+    ): AdmissionReceipt {
         val code = AdmissionCode.valueOf(i.text())
         val order = if (i.readBoolean()) OrderId(i.text()) else null
         val admission = if (i.readBoolean()) i.readLong() else null
@@ -157,7 +193,13 @@ internal object SnapshotOrderCodec {
             } else {
                 null
             }
-        return AdmissionReceipt(code, order, admission, market, shortage, reason)
+        val stamp =
+            if (version >= BoundedTradingStateCodec.POLICY_VERSION && i.presence()) {
+                PolicyCodec.decodeStamp(i.blob(PolicyCodec.MAX_STAMP_BYTES))
+            } else {
+                null
+            }
+        return AdmissionReceipt(code, order, admission, market, shortage, reason, stamp)
     }
 
     fun writeCancelReceipt(

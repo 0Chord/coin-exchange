@@ -22,6 +22,7 @@ import com.exchange.core.trading.request.AdmissionReceipt
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
 import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
@@ -37,6 +38,37 @@ import kotlin.test.assertTrue
 class SharedAdmissionBatchCodecTest {
     private val codec = SplitOrderDeliveryCodec(inputContractVersion = 2, sharedAdmissionRequests = true)
     private val intent = OrderIntent(MarketId("BTC-USDT"), 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1))
+
+    @Test
+    fun `공유 원문의 시장과 회원 기대 버전이 다르면 묶음을 거부한다`() {
+        val initial = intent.copy(expectedMarketRevision = 15, expectedMemberRevision = 0)
+        for (count in listOf(32, 64)) {
+            val commands = admissions(initial, count = count)
+
+            fun encode(batch: List<SplitOrderDeliveryCommand.Control>) =
+                codec.encodeSharedAdmissionBatch(1, batch, 1_344, true, true, allowCompactGtc64 = true)
+            val decoded = assertIs<SplitOrderDeliveryCommand.ControlBatch>(codec.decode(assertNotNull(encode(commands))).command)
+            assertEquals(commands.map { it.command }, decoded.commands.map { it.command })
+            for (different in listOf(intent, initial.copy(expectedMarketRevision = 16), initial.copy(expectedMemberRevision = 1))) {
+                assertNull(encode(commands.dropLast(1) + withIntent(commands.last(), different)))
+            }
+            assertFailsWith<IllegalArgumentException> { SplitOrderDeliveryCodec(1).encode(1, commands.first()) }
+        }
+    }
+
+    @Test
+    fun `회원 등급이 찍힌 승인 영수증은 축약할 수 없고 단건에서 원문을 유지한다`() {
+        val replies = acceptedReplies()
+        val last = replies.last()
+        val control = assertNotNull(last.control)
+        val stamp = PolicyStamp(1, 4, 3, 1, "FREQUENT", true, "SPOT", "a".repeat(64), "b".repeat(64), "c".repeat(64))
+        val receipt = assertNotNull(control.admission).copy(stamp = stamp)
+        val revised = last.copy(control = control.copy(admission = receipt))
+        assertNull(codec.encodeAcceptedReplies(replies.dropLast(1) + revised))
+        val bytes = codec.encodeReply(revised)
+        assertEquals(revised, codec.decodeReply(bytes))
+        assertFailsWith<IllegalArgumentException> { SplitOrderDeliveryCodec(1).encodeReply(revised) }
+    }
 
     @Test
     fun `공통 접수 32건은 개별 correlation과 token을 보존하고 1344 byte 안에 들어간다`() {

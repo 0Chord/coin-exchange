@@ -36,6 +36,9 @@ class AdmissionCommandCodec {
     private var marketDefinitions: List<MarketDefinition> = emptyList()
 
     fun encode(command: AdmissionCommandPayload): ByteArray {
+        require(command.market.rules == null && command.market.entryStep == command.market.quantityStep) {
+            "dynamic order rules require split input contract 2"
+        }
         require(command.order.timeInForce != TimeInForce.FOK && command.order.timeInForce != TimeInForce.GTD) {
             "FOK and GTD require split input contract 2"
         }

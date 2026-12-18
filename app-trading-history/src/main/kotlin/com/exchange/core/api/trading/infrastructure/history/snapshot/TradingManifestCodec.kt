@@ -73,6 +73,9 @@ internal object TradingManifestCodec {
         out.rows(m.markets) { c ->
             out.writeInt(c.ordinal)
             val d = c.market
+            require(c.stamp == null && d.rules == null && d.entryStep == d.quantityStep && c.feePolicySnapshot.feeTier in FeeTier.entries) {
+                "dynamic terms cannot be stored in the execution manifest"
+            }
             out.text(d.marketId.value)
             out.text(d.baseAssetId.value)
             out.text(d.quoteAssetId.value)

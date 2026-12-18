@@ -145,6 +145,8 @@ message SplitMatchingEffect {
   optional int64 before_quantity = 2;
   optional int64 after_quantity = 3;
   optional SplitOrderDisposition disposition = 4;
+  // Only a V2 stamped submission's first effect may reuse this result's exact input.
+  optional bool input_origin = 5;
 }
 
 message SplitOrderCancelled {

@@ -128,10 +128,38 @@ internal class OrderDeliveryFrame(
                 val field = requireNotNull(type.findFieldByNumber(WireFormat.getTagFieldNumber(tag))) { "unknown split field" }
                 val newer =
                     when (type.name) {
-                        "SplitDeliveryCommand" -> field.name == "cancel" || field.name == "apply_batch"
-                        "SplitDeliveryReply" -> field.name == "cancellation" || field.name == "settlement_progress"
-                        "SplitDispatch" -> field.number >= 9
-                        else -> false
+                        "SplitDeliveryCommand" -> {
+                            field.name == "cancel" || field.name == "apply_batch" || field.name == "apply_policy"
+                        }
+
+                        "SplitDeliveryReply" -> {
+                            field.name == "cancellation" || field.name == "settlement_progress" ||
+                                field.name == "policy"
+                        }
+
+                        "SplitDispatch" -> {
+                            field.number >= 9
+                        }
+
+                        "BoundedOrderCommand" -> {
+                            field.number >= 16
+                        }
+
+                        "BoundedAdmissionReceipt" -> {
+                            field.name == "policy_stamp"
+                        }
+
+                        "SplitFeePolicy" -> {
+                            field.name == "tier_id"
+                        }
+
+                        "SplitMarketContext" -> {
+                            field.name == "policy_context"
+                        }
+
+                        else -> {
+                            false
+                        }
                     }
                 require(inputContractVersion == 2 || !newer) { "new fields require split wire contract 2" }
                 if (type.name == "SplitDispatchBatch") {

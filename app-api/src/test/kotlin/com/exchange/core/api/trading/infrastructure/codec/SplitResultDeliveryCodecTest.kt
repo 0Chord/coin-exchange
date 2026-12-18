@@ -126,7 +126,7 @@ class SplitResultDeliveryCodecTest {
                     ) to emptySet()
                 ),
             SplitMatchingEffect.getDescriptor() to
-                (setOf("origin", "disposition") to setOf("before_quantity", "after_quantity")),
+                (setOf("origin", "disposition") to setOf("before_quantity", "after_quantity", "input_origin")),
             SplitTradeExecuted.getDescriptor() to
                 (
                     setOf(
@@ -1471,7 +1471,7 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
-    fun `v1과 v2의 모든 typed 결과 노드에서 각 필수 필드 누락을 거절한다`() {
+    fun `정책 도입 전 v1과 v2의 모든 typed 결과 노드에서 각 필수 필드 누락을 거절한다`() {
         val nodePaths =
             mapOf(
                 SplitMatchingResult.getDescriptor() to listOf("SplitResultCommand.apply"),
@@ -1510,6 +1510,26 @@ class SplitResultDeliveryCodecTest {
                     }
                 val messageType = path.substringAfterLast('/').substringBefore('.')
                 assertEquals("missing result $messageType field", failure.cause?.message, "profile $version $path")
+            }
+        }
+    }
+
+    @Test
+    fun `정책 도입 전 결과는 주문 원문을 입력 참조로 바꿀 수 없다`() {
+        for ((version, decoder, value) in listOf(
+            Triple(1, codec, result(2)),
+            Triple(2, cancellationCodec, versionTwo(result(2))),
+        )) {
+            val wire = command(decoder.encode(1, SplitResultDeliveryCommand.Apply(value)))
+            for ((index, effect) in wire.apply.effectsList.withIndex()) {
+                assertTrue(effect.hasOrigin() && !effect.hasInputOrigin())
+                val reference = effect.toBuilder().setInputOrigin(true)
+                for (invalid in listOf(reference.build(), reference.clearOrigin().build())) {
+                    val changed = wire.toBuilder().setApply(wire.apply.toBuilder().setEffects(index, invalid)).build()
+                    assertFailsWith<AdmissionMessageException>("profile $version effect $index") {
+                        decoder.decode(frame(1, changed, version))
+                    }
+                }
             }
         }
     }

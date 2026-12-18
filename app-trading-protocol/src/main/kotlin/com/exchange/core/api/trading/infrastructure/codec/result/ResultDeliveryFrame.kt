@@ -13,6 +13,7 @@ import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeli
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MAX_MESSAGE_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MAX_RESULT_EVENTS
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.SCHEMA
+import com.exchange.core.trading.policy.PolicyCodec
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 import com.google.protobuf.Descriptors.Descriptor
@@ -183,6 +184,14 @@ internal class ResultDeliveryFrame(
                         visit(field.messageType, depth + 1)
                         require(input.bytesUntilLimit == 0)
                         input.popLimit(old)
+                    }
+
+                    JavaType.BYTE_STRING -> {
+                        require(inputContractVersion == 2 && field.name == "policy_context")
+                        require(wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED)
+                        val size = input.readRawVarint32()
+                        require(size in 1..PolicyCodec.MAX_CONTEXT_BYTES)
+                        input.skipRawBytes(size)
                     }
 
                     JavaType.STRING -> {

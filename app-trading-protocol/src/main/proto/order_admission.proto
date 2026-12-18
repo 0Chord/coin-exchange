@@ -186,6 +186,8 @@ message BoundedOrderCommand {
   optional bool allow_limit_ioc = 13;
   optional bool allow_limit_fok = 14;
   optional int64 expires_at_epoch_millis = 15;
+  optional int64 expected_market_revision = 16;
+  optional int64 expected_member_revision = 17;
 }
 
 message BoundedAcknowledge {
@@ -221,6 +223,7 @@ message BoundedAdmissionReceipt {
   optional int64 market_sequence = 4;
   optional string reason = 5;
   optional InsufficientBalance insufficient_balance = 6;
+  optional bytes policy_stamp = 7;
 }
 
 message BoundedMarketProgress {

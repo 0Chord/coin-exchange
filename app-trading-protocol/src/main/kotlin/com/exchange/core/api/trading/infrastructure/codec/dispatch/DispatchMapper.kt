@@ -14,6 +14,7 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitRole
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
+import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
@@ -33,7 +34,7 @@ internal class DispatchMapper(
     fun dispatch(input: FundsOrderDispatch): SplitDispatch {
         require(input.formatVersion == inputContractVersion) { "split input contract differs" }
         require(input.dispatchSequence > 0 && input.admissionSequence > 0 && input.marketAdmissionSequence > 0)
-        OrderWireChecks.requireOrderPolicy(input.context.market, input.order)
+        requireTerms(input)
         val builder =
             SplitDispatch
                 .newBuilder()
@@ -102,9 +103,23 @@ internal class DispatchMapper(
             cancel,
             inputContractVersion,
         ).also {
-            OrderWireChecks.requireOrderPolicy(it.context.market, it.order)
+            requireTerms(it)
             if (inputContractVersion == 2) requireCancellation(it)
         }
+    }
+
+    private fun requireTerms(input: FundsOrderDispatch) {
+        require(input.context.feePolicySnapshot == input.reservation.feePolicySnapshot) { "dispatch fee terms differ" }
+        if (input.context.stamp != null) {
+            PolicyOrigin.requireBound(
+                input.context,
+                input.order,
+                input.stream.fundsLineage,
+                input.admissionSequence,
+                input.marketAdmissionSequence,
+            )
+        }
+        OrderWireChecks.requireOrderPolicy(input.context.market, input.order)
     }
 
     private fun requireCancellation(input: FundsOrderDispatch) {

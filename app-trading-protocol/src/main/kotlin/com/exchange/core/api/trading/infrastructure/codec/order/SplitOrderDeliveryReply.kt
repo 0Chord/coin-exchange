@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.codec.order
 
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.trading.policy.PolicyReply
 import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
 import com.exchange.core.trading.request.CancelReceipt
 import com.exchange.core.trading.request.topology.ClusterLineage
@@ -20,4 +21,5 @@ data class SplitOrderDeliveryReply(
     val cancellation: CancelReceipt? = null,
     val settlementProgress: AdmissionSettlementProgress? = null,
     val preparedActivationSha256: String? = null,
+    val policy: PolicyReply? = null,
 )

@@ -24,8 +24,11 @@ internal object InboxSnapshotCodec {
             out.writeLong(c.processedThrough)
             out.rows(c.entries) { e ->
                 out.writeLong(e.sequence)
-                SnapshotOrderCodec.writeIntent(out, e.intent)
-                SnapshotOrderCodec.writeReceipt(out, e.receipt)
+                SnapshotOrderCodec.writeIntent(out, e.intent, version)
+                SnapshotOrderCodec.writeReceipt(out, e.receipt, version)
+                if (version >= BoundedTradingStateCodec.POLICY_VERSION) {
+                    SnapshotOrderCodec.writeAppliedContext(out, e.appliedContext)
+                }
             }
             if (version >= 3) {
                 out.rows(c.cancelEntries) { e ->
@@ -57,7 +60,8 @@ internal object InboxSnapshotCodec {
                         TradingInboxEntrySnapshot(
                             input.readLong(),
                             SnapshotOrderCodec.readIntent(input, version),
-                            SnapshotOrderCodec.readReceipt(input),
+                            SnapshotOrderCodec.readReceipt(input, version),
+                            SnapshotOrderCodec.readAppliedContext(input, version),
                         )
                     }
                 entryCount = Math.addExact(entryCount, entries.size)

@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
+import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderWireChecks
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MAX_BATCH_ENTRIES
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MAX_RESULT_EVENTS
 import com.exchange.core.common.Quantity
@@ -84,7 +85,9 @@ internal class ResultContract(
         context: TradingMarketContext,
     ) {
         require(input.inputContractVersion == inputContractVersion)
-        require(input.stream == dispatchStream && input.context == context) { "result original stream or context differs" }
+        require(input.stream == dispatchStream && OrderWireChecks.sameStreamMarket(input.context, context)) {
+            "result original stream or context differs"
+        }
         require(input.order.marketId == dispatchStream.marketId && input.reservation.marketId == dispatchStream.marketId)
         require(input.order.orderId == input.reservation.orderId && input.order.userId == input.reservation.userId)
         require(input.order.side == input.reservation.side && input.context.feePolicySnapshot == input.reservation.feePolicySnapshot)
@@ -143,12 +146,12 @@ internal class ResultContract(
         val market = value.input.context.market
         val outOfRange = terminal.reason == MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE
         val reference = terminal.referencePrice
-        if (market.orderPolicy == null || order.side != Side.SELL || reference == null) {
+        if ((market.orderPolicy == null && market.rules == null) || order.side != Side.SELL || reference == null) {
             require(!outOfRange)
             return
         }
         val quantity = requireNotNull(order.quantity)
-        market.requireOrderUnits(reference, quantity)
+        market.requireExecutionUnits(reference, quantity)
         require(outOfRange == !market.acceptsOrderAmount(reference, quantity))
         if (outOfRange) {
             require(terminal.side == Side.SELL && value.eventCount == 1)
@@ -263,7 +266,7 @@ internal class ResultContract(
         for (index in 1 until results.size) {
             val result = results[index]
             require(
-                result.stream == first.stream && result.input.context == first.input.context &&
+                result.stream == first.stream && OrderWireChecks.sameStreamMarket(first.input.context, result.input.context) &&
                     result.resultSequence - 1 == results[index - 1].resultSequence,
             ) { "result batch must belong to one stream and advance consecutively" }
         }

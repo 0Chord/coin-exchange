@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.infrastructure.codec.order
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionMessageFormat
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.dispatch.DispatchMapper
+import com.exchange.core.api.trading.infrastructure.codec.dispatch.PolicyDispatchSizing
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatchBatch
@@ -206,6 +207,7 @@ class SplitOrderDeliveryCodec
                 fun maximum(message: Message): Message {
                     val builder = message.toBuilder()
                     for (field in message.descriptorForType.fields) {
+                        if (PolicyDispatchSizing.isDynamic(field)) continue
                         if (inputContractVersion == 1 && message is SplitDispatch && field.number >= 9) continue
                         if (inputContractVersion == 1 && message is SplitOrderInput && field.number == 10) continue
                         check(!field.isRepeated)
@@ -222,7 +224,13 @@ class SplitOrderDeliveryCodec
                     }
                     return builder.build()
                 }
-                val dispatch = maximum(SplitDispatch.getDefaultInstance()) as SplitDispatch
+                val legacy = maximum(SplitDispatch.getDefaultInstance()) as SplitDispatch
+                val dispatch =
+                    if (inputContractVersion == 1) {
+                        legacy
+                    } else {
+                        maxOf(legacy, PolicyDispatchSizing.maximum(legacy), compareBy { it.serializedSize })
+                    }
                 return HEADER_BYTES +
                     SplitDeliveryCommand
                         .newBuilder()

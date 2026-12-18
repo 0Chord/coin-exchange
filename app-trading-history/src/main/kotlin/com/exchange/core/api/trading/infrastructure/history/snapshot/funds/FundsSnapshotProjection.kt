@@ -59,6 +59,7 @@ internal object FundsSnapshotProjection {
             saved.lastPreparationSequence,
             saved.preparationCanonicalBytes,
             saved.incident,
+            saved.policySnapshot,
         )
 
     fun fundingProjection(saved: TradingRecoveryState) =
@@ -77,5 +78,6 @@ internal object FundsSnapshotProjection {
             saved.lastPreparationSequence,
             saved.preparationCanonicalBytes,
             saved.incident,
+            saved.policySnapshot,
         )
 }
