@@ -32,5 +32,6 @@ sealed class OrderAdmissionResult {
         REQUEST_CONTENT_CONFLICT,
         EXPIRED_AT_ADMISSION,
         ORDER_AMOUNT_OUT_OF_RANGE,
+        MARKET_CLOSED,
     }
 }

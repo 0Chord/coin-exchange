@@ -55,7 +55,8 @@ internal class FundsResultApplication(
         for (index in 1 until batch.size) {
             val result = batch[index]
             require(
-                result.stream == first.stream && result.input.context == first.input.context &&
+                result.stream == first.stream &&
+                    checkNotNull(session.dispatchConfiguration).context(first.stream.marketId).accepts(result.input.context) &&
                     result.resultSequence > 0 && result.resultSequence - 1 == batch[index - 1].resultSequence,
             )
         }
@@ -93,8 +94,9 @@ internal class FundsResultApplication(
         val configuration = checkNotNull(session.dispatchConfiguration) { "result settlement requires a funds role" }
         val currentResults = checkNotNull(session.results)
         if (!currentResults.matches(result.stream)) return FundsResultReply(FundsResultStatus.INVALID_STREAM)
-        val context = configuration.context(result.stream.marketId)
-        rejectInvalidOrRepeated(result, configuration, currentResults, context)?.let { return it }
+        val configured = configuration.context(result.stream.marketId)
+        rejectInvalidOrRepeated(result, configuration, currentResults, configured)?.let { return it }
+        val context = result.input.context
         if (result.input.isCancellation || result.outcome == MatchingOutcome.EXPIRED) {
             return release.apply(result, appliedAt, atLogPosition, context)
         }
@@ -131,8 +133,8 @@ internal class FundsResultApplication(
         ) {
             return FundsResultReply(FundsResultStatus.INVALID_RESULT)
         }
-        if (result.input.stream != inputStream || result.input.context != context ||
-            result.effects.any { it.origin.stream != inputStream || it.origin.context != context }
+        if (result.input.stream != inputStream || !context.accepts(result.input.context) ||
+            result.effects.any { it.origin.stream != inputStream || !context.accepts(it.origin.context) }
         ) {
             return FundsResultReply(FundsResultStatus.INVALID_STREAM)
         }

@@ -96,7 +96,9 @@ internal object MatchingFillValidation {
                 "result skips visible maker quantity"
             }
         }
-        context.market.requireOrderUnits(trade.price, trade.quantity)
+        context.market.requireExecutionUnits(trade.price, trade.quantity)
+        maker.origin.context.market
+            .requireOrderUnits(trade.price, trade.quantity)
         require(makerAfter.value == Math.subtractExact(makerBefore.value, trade.quantity.value))
         require(
             maker.disposition ==

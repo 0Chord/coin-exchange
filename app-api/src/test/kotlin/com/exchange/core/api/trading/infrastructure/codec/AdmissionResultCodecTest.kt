@@ -92,7 +92,8 @@ class AdmissionResultCodecTest {
                 OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE to AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE,
             )
         assertEquals(
-            OrderAdmissionResult.Reason.entries.toSet() - OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION,
+            OrderAdmissionResult.Reason.entries.toSet() - OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION -
+                OrderAdmissionResult.Reason.MARKET_CLOSED,
             expectedReasons.keys,
         )
         val command = admissionCommand()

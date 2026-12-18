@@ -15,6 +15,7 @@ internal interface LiveOrderView {
     val order: OrderAdmissionInput
     val reservation: OrderReservation
     val phase: LiveOrderPhase
+    val appliedContext: TradingMarketContext?
 
     fun hasActiveReservation(context: TradingMarketContext): Boolean =
         order.marketId == context.market.marketId && order.matchesReservation(reservation) &&

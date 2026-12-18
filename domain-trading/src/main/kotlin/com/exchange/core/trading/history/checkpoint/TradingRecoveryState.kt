@@ -6,6 +6,7 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.matching.engine.MatchingCheckpoint
+import com.exchange.core.trading.policy.PolicySnapshot
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.inbox.TradingInboxSnapshot
@@ -31,6 +32,7 @@ class TradingRecoveryState(
     val lastPreparationSequence: Long,
     val preparationCanonicalBytes: Long,
     val incident: TradingIncident? = null,
+    val policySnapshot: PolicySnapshot? = null,
 ) {
     val inbox = immutableRequestInbox(inbox)
     val balances = java.util.List.copyOf(balances)

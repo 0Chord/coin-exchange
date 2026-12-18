@@ -73,6 +73,7 @@ sealed interface AdmissionResultPayload {
                             OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER -> Reason.INVALID_REQUEST_IDENTIFIER
                             OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT -> Reason.REQUEST_CONTENT_CONFLICT
                             OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION -> error("GTD requires split input contract 2")
+                            OrderAdmissionResult.Reason.MARKET_CLOSED -> error("dynamic market status requires split input contract 2")
                             OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE -> Reason.ORDER_AMOUNT_OUT_OF_RANGE
                         },
                         result.insufficientBalance,

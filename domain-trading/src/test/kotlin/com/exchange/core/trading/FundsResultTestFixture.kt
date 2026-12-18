@@ -74,6 +74,7 @@ internal class FundsResultTestFixture(
     firstMarketVersion: Long = 7,
     firstMarket: MarketDefinition? = null,
     secondMarket: MarketDefinition? = null,
+    quoteAssetScale: Int? = null,
 ) {
     val buyer = UserId("buyer")
     val seller = UserId("seller")
@@ -117,7 +118,7 @@ internal class FundsResultTestFixture(
                     if (firstMarketVersion < 7) put(firstMarketVersion, setOf(a.marketId))
                     put(7L, setOf(a.marketId, b.marketId))
                 },
-            configuredAssetScales = a.orderPolicy?.let { mapOf(quote to it.quoteAssetScale) }.orEmpty(),
+            configuredAssetScales = (quoteAssetScale ?: a.orderPolicy?.quoteAssetScale)?.let { mapOf(quote to it) }.orEmpty(),
         )
     val topology =
         TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, ClusterLineage(3, 4), 1) })

@@ -36,7 +36,9 @@ internal object MatchingCancellationValidation {
                 remaining.value > 0L && remaining == event.remainingQuantity &&
                 remaining <= requireNotNull(result.input.order.quantity) && effect.afterQuantity == Quantity.ZERO,
         )
-        context.market.requireOrderUnits(requireNotNull(result.input.order.price), remaining)
+        require(context.accepts(result.input.context))
+        result.input.context.market
+            .requireOrderUnits(requireNotNull(result.input.order.price), remaining)
     }
 
     fun requireCancellation(
@@ -67,7 +69,8 @@ internal object MatchingCancellationValidation {
                 require(before == event.remainingQuantity && before.value > 0)
                 require(before <= requireNotNull(effect.origin.order.quantity) && after.isZero())
                 require(effect.disposition == MatchingOrderDisposition.CANCELLED)
-                context.market.requireOrderUnits(requireNotNull(effect.origin.order.price), before)
+                effect.origin.context.market
+                    .requireOrderUnits(requireNotNull(effect.origin.order.price), before)
             }
 
             MatchingOutcome.CANCEL_REJECTED -> {

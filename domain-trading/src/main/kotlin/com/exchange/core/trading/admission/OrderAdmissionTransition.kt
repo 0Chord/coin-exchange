@@ -32,7 +32,7 @@ internal fun validateAdmissionTransition(
         market.requireInitialLimit(requireNotNull(order.price), requireNotNull(order.quantity))
     } else {
         require(order.timeInForce == TimeInForce.IOC && market.supportsMarketOrders())
-        order.quantity?.let(market::requireQuantityUnits)
+        order.quantity?.let(market::requireEntryQuantity)
         order.quoteBudget?.let(market::requireInitialBudget)
     }
     val expectedAssetId = order.side.reservationAsset(market)

@@ -101,6 +101,9 @@ internal class FundsFillCalculation(
                 taker.reservation,
                 expectedTakerFee = termination?.actualFee,
                 ledgerMode = ledgerMode,
+                makerMarket =
+                    result.effects[1]
+                        .origin.context.market,
                 balances = current,
             ),
             allowedImmediateLimit = limitTermination?.timeInForce,
@@ -118,7 +121,20 @@ internal class FundsFillCalculation(
         return settlementCalculator.calculateForParticipants(
             taker.order,
             context.market,
-            IndexedFills(executions, reservations, current.balances),
+            IndexedFills(
+                executions,
+                reservations,
+                current.balances,
+                makerMarkets =
+                    if (context.stamp == null) {
+                        emptyMap()
+                    } else {
+                        participants
+                            .drop(
+                                1,
+                            ).associate { it.key to (it.appliedContext ?: current.contexts.getValue(it.key.marketId)).market }
+                    },
+            ),
             allowedImmediateLimit = limitTermination?.timeInForce,
         )
     }

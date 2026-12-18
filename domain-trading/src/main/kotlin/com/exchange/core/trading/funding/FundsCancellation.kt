@@ -29,7 +29,15 @@ internal class FundsCancellation(
             CancelInboxLookup.Ready -> Unit
         }
         val context = current.contexts[intent.marketId]
-        if (context == null || intent.expectedConfigurationVersion != current.manifest.configurationVersion) {
+        if (context == null ||
+            (
+                intent.expectedConfigurationVersion != current.manifest.configurationVersion &&
+                    (
+                        current.policies?.active == null ||
+                            !current.manifest.supportsCommandVersion(intent.marketId, intent.expectedConfigurationVersion)
+                    )
+            )
+        ) {
             return CancelReply.Refused("EXECUTION_CONTEXT_MISMATCH")
         }
         val key = TradingOrderKey(intent.marketId, intent.targetOrderId)

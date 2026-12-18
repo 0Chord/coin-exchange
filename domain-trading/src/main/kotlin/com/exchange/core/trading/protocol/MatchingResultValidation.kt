@@ -121,7 +121,7 @@ internal object MatchingResultValidation {
             }
 
             MatchingOutcome.MATCHED -> {
-                MatchingFillValidation.validate(result, context, taker)
+                MatchingFillValidation.validate(result, result.input.context, taker)
             }
         }
     }

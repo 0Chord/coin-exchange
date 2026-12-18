@@ -9,6 +9,8 @@ import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.state.BoundedLiveOrder
 import com.exchange.core.trading.funding.state.BoundedTradingData
 import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.policy.PolicyOrigin
+import com.exchange.core.trading.policy.TradingPolicyState
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchCharge
 import com.exchange.core.trading.request.AdmissionCode
 import com.exchange.core.trading.request.LiveOrderPhase
@@ -23,10 +25,12 @@ internal class FundingRestore(
     private val settlementCalculator: OrderSettlementCalculator,
     private val restoreActiveDispatchBytes: Boolean,
     private val allowImmediateLimit: Boolean,
+    private val policies: TradingPolicyState?,
 ) {
     private val manifest = saved.manifest
     private val limits = manifest.limits
     private val candidate = BoundedTradingData(manifest)
+    private val legacyThrough = saved.policySnapshot?.takeIf { it.release != null }?.legacyThrough ?: saved.lastAdmissionSequence
 
     fun restore(): BoundedTradingData {
         require(candidate.assets.size <= limits.maxAssets)
@@ -39,6 +43,7 @@ internal class FundingRestore(
         restoreInbox()
         candidate.lastAdmissionSequence = saved.lastAdmissionSequence
         candidate.lastPreparationSequence = saved.lastPreparationSequence
+        candidate.policies = policies
         candidate.lifecycle = saved.lifecycle
         candidate.incident = saved.incident
         return candidate
@@ -105,7 +110,13 @@ internal class FundingRestore(
             require(
                 marketOrderSequences.add(order.order.marketId to order.marketAdmissionSequence),
             ) { "duplicate live market sequence" }
-            val context = requireNotNull(candidate.contexts[order.order.marketId])
+            val configured = requireNotNull(candidate.contexts[order.order.marketId])
+            val context = order.appliedContext ?: configured
+            require(configured.accepts(context))
+            require((order.appliedContext != null) == (order.admissionSequence > legacyThrough))
+            require((context.stamp != null) == (order.appliedContext != null))
+            if (context.stamp != null) requireNotNull(policies?.active).validateApproval(order.order, context)
+            PolicyOrigin.requireBound(context, order.order, manifest.lineage, order.admissionSequence, order.marketAdmissionSequence)
             require(admissionCalculator.validOrderIdentifiers(order.order))
             val timeInForce = order.order.timeInForce
             val allowedImmediateLimit = if (allowImmediateLimit) timeInForce else null
@@ -122,6 +133,7 @@ internal class FundingRestore(
                     order.reservation,
                     order.phase,
                     activeDispatchBytes,
+                    order.appliedContext,
                 )
             settlementCalculator.validateReservation(context.market, live.reservation)
             require(candidate.liveBySequence.put(order.admissionSequence, live) == null)
@@ -212,7 +224,18 @@ internal class FundingRestore(
         for (channel in saved.inbox.channels) {
             require(channel.userId in candidate.accounts)
             for (entry in channel.entries) {
-                val context = requireNotNull(candidate.contexts[entry.intent.marketId])
+                val configured = requireNotNull(candidate.contexts[entry.intent.marketId])
+                val context = entry.appliedContext ?: configured
+                require(configured.accepts(context))
+                require((entry.intent.expectedMarketRevision != null) == (entry.receipt.stamp != null))
+                entry.receipt.stamp?.let {
+                    if (entry.receipt.code != AdmissionCode.ACCEPTED) {
+                        requireNotNull(policies?.active).validateStamp(entry.intent.marketId, channel.userId, it)
+                    }
+                    require(it.marketRevision == entry.intent.expectedMarketRevision)
+                    require(it.memberRevision == entry.intent.expectedMemberRevision)
+                }
+                if (entry.receipt.code != AdmissionCode.ACCEPTED) require(entry.appliedContext == null)
                 require(manifest.supportsCommandVersion(entry.intent.marketId, entry.intent.expectedConfigurationVersion))
                 val receipt = entry.receipt
                 if (receipt.code == AdmissionCode.ACCEPTED) {
@@ -230,6 +253,10 @@ internal class FundingRestore(
                         "multiple request tokens claim one market admission"
                     }
                     val original = entry.intent.toAdmission(requireNotNull(receipt.orderId), channel.userId)
+                    require((entry.appliedContext != null) == (sequence > legacyThrough))
+                    require((context.stamp != null) == (entry.appliedContext != null) && context.stamp == receipt.stamp)
+                    if (context.stamp != null) requireNotNull(policies?.active).validateApproval(original, context)
+                    PolicyOrigin.requireBound(context, original, manifest.lineage, sequence, receipt.marketAdmissionSequence)
                     admissionCalculator.validateAcceptedOrder(
                         original,
                         context.market,
@@ -238,6 +265,7 @@ internal class FundingRestore(
                     )
                     candidate.liveBySequence[sequence]?.let { live ->
                         require(live.order == original && live.marketAdmissionSequence == receipt.marketAdmissionSequence)
+                        require(live.appliedContext == entry.appliedContext)
                     }
                 }
             }

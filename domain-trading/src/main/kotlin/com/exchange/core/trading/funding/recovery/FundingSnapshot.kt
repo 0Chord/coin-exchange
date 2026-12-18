@@ -37,6 +37,7 @@ internal class FundingSnapshot(
             current.lastPreparationSequence,
             current.preparationBytes,
             current.incident,
+            current.policies?.snapshot(),
         )
     }
 

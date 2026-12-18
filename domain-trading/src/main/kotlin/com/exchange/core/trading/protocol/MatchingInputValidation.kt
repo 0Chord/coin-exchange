@@ -7,6 +7,7 @@ import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.TradingIdentifiers
@@ -52,7 +53,11 @@ internal object MatchingInputValidation {
             require(input.marketAdmissionSequence == input.dispatchSequence)
         }
         val order = input.order
-        require(input.context == context && order.marketId == input.stream.marketId)
+        require(context.accepts(input.context) && order.marketId == input.stream.marketId)
+        if (input.context.stamp != null) {
+            require(inputContractVersion == 2 && manifest.supportsCommandVersion(order.marketId, input.context.stamp.configurationVersion))
+            PolicyOrigin.requireBound(input.context, order, manifest.lineage, input.admissionSequence, input.marketAdmissionSequence)
+        }
         require(TradingIdentifiers.matchesOrder(order.orderId, manifest.lineage, input.admissionSequence)) {
             "matching approval identity differs"
         }
@@ -90,11 +95,11 @@ internal object MatchingInputValidation {
         }
         val requirement =
             reservationCalculator.calculate(
-                context.market,
+                input.context.market,
                 order.side,
                 order.price,
                 order.quantity,
-                context.feePolicySnapshot,
+                input.context.feePolicySnapshot,
                 order.orderType,
                 order.quoteBudget,
             )
@@ -107,7 +112,7 @@ internal object MatchingInputValidation {
                 limitPrice = order.price,
                 quantity = order.quantity,
                 requirement = requirement,
-                feePolicySnapshot = context.feePolicySnapshot,
+                feePolicySnapshot = input.context.feePolicySnapshot,
                 orderType = order.orderType,
                 quoteBudget = order.quoteBudget,
             ),
@@ -136,7 +141,7 @@ internal object MatchingInputValidation {
             price = order.price,
             quantity = order.quantity,
             quoteBudget = order.quoteBudget,
-            marketDefinition = input.context.market.takeIf { isMarket || it.orderPolicy != null },
+            marketDefinition = input.context.market.takeIf { isMarket || it.orderPolicy != null || it.rules != null },
             takerFeePartsPerMillion = takerFeeRate,
         )
     }

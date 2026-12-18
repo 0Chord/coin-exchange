@@ -293,6 +293,7 @@ class TradingState(
                 current.lastPreparationSequence,
                 current.preparationCanonicalBytes,
                 current.incident,
+                current.policySnapshot,
             )
         }
 
@@ -323,6 +324,7 @@ class TradingState(
                     saved.lastPreparationSequence,
                     saved.preparationCanonicalBytes,
                     saved.incident,
+                    saved.policySnapshot,
                 ),
                 settlementCalculator,
             )

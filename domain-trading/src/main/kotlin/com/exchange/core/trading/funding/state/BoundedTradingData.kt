@@ -11,6 +11,7 @@ import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
 import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.settlement.SettlementBalanceLookup
+import com.exchange.core.trading.policy.TradingPolicyState
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.inbox.TradingRequestInbox
@@ -22,6 +23,7 @@ import java.math.BigInteger
 internal class BoundedTradingData(
     val manifest: TradingClusterManifest,
 ) : SettlementBalanceLookup {
+    var policies: TradingPolicyState? = null
     var lifecycle = TradingLifecycle.RUNNING
     var incident: TradingIncident? = null
     val contexts = manifest.markets.associateBy { it.market.marketId }

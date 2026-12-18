@@ -16,5 +16,5 @@ internal fun admissionCommand(
     order.timeInForce,
     order.price,
     order.quantity,
-    marketDefinition = market.takeIf { it.orderPolicy != null },
+    marketDefinition = market.takeIf { it.orderPolicy != null || it.rules != null },
 )

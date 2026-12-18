@@ -6,6 +6,7 @@ import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.history.checkpoint.LiveOrderView
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.topology.TradingMarketContext
 
 internal class BoundedLiveOrder(
     override val admissionSequence: Long,
@@ -14,8 +15,9 @@ internal class BoundedLiveOrder(
     override var reservation: OrderReservation,
     override var phase: LiveOrderPhase,
     val activeDispatchBytes: Long,
+    override val appliedContext: TradingMarketContext? = null,
 ) : LiveOrderView {
     val key = TradingOrderKey(order.marketId, order.orderId)
 
-    fun snapshot() = TradingLiveOrderSnapshot(admissionSequence, marketAdmissionSequence, order, reservation, phase)
+    fun snapshot() = TradingLiveOrderSnapshot(admissionSequence, marketAdmissionSequence, order, reservation, phase, appliedContext)
 }

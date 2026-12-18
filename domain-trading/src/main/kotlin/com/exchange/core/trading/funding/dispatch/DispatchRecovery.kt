@@ -37,12 +37,15 @@ internal class DispatchRecovery(
         val cancelBySequence = cancellations.associateBy { it.input.stream.marketId to it.input.dispatchSequence }
         require(liveByAdmission.size == liveOrders.size) { "duplicate financial admission" }
         for (live in liveOrders) {
+            val structural = configuration.context(live.order.marketId)
+            val context = live.appliedContext ?: structural
+            require(structural.accepts(context))
             if (live.phase == LiveOrderPhase.PENDING) {
-                live.requireInitialReservation(configuration.context(live.order.marketId), configuration.manifest.lineage)
+                live.requireInitialReservation(context, configuration.manifest.lineage)
             }
             require(live.reservation.status == OrderReservationStatus.ACTIVE)
             val progress = markets.getValue(live.order.marketId)
-            val charge = FundsDispatchCharge.active(live.order, configuration.context(live.order.marketId))
+            val charge = FundsDispatchCharge.active(live.order, context)
             progress.activeOrders = Math.addExact(progress.activeOrders, 1)
             progress.activeBytes = Math.addExact(progress.activeBytes, charge)
             activeOrders = Math.addExact(activeOrders, 1)
@@ -67,13 +70,16 @@ internal class DispatchRecovery(
                 if (configuration.inputContractVersion == 1) {
                     require(!entry.isCancellation && entry.marketAdmissionSequence == entry.dispatchSequence)
                 }
-                require(entry.context == configuration.context(entry.order.marketId) && entry.order.marketId == stream.stream.marketId)
+                require(
+                    configuration.context(entry.order.marketId).accepts(entry.context) && entry.order.marketId == stream.stream.marketId,
+                )
                 if (entry.isCancellation) {
                     require(cancelBySequence[entry.stream.marketId to entry.dispatchSequence]?.input == entry) { "orphan cancel dispatch" }
                 } else {
                     val live = requireNotNull(liveByAdmission[entry.admissionSequence]) { "orphan dispatch envelope" }
                     require(
                         live.order == entry.order && live.reservation == entry.reservation &&
+                            entry.context == (live.appliedContext ?: configuration.context(live.order.marketId)) &&
                             live.marketAdmissionSequence == entry.marketAdmissionSequence && seenAdmissions.add(entry.admissionSequence),
                     ) { "dispatch differs from initial financial order" }
                     originals[entry.admissionSequence]?.let { require(it == entry) { "dispatch approval differs" } }

@@ -9,6 +9,7 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.history.query.QueryRetentionConfiguration
 import com.exchange.core.trading.protocol.capacity.ManifestSnapshotSize
 import com.exchange.core.trading.protocol.capacity.OrderSizeProbe
+import com.exchange.core.trading.protocol.capacity.PolicyOrderCapacity
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketAssignment
@@ -122,6 +123,23 @@ class FundsDispatchConfiguration(
                 throw IllegalArgumentException("funds limits overflow the snapshot size bound", failure)
             }
         require(snapshotByteUpperBound <= MAX_SNAPSHOT_BYTES) { "funds limits exceed the snapshot size bound" }
+    }
+
+    fun requirePolicyCapacity(maxReadBytes: Long) {
+        require(inputContractVersion == 2)
+        val capacity = PolicyOrderCapacity(manifest.limits.maxIdentifierBytes)
+        require(maxReadBytes >= capacity.cancellation) { "delivery reader cannot load a cancellation with policy terms" }
+        for ((marketId, local) in limits.marketLimits) {
+            require(capacity.active <= minOf(local.maxActiveBytes, limits.maxActiveBytes)) { "insufficient policy reservation capacity" }
+            require(capacity.cancellation <= minOf(local.maxDispatchBytes, limits.maxDispatchBytes)) {
+                "dispatch budget cannot retain a cancellation with policy terms"
+            }
+            queryRetention?.let { query ->
+                require(capacity.admission <= minOf(query.maxBytes, query.marketLimits.getValue(marketId).maxBytes)) {
+                    "query budget cannot retain the original policy terms"
+                }
+            }
+        }
     }
 
     fun stream(marketId: MarketId): FundsDispatchStream = requireNotNull(streams[marketId]) { "unregistered dispatch market" }

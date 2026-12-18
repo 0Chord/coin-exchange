@@ -72,7 +72,7 @@ internal class CancellationRecovery(
         )
         for ((key, input) in originals) {
             require(!input.isCancellation && input.stream == configuration.stream(key.first))
-            require(input.context == configuration.context(key.first))
+            require(configuration.context(key.first).accepts(input.context))
             require(input.dispatchSequence in 1..issued.getValue(key.first).issued)
             requireFundsOriginal(input, live.getValue(key))
             if (live.getValue(key).phase == LiveOrderPhase.RESTING) {
@@ -173,7 +173,7 @@ internal class CancellationRecovery(
         require(identity.targetInputSequence in 1 until input.dispatchSequence)
         val key = input.order.marketId to input.order.orderId
         require(seen.add(key) && sequences.add(key.first to input.dispatchSequence))
-        require(input.stream == configuration.stream(key.first) && input.context == configuration.context(key.first))
+        require(input.stream == configuration.stream(key.first) && configuration.context(key.first).accepts(input.context))
         MatchingInputValidation.requireValid(
             configuration.manifest,
             input.context,

@@ -68,6 +68,7 @@ object ProjectLayoutPolicy {
                     trading("funding/dispatch", "주문 전달 대기열과 확인된 주문 회수"),
                     trading("funding/ledger", "자금 원장 보관과 진행 순번"),
                     trading("funding/recovery", "자금 상태 복원과 정합성 검증"),
+                    trading("policy", "거래 조건의 버전 관리와 접수 시점 정책 확정"),
                     trading("matching", "예약 주문 매칭과 결과 보관"),
                     trading("runtime", "통합 거래 실행과 역할 조립"),
                 ) +

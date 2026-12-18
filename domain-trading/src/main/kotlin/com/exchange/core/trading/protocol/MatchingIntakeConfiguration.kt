@@ -14,6 +14,7 @@ import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.history.query.QueryRetentionConfiguration
 import com.exchange.core.trading.protocol.capacity.ManifestSnapshotSize
 import com.exchange.core.trading.protocol.capacity.OrderSizeProbe
+import com.exchange.core.trading.protocol.capacity.PolicyOrderCapacity
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
@@ -133,7 +134,24 @@ class MatchingIntakeConfiguration(
         }
     }
 
-    private fun requireRejectionFits(maximal: FundsOrderDispatch) {
+    fun requirePolicyCapacity() {
+        require(inputContractVersion == 2)
+        val capacity = PolicyOrderCapacity(manifest.limits.maxIdentifierBytes)
+        for (context in markets) {
+            val local = limits.marketLimits.getValue(context.market.marketId)
+            require(capacity.active <= minOf(limits.maxActiveBytes, local.maxActiveBytes)) { "insufficient matching policy capacity" }
+            for (side in Side.entries) {
+                val limit = maximumInput(context, side, OrderType.LIMIT)
+                requireRejectionFits(limit, PolicyOrderCapacity.POLICY_MARKET_BYTES)
+                requireCancellationFits(limit, PolicyOrderCapacity.POLICY_BYTES)
+            }
+        }
+    }
+
+    private fun requireRejectionFits(
+        maximal: FundsOrderDispatch,
+        extraPerOrigin: Long = 0,
+    ) {
         val rejected =
             MatchingResultEnvelope(
                 resultStream(maximal.order.marketId),
@@ -154,12 +172,15 @@ class MatchingIntakeConfiguration(
                 ),
             )
         require(
-            rejected.canonicalBytes <= limits.maxSingleResultBytes,
+            rejected.canonicalBytes + 2 * extraPerOrigin <= limits.maxSingleResultBytes,
         ) { "matching result budget cannot retain the largest input rejection" }
         require(!exceedsResultBudget(rejected)) { "settlement query budget cannot retain an empty result" }
     }
 
-    private fun requireCancellationFits(maximal: FundsOrderDispatch) {
+    private fun requireCancellationFits(
+        maximal: FundsOrderDispatch,
+        extraPerOrigin: Long = 0,
+    ) {
         val target =
             maximal.copy(
                 dispatchSequence = Long.MAX_VALUE - 1,
@@ -204,7 +225,7 @@ class MatchingIntakeConfiguration(
                     ),
                 ),
             )
-        require(cancelled.canonicalBytes <= limits.maxSingleResultBytes) {
+        require(cancelled.canonicalBytes + 2 * extraPerOrigin <= limits.maxSingleResultBytes) {
             "matching result budget cannot retain the largest cancellation"
         }
     }

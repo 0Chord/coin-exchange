@@ -306,6 +306,6 @@ internal class MatchingRecovery(
             "only GTC or GTD may rest in the order book"
         }
         require(order.remainingQuantity.value > 0 && order.remainingQuantity <= order.originalQuantity)
-        configuration.context(input.stream.marketId).market.requireOrderUnits(order.price, order.remainingQuantity)
+        input.context.market.requireOrderUnits(order.price, order.remainingQuantity)
     }
 }
