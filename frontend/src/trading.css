@@ -394,3 +394,26 @@
   .trade-order-amount > :last-child { margin-inline-start: auto; }
   .trade-order-values { grid-template-columns: minmax(0, 1fr); }
 }
+
+.trade-access {
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+
+.trade-access form, .trade-access label {
+  display: grid;
+  gap: 8px;
+}
+
+.trade-access input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+}
+
+.trade-access-actions {
+  display: flex;
+  justify-content: space-between;
+}
