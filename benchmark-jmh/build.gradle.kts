@@ -43,3 +43,22 @@ jmh {
     resultFormat = "JSON"
     jmhVersion = "1.37"
 }
+
+// 단일 프로세스 왕복 측정 전용이다. 일반 JMH 실행과 배포 산출물에는 포함하지 않는다.
+val policyBench = sourceSets.create("policyBench")
+dependencies {
+    add(policyBench.implementationConfigurationName, project(":domain-settlement"))
+    add(policyBench.implementationConfigurationName, project(":app-trading-protocol"))
+    add(policyBench.implementationConfigurationName, project(":app-trading-history"))
+}
+
+tasks.register<JavaExec>("policyBench") {
+    group = "benchmark"
+    classpath = policyBench.runtimeClasspath
+    mainClass = "com.exchange.core.benchmark.PolicyRoundTripKt"
+    jvmArgs("-Xms512m", "-Xmx512m", "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED")
+    args(
+        providers.gradleProperty("policyPairs").getOrElse("5000"),
+        providers.gradleProperty("policyRounds").getOrElse("6"),
+    )
+}
