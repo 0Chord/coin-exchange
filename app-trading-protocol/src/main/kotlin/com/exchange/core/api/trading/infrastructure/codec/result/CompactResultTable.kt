@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
+import com.exchange.core.api.trading.infrastructure.codec.BatchPolicyStamp
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.LIMIT_FOK_ORIGIN_OFFSET
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.LIMIT_IOC_ORIGIN_OFFSET
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MARKET_ORIGIN_OFFSET
@@ -82,6 +83,7 @@ internal class CompactResultTable(
 
     fun bodySize(): Int {
         var bodySize = rowBytes
+        if (anchor.context.stamp != null) bodySize += BatchPolicyStamp.HASH_BYTES * (originCount - 1)
         for (index in 1 until origins.size) {
             val origin = origins[index]
             bodySize += CodedOutputStream.computeSInt64SizeNoTag(origin.dispatchSequence - firstDispatch) +
@@ -101,6 +103,7 @@ internal class CompactResultTable(
 
     fun format(): CompactResultFormat =
         when {
+            anchor.context.stamp != null -> if (compactGtc32) CompactResultFormat.POLICY_GTC_32 else CompactResultFormat.POLICY_GTC
             compactGtc32 -> CompactResultFormat.LIMIT_GTC_32
             market -> CompactResultFormat.MARKET
             containsLimitFok -> CompactResultFormat.LIMIT_WITH_FOK
@@ -135,6 +138,7 @@ internal class CompactResultTable(
                 output.writeUInt64NoTag(checkNotNull(origin.order.quantity).value)
                 output.writeUInt64NoTag(origin.reservation.reservedAmount.value)
                 output.writeUInt64NoTag(origin.reservation.initialFeeReserveAmount.value)
+                origin.context.stamp?.let { BatchPolicyStamp.writeHash(output, it) }
             }
         }
     }

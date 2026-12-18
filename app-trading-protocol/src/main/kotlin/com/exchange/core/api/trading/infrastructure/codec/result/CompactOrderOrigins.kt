@@ -104,6 +104,7 @@ internal class CompactOrderOrigins private constructor(
             reservedAmount,
             initialFee,
             timeInForce = timeInForce,
+            stamp = if (format.policy) input.readPolicyStamp(requireNotNull(anchor.context.stamp)) else null,
         )
     }
 

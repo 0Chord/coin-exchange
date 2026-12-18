@@ -65,7 +65,7 @@ internal class CompactResultDecoder(
         format: CompactResultFormat,
     ): Int {
         val wireCount = input.readUnsigned()
-        if (format == CompactResultFormat.LIMIT_GTC_32) {
+        if (format.gtc32) {
             require(wireCount == COMPACT_GTC_32_ENTRIES.toLong())
         } else {
             require(wireCount <= MAX_COMPACT_BATCH_ENTRIES && CompactResultRules.compactCount(wireCount.toInt()))
@@ -79,6 +79,7 @@ internal class CompactResultDecoder(
         format: CompactResultFormat,
         independentSequences: Boolean,
     ) {
+        require(format.policy == (anchor.context.stamp != null)) { "compact result policy differs from its frame" }
         val market = format == CompactResultFormat.MARKET
         val allowLimitIoc = format.hasImmediateLimitOrders
         val allowLimitFok = format == CompactResultFormat.LIMIT_WITH_FOK

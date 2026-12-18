@@ -42,6 +42,9 @@ import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.google.protobuf.ByteString
 import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.HexFormat
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -182,6 +185,111 @@ class PublishedPolicyCodecTest {
     }
 
     @Test
+    fun `같은 정책으로 부분 체결한 GTC 묶음도 양쪽 지문과 원래 순번을 유지한다`() {
+        val codec = SplitResultDeliveryCodec(2, batchCompressionEnabled = true)
+        for (count in listOf(32, 64, 96)) {
+            for (gap in listOf(0L, 5L)) {
+                val results = policyFills(count, gap)
+                val encoded = assertNotNull(codec.tryEncodeCompactBatch(7, results, 65_536, allowCompactGtc32 = true))
+                val expected = SplitResultDeliveryCommand.ApplyBatch(results)
+                val offset = byteArrayOf(1, 2, 3) + encoded + 0.toByte()
+                assertEquals(expected, SplitResultDeliveryCodec(2).decode(offset, 3, encoded.size).command)
+                val flags = header(encoded).getShort(6).toInt()
+                assertEquals(if (gap == 0L) 0 else 32, flags and 32)
+                assertEquals(if (count == 32) 24 else 22, flags and 30)
+                assertNull(codec.tryEncodeCompactBatch(7, results, encoded.size - 1, allowCompactGtc32 = true))
+                if (count == 32) {
+                    assertNull(codec.tryEncodeCompactBatch(7, results, 65_536))
+                    assertFailsWith<AdmissionMessageException> { codec.decode(encoded, allowCompactGtc32 = false) }
+                }
+                if (count <= 64) assertTrue(encoded.size < codec.encode(7, expected).size)
+            }
+        }
+    }
+
+    @Test
+    fun `희소 원문의 maker와 taker 지문을 훼손하거나 바꿔도 체결 결과를 거부한다`() {
+        val codec = SplitResultDeliveryCodec(2)
+        val results = policyFills(64)
+        val encoded = assertNotNull(codec.tryEncodeCompactBatch(1, results, 65_536))
+        val plain = uncompressed(encoded)
+        assertEquals(SplitResultDeliveryCommand.ApplyBatch(results), codec.decode(plain).command)
+        val maker = results[0].effects[1].origin
+        val hashes =
+            listOf(maker, results[1].input, results.last().input).map {
+                val stamp = assertNotNull(it.context.stamp)
+                HexFormat.of().parseHex(stamp.termsHash)
+            }
+        for ((i, hash) in hashes.withIndex()) {
+            val start = (0..plain.size - hash.size).single { java.util.Arrays.equals(plain, it, it + hash.size, hash, 0, hash.size) }
+            val changed = plain.copyOf()
+            hashes[(i + 1) % hashes.size].copyInto(changed, start)
+            assertFailsWith<AdmissionMessageException> { codec.decode(changed) }
+        }
+        val previous = plain.copyOf()
+        header(previous).putShort(6, 10)
+        assertFailsWith<AdmissionMessageException> { codec.decode(previous) }
+        for (malformed in listOf(plain.copyOf(plain.size - 1), plain + 0.toByte())) {
+            header(malformed).putInt(8, malformed.size - 12)
+            assertFailsWith<AdmissionMessageException> { codec.decode(malformed) }
+        }
+        val damaged = maker.copy(context = maker.context.copy(stamp = assertNotNull(maker.context.stamp).copy(termsHash = "0".repeat(64))))
+        assertFailsWith<IllegalArgumentException> { codec.tryEncodeCompactBatch(1, policyFills(64, maker = damaged), 65_536) }
+    }
+
+    private fun header(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+    private fun uncompressed(encoded: ByteArray): ByteArray {
+        val header = header(encoded)
+        if (header.getShort(6).toInt() == 22) return encoded
+        assertEquals(23, header.getShort(6).toInt())
+        val size = header.getInt(12)
+        val plain = encoded.copyOf(12 + size)
+        SplitBatchCompression.decompress(encoded, 16, encoded.size - 16, plain, 12, size)
+        header(plain).putShort(6, 22).putInt(8, size)
+        return plain
+    }
+
+    private fun policyFills(
+        count: Int,
+        gap: Long = 0,
+        maker: FundsOrderDispatch = dispatch(1, Side.SELL, 2, Quantity(quantity.value * (count + 1))),
+    ): List<MatchingResultEnvelope> =
+        List(count) { index ->
+            val sequence = index + 2L
+            val taker = dispatch(sequence, Side.BUY, 2)
+            val trade =
+                TradeExecuted(
+                    market.marketId,
+                    sequence,
+                    maker.order.orderId,
+                    taker.order.orderId,
+                    maker.order.userId,
+                    taker.order.userId,
+                    Side.BUY,
+                    requireNotNull(maker.order.price),
+                    quantity,
+                )
+            val before = requireNotNull(maker.order.quantity).value - quantity.value * index
+            val effects =
+                listOf(
+                    MatchingOrderEffect(taker, quantity, Quantity.ZERO, MatchingOrderDisposition.TERMINAL),
+                    MatchingOrderEffect(maker, Quantity(before), Quantity(before - quantity.value), MatchingOrderDisposition.RESTING),
+                )
+            MatchingResultEnvelope(
+                resultStream,
+                sequence + gap,
+                taker,
+                MatchingOutcome.MATCHED,
+                null,
+                sequence - 1,
+                sequence,
+                listOf(trade),
+                effects,
+            )
+        }
+
+    @Test
     fun `최대 호가표와 긴 등급은 입력과 매칭 결과의 원본별 전송 예산에 포함한다`() {
         val result = trade(1)
         val taker = largest(result.input)
@@ -276,6 +384,7 @@ class PublishedPolicyCodecTest {
         sequence: Long,
         side: Side,
         version: Long,
+        quantity: Quantity = this.quantity,
     ): FundsOrderDispatch {
         val id = TradingIdentifiers.order(funds, sequence)
         val user = UserId("user-$sequence")

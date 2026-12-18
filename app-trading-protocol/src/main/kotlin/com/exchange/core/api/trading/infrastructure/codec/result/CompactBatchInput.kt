@@ -1,7 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
 import com.exchange.core.api.trading.infrastructure.codec.AdmissionMessageFormat
+import com.exchange.core.api.trading.infrastructure.codec.BatchPolicyStamp
 import com.exchange.core.common.UserId
+import com.exchange.core.trading.request.topology.PolicyStamp
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 import com.google.protobuf.Descriptors.Descriptor
@@ -55,6 +57,8 @@ internal class CompactBatchInput(
         )
         return value
     }
+
+    fun readPolicyStamp(first: PolicyStamp): PolicyStamp = BatchPolicyStamp.readWithHash(input, first)
 
     fun readUserId(): UserId {
         val stringStart = offset + input.totalBytesRead

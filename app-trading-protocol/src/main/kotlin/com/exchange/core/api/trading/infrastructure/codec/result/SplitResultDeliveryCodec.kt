@@ -99,7 +99,7 @@ class SplitResultDeliveryCodec internal constructor(
                 require(
                     allowImmediateLimitCompact || !compactFormat.hasImmediateLimitOrders,
                 ) { "immediate limit compact batch is disabled" }
-                require(allowCompactGtc32 || compactFormat != CompactResultFormat.LIMIT_GTC_32) {
+                require(allowCompactGtc32 || !compactFormat.gtc32) {
                     "32-entry GTC compact batch is disabled"
                 }
                 if (compactFlags == compactFormat.plainFlag) {

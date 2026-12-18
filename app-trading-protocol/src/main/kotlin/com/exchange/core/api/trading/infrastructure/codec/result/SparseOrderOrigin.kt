@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec.result
 
+import com.exchange.core.api.trading.infrastructure.codec.BatchPolicyStamp
 import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderWireChecks
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
@@ -13,6 +14,7 @@ import com.exchange.core.order.TimeInForce
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.PolicyStamp
 
 /** 묶음의 첫 주문에서 공통 값과 원본 예약을 다시 만들 수 있는 주문만 축약한다. */
 internal object SparseOrderOrigin {
@@ -27,6 +29,10 @@ internal object SparseOrderOrigin {
         val reservation = origin.reservation
         val market = anchor.context.market
         if (!hasSharedContext(anchor, origin) || !hasInitialReservation(anchor, origin)) return false
+        if (origin.context.stamp != null) {
+            if (order.orderType != OrderType.LIMIT || order.timeInForce != TimeInForce.GTC) return false
+            origin.requirePolicyOrigin()
+        }
         OrderWireChecks.requireOrderPolicy(market, order)
         return if (order.orderType == OrderType.MARKET) {
             allowMarket && market.marketOrderProtectionBps != null && order.timeInForce == TimeInForce.IOC && order.price == null &&
@@ -55,9 +61,15 @@ internal object SparseOrderOrigin {
     ): Boolean {
         val order = origin.order
         val sequence = origin.dispatchSequence
-        if (anchor.context.stamp != null) return false
+        val shared = anchor.context
+        val context = origin.context
+        if (context.market != shared.market || context.ordinal != shared.ordinal ||
+            context.feePolicySnapshot != shared.feePolicySnapshot || !BatchPolicyStamp.canShare(shared.stamp, context.stamp)
+        ) {
+            return false
+        }
         return origin.inputContractVersion == 2 && !origin.isCancellation && origin.stream == anchor.stream &&
-            origin.context == anchor.context && sequence > 0 && origin.admissionSequence == sequence &&
+            sequence > 0 && origin.admissionSequence == sequence &&
             origin.marketAdmissionSequence == sequence && order.marketId == anchor.stream.marketId &&
             order.orderId == TradingIdentifiers.order(anchor.stream.fundsLineage, sequence)
     }
@@ -93,10 +105,12 @@ internal object SparseOrderOrigin {
         initialFee: Amount,
         quoteBudget: Amount? = null,
         timeInForce: TimeInForce = TimeInForce.GTC,
+        stamp: PolicyStamp? = null,
     ): FundsOrderDispatch {
         val stream = anchor.stream
-        val context = anchor.context
-        require(context.stamp == null) { "terms bound to one order cannot be shared" }
+        require(BatchPolicyStamp.canShare(anchor.context.stamp, stamp))
+        require(stamp == null || (price != null && timeInForce == TimeInForce.GTC))
+        val context = if (stamp == null) anchor.context else anchor.context.copy(stamp = stamp)
         val orderId = TradingIdentifiers.order(stream.fundsLineage, sequence)
         val asset = if (side == Side.BUY) context.market.quoteAssetId else context.market.baseAssetId
         val orderType = if (price == null) OrderType.MARKET else OrderType.LIMIT
@@ -131,6 +145,6 @@ internal object SparseOrderOrigin {
             reservation = reservation,
             context = context,
             inputContractVersion = 2,
-        )
+        ).also { it.requirePolicyOrigin() }
     }
 }
