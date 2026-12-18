@@ -57,10 +57,13 @@ internal class FeedRegistration(
         if (subscription.settlementEnabled) sourceConfiguration["settlementEnabled"] = true
         val payload: ObjectNode = mapper.valueToTree(sourceConfiguration)
         for ((id, context) in subscription.contexts) {
-            if (context.market.orderPolicy == null) {
-                val market = payload.path("contexts").path(id).path("market") as ObjectNode
-                market.remove("orderPolicy")
-            }
+            require(context.stamp == null && context.market.rules == null && context.market.entryStep == context.market.quantityStep)
+            val source = payload.path("contexts").path(id) as ObjectNode
+            source.remove("stamp")
+            val market = source.path("market") as ObjectNode
+            market.remove("entryStep")
+            market.remove("rules")
+            if (context.market.orderPolicy == null) market.remove("orderPolicy")
         }
         return mapper.writeValueAsString(payload)
     }

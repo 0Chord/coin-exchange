@@ -2,10 +2,21 @@ package com.exchange.core.api.trading.infrastructure.persistence.query
 
 import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
 import com.exchange.core.api.trading.application.model.OrderQueryProgress
+import com.exchange.core.api.trading.application.model.order.OrderPolicyEvidence
 import com.exchange.core.api.trading.application.model.order.OrderQueryBatch
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.model.order.OrderQueryRecord
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
+import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
+import com.exchange.core.common.Amount
+import com.exchange.core.common.MarketId
+import com.exchange.core.common.OrderId
+import com.exchange.core.common.Price
+import com.exchange.core.common.Quantity
+import com.exchange.core.common.UserId
+import com.exchange.core.order.OrderAdmissionInput
+import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyOrigin
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.cfg.CoercionAction
@@ -34,7 +45,7 @@ internal class OrderRecordCodec(
                     .forEach { config.setCoercion(it, CoercionAction.Fail) }
             }.build()
 
-    val marketsPayload = mapper.writeValueAsString(namespace.markets.sorted())
+    val marketsPayload: String get() = mapper.writeValueAsString(namespace.markets.sorted())
 
     fun parseMarkets(json: String): Set<String> {
         val markets = mapper.readTree(json)
@@ -52,7 +63,13 @@ internal class OrderRecordCodec(
     fun progress(rows: ResultSet): OrderQueryProgress =
         stored {
             require(rows.getString("namespace") == namespaceKey)
-            require(mapper.readTree(rows.getString("supported_markets")) == mapper.readTree(marketsPayload))
+            val storedMarkets = parseMarkets(rows.getString("supported_markets"))
+            val expectedMarkets = namespace.markets
+            val ahead = storedMarkets.size > expectedMarkets.size && storedMarkets.containsAll(expectedMarkets)
+            if (namespace.followsMarketAdditions && ahead) {
+                throw OrderQueryUnavailableException("waiting for the applied query market configuration")
+            }
+            require(storedMarkets == expectedMarkets)
             OrderQueryProgress(
                 OrderQueryLifecycle.valueOf(rows.getString("lifecycle")),
                 rows.getLong("applied_revision"),
@@ -62,11 +79,41 @@ internal class OrderRecordCodec(
             )
         }
 
+    fun verifiedRecord(rows: ResultSet): OrderQueryRecord {
+        val record = record(rows)
+        val bytes = rows.getBytes("canonical_context")
+        if (bytes == null) {
+            if (record.policy != null) inconsistent()
+            return record
+        }
+        return stored {
+            val context = PolicyCodec.decodeContext(bytes)
+            require(OrderPolicyEvidence.from(context) == record.policy)
+            val order =
+                OrderAdmissionInput(
+                    MarketId(record.marketId),
+                    OrderId(record.orderId),
+                    UserId(record.userId),
+                    record.side,
+                    record.orderType,
+                    record.timeInForce,
+                    record.price?.let(::Price),
+                    record.initialQuantity?.let(::Quantity),
+                    record.quoteBudget?.let(::Amount),
+                    record.expiresAtEpochMillis,
+                )
+            PolicyOrigin.requireBound(context, order, record.fundsLineage, record.admissionSequence, record.marketAdmissionSequence)
+            record
+        }
+    }
+
     fun record(rows: ResultSet): OrderQueryRecord =
         stored {
             val payload = mapper.readTree(rows.getString("record_payload"))
             val isExpiringOrder = payload.path("timeInForce").asString() == "GTD"
-            val fields = if (isExpiringOrder) GTD_RECORD_FIELDS else RECORD_FIELDS
+            val legacy = if (isExpiringOrder) GTD_RECORD_FIELDS else RECORD_FIELDS
+            val fields = if (payload.has("policy")) legacy + "policy" else legacy
+            if (payload.has("policy")) require(payload.path("policy").isObject)
             require(payload.isObject && payload.propertyNames().toSet() == fields)
             if (isExpiringOrder) require(payload.path("expiresAtEpochMillis").isIntegralNumber)
             val stream = payload.path("resultStream")
@@ -129,13 +176,16 @@ internal class OrderRecordCodec(
                 "terminationReason" to record.terminationReason?.name,
                 "referencePrice" to record.referencePrice,
             )
-        val expiry = record.expiresAtEpochMillis ?: return payload
-        return payload + ("expiresAtEpochMillis" to expiry)
+        val terms = record.policy?.let { payload + ("policy" to it) } ?: payload
+        val expiry = record.expiresAtEpochMillis ?: return terms
+        return terms + ("expiresAtEpochMillis" to expiry)
     }
 
     private fun <T> stored(action: () -> T): T =
         try {
             action()
+        } catch (failure: OrderQueryUnavailableException) {
+            throw failure
         } catch (_: Exception) {
             inconsistent()
         }

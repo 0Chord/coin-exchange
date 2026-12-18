@@ -6,6 +6,7 @@ import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgre
 import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_BYTES
 import com.exchange.core.api.trading.application.port.MAX_SOURCE_PAGE_ENTRIES
 import com.exchange.core.api.trading.application.port.OrderQueryOriginsPendingException
+import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingOutcome
 import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
@@ -16,6 +17,7 @@ internal class OrderSourceWriter(
     private val session: OrderFeedSession,
 ) {
     private val projection = OrderRecordProjection(session.query)
+    private val policies = OrderPolicyOrigins(session)
 
     fun applyAdmission(
         fact: FundsOrderDispatch,
@@ -42,6 +44,8 @@ internal class OrderSourceWriter(
         ) { current ->
             require(!fact.isCancellation && fact.admissionSequence == Math.addExact(current.admissionThrough, 1))
             requireOrigin(fact)
+            require(policies.codec(fact).admissionBytes(0, fact).contentEquals(canonicalPayload))
+            policies.record(fact)
             val records =
                 if (fact.order.marketId.value in
                     session.query.namespace.markets
@@ -77,11 +81,10 @@ internal class OrderSourceWriter(
             projected = fact.stream.marketId.value in session.query.namespace.markets,
         ) { current ->
             val market = fact.stream.marketId.value
-            require(fact.stream == session.active.streams[market] && fact.input.context == session.active.contexts[market]) {
+            require(fact.stream == session.active.streams[market]) {
                 "matching source identity changed"
             }
             require(fact.resultSequence == Math.addExact(current.matchingThrough.getValue(market), 1))
-            requireOrigin(fact.input)
             require(
                 fact.effects
                     .map { it.orderId }
@@ -95,6 +98,8 @@ internal class OrderSourceWriter(
                 require(origin.order.marketId == fact.stream.marketId)
                 if (origin.admissionSequence > current.admissionThrough) throw OrderQueryOriginsPendingException(origin.admissionSequence)
             }
+            require(policies.codec(fact.input).resultBytes(0, fact).contentEquals(canonicalPayload))
+            policies.requireAdmitted(origins)
             val records =
                 if (market in session.query.namespace.markets) {
                     fact.effects.map { effect -> projection.project(effect, fact, current.financialThrough.getValue(market)) }
@@ -185,7 +190,14 @@ internal class OrderSourceWriter(
                 origin.stream.matchingLineage == stream.matchingLineage && origin.stream.marketId == stream.marketId &&
                 origin.stream.ownershipEpoch == stream.ownershipEpoch && origin.stream.configurationVersion == stream.configurationVersion,
         )
-        require(origin.context == session.active.contexts[market] && origin.order.marketId == origin.stream.marketId)
+        require(session.active.contexts[market]?.accepts(origin.context) == true && origin.order.marketId == origin.stream.marketId)
+        PolicyOrigin.requireBound(
+            origin.context,
+            origin.order,
+            stream.fundsLineage,
+            origin.admissionSequence,
+            origin.marketAdmissionSequence,
+        )
         require(origin.admissionSequence > 0 && origin.marketAdmissionSequence > 0)
         require(origin.order.orderId == TradingIdentifiers.order(session.query.namespace.fundsLineage, origin.admissionSequence))
     }

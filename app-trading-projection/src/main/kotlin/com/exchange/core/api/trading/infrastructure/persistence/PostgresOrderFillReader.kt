@@ -7,6 +7,7 @@ import com.exchange.core.api.trading.application.model.fill.OrderFillCursor
 import com.exchange.core.api.trading.application.model.fill.OrderFillQuerySnapshot
 import com.exchange.core.api.trading.application.model.fill.OrderFillRole
 import com.exchange.core.api.trading.application.model.fill.OrderFillSettlementStatus
+import com.exchange.core.api.trading.application.model.order.OrderPolicyEvidence
 import com.exchange.core.api.trading.application.model.order.OrderQueryRecord
 import com.exchange.core.api.trading.application.model.order.OrderQuerySnapshot
 import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCodec
@@ -115,6 +116,11 @@ internal class PostgresOrderFillReader(
                 require(envelope.correlationId == 0L && result.stream == order.resultStream && result.resultSequence == receipt.sequence)
                 require(result.input.context.ordinal == boundary.marketOrdinal) { "stored matching market ordinal differs" }
                 require(result.input.context.market.quoteAssetId.value == boundary.quoteAssetId) { "stored matching quote asset differs" }
+                val origin = result.effects.single { it.orderId.value == orderId }.origin
+                require(
+                    origin.admissionSequence == order.admissionSequence && origin.marketAdmissionSequence == order.marketAdmissionSequence,
+                )
+                require(OrderPolicyEvidence.from(origin.context) == order.policy) { "stored matching policy differs" }
                 for (event in result.events) {
                     if (event !is TradeExecuted) continue
                     val role =

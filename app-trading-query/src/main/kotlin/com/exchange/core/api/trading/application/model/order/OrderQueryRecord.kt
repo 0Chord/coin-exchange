@@ -36,6 +36,7 @@ data class OrderQueryRecord(
     val terminationReason: MarketOrderTerminationReason? = null,
     val referencePrice: Long? = null,
     val expiresAtEpochMillis: Long? = null,
+    val policy: OrderPolicyEvidence? = null,
 ) {
     val orderId: String get() = TradingIdentifiers.order(fundsLineage, admissionSequence).value
 
@@ -129,7 +130,7 @@ data class OrderQueryRecord(
                 side == previous.side && orderType == previous.orderType && timeInForce == previous.timeInForce &&
                 price == previous.price && initialQuantity == previous.initialQuantity && quoteBudget == previous.quoteBudget &&
                 admissionSequence == previous.admissionSequence && marketAdmissionSequence == previous.marketAdmissionSequence &&
-                expiresAtEpochMillis == previous.expiresAtEpochMillis,
+                expiresAtEpochMillis == previous.expiresAtEpochMillis && policy == previous.policy,
         ) { "immutable order origin changed" }
         require(filledQuantity >= previous.filledQuantity && cancelledQuantity >= previous.cancelledQuantity)
         require(notExecutedQuantity >= previous.notExecutedQuantity)

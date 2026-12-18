@@ -21,6 +21,22 @@ internal object MarketDataScripts {
         return {raw, frame, false}
         """.trimIndent()
 
+    private val VERIFY_STREAMS =
+        """
+        for i = 3, #KEYS do
+            local value = redis.call('GET', KEYS[i])
+            local verified = redis.call('HGET', KEYS[2], 'verified:' .. KEYS[i])
+            if not value or not verified or redis.sha1hex(value) ~= verified then return 0 end
+        end
+        """.trimIndent()
+
+    val VERIFY_CATALOG =
+        """
+        if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+        $VERIFY_STREAMS
+        return 1
+        """.trimIndent()
+
     // Lua 숫자만으로 64비트 구성 버전을 모두 정확히 비교할 수 없다.
     val PUBLISH_CATALOG =
         """
@@ -34,15 +50,17 @@ internal object MarketDataScripts {
                 local version = catalog.configurationVersion
                 if type(version) == 'string' then
                     if #version > #ARGV[1] or (#version == #ARGV[1] and version > ARGV[1]) then return 0 end
-                    if version == ARGV[1] and current ~= ARGV[4] then return 0 end
+                    local policy = catalog.policyVersion or '0'
+                    if type(policy) ~= 'string' then return 0 end
+                    if #policy > #ARGV[5] or (#policy == #ARGV[5] and policy > ARGV[5]) then return 0 end
+                    if policy == ARGV[5] and policy ~= '0' then
+                        if version ~= ARGV[1] or catalog.publicHash ~= ARGV[6] then return 0 end
+                    end
+                    if version == ARGV[1] and policy == ARGV[5] and current ~= ARGV[4] then return 0 end
                 end
             end
         end
-        for i = 3, #KEYS do
-            local value = redis.call('GET', KEYS[i])
-            local verified = redis.call('HGET', KEYS[2], 'verified:' .. KEYS[i])
-            if not value or not verified or redis.sha1hex(value) ~= verified then return 0 end
-        end
+        $VERIFY_STREAMS
         redis.call('SET', KEYS[1], ARGV[2])
         return 1
         """.trimIndent()

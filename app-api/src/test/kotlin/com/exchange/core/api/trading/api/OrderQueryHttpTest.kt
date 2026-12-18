@@ -95,16 +95,7 @@ class OrderQueryHttpTest {
 
     @BeforeEach
     fun resetProjection() {
-        database.jdbc().execute(
-            """
-            truncate order_query.candle, order_query.candle_progress, order_query.balance_projection, order_query.balance_progress,
-                order_query.settlement_posting, order_query.settlement_transaction, order_query.source_receipt,
-                order_query.kafka_funds_ledger_position,
-                order_query.funds_ledger_batch, order_query.feed_stream, order_query.published_asset_scale,
-                order_query.feed_consumer, order_query.applied_batch,
-                order_query.order_record, order_query.query_progress
-            """.trimIndent(),
-        )
+        database.clearLegacyProjection()
         store.initialize()
         ProjectionInspection.verifySourceReads((store as PostgresOrderQueryStore))
     }
@@ -348,16 +339,7 @@ class OrderQueryHttpTest {
         store.transitionLifecycle(OrderQueryLifecycle.BLOCKED)
         assertResponse(503, "QUERY_NOT_READY", get(record.orderId), hideOrder = true)
         assertResponse(503, "QUERY_NOT_READY", get(orderId(99)), hideOrder = true)
-        database.jdbc().execute(
-            """
-            truncate order_query.balance_projection, order_query.balance_progress,
-                order_query.settlement_posting, order_query.settlement_transaction, order_query.source_receipt,
-                order_query.kafka_funds_ledger_position,
-                order_query.funds_ledger_batch, order_query.feed_stream, order_query.published_asset_scale,
-                order_query.feed_consumer, order_query.applied_batch,
-                order_query.order_record, order_query.query_progress
-            """.trimIndent(),
-        )
+        database.clearLegacyProjection()
         assertResponse(503, "QUERY_NOT_READY", get(orderId(99)), hideOrder = true)
     }
 

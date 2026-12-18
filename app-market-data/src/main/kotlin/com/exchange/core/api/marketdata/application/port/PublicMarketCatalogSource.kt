@@ -8,6 +8,8 @@ interface PublicMarketCatalogSource {
 
     fun read(): PublicMarketCatalog?
 
+    fun supportsPrevious(catalog: PublicMarketCatalog): Boolean = false
+
     fun publishIfCurrent(
         catalog: PublicMarketCatalog,
         publish: () -> Unit,

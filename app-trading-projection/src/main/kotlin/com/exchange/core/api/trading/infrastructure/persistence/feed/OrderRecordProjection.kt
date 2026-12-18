@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.persistence.feed
 
+import com.exchange.core.api.trading.application.model.order.OrderPolicyEvidence
 import com.exchange.core.api.trading.application.model.order.OrderQueryOrderState
 import com.exchange.core.api.trading.application.model.order.OrderQueryRecord
 import com.exchange.core.api.trading.application.model.order.OrderRecordTransition
@@ -31,6 +32,7 @@ internal class OrderRecordProjection(
             state = OrderQueryOrderState.MATCHING_PENDING,
             quoteBudget = origin.order.quoteBudget?.value,
             expiresAtEpochMillis = origin.order.expiresAtEpochMillis,
+            policy = OrderPolicyEvidence.from(origin.context),
         )
 
     fun project(

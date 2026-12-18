@@ -34,7 +34,7 @@ internal class QueryProjectionConfig {
     internal fun candleProjectionWorker(
         namespace: OrderQueryNamespace,
         projection: PostgresCandleProjection,
-    ): CandleProjectionWorker = CandleProjectionWorker(namespace.markets, projection)
+    ): CandleProjectionWorker = CandleProjectionWorker(namespace::markets, projection)
 
     @Bean
     @ConditionalOnProperty(prefix = "exchange.order-query", name = ["source"], havingValue = "archive")

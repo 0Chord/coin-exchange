@@ -47,16 +47,19 @@ class PostgresOrderQueryStore(
             jdbc
                 .query(
                     """
-                    select p.*, r.market_id, r.order_id, r.admission_sequence, r.market_admission_sequence, r.record_payload
+                    select p.*, r.market_id, r.order_id, r.admission_sequence, r.market_admission_sequence, r.record_payload,
+                        origin.canonical_context
                     from order_query.query_progress p
                     left join order_query.order_record r
                         on r.namespace = p.namespace and r.market_id = :marketId and r.order_id = :orderId
+                    left join order_query.order_policy_origin origin
+                        on origin.namespace=p.namespace and origin.admission_sequence=r.admission_sequence
                     where p.namespace = :namespace
                     """.trimIndent(),
                     namespaceParameters + mapOf("marketId" to marketId, "orderId" to orderId),
                 ) { rows, _ ->
                     val progress = codec.progress(rows)
-                    val record = if (rows.getString("record_payload") == null) null else codec.record(rows)
+                    val record = if (rows.getString("record_payload") == null) null else codec.verifiedRecord(rows)
                     if (record != null && record.admissionSequence > progress.coveredAdmissionSequence) codec.inconsistent()
                     val lifecycle = database.sourceLifecycle(progress.lifecycle)
                     val readable = if (lifecycle == progress.lifecycle) progress else progress.copy(lifecycle = lifecycle)
@@ -82,7 +85,8 @@ class PostgresOrderQueryStore(
             checkNotNull(
                 jdbc.query<OrderListQuerySnapshot>(
                     """
-                    select p.*, r.market_id, r.order_id, r.admission_sequence, r.market_admission_sequence, r.record_payload
+                    select p.*, r.market_id, r.order_id, r.admission_sequence, r.market_admission_sequence, r.record_payload,
+                        origin.canonical_context
                     from order_query.query_progress p
                     left join lateral (
                         select market_id, order_id, admission_sequence, market_admission_sequence, record_payload
@@ -92,6 +96,8 @@ class PostgresOrderQueryStore(
                         order by admission_sequence desc
                         limit :maxRows
                     ) r on true
+                    left join order_query.order_policy_origin origin
+                        on origin.namespace=p.namespace and origin.admission_sequence=r.admission_sequence
                     where p.namespace = :namespace
                     order by r.admission_sequence desc
                     """.trimIndent(),
@@ -102,7 +108,7 @@ class PostgresOrderQueryStore(
                     val orders = ArrayList<OrderQueryRecord>()
                     do {
                         if (rows.getString("order_id") == null) break
-                        val order = codec.record(rows)
+                        val order = codec.verifiedRecord(rows)
                         if (order.admissionSequence > progress.coveredAdmissionSequence) codec.inconsistent()
                         orders.add(order)
                     } while (rows.next())

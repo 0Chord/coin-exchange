@@ -6,6 +6,7 @@ import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveRead
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
 import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.feed.PublicOrderBookWorker
 import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
 import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
 import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
@@ -53,6 +54,7 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -167,6 +169,89 @@ class ArchiveProjectionRecoveryTest {
             assertEquals("원문 충돌", fixture.blockReason())
             assertEquals(1, fixture.fundsReads.get())
         }
+    }
+
+    @Test
+    fun `새 구성을 적용하면 기존 접수 원문과 원장 순번을 보존하고 추가 마켓 조회를 연다`() {
+        OrderQueryTestDatabase().use { database ->
+            val fixture = Fixture(database.jdbc(), sendSecond = false)
+            val next = successor()
+            val target = AtomicReference(settings)
+            val activation = SplitOrderDeliveryCommand.ActivateMarkets(settings.topologySha256, next.topologySha256)
+            val payload = SplitOrderDeliveryCodec(2).encode(10L, activation)
+            val activated = RecordedApplicationFrame(payload, 384L, 0, 1, 1_793_664_000_010L)
+            val admitted = fundsLog().take(4)
+
+            fun source(log: List<RecordedApplicationFrame>) =
+                SplitArchiveSource { after, consume ->
+                    val available = if (target.get() === next) log + activated else log
+                    available.filter { it.position > after }.forEach(consume)
+                    SplitArchiveRead(available.last().position, true)
+                }
+            val matching = source(admitted.take(1))
+            val feed =
+                ArchiveOrderQueryFeedWorker(
+                    fixture.feed,
+                    namespace,
+                    "archive",
+                    settings,
+                    source(admitted),
+                    mapOf(settings.matchingLineage to matching),
+                    currentConfiguration = target::get,
+                )
+            feed.use {
+                PublicOrderBookWorker(settings, { matching }, currentConfiguration = target::get).use { book ->
+                    book.start()
+                    await { feed.verifiedConfigurationVersion == 7L && book.read().asOfMatchingResultSequence == 0L }
+                    fixture.feed.publishCatalogIfCurrent(settings.topologySha256, namespace.markets, mapOf("BASE" to 0, "QUOTE" to 0)) {}
+                    target.set(next)
+                    await { feed.configurationVerificationFailed || feed.verifiedConfigurationVersion == 8L }
+                    assertFalse(feed.configurationVerificationFailed)
+                    assertEquals(setOf("BASE-QUOTE", "NEW-QUOTE"), namespace.markets)
+                    assertEquals(0L, fixture.feed.progress().matchingThrough["NEW-QUOTE"])
+                    assertEquals(2L, fixture.feed.ledgerThrough())
+                    assertEquals(listOf(1L), fixture.admissions())
+                    assertEquals(1L, fixture.receiptCount())
+                    await { book.markets == namespace.markets && book.read("NEW-QUOTE").asOfMatchingResultSequence == 0L }
+                    assertEquals(0L, book.read("BASE-QUOTE").asOfMatchingResultSequence)
+                }
+            }
+        }
+    }
+
+    private fun successor(): SplitTradingConfiguration {
+        val old = settings.topology.fundsManifest
+        val next = MarketDefinition(MarketId("NEW-QUOTE"), AssetId("NEW"), quote, 0)
+        val contexts = old.markets + TradingMarketContext(next, old.markets.single().feePolicySnapshot, 1)
+        val epochs = contexts.associate { it.market.marketId to 1L }
+        val manifest =
+            TradingClusterManifest(
+                old.lineage,
+                old.algorithmId,
+                old.executionArtifactSha256,
+                old.schemaSha256,
+                8,
+                contexts,
+                old.limits,
+                old.configurationMarkets + (8L to epochs.keys),
+                mapOf(quote to 0),
+            )
+        val matching = settings.matchingLineage
+        val limits = settings.dispatchLimits
+        return SplitTradingConfiguration(
+            TradingRoleTopology(manifest, epochs.keys.map { TradingMarketAssignment(it, matching, 1) }),
+            TradingRoleDeclaration(TradingServiceRole.FUNDS, old.lineage, 8, contexts, epochs),
+            TradingRoleDeclaration(TradingServiceRole.MATCHING, matching, 8, contexts, epochs),
+            dispatchLimits =
+                FundsDispatchLimits(
+                    epochs.keys.associateWith { limits.marketLimits.values.single() },
+                    maxDispatchBytes = limits.maxDispatchBytes,
+                    maxActiveBytes = limits.maxActiveBytes,
+                ),
+            inputContractVersion = 2,
+            archiveQueryEnabled = true,
+            previousConfiguration = settings,
+        )
     }
 
     private fun withProjection(

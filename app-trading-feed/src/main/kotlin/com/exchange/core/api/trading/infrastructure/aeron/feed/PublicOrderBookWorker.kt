@@ -15,9 +15,10 @@ import java.util.concurrent.TimeUnit
 
 /** 재생과 잔량 계산을 한 스레드에서 끝내고 완성된 호가만 공개한다. */
 class PublicOrderBookWorker(
-    private val configuration: SplitTradingConfiguration,
+    private var configuration: SplitTradingConfiguration,
     private val newSource: () -> SplitArchiveSource,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val currentConfiguration: (() -> SplitTradingConfiguration)? = null,
 ) : AutoCloseable {
     private data class Publication(
         val books: Map<String, PublicOrderBookQueryResult>,
@@ -71,18 +72,23 @@ class PublicOrderBookWorker(
         ): Boolean {
             if (applicationPosition < boundary.applicationPosition) return false
             require(
-                applicationPosition == boundary.applicationPosition && sequences == boundary.sequences &&
+                applicationPosition == boundary.applicationPosition &&
+                    sequences.keys.containsAll(boundary.sequences.keys) &&
+                    sequences.all { (market, sequence) -> sequence == (boundary.sequences[market] ?: 0L) } &&
                     fingerprint.contentEquals(boundary.fingerprint),
             ) { "다시 재생한 Archive가 공개했던 호가의 경계와 다릅니다" }
             return true
         }
     }
 
-    private val streams =
+    private fun streams(configuration: SplitTradingConfiguration) =
         configuration.matchingConfiguration.markets.associate { context ->
             val id = context.market.marketId
             id.value to configuration.matchingConfiguration.resultStream(id)
         }
+
+    @Volatile
+    private var streams = streams(configuration)
     val markets: Set<String> get() = streams.keys
     private val logger = LoggerFactory.getLogger(javaClass)
     private val thread = Thread(::run, "public-order-book").apply { isDaemon = true }
@@ -102,7 +108,7 @@ class PublicOrderBookWorker(
         if (caughtUpAt != null && nanoTime() - caughtUpAt >= MAX_AGE_NS) {
             return PublicOrderBookQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
         }
-        return current.books.getValue(market)
+        return current.books[market] ?: PublicOrderBookQueryResult(OrderQueryCode.QUERY_NOT_READY)
     }
 
     private fun unavailable(code: OrderQueryCode): Publication =
@@ -123,6 +129,27 @@ class PublicOrderBookWorker(
                 var replayStarted = false
                 val delay =
                     try {
+                        val next = currentConfiguration?.invoke()
+                        if (next != null && next.resultTopologySha256 != configuration.resultTopologySha256) {
+                            require(
+                                generateSequence(next.previousConfiguration) { it.previousConfiguration }.any {
+                                    it.resultTopologySha256 == configuration.resultTopologySha256
+                                },
+                            ) { "공개 호가의 새 배치에 선행 증명이 없습니다" }
+                            val target = next.forMatching(configuration.matchingLineage)
+                            val expanded = streams(target)
+                            require(streams.all { (market, stream) -> expanded[market] == stream })
+                            closeSource(source)
+                            source = null
+                            configuration = target
+                            streams = expanded
+                            replay = SplitArchiveProjection(TradingServiceRole.MATCHING, target)
+                            books = expanded.mapValues { (_, stream) -> MatchingOrderBook(stream) }
+                            position = 0
+                            prefix = ArchivePrefix()
+                            recoveryBoundary = lastPublished
+                            caughtUpAt = null
+                        }
                         val reader = source ?: newSource().also { source = it }
                         val previousPosition = position
                         val page =
@@ -146,8 +173,10 @@ class PublicOrderBookWorker(
                             caughtUpAt = null
                             published = unavailable(OrderQueryCode.QUERY_INCONSISTENT)
                         }
-                        if (page.caughtUp && restored && replay.isReady &&
-                            replay.activeConfigurationVersion == configuration.topology.fundsManifest.configurationVersion
+                        val targetVersion = configuration.topology.fundsManifest.configurationVersion
+                        val activeVersion = replay.activeConfigurationVersion
+                        if (page.caughtUp && restored && replay.isReady && activeVersion != null &&
+                            (activeVersion == targetVersion || (currentConfiguration != null && activeVersion > targetVersion))
                         ) {
                             caughtUpAt = nanoTime()
                         }
@@ -205,8 +234,8 @@ class PublicOrderBookWorker(
         val previous = published.books
         val next =
             books.mapValues { (market, book) ->
-                val prior = previous.getValue(market)
-                if (prior.asOfMatchingResultSequence == book.appliedThrough) {
+                val prior = previous[market]
+                if (prior != null && prior.asOfMatchingResultSequence == book.appliedThrough) {
                     prior
                 } else {
                     val snapshot = book.snapshot()

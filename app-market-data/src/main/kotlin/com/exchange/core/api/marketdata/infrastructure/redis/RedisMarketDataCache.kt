@@ -1,8 +1,10 @@
 package com.exchange.core.api.marketdata.infrastructure.redis
 
+import com.exchange.core.api.marketdata.application.AppliedMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
+import com.exchange.core.api.marketdata.application.port.PublicMarketCatalogSource
 import com.exchange.core.api.marketdata.application.port.PublicMarketDataReader
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
@@ -11,6 +13,7 @@ import com.exchange.core.api.trading.application.model.market.LatestSettledTrade
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.marketdata.candle.CandleInterval
+import com.exchange.core.trading.policy.TradingPolicyRelease
 import com.exchange.core.trading.request.topology.ClusterLineage
 import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.SetArgs
@@ -35,6 +38,29 @@ class RedisMarketDataCache(
     override fun catalog(): PublicMarketCatalogRead = catalog.catalog()
 
     fun publishCatalog(catalog: PublicMarketCatalog): Boolean = this.catalog.publishCatalog(catalog)
+
+    fun hasVerifiedPublication(catalog: PublicMarketCatalog): Boolean = this.catalog.hasVerifiedPublication(catalog)
+
+    fun hasVerifiedPolicy(
+        release: TradingPolicyRelease,
+        configuration: PublicMarketCatalog,
+    ): Boolean = hasVerifiedPublication(AppliedMarketCatalog.from(configuration, release))
+
+    fun publishPolicy(
+        release: TradingPolicyRelease,
+        source: PublicMarketCatalogSource,
+        previousHash: String? = null,
+    ): String {
+        val configuration = checkNotNull(source.read()) { "market configuration not ready" }
+        check(release.configurationVersion.toString() == configuration.configurationVersion)
+        val candidate = if (release.version == 0L) configuration else AppliedMarketCatalog.from(configuration, release)
+        val hash = candidate.publicHash ?: AppliedMarketCatalog.fingerprint(configuration.configurationVersion, "0", configuration.markets)
+        check(previousHash == null || previousHash == hash) { "previously published policy fingerprint differs" }
+        var published = false
+        source.publishIfCurrent(configuration) { published = publishCatalog(candidate) }
+        check(published) { "market policy publication was not confirmed" }
+        return hash
+    }
 
     override fun marketAccess(market: String): PublicMarketAccess = catalog.marketAccess(market)
 

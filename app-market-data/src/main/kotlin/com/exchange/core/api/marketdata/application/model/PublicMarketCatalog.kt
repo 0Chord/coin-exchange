@@ -1,10 +1,18 @@
 package com.exchange.core.api.marketdata.application.model
 
+import com.fasterxml.jackson.annotation.JsonInclude
+
 data class PublicMarketCatalog(
     val configurationVersion: String,
     val markets: List<PublicMarket>,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val policyVersion: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val publicHash: String? = null,
 ) {
     init {
+        require((publicHash == null) == (policyVersion == null))
+        policyVersion?.let(::requirePositiveInteger)
+        require(publicHash == null || publicHash.matches(Regex("[0-9a-f]{64}")))
+        require(markets.all { (it.rules == null) == (policyVersion == null) })
         requirePositiveInteger(configurationVersion)
         require(markets.isNotEmpty() && markets.zipWithNext().all { (left, right) -> left.marketId < right.marketId })
         val assetScales = mutableMapOf<String, Int>()

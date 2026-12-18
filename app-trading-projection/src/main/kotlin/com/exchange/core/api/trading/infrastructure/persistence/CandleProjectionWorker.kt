@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit
 
 /** 기존 정산 저장이 커밋한 범위를 별도 스레드에서 따라간다. */
 class CandleProjectionWorker(
-    private val markets: Set<String>,
+    private val markets: () -> Set<String>,
     private val projection: PostgresCandleProjection,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -21,7 +21,7 @@ class CandleProjectionWorker(
     }
 
     private fun projectMarkets() {
-        for (market in markets) {
+        for (market in markets()) {
             if (executor.isShutdown) return
             try {
                 projection.applyNextPage(market)

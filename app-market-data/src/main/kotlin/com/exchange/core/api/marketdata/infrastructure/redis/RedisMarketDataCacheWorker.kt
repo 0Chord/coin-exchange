@@ -27,6 +27,7 @@ class RedisMarketDataCacheWorker(
     private val candles: CandleQueryUseCase,
     private val projection: CandlePublicationProgressReader,
     private val catalogSource: PublicMarketCatalogSource?,
+    private val publishStaticCatalog: Boolean = true,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val books = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("redis-market-books").factory())
@@ -35,6 +36,9 @@ class RedisMarketDataCacheWorker(
 
     @Volatile
     private var publishingCatalog: PublicMarketCatalog? = null
+
+    @Volatile
+    private var previousCatalog: PublicMarketCatalog? = null
 
     fun start() {
         publishEvery(books, 100, ::publishBooks)
@@ -47,7 +51,22 @@ class RedisMarketDataCacheWorker(
         val activeMarkets = catalog?.markets?.map { it.marketId } ?: markets
         for (market in activeMarkets) {
             val observedAtMillis = System.currentTimeMillis()
-            cache.writeBook(market, orderQuery.getOrderBook(market), observedAtMillis, catalog?.configurationVersion)
+            val book = orderQuery.getOrderBook(market)
+            writeSnapshots(catalog, market) { cache.writeBook(market, book, observedAtMillis, it) }
+        }
+    }
+
+    private inline fun writeSnapshots(
+        catalog: PublicMarketCatalog?,
+        market: String,
+        write: (String?) -> Unit,
+    ) {
+        val previous = previousCatalog
+        write(catalog?.configurationVersion)
+        if (previous != null && previous.configurationVersion != catalog?.configurationVersion &&
+            previous.contains(market)
+        ) {
+            write(previous.configurationVersion)
         }
     }
 
@@ -56,29 +75,36 @@ class RedisMarketDataCacheWorker(
         val previous = publishingCatalog
         if (verifiedCatalog != null && (previous == null || newer(verifiedCatalog, previous))) {
             windows.clear()
+            previousCatalog = servedPredecessor()
             publishingCatalog = verifiedCatalog
+        } else if (previousCatalog != null && verifiedCatalog != null) {
+            previousCatalog = servedPredecessor()
         }
         val catalog = publishingCatalog
         if (catalogSource != null && catalog == null) return
-        val version = catalog?.configurationVersion
         val activeMarkets = catalog?.markets?.map { it.marketId } ?: markets
         for (market in activeMarkets) {
             val tradeObservedAtMillis = System.currentTimeMillis()
             val latestTrade = available { orderQuery.getLatestSettledTrade(market) }
-            cache.writeLatestTrade(
-                market,
-                latestTrade ?: LatestSettledTradeQueryResult(OrderQueryCode.QUERY_UNAVAILABLE),
-                tradeObservedAtMillis,
-                version,
-            )
+            val trade = latestTrade ?: LatestSettledTradeQueryResult(OrderQueryCode.QUERY_UNAVAILABLE)
+            writeSnapshots(catalog, market) { cache.writeLatestTrade(market, trade, tradeObservedAtMillis, it) }
 
             val candlesObservedAtMillis = System.currentTimeMillis()
             val progress = available { projection.publicationProgress(market) }
             for (interval in CandleInterval.entries) {
-                cache.writeCandles(market, interval, window(market, interval, progress), candlesObservedAtMillis, version)
+                val window = window(market, interval, progress)
+                writeSnapshots(catalog, market) { cache.writeCandles(market, interval, window, candlesObservedAtMillis, it) }
             }
         }
-        if (verifiedCatalog != null && verifiedCatalog == catalog) publishCatalog(verifiedCatalog)
+        if (publishStaticCatalog && verifiedCatalog != null && verifiedCatalog == catalog) publishCatalog(verifiedCatalog)
+    }
+
+    private fun servedPredecessor(): PublicMarketCatalog? {
+        if (publishStaticCatalog) return null
+        return when (val current = cache.catalog()) {
+            is PublicMarketCatalogRead.Ready -> current.catalog.takeIf { catalogSource?.supportsPrevious(it) == true }
+            is PublicMarketCatalogRead.Unavailable -> previousCatalog
+        }
     }
 
     /** 새 목록을 공개할 때만 원본의 잠금을 잡아 적용 위치를 대조한다. */

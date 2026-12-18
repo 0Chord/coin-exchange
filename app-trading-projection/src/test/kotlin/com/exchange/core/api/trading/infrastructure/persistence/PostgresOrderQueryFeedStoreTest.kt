@@ -52,6 +52,8 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide.DEBIT
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
@@ -61,6 +63,8 @@ import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyOrigin
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
@@ -73,6 +77,7 @@ import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.RequestToken
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketAssignment
 import com.exchange.core.trading.request.topology.TradingMarketContext
@@ -2137,6 +2142,110 @@ class PostgresOrderQueryFeedStoreTest {
         assertNull(emptyRecord.initialQuantity)
         assertNull(emptyRecord.referencePrice)
         assertEquals(OrderQueryFinancialStatus.APPLIED, emptyRecord.financialStatus)
+    }
+
+    @Test
+    fun `접수 당시 정책이 다른 두 주문의 원본과 확정 수수료를 재개방 뒤에도 구분한다`() {
+        val f = fixture(settlementEnabled = true)
+        val maker = f.policyOrder(1, Side.SELL, 7)
+        val taker = f.policyOrder(2, Side.BUY, 8)
+        f.verify(2, 2)
+        f.admit(maker)
+        val first = assertNotNull(f.owner.apply(maker).result)
+        f.match(first)
+        f.feed.applySettlement(f.settlement(first))
+        f.admit(taker)
+        val matched = assertNotNull(f.owner.apply(taker).result)
+        f.match(matched)
+        f.verify(2, 2)
+        assertNull(
+            f
+                .readFills(maker)
+                .fills
+                .single()
+                .chargedFee,
+        )
+        f.feed.applySettlement(f.settlement(matched, makerFee = 1, takerFee = 2))
+        val reopened = f.reopen()
+        assertEquals(OrderChargedFee("1", "QUOTE"), reopened.readFills(maker).settledFeeTotal)
+        assertEquals(OrderChargedFee("2", "QUOTE"), reopened.readFills(taker).settledFeeTotal)
+        val stored =
+            jdbc.query(
+                """select policy_version,terms_hash,canonical_context from order_query.order_policy_origin
+                where namespace=:namespace order by admission_sequence""",
+                f.parameters,
+            ) { row, _ ->
+                Triple(row.getLong(1), row.getString(2), PolicyCodec.decodeContext(row.getBytes(3)))
+            }
+        assertEquals(
+            listOf(maker, taker).map { Triple(it.context.stamp!!.policyVersion, it.context.stamp!!.termsHash, it.context) },
+            stored,
+        )
+        assertEquals(1L, reopened.admit(maker))
+        assertEquals(4L, reopened.match(matched))
+        assertEquals(
+            7L,
+            reopened
+                .read(maker)
+                .record
+                ?.policy
+                ?.stamp
+                ?.policyVersion,
+        )
+        assertEquals(
+            8L,
+            reopened
+                .read(taker)
+                .record
+                ?.policy
+                ?.stamp
+                ?.policyVersion,
+        )
+        jdbc.update(
+            """update order_query.order_record set record_payload=jsonb_set(record_payload,'{policy,makerPpm}','123')
+                where namespace=:namespace and admission_sequence=1""",
+            f.parameters,
+        )
+        assertFailsWith<OrderQueryInconsistentException> { reopened.read(maker) }
+        assertFailsWith<OrderQueryInconsistentException> { reopened.readFills(maker) }
+    }
+
+    @Test
+    fun `같은 주문에 다른 유효 정책을 다시 결속한 결과도 보존한 승인과 다르면 거부한다`() {
+        val f = fixture()
+        val signed = f.policyOrder(1, Side.BUY, 7)
+        val changed = f.policyOrder(1, Side.BUY, 8)
+        f.admit(signed)
+        val different = assertNotNull(f.owner.apply(changed).result)
+        assertFailsWith<OrderQueryWriteConflictException> { f.match(different) }
+        assertEquals(
+            0L,
+            f.feed
+                .progress()
+                .matchingThrough
+                .getValue("A-QUOTE"),
+        )
+        assertEquals(0L, f.receiptCount("MATCHING", 1))
+        assertEquals(OrderQueryLifecycle.BLOCKED, f.feed.progress().lifecycle)
+    }
+
+    private fun Fixture.policyOrder(
+        sequence: Long,
+        side: Side,
+        version: Long,
+    ): FundsOrderDispatch {
+        val tick = if (version == 7L) 1L else 10L
+        val tier = if (version == 7L) FeeTier.NORMAL else FeeTier.of("FIFTH")
+        val rate = FeeRate(if (version == 7L) 10000L else 20000L)
+        val rules = OrderRules(listOf(PriceTickBand(tick, tick)), 1, 1_000_000)
+        val context =
+            a.copy(
+                market = a.market.copy(priceTick = tick, rules = rules),
+                feePolicySnapshot = TradingFeePolicySnapshot(FeeProductType.SPOT, tier, version, MakerTakerFeeRates(rate, rate)),
+                stamp = PolicyStamp(7, version, version, 1, tier.name, true, "SPOT", "1".repeat(64), "2".repeat(64), "0".repeat(64)),
+            )
+        val source = input(sequence, side, quantity = 1, market = context)
+        return source.copy(context = PolicyOrigin.bind(context, source.order, namespace.fundsLineage, sequence, sequence))
     }
 
     private fun fixture(

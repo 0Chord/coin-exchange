@@ -52,6 +52,8 @@ internal class ArchiveProjectionCursor(
     val admissions = ArrayDeque<FundsOrderDispatch>()
     val ledger = ArrayDeque<FundsLedgerBatch>()
     val targetVersion = configuration.topology.fundsManifest.configurationVersion
+    var configurationAhead = false
+        private set
     val protectedMarket get() = matchingHeads.values.single()
     val protectedArchive get() = matchingArchives.values.single()
     val settlementsEmpty get() = matchingHeads.values.all { it.settlements.isEmpty() }
@@ -88,6 +90,10 @@ internal class ArchiveProjectionCursor(
                         require(cut.fundsOrigin == fundsOrigin) { "자금 Archive와 외부 사본의 시작 기록이 다릅니다" }
                     }
                     val facts = funds.apply(frame)
+                    if ((funds.activeConfigurationVersion ?: 0) > targetVersion) {
+                        configurationAhead = true
+                        return@read
+                    }
                     admissions.addAll(facts.admissions)
                     ledger.addAll(facts.ledger)
                     facts.admissions.lastOrNull()?.let { admitted = it.admissionSequence }
@@ -118,6 +124,10 @@ internal class ArchiveProjectionCursor(
                             }
                             for (result in archive.projection.apply(frame).matching) {
                                 val market = result.stream.marketId.value
+                                if (market !in markets && (archive.projection.activeConfigurationVersion ?: 0) > targetVersion) {
+                                    configurationAhead = true
+                                    continue
+                                }
                                 require(market in markets) { "다른 마켓의 매칭 결과를 읽었습니다" }
                                 val head = matchingHeads.getValue(market)
                                 head.results.addLast(result)

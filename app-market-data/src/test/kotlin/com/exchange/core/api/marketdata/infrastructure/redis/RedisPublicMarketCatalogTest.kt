@@ -5,6 +5,7 @@ import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
 import com.exchange.core.api.marketdata.application.model.PublicOrderPolicy
+import com.exchange.core.api.marketdata.application.port.PublicMarketCatalogSource
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
 import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
@@ -12,10 +13,22 @@ import com.exchange.core.api.trading.application.model.market.LatestSettledTrade
 import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
+import com.exchange.core.fee.FeeRate
+import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.market.MarketDefinition
 import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.marketdata.book.PublicOrderBookLevel
 import com.exchange.core.marketdata.candle.CandleInterval
+import com.exchange.core.order.OrderType
+import com.exchange.core.order.Side
+import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.policy.PolicyAsset
+import com.exchange.core.trading.policy.PolicyLimit
+import com.exchange.core.trading.policy.PolicyMarket
+import com.exchange.core.trading.policy.PolicyMarketStatus
+import com.exchange.core.trading.policy.PolicyTier
+import com.exchange.core.trading.policy.TradingPolicyRelease
 import com.exchange.core.trading.request.topology.ClusterLineage
 import org.junit.jupiter.api.Test
 import org.testcontainers.containers.GenericContainer
@@ -231,6 +244,93 @@ class RedisPublicMarketCatalogTest {
         publishEmptyMarket(publisher, sui.marketId, next.configurationVersion)
         assertTrue(publisher.publishCatalog(next))
         assertEquals(PublicMarketCatalogRead.Ready(next), reader.catalog())
+    }
+
+    @Test
+    fun `같은 구성에서 정책을 교체할 때 공개 지문과 64비트 버전을 검증하고 회원 조건은 게시하지 않는다`() {
+        val lineage = ClusterLineage(41, 42)
+        val json = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
+        val market = PublicMarket("B-Q", "B", "Q", 0, 0, "1", "1", false)
+        val original = PublicMarketCatalog("1", listOf(market))
+        val source =
+            object : PublicMarketCatalogSource {
+                override fun read() = original
+
+                override fun publishIfCurrent(
+                    catalog: PublicMarketCatalog,
+                    publish: () -> Unit,
+                ) {
+                    if (catalog == original) publish()
+                }
+            }
+        val version = 9_007_199_254_740_992L
+        val rules =
+            PolicyMarket(
+                MarketId("B-Q"),
+                AssetId("B"),
+                AssetId("Q"),
+                1,
+                10,
+                null,
+                PolicyMarketStatus.OPEN,
+                version,
+                listOf(PriceTickBand(10, 10)),
+                listOf(PolicyLimit(OrderType.LIMIT, Side.BUY, 1_000, 9_000, setOf(TimeInForce.GTC))),
+                "private-schedule",
+                1,
+                mapOf("PRIVATE" to MakerTakerFeeRates(FeeRate(300), FeeRate(500))),
+            )
+        val release =
+            TradingPolicyRelease(
+                version,
+                version - 1,
+                1,
+                "a".repeat(64),
+                "PRIVATE",
+                listOf(PolicyAsset(AssetId("B"), 0, "B", true), PolicyAsset(AssetId("Q"), 0, "Q", true)),
+                listOf(PolicyTier("PRIVATE", "private-name", true)),
+                listOf(rules),
+            )
+        CatalogRedis().use { redis ->
+            redis.start()
+            val url = "redis://${redis.host}:${redis.getMappedPort(6379)}"
+            RedisMarketDataCache(url, lineage, json).use { cache ->
+                publishEmptyMarket(cache, market.marketId, "1")
+                val seed = release.copy(version = 0, parentVersion = 0)
+                val initialHash = cache.publishPolicy(seed, source)
+                assertEquals(PublicMarketCatalogRead.Ready(original), cache.catalog())
+                assertFailsWith<IllegalStateException> { cache.publishPolicy(release, source, initialHash) }
+                val hash = cache.publishPolicy(release, source)
+                assertEquals(hash, cache.publishPolicy(release, source))
+                val next = release.copy(version = version + 1, parentVersion = version)
+                val latest = cache.publishPolicy(next, source)
+                assertNotEquals(hash, latest)
+                val catalog = (cache.catalog() as PublicMarketCatalogRead.Ready).catalog
+                assertEquals(latest, catalog.publicHash)
+                assertEquals("9007199254740993", catalog.policyVersion)
+                assertEquals(
+                    "10",
+                    catalog.markets
+                        .single()
+                        .rules
+                        ?.entryStep,
+                )
+                assertEquals(OrderQueryCode.ORDER_BOOK_FOUND, cache.orderBook(market.marketId).code)
+                assertFailsWith<IllegalStateException> { cache.publishPolicy(release, source) }
+                val conflict = next.copy(markets = listOf(rules.copy(entryStep = 20)))
+                assertFailsWith<IllegalStateException> { cache.publishPolicy(conflict, source) }
+                assertFalse(cache.publishCatalog(original))
+                val key = MarketDataKeys(lineage).catalogKey
+                val raw = redis.execInContainer("redis-cli", "GET", key).stdout.trim()
+                assertFalse(raw.contains("private", ignoreCase = true))
+                assertFalse(raw.contains("fee", ignoreCase = true))
+                val damaged = raw.replace("1000", "2000")
+                assertNotEquals(raw, damaged)
+                assertEquals(0, redis.execInContainer("redis-cli", "SET", key, damaged).exitCode)
+                assertEquals(PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_INCONSISTENT), cache.catalog())
+                assertEquals(latest, cache.publishPolicy(next, source))
+            }
+        }
     }
 
     private fun publishEmptyMarket(

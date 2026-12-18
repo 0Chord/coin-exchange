@@ -61,19 +61,34 @@ internal class RedisMarketCatalog(
     fun marketAccess(market: String): PublicMarketAccess =
         MarketDataRead.read({ PublicMarketAccess.CATALOG_UNAVAILABLE }) { readPublication(market, channel = null).access }
 
+    private fun publicationKeys(catalog: PublicMarketCatalog): Array<String> {
+        val version = catalog.configurationVersion
+        return buildList {
+            add(keys.catalogKey)
+            add(keys.progress(version))
+            for (market in catalog.markets) {
+                add(keys.key(market.marketId, "book", version))
+                add(keys.key(market.marketId, "ticker", version))
+                for (interval in CandleInterval.entries) add(keys.key(market.marketId, keys.candlesChannel(interval), version))
+            }
+        }.toTypedArray()
+    }
+
+    fun hasVerifiedPublication(catalog: PublicMarketCatalog): Boolean =
+        MarketDataRead.read({ false }) {
+            val verified: Long =
+                connection.commands().eval(
+                    MarketDataScripts.VERIFY_CATALOG,
+                    ScriptOutputType.INTEGER,
+                    publicationKeys(catalog),
+                    json.writeValueAsString(RedisCatalogDocument.from(catalog)),
+                )
+            verified == 1L
+        }
+
     /** Redis 응답을 놓쳐도 명령 유효 기간이 끝날 때까지 원본 잠금을 유지한다. */
     fun publishCatalog(catalog: PublicMarketCatalog): Boolean {
         val version = catalog.configurationVersion
-        val publicationKeys =
-            buildList {
-                add(keys.catalogKey)
-                add(keys.progress(version))
-                for (market in catalog.markets) {
-                    add(keys.key(market.marketId, "book", version))
-                    add(keys.key(market.marketId, "ticker", version))
-                    for (interval in CandleInterval.entries) add(keys.key(market.marketId, keys.candlesChannel(interval), version))
-                }
-            }
         val commands = connection.commands()
         val current = MarketDataRead.read({ null }) { commands.get(keys.catalogKey) }
         val damaged =
@@ -91,11 +106,13 @@ internal class RedisMarketCatalog(
                 commands.eval(
                     MarketDataScripts.PUBLISH_CATALOG,
                     ScriptOutputType.INTEGER,
-                    publicationKeys.toTypedArray(),
+                    publicationKeys(catalog),
                     version,
                     json.writeValueAsString(RedisCatalogDocument.from(catalog)),
                     redisDeadline.toString(),
                     damaged.orEmpty(),
+                    catalog.policyVersion ?: "0",
+                    catalog.publicHash.orEmpty(),
                 )
             return published == 1L
         } catch (error: RedisException) {

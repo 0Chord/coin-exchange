@@ -23,31 +23,41 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** 확정 로그를 독립 상태에 재생한다. 저장 확인은 이 작업의 진행에만 쓰인다. */
 class ArchiveOrderQueryFeedWorker(
     private val store: OrderQueryFeedStore,
-    namespace: OrderQueryNamespace,
+    private val namespace: OrderQueryNamespace,
     private val consumerId: String,
-    private val configuration: SplitTradingConfiguration,
+    private var configuration: SplitTradingConfiguration,
     private val fundsSource: SplitArchiveSource,
-    matchingSources: Map<ClusterLineage, SplitArchiveSource>,
-    applyBalances: (() -> Boolean)? = null,
+    private val matchingSources: Map<ClusterLineage, SplitArchiveSource>,
+    applyBalances: ((SplitTradingConfiguration) -> Boolean)? = null,
     private val protection: ProjectionProtection? = null,
+    private val currentConfiguration: (() -> SplitTradingConfiguration)? = null,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val blockWriter = ProjectionBlockWriter(store, running)
     private val logger = LoggerFactory.getLogger(javaClass)
     private val thread: Thread
-    private val projection =
+    private var projection =
         ArchiveProjectionCursor(configuration, fundsSource, matchingSources, protection != null, ::checkRunning, logger)
-    private val writer = ArchiveProjectionWriter(store, projection, ::checkRunning, configuration, consumerId)
-    private val verifier = ArchiveCatchUpVerifier(store, projection, protection, ::checkRunning)
-    private val balances = ArchiveBalanceProjector(applyBalances, protection, ::checkRunning, logger)
+    private var writer = ArchiveProjectionWriter(store, projection, ::checkRunning, configuration, consumerId)
+    private var verifier = ArchiveCatchUpVerifier(store, projection, protection, ::checkRunning)
+    private val balances =
+        ArchiveBalanceProjector(
+            applyBalances?.let { apply ->
+                { apply(configuration) }
+            },
+            protection,
+            ::checkRunning,
+            logger,
+        )
     val balanceStatus: BalanceSourceStatus get() = balances.balanceStatus
     private var initialized = false
     private var verified = false
     private var rewindRequired = false
 
     @Volatile
-    var verifiedConfigurationVersion: Long? = null
+    var verifiedConfiguration: SplitTradingConfiguration? = null
         private set
+    val verifiedConfigurationVersion: Long? get() = verifiedConfiguration?.topology?.fundsManifest?.configurationVersion
 
     @Volatile
     var configurationVerificationFailed = false
@@ -55,6 +65,7 @@ class ArchiveOrderQueryFeedWorker(
 
     init {
         require(configuration.archiveQueryEnabled && namespace.fundsLineage == configuration.fundsLineage)
+        if (currentConfiguration != null) namespace.follow(configuration.topology.fundsManifest)
         require(namespace.markets == projection.contexts.keys)
         require(
             matchingSources.keys ==
@@ -76,7 +87,7 @@ class ArchiveOrderQueryFeedWorker(
         } finally {
             protection?.suspendOrders(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE)
             if (balanceStatus.error != BalanceQueryCode.QUERY_INCONSISTENT) balances.balanceStatus = BalanceSourceStatus()
-            verifiedConfigurationVersion = null
+            verifiedConfiguration = null
             for (source in listOf(fundsSource) + projection.matchingArchives.values.map { it.source }) {
                 runCatching(source::close).onFailure { logger.warn("Archive 조회 원본을 닫지 못했습니다", it) }
             }
@@ -86,6 +97,18 @@ class ArchiveOrderQueryFeedWorker(
     private fun projectUntilClosed() {
         while (running.get()) {
             try {
+                refreshConfiguration()
+                if (projection.configurationAhead) {
+                    checkNotNull(currentConfiguration) { "조회 구성이 Archive보다 뒤처졌습니다" }
+                    if (verified) {
+                        verifiedConfiguration = null
+                        balances.balanceStatus = BalanceSourceStatus()
+                        store.suspendProjection()
+                        verified = false
+                    }
+                    Thread.sleep(100)
+                    continue
+                }
                 if (!initialized) initialize()
                 projectPage()
             } catch (_: InterruptedException) {
@@ -95,6 +118,35 @@ class ArchiveOrderQueryFeedWorker(
                 if (!running.get() || !retry(failure)) break
             }
         }
+    }
+
+    private fun refreshConfiguration() {
+        val next = currentConfiguration?.invoke() ?: return
+        if (next.resultTopologySha256 == configuration.resultTopologySha256) return
+        require(protection == null && next.archiveQueryEnabled)
+        require(
+            generateSequence(next.previousConfiguration) { it.previousConfiguration }.any {
+                it.resultTopologySha256 == configuration.resultTopologySha256
+            },
+        ) { "Archive 배치 이력이 현재 조회 구성과 다릅니다" }
+        val cursor = ArchiveProjectionCursor(next, fundsSource, matchingSources, false, ::checkRunning, logger)
+        require(
+            matchingSources.keys ==
+                cursor.streams.values
+                    .map { it.matchingLineage }
+                    .toSet(),
+        )
+        verifiedConfiguration = null
+        balances.balanceStatus = BalanceSourceStatus()
+        balances.reset()
+        namespace.follow(next.topology.fundsManifest)
+        configuration = next
+        projection = cursor
+        writer = ArchiveProjectionWriter(store, cursor, ::checkRunning, next, consumerId)
+        verifier = ArchiveCatchUpVerifier(store, cursor, protection, ::checkRunning)
+        rewindRequired = false
+        initialized = false
+        verified = false
     }
 
     private fun initialize() {
@@ -118,7 +170,7 @@ class ArchiveOrderQueryFeedWorker(
             if (verified) store.suspendProjection()
             balances.balanceStatus = BalanceSourceStatus()
             verified = false
-            verifiedConfigurationVersion = null
+            verifiedConfiguration = null
             Thread.sleep(20)
             return
         }
@@ -128,7 +180,7 @@ class ArchiveOrderQueryFeedWorker(
         }
         if (verified && progress.lifecycle == OrderQueryLifecycle.INITIALIZING) {
             verified = false
-            verifiedConfigurationVersion = null
+            verifiedConfiguration = null
             balances.balanceStatus = BalanceSourceStatus()
             protection?.suspendOrders(OrderQueryRecoveryFailure.DB_UNAVAILABLE)
         }
@@ -145,9 +197,10 @@ class ArchiveOrderQueryFeedWorker(
         }
         writer.saved = durable
         val advanced = collect(cut)
+        if (projection.configurationAhead) return
         if (!verified) {
             verified = verifier.verify(cut, writer.saved)
-            if (verified) verifiedConfigurationVersion = projection.targetVersion
+            if (verified) verifiedConfiguration = configuration
         }
         val balancesAdvanced = balances.projectBalances()
         if (verified && !balances.hasError && !balancesAdvanced) {
@@ -159,20 +212,22 @@ class ArchiveOrderQueryFeedWorker(
     private fun collect(cut: SplitRemoteRecoveryCut?): Boolean {
         val previousFunds = projection.fundsRead.position
         projection.readFunds(cut, balances)
+        if (projection.configurationAhead) return false
         writer.writeFunding()
         val advanced = projection.readMatching(cut)
+        if (projection.configurationAhead) return false
         writer.writeMatchingAndSettlements()
         return previousFunds != projection.fundsRead.position || advanced
     }
 
     private fun rewind() {
         projection.rewind()
-        verifiedConfigurationVersion = null
+        verifiedConfiguration = null
         balances.reset()
     }
 
     private fun retry(failure: Exception): Boolean {
-        verifiedConfigurationVersion = null
+        verifiedConfiguration = null
         balances.balanceStatus = BalanceSourceStatus(error = BalanceQueryCode.QUERY_UNAVAILABLE)
         protection?.suspendOrders(OrderQueryRecoveryFailure.SOURCE_UNAVAILABLE)
         if (failure is ArchivePositionRegressedException) {

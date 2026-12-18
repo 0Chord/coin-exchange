@@ -17,6 +17,7 @@ data class PublicMarket(
     val quantityStep: String,
     val marketOrderEnabled: Boolean,
     @get:JsonInclude(JsonInclude.Include.NON_NULL) val orderPolicy: PublicOrderPolicy? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val rules: PublicMarketRules? = null,
 ) {
     init {
         requireOrderQueryText(marketId)
@@ -26,6 +27,8 @@ data class PublicMarket(
         require(baseAssetScale in 0..18 && quoteAssetScale in 0..18)
         requirePositiveInteger(priceTick)
         requirePositiveInteger(quantityStep)
+        require(orderPolicy == null || rules == null)
+        rules?.validate(this)
         // Redis에서 복원한 구간과 한도도 해당 정책의 적용 가능한 전체 표와 일치해야 한다.
         if (orderPolicy != null) {
             val policy = OrderPolicy.valueOf(orderPolicy.id)
