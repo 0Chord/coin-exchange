@@ -3,17 +3,13 @@ package com.exchange.core.api.trading.infrastructure.codec.order
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedCommandEnvelope
 import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
 import com.exchange.core.api.trading.infrastructure.codec.dispatch.OrderWireChecks
-import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.BATCHED_ACK_REQUEST_VERSION
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMMAND_KIND
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMPACT_GTC_ADMISSION_ENTRIES
-import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.COMPACT_GTC_ADMISSION_REQUEST_VERSION
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.HEADER_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MARKET_ADMISSION_VERSION_FLAG
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MAX_SHARED_ADMISSION_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MAX_SHARED_ADMISSION_ENTRIES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SCHEMA
-import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SETTLEMENT_PROGRESS_REQUEST_VERSION
-import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SHARED_ADMISSION_BATCH_VERSION
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SHARED_BATCH_PREFIX_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SHARED_ROW_FIXED_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.VERSION_OFFSET
@@ -62,6 +58,8 @@ internal class SharedAdmissionCodec(
             batchAcceptedReplies,
             includeSettlementProgress,
             compactGtc64,
+            acceptsPolicyReplies =
+                batchAcceptedReplies && (envelopes.first().command as? BoundedTradingCommand.Admit)?.intent?.expectedMarketRevision != null,
         )
     }
 
@@ -72,6 +70,7 @@ internal class SharedAdmissionCodec(
         batchAcceptedReplies: Boolean,
         includeSettlementProgress: Boolean,
         compactGtc64: Boolean,
+        acceptsPolicyReplies: Boolean,
     ): ByteArray? {
         require(sharedAdmissionRequests && inputContractVersion == 2)
         require(!includeSettlementProgress || batchAcceptedReplies)
@@ -85,14 +84,15 @@ internal class SharedAdmissionCodec(
         val intent = first.intent
         if (!canShareAdmission(first)) return null
         if (compactGtc64 && (!includeSettlementProgress || !canShareCompactGtcAdmission(first))) return null
-        val replyVersion =
-            when {
-                compactGtc64 -> COMPACT_GTC_ADMISSION_REQUEST_VERSION
-                includeSettlementProgress -> SETTLEMENT_PROGRESS_REQUEST_VERSION
-                batchAcceptedReplies -> BATCHED_ACK_REQUEST_VERSION
-                else -> SHARED_ADMISSION_BATCH_VERSION
+        require(!acceptsPolicyReplies || (batchAcceptedReplies && intent.expectedMarketRevision != null))
+        val format =
+            if (batchAcceptedReplies) {
+                AdmissionBatchFormat.batch(includeSettlementProgress, acceptsPolicyReplies)
+            } else {
+                AdmissionBatchFormat.SINGLE_REPLIES
             }
-        val version = if (intent.orderType == OrderType.MARKET) replyVersion or MARKET_ADMISSION_VERSION_FLAG else replyVersion
+        val requestVersion = if (compactGtc64) requireNotNull(format.compactRequestVersion) else format.requestVersion
+        val version = if (intent.orderType == OrderType.MARKET) requestVersion or MARKET_ADMISSION_VERSION_FLAG else requestVersion
         val seed = single.encode(firstCorrelation, SplitOrderDeliveryCommand.Control(first))
         val limit = minOf(maximumPayload, MAX_SHARED_ADMISSION_BYTES)
         var length = HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES + seed.size
@@ -195,11 +195,10 @@ internal class SharedAdmissionCodec(
                 .order(ByteOrder.LITTLE_ENDIAN)
                 .short
                 .toInt()
-        if (version == COMPACT_GTC_ADMISSION_REQUEST_VERSION) return version
-        return when (version and MARKET_ADMISSION_VERSION_FLAG.inv()) {
-            SHARED_ADMISSION_BATCH_VERSION, BATCHED_ACK_REQUEST_VERSION, SETTLEMENT_PROGRESS_REQUEST_VERSION -> version
-            else -> 0
-        }
+        val base = version and MARKET_ADMISSION_VERSION_FLAG.inv()
+        val format = AdmissionBatchFormat.fromRequest(base) ?: return 0
+        if (base == format.compactRequestVersion && version != base) return 0
+        return version
     }
 
     /** 마지막 token까지 검사한 뒤에만 반환한다. 호출자는 이 목록을 순서대로 접수한다. */
@@ -212,7 +211,8 @@ internal class SharedAdmissionCodec(
         require(length in HEADER_BYTES + SHARED_BATCH_PREFIX_BYTES..MAX_SHARED_ADMISSION_BYTES)
         frame.validate(bytes, offset, length, COMMAND_KIND, version)
         val prefix = ByteBuffer.wrap(bytes, offset + HEADER_BYTES, length - HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-        val compactGtc64 = version == COMPACT_GTC_ADMISSION_REQUEST_VERSION
+        val format = requireNotNull(AdmissionBatchFormat.fromRequest(version and MARKET_ADMISSION_VERSION_FLAG.inv()))
+        val compactGtc64 = version == format.compactRequestVersion
         val count = prefix.get().toInt() and 255
         val expectedCount = if (compactGtc64) COMPACT_GTC_ADMISSION_ENTRIES else MAX_SHARED_ADMISSION_ENTRIES
         require(count == expectedCount)
@@ -226,7 +226,7 @@ internal class SharedAdmissionCodec(
         val marketBatch = version and MARKET_ADMISSION_VERSION_FLAG != 0
         require(canShareAdmission(admission) && marketBatch == (intent.orderType == OrderType.MARKET))
         require(!compactGtc64 || canShareCompactGtcAdmission(admission))
-        val replyVersion = version and MARKET_ADMISSION_VERSION_FLAG.inv()
+        require(!format.policy || intent.expectedMarketRevision != null)
         val rowsOffset = prefix.position() + seedLength
         val input = CodedInputStream.newInstance(bytes, rowsOffset, offset + length - rowsOffset)
         val commands = ArrayList<BoundedCommandEnvelope>(count)
@@ -259,8 +259,9 @@ internal class SharedAdmissionCodec(
             first.correlationId,
             SplitOrderDeliveryCommand.ControlBatch(
                 commands,
-                batchAcceptedReplies = replyVersion != SHARED_ADMISSION_BATCH_VERSION,
-                includeSettlementProgress = replyVersion == SETTLEMENT_PROGRESS_REQUEST_VERSION || compactGtc64,
+                batchAcceptedReplies = format.replyVersion != null,
+                includeSettlementProgress = format.progress,
+                acceptsPolicyReplies = format.policy,
             ),
         )
     }

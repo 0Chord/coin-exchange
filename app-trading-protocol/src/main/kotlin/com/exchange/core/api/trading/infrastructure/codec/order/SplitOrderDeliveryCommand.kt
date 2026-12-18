@@ -33,6 +33,7 @@ sealed interface SplitOrderDeliveryCommand {
         val commands: List<BoundedCommandEnvelope>,
         val batchAcceptedReplies: Boolean = false,
         val includeSettlementProgress: Boolean = false,
+        val acceptsPolicyReplies: Boolean = false,
     ) : SplitOrderDeliveryCommand
 
     data class Apply(

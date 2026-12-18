@@ -47,6 +47,7 @@ class SplitOrderDeliveryCodec
                 command.batchAcceptedReplies,
                 command.includeSettlementProgress,
                 compactGtc64 = command.commands.size == COMPACT_GTC_ADMISSION_ENTRIES,
+                acceptsPolicyReplies = command.acceptsPolicyReplies,
             ) ?: throw IllegalArgumentException("admission batch cannot use the common input format")
         }
 
@@ -107,7 +108,8 @@ class SplitOrderDeliveryCodec
         fun encodeAcceptedReplies(
             replies: List<SplitOrderDeliveryReply>,
             settlementProgress: AdmissionSettlementProgress? = null,
-        ): ByteArray? = replyBatch.encodeAcceptedReplies(replies, settlementProgress)
+            acceptsPolicyReplies: Boolean = true,
+        ): ByteArray? = replyBatch.encodeAcceptedReplies(replies, settlementProgress, acceptsPolicyReplies)
 
         fun decodeReplies(
             bytes: ByteArray,
@@ -175,19 +177,13 @@ class SplitOrderDeliveryCodec
             const val MAX_SHARED_ADMISSION_BYTES = 1_344
             internal const val SHARED_BATCH_PREFIX_BYTES = Byte.SIZE_BYTES + Short.SIZE_BYTES
             internal const val SHARED_ROW_FIXED_BYTES = 3 * Long.SIZE_BYTES + Int.SIZE_BYTES
-            internal const val SHARED_ADMISSION_BATCH_VERSION = 0x5102
             internal const val COMPRESSED_BATCH_VERSION = 0x4002
             internal const val COMPACT_MARKET_DISPATCH_VERSION = 0x4102
             internal const val COMPACT_LIMIT_DISPATCH_VERSION = 0x4202
             internal const val MIN_COMPACT_DISPATCH_ENTRIES = 8
-            internal const val BATCHED_ACK_REQUEST_VERSION = 0x5202
-            internal const val SETTLEMENT_PROGRESS_REQUEST_VERSION = 0x5302
-            internal const val COMPACT_GTC_ADMISSION_REQUEST_VERSION = 0x5402
 
             // 시장가 묶음을 이전 지정가 전용 헤더에서 해석하지 않는다.
             internal const val MARKET_ADMISSION_VERSION_FLAG = 0x0800
-            internal const val BATCHED_ACK_REPLY_VERSION = 0x7202
-            internal const val SETTLEMENT_PROGRESS_REPLY_VERSION = 0x7302
             internal const val ADMISSION_BATCH_CODE = "ADMISSION_BATCH"
             internal const val CAPACITY_RETRY_CODE = "RETRYABLE_CAPACITY"
             internal const val VERSION_OFFSET = 6

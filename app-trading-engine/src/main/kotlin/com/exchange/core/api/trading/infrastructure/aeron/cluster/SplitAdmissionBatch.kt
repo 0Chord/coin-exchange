@@ -58,7 +58,7 @@ internal class SplitAdmissionBatch(
         }
         if (batched != null) {
             val progress = if (command.includeSettlementProgress) settlementProgress(first) else null
-            sendBatch(checkNotNull(session), batched, progress)
+            sendBatch(checkNotNull(session), batched, progress, command.acceptsPolicyReplies)
         }
     }
 
@@ -89,12 +89,13 @@ internal class SplitAdmissionBatch(
         recipient: ClientSession,
         batched: List<SplitOrderDeliveryReply>,
         settlementProgress: AdmissionSettlementProgress?,
+        acceptsPolicyReplies: Boolean,
     ) {
         var start = 0
         while (start < batched.size) {
             val end = minOf(start + SplitOrderDeliveryCodec.MAX_SHARED_ADMISSION_ENTRIES, batched.size)
             val page = batched.subList(start, end)
-            val bytes = replies.codec.encodeAcceptedReplies(page, settlementProgress)
+            val bytes = replies.codec.encodeAcceptedReplies(page, settlementProgress, acceptsPolicyReplies)
             if (bytes == null || !replies.offerReply(recipient, bytes)) page.forEach { replies.send(recipient, it) }
             start = end
         }

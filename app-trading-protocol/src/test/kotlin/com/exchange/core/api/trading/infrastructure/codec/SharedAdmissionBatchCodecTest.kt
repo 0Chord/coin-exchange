@@ -57,7 +57,7 @@ class SharedAdmissionBatchCodecTest {
     }
 
     @Test
-    fun `회원 등급이 찍힌 승인 영수증은 축약할 수 없고 단건에서 원문을 유지한다`() {
+    fun `정책이 있는 승인과 없는 승인이 섞이면 건별로 원문을 보낸다`() {
         val replies = acceptedReplies()
         val last = replies.last()
         val control = assertNotNull(last.control)
@@ -69,6 +69,93 @@ class SharedAdmissionBatchCodecTest {
         assertEquals(revised, codec.decodeReply(bytes))
         assertFailsWith<IllegalArgumentException> { SplitOrderDeliveryCodec(1).encodeReply(revised) }
     }
+
+    @Test
+    fun `같은 정책의 승인 32건은 개별 지문과 진행 순번을 보존하며 재시도 행에는 정책을 붙이지 않는다`() {
+        val replies = policyReplies()
+        val progress = AdmissionSettlementProgress(intent.marketId, 17)
+        val retries =
+            replies.map { row ->
+                row.copy(code = "RETRYABLE_CAPACITY", control = row.control?.copy(code = "RETRYABLE_CAPACITY", admission = null))
+            }
+        val retryRows = replies.mapIndexed { index, row -> if (index in setOf(0, 9, 31)) retries[index] else row }
+        val onlyLast = retries.dropLast(1) + replies.last()
+        for ((page, frontier) in listOf(replies to null, replies to progress, retryRows to progress, onlyLast to progress)) {
+            assertNull(codec.encodeAcceptedReplies(page, frontier, acceptsPolicyReplies = false))
+            val bytes = assertNotNull(codec.encodeAcceptedReplies(page, frontier))
+            val padded = byteArrayOf(1, 2) + bytes + 3.toByte()
+            val expected = listOf(page.first().copy(settlementProgress = frontier)) + page.drop(1)
+            assertEquals(expected, SplitOrderDeliveryCodec(2).decodeReplies(padded, 2, bytes.size))
+            assertTrue(bytes.size < page.sumOf { codec.encodeReply(it).size })
+            assertFailsWith<AdmissionMessageException> { SplitOrderDeliveryCodec(1).decodeReplies(bytes) }
+            for (malformed in listOf(bytes.copyOf(bytes.size - 1), bytes + 0.toByte())) {
+                buffer(malformed).putShort(0, (malformed.size - 8).toShort())
+                assertFailsWith<AdmissionMessageException> { codec.decodeReplies(malformed) }
+            }
+            val downgraded = bytes.copyOf()
+            buffer(downgraded).putShort(6, if (frontier == null) 0x7202 else 0x7302)
+            assertFailsWith<AdmissionMessageException> { codec.decodeReplies(downgraded) }
+        }
+    }
+
+    @Test
+    fun `공유할 정책의 버전이나 회원 조건이 하나라도 다르면 개별 영수증을 유지한다`() {
+        val replies = policyReplies()
+        val last = replies.last()
+        val control = assertNotNull(last.control)
+        val receipt = assertNotNull(control.admission)
+        val stamp = assertNotNull(receipt.stamp)
+        val different =
+            listOf(
+                null,
+                stamp.copy(configurationVersion = 2),
+                stamp.copy(policyVersion = 5),
+                stamp.copy(marketRevision = 2),
+                stamp.copy(memberRevision = 7),
+                stamp.copy(tierId = "VIP"),
+                stamp.copy(assigned = false),
+                stamp.copy(scheduleId = "OTHER"),
+                stamp.copy(releaseHash = "4".repeat(64)),
+                stamp.copy(configurationHash = "5".repeat(64)),
+            )
+        for (other in different) {
+            val changed = last.copy(control = control.copy(admission = receipt.copy(stamp = other)))
+            assertNull(codec.encodeAcceptedReplies(replies.dropLast(1) + changed))
+            assertEquals(changed, codec.decodeReply(codec.encodeReply(changed)))
+        }
+    }
+
+    @Test
+    fun `정책 포함 응답을 받는 접수는 기존 요청과 버전으로 구분하고 두 버전 모두 재생한다`() {
+        val policy = intent.copy(expectedMarketRevision = 3, expectedMemberRevision = 1)
+        for ((count, progress) in listOf(32 to false, 32 to true, 64 to true)) {
+            val commands = admissions(policy, count = count)
+            val current = assertNotNull(codec.encodeSharedAdmissionBatch(1, commands, 1_344, true, progress, true))
+            val previous = current.copyOf()
+            val version =
+                when {
+                    count == 64 -> 0x5402
+                    progress -> 0x5302
+                    else -> 0x5202
+                }
+            buffer(previous).putShort(6, version.toShort())
+            assertTrue(!current.contentEquals(previous))
+            for (bytes in listOf(previous, current)) {
+                val decoded = assertIs<SplitOrderDeliveryCommand.ControlBatch>(codec.decode(bytes).command)
+                assertEquals(commands.map { it.command }, decoded.commands.map { it.command })
+                assertEquals(bytes === current, decoded.acceptsPolicyReplies)
+                assertContentEquals(bytes, codec.encode(1, decoded))
+            }
+        }
+    }
+
+    private fun policyReplies(): List<SplitOrderDeliveryReply> =
+        acceptedReplies().mapIndexed { index, row ->
+            val hash = (index + 1).toString(16).padStart(64, '0')
+            val stamp = PolicyStamp(1, 4, 3, 1, "FREQUENT", true, "SPOT", "a".repeat(64), "b".repeat(64), hash)
+            val control = assertNotNull(row.control)
+            row.copy(control = control.copy(admission = assertNotNull(control.admission).copy(stamp = stamp)))
+        }
 
     @Test
     fun `공통 접수 32건은 개별 correlation과 token을 보존하고 1344 byte 안에 들어간다`() {
