@@ -716,5 +716,20 @@ internal fun readSavedArchiveThreeCopies(plan: SavedArchiveReplayPlan): SavedArc
                 result.copy(failures = result.failures + "fallback report: ${savedArchiveFailure(secondary)}")
         }
     }
+    if (result.verified) discardSavedReplayCopies(plan)
     return result
+}
+
+internal fun discardSavedReplayCopies(plan: SavedArchiveReplayPlan) {
+    val scratch = listOf("archive", "cluster", "replay-driver", "replay-mark")
+    val roots =
+        (0..2).flatMap { member ->
+            val node = plan.workDirectory.resolve("node$member")
+            requireSavedArchiveNoLinks(node)
+            scratch.map(node::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
+        }
+    require(roots.all { Files.isDirectory(it, NOFOLLOW_LINKS) })
+    for (root in roots) {
+        Files.walk(root).use { files -> files.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+    }
 }

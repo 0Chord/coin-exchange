@@ -391,7 +391,7 @@ B-2와 B-4에는 각각 세 필드 변형을 적용한다. 응답의 최초 avai
 
 ## 종료 순서와 보존 자료
 
-[기존 정리 흐름](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt#L330)을 유지한다. 마지막 관찰을 모으고, 계속 실행 중인 client JVM을 먼저 닫고 종료를 확인한다. 그 뒤 세 노드를 정상 종료하고 STOPPED·프로세스 상태를 확인한 후 Archive·cluster 기록을 복사한다. 이번 컨테이너·네트워크를 정리하되 기록 볼륨은 임의로 지우지 않는다.
+[기존 정리 흐름](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt#L330)을 유지한다. 마지막 관찰을 모으고, 계속 실행 중인 client JVM을 먼저 닫고 종료를 확인한다. 그 뒤 세 노드를 정상 종료하고 STOPPED·프로세스 상태를 확인한 후 Archive·cluster 기록을 복사한다. 파일별 크기와 SHA-256을 기록한 뒤 임시 사본과 실행 전용 컨테이너, 네트워크, 기록 볼륨을 정리한다.
 
 보고서는 `app-api/build/reports/aeron-funding/<runId>/result.json`에 있다. 사례명, 단계별 실제 인자·직전 위치·고정 위치·기대값·client 출력·오류, 실행 명령과 소요 시간, 노드 출력·컨테이너 식별·기록 자료를 함께 남긴다. 경로의 runId는 실제 결과에서 읽는다.
 
@@ -415,7 +415,7 @@ B-2와 B-4에는 각각 세 필드 변형을 적용한다. 응답의 최초 avai
 | --- | --- |
 | 실제 코드와 자연어 흐름 대조 | 이 문서에 연결한 범위를 원문으로 확인 |
 | 비교기·개발 client 로컬 검사 | 비교기 35개·client 10개 통과 |
-| 실제 세 노드 Docker 여섯 사례와 기존 자금 회귀 | 7개 빈 클러스터 실행 모두 성공·정상 종료, 기록 볼륨 보존 |
+| 실제 세 노드 Docker 여섯 사례와 기존 자금 회귀 | 7개 빈 클러스터 실행 모두 성공·정상 종료, 당시 기록 볼륨 보존 |
 | 코어·단일 노드·lint·구조 회귀 | app-api 관련 83개·domain-trading 100개·구조 375개, 모두 실패·오류·skip 0. ktlint와 P01~P09 실행 확인 통과 |
 | 독립 코드 검토 | 별도 체크아웃에서 코드·문서 검토 완료. 확인된 미해결 코드 결함 없음. 실제 여섯 Docker 실행과 92개 독립 관찰 반례 검사 완료. 문서의 오류 분류 설명은 수정 후 재검토 |
 | 원격 CI | 위 결과에 포함하지 않음. PR의 Checks에서 별도 확인 |

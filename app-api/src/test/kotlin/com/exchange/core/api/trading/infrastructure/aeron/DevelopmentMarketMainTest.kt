@@ -4,6 +4,7 @@ import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.net.DatagramSocket
@@ -21,6 +22,9 @@ import kotlin.test.assertTrue
 /** Settings를 직접 주입하지 않고 세 제품 main에 실제 환경·인자를 전달한다. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DevelopmentMarketMainTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
     private lateinit var database: MarketConfigurationDatabase
 
     @BeforeAll
@@ -36,7 +40,7 @@ class DevelopmentMarketMainTest {
     @Test
     fun `환경 기반 세 main은 BTC와 SUI가 공유하는 잔고와 최초 결과를 단계마다 남긴다`() {
         val settings = database.register(MARKETS)
-        MainProcesses(structured = true, marketEnvironment = settings).use { run ->
+        MainProcesses(temporaryDirectory, structured = true, marketEnvironment = settings).use { run ->
             val node = run.node()
             val readySettings = run.ready(node).path("settings")
             assertEquals(json(listOf(market("BTC"), market("SUI"))), readySettings.path("markets"))
@@ -99,7 +103,7 @@ class DevelopmentMarketMainTest {
     @Test
     fun `로컬 세 main도 전체 READY와 BTC 승인 SUI 부족 SUI 승인을 순서대로 출력한다`() {
         val settings = database.register(MARKETS)
-        MainProcesses(structured = false, marketEnvironment = settings).use { run ->
+        MainProcesses(temporaryDirectory, structured = false, marketEnvironment = settings).use { run ->
             val node = run.node()
             val ready = run.localReady(node)
             assertTrue(ready.contains("markets=${listOf(market("BTC"), market("SUI"))}"), ready)
@@ -124,7 +128,7 @@ class DevelopmentMarketMainTest {
     fun `단일 BTC를 외부에서 등록하면 두 모드 모두 마켓 옵션 없이 기존 주문과 예약 내역을 유지한다`() {
         val settings = database.register(BTC_DOCUMENT)
         listOf(false, true).forEach { structured ->
-            MainProcesses(structured, marketEnvironment = settings).use { run ->
+            MainProcesses(temporaryDirectory, structured, marketEnvironment = settings).use { run ->
                 val node = run.node()
                 if (structured) {
                     val readySettings = run.ready(node).path("settings")
@@ -167,7 +171,7 @@ class DevelopmentMarketMainTest {
         failures.forEach { (environment, diagnostic) ->
             listOf(false, true).forEach { structured ->
                 listOf(NODE, FUNDING, ORDER).forEach { entry ->
-                    MainProcesses(structured, environment).use { run ->
+                    MainProcesses(temporaryDirectory, structured, environment).use { run ->
                         val (process, resourceRoot) = run.invalidStart(entry)
                         assertInputFailure(process.await(10_000), diagnostic)
                         assertFalse(Files.exists(resourceRoot), "$entry structured=$structured $diagnostic 자원을 만들면 안 됩니다")
@@ -198,7 +202,7 @@ class DevelopmentMarketMainTest {
                     )
             listOf(false, true).forEach { structured ->
                 listOf(NODE, FUNDING, ORDER).forEach { entry ->
-                    MainProcesses(structured, environment).use { run ->
+                    MainProcesses(temporaryDirectory, structured, environment).use { run ->
                         val (process, resourceRoot) = run.invalidStart(entry)
                         val result = process.await(10_000)
                         assertInputFailure(result, "FUNDING_MARKET_DB_URL")
@@ -217,7 +221,7 @@ class DevelopmentMarketMainTest {
     fun `단일 SUI 설정으로 기동한 노드는 마켓을 생략한 주문도 SUI로 접수한다`() {
         val settings = database.register(SUI_ONLY)
         val order = SUI_SMALL.copy(sequence = 1)
-        MainProcesses(structured = true, marketEnvironment = settings).use { run ->
+        MainProcesses(temporaryDirectory, structured = true, marketEnvironment = settings).use { run ->
             val node = run.node()
             assertEquals(json(listOf(market("SUI"))), run.ready(node).path("settings").path("markets"))
             assertEquals(json(opening()), events(run.fund().stdout).last().path("result"))
@@ -231,7 +235,7 @@ class DevelopmentMarketMainTest {
         val settings = database.register(MARKETS)
         listOf(false, true).forEach { structured ->
             listOf(listOf("--market", "DOGE-USDT"), emptyList()).forEach { selection ->
-                MainProcesses(structured, settings).use { run ->
+                MainProcesses(temporaryDirectory, structured, settings).use { run ->
                     val (process, resourceRoot) = run.invalidStart(ORDER, selection)
                     assertInputFailure(process.await(10_000), if (selection.isEmpty()) "--market" else "DOGE-USDT")
                     assertFalse(Files.exists(resourceRoot), "잘못된 선택은 Driver를 만들면 안 됩니다")
@@ -274,10 +278,11 @@ class DevelopmentMarketMainTest {
 
     /** 프로세스와 출력의 수명만 소유한다. Node main의 최신 관찰을 다음 요청 전에 읽는다. */
     private class MainProcesses(
+        temporaryDirectory: Path,
         private val structured: Boolean,
         private val marketEnvironment: Map<String, String>,
     ) : AutoCloseable {
-        private val root = Files.createTempDirectory("market-main115-")
+        private val root = Files.createTempDirectory(temporaryDirectory, "market-main115-")
         private val nodeRoot = root.resolve("node")
         private val nodePort = freePortBlock()
         private val members = "0,${(0..4).joinToString(",") { "127.0.0.1:${nodePort + it}" }}"

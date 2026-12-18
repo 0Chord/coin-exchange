@@ -38,6 +38,7 @@ import org.agrona.concurrent.UnsafeBuffer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.io.TempDir
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito.mock
@@ -70,6 +71,9 @@ import kotlin.test.assertTrue
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DevelopmentOrderClientTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
     private lateinit var database: MarketConfigurationDatabase
     private lateinit var marketEnvironment: Map<String, String>
     private val time = Instant.parse("2026-10-20T00:00:00.123456789Z")
@@ -781,7 +785,7 @@ class DevelopmentOrderClientTest {
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
                 return DevelopmentFundingSettings(
-                    Files.createTempDirectory("admission98-client-").resolve("run"),
+                    Files.createTempDirectory(temporaryDirectory, "admission98-client-").resolve("run"),
                     base,
                     markets = MarketFixtures.btcOnly,
                 )

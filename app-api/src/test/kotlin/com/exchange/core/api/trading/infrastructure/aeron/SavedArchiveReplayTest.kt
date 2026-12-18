@@ -215,6 +215,44 @@ class SavedArchiveReplayTest {
     }
 
     @Test
+    fun `재생 검증 뒤 노드의 임시 데이터만 정리하고 원본과 비교 자료를 보존한다`() {
+        val plan = sourceFixture()
+        val source = verifySavedArchiveSources(plan, SavedArchiveDeadline(30_000))
+        val work = Files.createDirectory(plan.workDirectory)
+        copySavedArchiveSources(plan, source, SavedArchiveDeadline(30_000))
+        Files.writeString(work.resolve("replay-report.json"), "verified")
+        for (id in 0..2) {
+            val node = work.resolve("node$id")
+            Files.writeString(node.resolve("messages.sarp"), "messages")
+            Files.writeString(node.resolve("descriptors.json"), "descriptors")
+            Files.writeString(Files.createDirectory(node.resolve("replay-driver")).resolve("cnc.dat"), "data")
+            Files.createDirectory(node.resolve("replay-mark"))
+        }
+
+        discardSavedReplayCopies(plan)
+        discardSavedReplayCopies(plan)
+
+        assertEquals(source, verifySavedArchiveSources(plan, SavedArchiveDeadline(30_000)))
+        assertEquals("verified", Files.readString(work.resolve("replay-report.json")))
+        for (id in 0..2) {
+            Files.list(work.resolve("node$id")).use { files ->
+                assertEquals(setOf("messages.sarp", "descriptors.json"), files.map { it.fileName.toString() }.toList().toSet())
+            }
+        }
+    }
+
+    @Test
+    fun `재생 작업의 노드 경로가 원본으로 연결되면 정리를 중단한다`() {
+        val plan = sourceFixture()
+        val source = verifySavedArchiveSources(plan, SavedArchiveDeadline(30_000))
+        val work = Files.createDirectory(plan.workDirectory)
+        Files.createSymbolicLink(work.resolve("node0"), plan.sourceReports.resolve("node-recordings/node0"))
+
+        assertFailsWith<IllegalArgumentException> { discardSavedReplayCopies(plan) }
+        assertEquals(source, verifySavedArchiveSources(plan, SavedArchiveDeadline(30_000)))
+    }
+
+    @Test
     fun `source tamper unlisted files OOM and wrong member metadata reject before any replay`() {
         for (variant in listOf("tamper", "extra", "oom", "member")) {
             val fixture = sourceFixture(variant, oom = variant == "oom", wrongMember = variant == "member")

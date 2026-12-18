@@ -123,7 +123,7 @@ if (previous != null) {
 | 기록 복사 실패 | COLLECTION | 기존 차이와 함께 보존 |
 | 프로세스·DB·네트워크 정리 실패 | CLEANUP | 성공으로 처리하지 않음 |
 
-[기록 복사 뒤 DB를 bridge에서 분리·종료하고 Compose를 내린다][runner-cleanup]. 부분 기동 실패에서도 `finally`가 DB 정리를 호출한다. 기록 볼륨은 기존 정책대로 보존한다. 시간 초과는 미접수나 예약 반환으로 해석하지 않는다.
+[기록 복사 뒤 DB를 bridge에서 분리·종료하고 Compose를 내린다][runner-cleanup]. 부분 기동 실패에서도 `finally`가 DB 정리를 호출한다. 파일 크기와 SHA-256을 보고서에 남기고 실행 전용 볼륨 삭제를 확인한다. 시간 초과는 미접수나 예약 반환으로 해석하지 않는다.
 
 Docker 조회는 필요한 필드만 Docker CLI 단계에서 출력한다. 이후 JSON에서 비밀번호를 지우는 방식이면 이미 `command-N.stdout.log`에 남을 수 있기 때문이다. 실제 #116 실행은 고유한 DB 비밀번호를 사용하고 [최종 보고서 작성 뒤 전체 파일을 검사한다][runner-secret-check]. 빠른 검사와 실제 실행 근거는 아래에서 구분한다.
 

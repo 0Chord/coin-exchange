@@ -22,8 +22,10 @@ import io.aeron.cluster.service.ClusteredService
 import io.aeron.logbuffer.Header
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.UnsafeBuffer
+import org.junit.jupiter.api.io.TempDir
 import java.net.DatagramSocket
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
@@ -38,6 +40,9 @@ import kotlin.test.assertTrue
 
 /** 실제 UDP·Consensus·Archive의 출처 계약이다. Echo·세션 지우기는 test decorator 안에서만 한다. */
 class ClusterMessageOriginNodeTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
     @Test
     fun `실제 외부 입력과 self-message는 조각 재조립 뒤에도 세션 헤더로 구분된다`() {
         val config = config()
@@ -206,7 +211,7 @@ class ClusterMessageOriginNodeTest {
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
                 return DevelopmentFundingSettings(
-                    Files.createTempDirectory("origin129-").resolve("run"),
+                    Files.createTempDirectory(temporaryDirectory, "origin129-").resolve("run"),
                     base,
                     markets = MarketFixtures.btcOnly,
                 )

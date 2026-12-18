@@ -304,6 +304,7 @@ internal class MultiMatchingRun(
             writeReport()
         }
         assertTrue(issues.isEmpty() && resourcesRemoved, "실제9노드 검증 실패: $issues · 보고서 $reports")
+        commands.archiveOutputs()
     }
 
     fun quorumLive(): Set<String> = SERVICES.toSet() - stoppedServices
@@ -1895,7 +1896,7 @@ internal class MultiMatchingRun(
                     Files.writeString(reports.resolve("$service.log"), log)
                 }
             }
-            attempt { compose(listOf("down", "--remove-orphans", "--timeout", "10"), 25_000, true) }
+            attempt { compose(listOf("down", "--volumes", "--remove-orphans", "--timeout", "10"), 25_000, true) }
         }
         var containersRemoved = false
         attempt {

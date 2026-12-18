@@ -465,7 +465,7 @@ class DevelopmentFundingNodeTest {
         val config = config()
         DevelopmentFundingNode.start(config).use { node ->
             val classpath = System.getProperty("developmentFundingRuntimeClasspath")
-            val output = Files.createTempFile("funding-client-fatal-", ".log")
+            val output = Files.createTempFile(temporaryDirectory, "funding-client-fatal-", ".log")
             val process =
                 ProcessBuilder(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),

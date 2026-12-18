@@ -195,6 +195,7 @@ internal class DockerFundsOrderDeliveryVerification(
             close()
             writeReport()
         }
+        if (failures.isEmpty() && cleaned) commands.archiveOutputs()
         return failures.isEmpty() && cleaned
     }
 
