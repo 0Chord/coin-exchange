@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.history.record
 
+import com.exchange.core.fee.FeeTier
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
@@ -112,8 +113,15 @@ internal class TradingHistoryCodec(
 
     fun decodePreparation(bytes: ByteArray): BalancePreparationRecord = decode(bytes, PREPARATION) { preparation() }
 
-    fun encodeReservation(value: OrderReservation): ByteArray =
-        encode(RESERVATION, if (value.orderType == OrderType.LIMIT) 1 else MARKET_ORDER_VERSION) { reservation(value) }
+    fun encodeReservation(value: OrderReservation): ByteArray {
+        val version =
+            when {
+                value.feePolicySnapshot.feeTier !in FeeTier.entries -> PUBLISHED_TIER_VERSION
+                value.orderType == OrderType.LIMIT -> 1
+                else -> MARKET_ORDER_VERSION
+            }
+        return encode(RESERVATION, version) { reservation(value) }
+    }
 
     fun decodeReservation(bytes: ByteArray): OrderReservation = decode(bytes, RESERVATION) { reservation() }
 
@@ -135,7 +143,7 @@ internal class TradingHistoryCodec(
             ADMISSION, COMPLETION, REFERENCED_COMPLETION -> version in 1..MARKET_ORDER_VERSION || version == POLICY_VERSION
             REFERENCED_REQUEST -> version == 1 || version == POLICY_VERSION
             PREPARATION, TRANSACTION -> version == 1
-            RESERVATION -> version in 1..MARKET_ORDER_VERSION
+            RESERVATION -> version in 1..MARKET_ORDER_VERSION || version == PUBLISHED_TIER_VERSION
             else -> false
         }
 
@@ -193,6 +201,7 @@ internal class TradingHistoryCodec(
         private const val GTD_REJECTION_VERSION = 3
         const val POLICY_VERSION = 4
         private const val POLICY_GTD_REJECTION_VERSION = 5
+        const val PUBLISHED_TIER_VERSION = 6
         const val HEADER_BYTES = 16
         const val FRAME_BYTES = HEADER_BYTES + Int.SIZE_BYTES
 

@@ -25,7 +25,7 @@ data class ReservedMarketSell(
     override fun withRemainingQuantity(remainingQuantity: Quantity): ReservedMarketSell = copy(remainingQuantity = remainingQuantity)
 
     override fun validateMarketUnits(market: MarketDefinition) {
-        market.requireQuantityUnits(initialQuantity)
+        market.requireEntryQuantity(initialQuantity)
         if (remainingQuantity != initialQuantity) {
             market.requireQuantityUnits(remainingQuantity)
         }

@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.history.record
 
 import com.exchange.core.common.Amount
+import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerTransaction
@@ -82,13 +83,15 @@ internal class HistoryRecordWriter(
 
     fun policy(value: TradingFeePolicySnapshot) {
         enum(value.productType)
-        enum(value.feeTier)
+        require((value.feeTier !in FeeTier.entries) == (version == TradingHistoryCodec.PUBLISHED_TIER_VERSION))
+        text(value.feeTier.name)
         out.writeLong(value.scheduleVersion)
         out.writeLong(value.feeRates.makerFeeRate.partsPerMillion)
         out.writeLong(value.feeRates.takerFeeRate.partsPerMillion)
     }
 
     fun market(value: MarketDefinition) {
+        require(value.rules == null && value.entryStep == value.quantityStep) { "legacy market record cannot store dynamic terms" }
         text(value.marketId.value)
         text(value.baseAssetId.value)
         text(value.quoteAssetId.value)

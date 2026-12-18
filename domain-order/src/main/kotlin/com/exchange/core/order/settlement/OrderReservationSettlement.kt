@@ -27,7 +27,11 @@ internal fun OrderReservation.settleFill(
     check(status == OrderReservationStatus.ACTIVE) { "only active reservation can be filled" }
 
     order.validateMarketUnits(market)
-    market.requireOrderUnits(executionPrice, filledQuantity)
+    if (liquidityRole == LiquidityRole.MAKER) {
+        market.requireOrderUnits(executionPrice, filledQuantity)
+    } else {
+        market.requireExecutionUnits(executionPrice, filledQuantity)
+    }
     require(filledQuantity.value > 0) { "filled quantity must be positive" }
     order.validateExecution(executionPrice, liquidityRole)
     require(assetId == side.reservationAsset(market)) {

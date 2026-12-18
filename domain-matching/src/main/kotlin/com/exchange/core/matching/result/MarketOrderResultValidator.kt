@@ -40,7 +40,7 @@ internal object MarketOrderResultValidator {
             ended.orderId == command.orderId && ended.userId == command.userId && ended.side == command.side,
             "시장가 종료 대상이 원본 제출과 다릅니다",
         )
-        ended.referencePrice?.let { reference -> market.requireOrderUnits(reference, Quantity.ZERO) }
+        ended.referencePrice?.let { reference -> market.requireExecutionUnits(reference, Quantity.ZERO) }
         validateInitialAmount(validatedOrder, ended, events.size)
 
         var totalQuantity = 0L
@@ -93,7 +93,7 @@ internal object MarketOrderResultValidator {
                 trade.makerOrderId != command.orderId && trade.quantity.value > 0,
             "시장가 체결의 주문 정보 또는 수량이 잘못됐습니다",
         )
-        order.market.requireOrderUnits(trade.price, trade.quantity)
+        order.market.requireExecutionUnits(trade.price, trade.quantity)
         requireResult(reference != null && order.isPriceProtected(reference, trade.price), "시장가 체결이 가격 보호를 벗어났습니다")
         if (previousTrade == null) {
             requireResult(trade.price == reference, "시장가 기준은 최초 체결의 최우선 호가여야 합니다")

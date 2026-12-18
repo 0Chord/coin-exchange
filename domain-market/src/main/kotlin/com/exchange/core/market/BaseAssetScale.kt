@@ -13,8 +13,9 @@ internal value class BaseAssetScale private constructor(
         priceTick: Long,
         quantityStep: Long,
     ): Boolean {
-        val minimumQuoteNumerator = BigInteger.valueOf(priceTick).multiply(BigInteger.valueOf(quantityStep))
-        return minimumQuoteNumerator.mod(BigInteger.valueOf(unitsPerBaseAsset)) == BigInteger.ZERO
+        if (quantityStep <= Long.MAX_VALUE / priceTick) return priceTick * quantityStep % unitsPerBaseAsset == 0L
+        val numerator = BigInteger.valueOf(priceTick).multiply(BigInteger.valueOf(quantityStep))
+        return numerator.mod(BigInteger.valueOf(unitsPerBaseAsset)) == BigInteger.ZERO
     }
 
     fun quoteInRange(

@@ -62,7 +62,7 @@ internal sealed class ValidatedMarketOrder(
                     require(budget == null && quantity != null && quantity.value > 0) {
                         "MARKET SELL requires only a positive quantity"
                     }
-                    market.requireQuantityUnits(quantity)
+                    market.requireEntryQuantity(quantity)
                     ValidatedMarketSellOrder(market, quantity, basisPoints, feeRate)
                 }
             }

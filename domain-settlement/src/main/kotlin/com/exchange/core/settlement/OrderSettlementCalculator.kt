@@ -30,12 +30,13 @@ class OrderSettlementCalculator(
         executions: List<SettlementExecution>,
         reservations: List<OrderReservation>,
         balances: List<Balance>,
+        makerMarkets: Map<TradingOrderKey, MarketDefinition> = emptyMap(),
     ): OrderSettlementCandidate {
         validation.validateOrder(order, market, allowedImmediateLimit = null)
         val trades = executions.toList()
         val initialReservations = uniqueIndex(reservations, ::TradingOrderKey)
         val initialBalances = uniqueIndex(balances) { TradingBalanceKey(it.userId, it.assetId) }
-        return settle(order, market, trades, initialReservations, initialBalances)
+        return settle(order, market, trades, initialReservations, initialBalances, makerMarkets)
     }
 
     fun calculateForParticipants(
@@ -48,7 +49,7 @@ class OrderSettlementCalculator(
         return when (fills) {
             NoFills -> emptyCandidate(order, market)
             is DirectFill -> singleFill.calculateDirect(order, market, fills)
-            is IndexedFills -> settle(order, market, fills.executions, fills.reservations, fills.balances)
+            is IndexedFills -> settle(order, market, fills.executions, fills.reservations, fills.balances, fills.makerMarkets)
         }
     }
 
@@ -58,12 +59,15 @@ class OrderSettlementCalculator(
         trades: List<SettlementExecution>,
         initialReservations: Map<TradingOrderKey, OrderReservation>,
         initialBalances: Map<TradingBalanceKey, Balance>,
+        makerMarkets: Map<TradingOrderKey, MarketDefinition>,
     ): OrderSettlementCandidate {
         validation.validateExecutions(order, trades)
         if (trades.isEmpty()) return emptyCandidate(order, market)
-        if (trades.size == 1) return singleFill.calculateSingle(order, market, trades.single(), initialReservations, initialBalances)
+        if (trades.size == 1) {
+            return singleFill.calculateSingle(order, market, trades.single(), initialReservations, initialBalances, makerMarkets)
+        }
         val settlement = MultiFillSettlement(market, initialReservations, initialBalances, validation, fillCalculator, ledgerTransactions)
-        return settlement.calculate(order, trades)
+        return settlement.calculate(order, trades, makerMarkets)
     }
 
     private fun emptyCandidate(

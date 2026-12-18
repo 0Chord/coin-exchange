@@ -21,6 +21,17 @@ class KrwOrderPolicyTest {
     private val max = 100_000_000_000_000_000L
 
     @Test
+    fun `발행 초기값에는 체결 정밀도로 걸러내기 전의 불변 전체 구간을 보존한다`() {
+        val full = policy.rawBands()
+        assertEquals(pepe.priceBands(), full)
+        assertEquals(btc.priceBands(), full.drop(8))
+        assertFailsWith<UnsupportedOperationException> { (full as MutableList).clear() }
+        val restored = btc.copy(orderPolicy = null, rules = OrderRules(full, min, max))
+        assertEquals(btc.priceBands(), restored.priceBands())
+        assertEquals(full, restored.rules?.bands)
+    }
+
+    @Test
     fun `모든 원화 호가 경계에서는 새 가격 구간이 적용되고 바로 아래는 직전 간격이다`() {
         val table =
             listOf(

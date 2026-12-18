@@ -56,7 +56,7 @@ internal object LimitOrderResultValidator {
         requireResult(trade.makerOrderId != command.orderId && trade.quantity.value > 0, "체결 상대 또는 수량이 잘못됐습니다")
         requireResult(limitOrder.allowsExecutionPrice(trade.price), "체결가가 지정가 조건을 위반합니다")
         try {
-            command.marketDefinition?.requireOrderUnits(trade.price, trade.quantity)
+            command.marketDefinition?.requireExecutionUnits(trade.price, trade.quantity)
         } catch (_: IllegalArgumentException) {
             invalidResult("지정가 체결의 가격이나 수량 단위가 잘못됐습니다")
         }

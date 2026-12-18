@@ -42,13 +42,23 @@ internal class SettlementValidation(
         }
     }
 
+    fun makerMarket(
+        market: MarketDefinition,
+        original: MarketDefinition?,
+    ): MarketDefinition {
+        if (original == null && market.rules == null) return market
+        require(original != null && market.hasSameExecutionUnits(original)) { "missing or incompatible maker terms" }
+        return original
+    }
+
     fun validateSingleReservations(
         order: OrderAdmissionInput,
         market: MarketDefinition,
+        makerMarket: MarketDefinition,
         maker: OrderReservation,
         taker: OrderReservation,
     ) {
-        validateInitialReservation(market, maker)
+        validateInitialReservation(makerMarket, maker)
         require(maker.status == OrderReservationStatus.ACTIVE) { "settlement reservation must be active" }
         validateInitialReservation(market, taker)
         require(taker.status == OrderReservationStatus.ACTIVE) { "settlement reservation must be active" }
@@ -172,7 +182,9 @@ internal class SettlementValidation(
         if (reservation.orderType == OrderType.MARKET) {
             require(reservation.remainingFeeReserveAmount == Amount.ZERO)
             if (reservation.side == Side.SELL) {
-                require(reservation.remainingAmount.value == requireNotNull(reservation.remainingQuantity).value)
+                val remaining = requireNotNull(reservation.remainingQuantity)
+                market.requireQuantityUnits(remaining)
+                require(reservation.remainingAmount.value == remaining.value)
             } else {
                 require(reservation.remainingQuantity == null && reservation.remainingAmount <= requireNotNull(reservation.quoteBudget))
             }

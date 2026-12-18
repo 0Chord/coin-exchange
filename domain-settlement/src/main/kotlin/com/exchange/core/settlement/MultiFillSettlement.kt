@@ -27,19 +27,24 @@ internal class MultiFillSettlement(
     fun calculate(
         order: OrderAdmissionInput,
         trades: List<SettlementExecution>,
+        makerMarkets: Map<TradingOrderKey, MarketDefinition>,
     ): OrderSettlementCandidate {
         val takerKey = TradingOrderKey(market.marketId, order.orderId)
+        val originals = if (makerMarkets.isEmpty()) null else ArrayList<MarketDefinition>(trades.size)
         for ((index, trade) in trades.withIndex()) {
-            include(TradingOrderKey(market.marketId, trade.makerOrderId))
-            if (index == 0) include(takerKey)
+            val key = TradingOrderKey(market.marketId, trade.makerOrderId)
+            val original = validation.makerMarket(market, if (originals == null) null else makerMarkets[key])
+            originals?.add(original)
+            include(key, original)
+            if (index == 0) include(takerKey, market)
         }
         validation.validateOriginal(order, reservations.getValue(takerKey))
         for ((key, hold) in holds) hold.checkCoverage(balanceAt(initialBalances, key))
 
         val settlements = ArrayList<FillSettlement>(trades.size)
-        for (trade in trades) {
+        for ((index, trade) in trades.withIndex()) {
             val makerKey = TradingOrderKey(market.marketId, trade.makerOrderId)
-            settlements.add(settle(trade, makerKey, takerKey))
+            settlements.add(settle(trade, makerKey, takerKey, originals?.get(index) ?: market))
         }
         return OrderSettlementCandidate(
             order,
@@ -53,10 +58,13 @@ internal class MultiFillSettlement(
         )
     }
 
-    private fun include(key: TradingOrderKey) {
+    private fun include(
+        key: TradingOrderKey,
+        original: MarketDefinition,
+    ) {
         if (key in reservations) return
         val reservation = requireNotNull(initialReservations[key]) { "settlement reservation is missing" }
-        validation.validateInitialReservation(market, reservation)
+        validation.validateInitialReservation(original, reservation)
         require(reservation.status == OrderReservationStatus.ACTIVE) { "settlement reservation must be active" }
         reservations[key] = reservation
         val hold = holds.getOrPut(balanceKeyOf(reservation)) { SettlementHold() }
@@ -67,14 +75,15 @@ internal class MultiFillSettlement(
         trade: SettlementExecution,
         makerKey: TradingOrderKey,
         takerKey: TradingOrderKey,
+        makerMarket: MarketDefinition,
     ): FillSettlement {
         val maker = reservations.getValue(makerKey)
         val taker = reservations.getValue(takerKey)
         validation.validateTrade(trade, maker, taker)
-        val makerPlan = fillCalculator.calculate(market, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
+        val makerPlan = fillCalculator.calculate(makerMarket, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
         val takerPlan = fillCalculator.calculate(market, taker, trade.price, trade.quantity, LiquidityRole.TAKER)
-        accumulate(makerKey, maker, makerPlan)
-        accumulate(takerKey, taker, takerPlan)
+        accumulate(makerMarket, makerKey, maker, makerPlan)
+        accumulate(market, takerKey, taker, takerPlan)
         val transaction =
             ledgerTransactions.create(
                 market,
@@ -90,11 +99,12 @@ internal class MultiFillSettlement(
     }
 
     private fun accumulate(
+        original: MarketDefinition,
         orderKey: TradingOrderKey,
         reservation: OrderReservation,
         plan: OrderFillSettlementPlan,
     ) {
-        val next = validation.validatePlan(market, reservation, plan)
+        val next = validation.validatePlan(original, reservation, plan)
         val key = balanceKeyOf(reservation)
         val debited = applySettlementHold(currentBalance(key), plan)
         balances[key] = debited

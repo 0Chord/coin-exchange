@@ -25,12 +25,13 @@ internal class SingleFillSettlement(
     ): OrderSettlementCandidate {
         val trade = fill.execution
         val maker = fill.maker
+        val makerMarket = validation.makerMarket(market, fill.makerMarket)
         val taker = fill.taker
         val balances = fill.balances
         validation.validateExecution(order, trade)
         require(maker.orderId == trade.makerOrderId && taker.orderId == trade.takerOrderId)
         require(maker.userId != taker.userId)
-        validation.validateSingleReservations(order, market, maker, taker)
+        validation.validateSingleReservations(order, market, makerMarket, maker, taker)
 
         val makerHold = checkedBalance(maker.userId, maker.assetId, balances)
         val makerCreditAsset = maker.side.settlementCreditAsset(market)
@@ -44,6 +45,7 @@ internal class SingleFillSettlement(
         return calculateSingleCandidate(
             order,
             market,
+            makerMarket,
             trade,
             maker,
             taker,
@@ -51,7 +53,7 @@ internal class SingleFillSettlement(
             fill.expectedTakerFee,
         ) { makerPlan, takerPlan ->
             val changes = ArrayList<BalanceChange>(4)
-            appendSingleBalanceChanges(market, maker, makerPlan, makerHold, makerCredit, makerUnrelatedHold, changes)
+            appendSingleBalanceChanges(makerMarket, maker, makerPlan, makerHold, makerCredit, makerUnrelatedHold, changes)
             appendSingleBalanceChanges(market, taker, takerPlan, takerHold, takerCredit, takerUnrelatedHold, changes)
             changes
         }
@@ -64,24 +66,27 @@ internal class SingleFillSettlement(
         trade: SettlementExecution,
         initialReservations: Map<TradingOrderKey, OrderReservation>,
         initialBalances: Map<TradingBalanceKey, Balance>,
+        makerMarkets: Map<TradingOrderKey, MarketDefinition>,
     ): OrderSettlementCandidate {
+        val key = TradingOrderKey(market.marketId, trade.makerOrderId)
+        val makerMarket = validation.makerMarket(market, makerMarkets[key])
         val maker =
             requireNotNull(
-                initialReservations[TradingOrderKey(market.marketId, trade.makerOrderId)],
+                initialReservations[key],
             ) { "settlement reservation is missing" }
         val taker =
             requireNotNull(
                 initialReservations[TradingOrderKey(market.marketId, trade.takerOrderId)],
             ) { "settlement reservation is missing" }
-        validation.validateSingleReservations(order, market, maker, taker)
+        validation.validateSingleReservations(order, market, makerMarket, maker, taker)
         val makerKey = balanceKeyOf(maker)
         val takerKey = balanceKeyOf(taker)
         val makerUnrelatedHold = validation.unrelatedHoldAt(balanceAt(initialBalances, makerKey), maker.remainingAmount.value)
         val takerUnrelatedHold = validation.unrelatedHoldAt(balanceAt(initialBalances, takerKey), taker.remainingAmount.value)
 
-        return calculateSingleCandidate(order, market, trade, maker, taker) { makerPlan, takerPlan ->
+        return calculateSingleCandidate(order, market, makerMarket, trade, maker, taker) { makerPlan, takerPlan ->
             val workingBalances = SingleBalanceSlots(initialBalances)
-            accumulateSingle(market, maker, makerPlan, makerKey, makerUnrelatedHold, workingBalances)
+            accumulateSingle(makerMarket, maker, makerPlan, makerKey, makerUnrelatedHold, workingBalances)
             accumulateSingle(market, taker, takerPlan, takerKey, takerUnrelatedHold, workingBalances)
             workingBalances.changes()
         }
@@ -90,6 +95,7 @@ internal class SingleFillSettlement(
     private inline fun calculateSingleCandidate(
         order: OrderAdmissionInput,
         market: MarketDefinition,
+        makerMarket: MarketDefinition,
         trade: SettlementExecution,
         maker: OrderReservation,
         taker: OrderReservation,
@@ -98,7 +104,7 @@ internal class SingleFillSettlement(
         balanceChanges: (OrderFillSettlementPlan, OrderFillSettlementPlan) -> List<BalanceChange>,
     ): OrderSettlementCandidate {
         validation.validateTrade(trade, maker, taker)
-        val makerPlan = fillCalculator.calculate(market, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
+        val makerPlan = fillCalculator.calculate(makerMarket, maker, trade.price, trade.quantity, LiquidityRole.MAKER)
         val takerPlan = fillCalculator.calculate(market, taker, trade.price, trade.quantity, LiquidityRole.TAKER)
         require(expectedTakerFee == null || takerPlan.actualFeeAmount == expectedTakerFee) { "market fee proof differs" }
         val changes = balanceChanges(makerPlan, takerPlan)

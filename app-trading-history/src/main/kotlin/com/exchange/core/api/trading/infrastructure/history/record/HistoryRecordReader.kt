@@ -95,7 +95,11 @@ internal class HistoryRecordReader(
     fun policy() =
         TradingFeePolicySnapshot(
             enum<FeeProductType>(),
-            enum<FeeTier>(),
+            if (version == TradingHistoryCodec.PUBLISHED_TIER_VERSION) {
+                FeeTier.of(text()).also { require(it !in FeeTier.entries) }
+            } else {
+                FeeTier.valueOf(text())
+            },
             input.readLong(),
             MakerTakerFeeRates(FeeRate(input.readLong()), FeeRate(input.readLong())),
         )

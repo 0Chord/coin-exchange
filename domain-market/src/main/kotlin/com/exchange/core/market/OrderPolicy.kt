@@ -12,7 +12,7 @@ enum class OrderPolicy(
     val quoteAssetScale: Int,
     val minimumAmount: Amount,
     val maximumAmount: Amount,
-    private val bands: List<PriceTickBand>,
+    bands: List<PriceTickBand>,
 ) {
     KRW_V1(
         code = 1,
@@ -40,6 +40,10 @@ enum class OrderPolicy(
             ),
     ),
     ;
+
+    private val bands: List<PriceTickBand> = java.util.List.copyOf(bands)
+
+    fun rawBands(): List<PriceTickBand> = bands
 
     init {
         require(code > 0 && minimumAmount.value > 0 && minimumAmount <= maximumAmount)
