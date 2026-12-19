@@ -62,6 +62,28 @@ class MarketDefinitionTest {
     }
 
     @Test
+    fun `고정 호가의 간격은 조회 가격과 무관하다`() {
+        val market = market(scale = 0, tick = 5, step = 1)
+
+        assertEquals(5L, market.priceTickAt(Price(1)))
+        assertEquals(5L, market.priceTickAt(Price(Long.MAX_VALUE)))
+    }
+
+    @Test
+    fun `구간 시작가부터 새 간격을 적용하고 가격의 배수 여부는 주문할 때 검사한다`() {
+        val bands = listOf(PriceTickBand(100, 1), PriceTickBand(5_000, 5), PriceTickBand(10_000, 10))
+        val market = market(scale = 0, tick = 1, step = 1).copy(rules = OrderRules(bands, null, null))
+
+        assertFailsWith<IllegalArgumentException> { market.priceTickAt(Price(99)) }
+        assertEquals(1L, market.priceTickAt(Price(100)))
+        assertEquals(1L, market.priceTickAt(Price(4_999)))
+        assertEquals(5L, market.priceTickAt(Price(5_000)))
+        assertEquals(5L, market.priceTickAt(Price(5_001)))
+        assertFailsWith<IllegalArgumentException> { market.requireOrderUnits(Price(5_001), Quantity(1)) }
+        assertEquals(10L, market.priceTickAt(Price(Long.MAX_VALUE)))
+    }
+
+    @Test
     fun `가격과 수량은 각각 설정 단위의 배수여야 한다`() {
         val market = market(tick = 2, step = 5)
 

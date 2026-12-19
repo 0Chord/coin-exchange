@@ -28,7 +28,7 @@ class MarketDefinition(
     val rules: OrderRules? = null,
 ) {
     private val quantityScale: BaseAssetScale
-    private val bands: List<PriceTickBand>
+    private val priceTickTable: PriceTickTable
     private val amountRange = rules?.amountRange ?: orderPolicy?.amountRange
 
     init {
@@ -50,24 +50,24 @@ class MarketDefinition(
             "priceTick and quantityStep must produce an exact quote amount"
         }
         if (orderPolicy != null) require(quoteAssetId == orderPolicy.quoteAssetId) { "order policy quote asset differs" }
-        bands = rules?.exactBands(quantityScale, quantityStep, entryStep) ?: orderPolicy?.exactBands(quantityScale, quantityStep).orEmpty()
-        if (bands.isNotEmpty()) {
-            require(priceTick == bands.first().tick) { "priceTick must equal the first exact price increment" }
-        }
+        val bands =
+            rules?.exactBands(quantityScale, quantityStep, entryStep)
+                ?: orderPolicy?.exactBands(quantityScale, quantityStep).orEmpty()
+        priceTickTable = PriceTickTable(priceTick, bands)
     }
 
     fun supportsMarketOrders(): Boolean = marketOrderProtectionBps != null
 
-    fun priceBands(): List<PriceTickBand> = bands
+    /** 최소 체결 수량의 대금을 정확히 계산할 수 있는 구간만 반환한다. 고정 호가 마켓은 빈 목록을 반환한다. */
+    fun priceBands(): List<PriceTickBand> = priceTickTable.bands
 
-    fun priceTickAt(price: Price): Long {
-        if (bands.isEmpty()) return priceTick
-        val index = bands.binarySearch { it.fromInclusive.compareTo(price.value) }
-        val bandIndex = if (index >= 0) index else -index - 2
-        require(bandIndex >= 0) { "price is below the first exact price band" }
-        return bands[bandIndex].tick
-    }
+    /**
+     * 구간 시작가부터 새 호가 간격을 적용한다. 첫 구간보다 낮은 가격은 거절한다.
+     * 가격이 간격의 배수인지는 [requireOrderUnits]에서 검사한다.
+     */
+    fun priceTickAt(price: Price): Long = priceTickTable.tickAt(price)
 
+    /** 지정가 주문의 입력 간격과 금액 한도는 원주문 수량으로 검사한다. 부분 체결 후 잔량에는 두 조건을 다시 적용하지 않는다. */
     fun requireInitialLimit(
         price: Price,
         quantity: Quantity,
