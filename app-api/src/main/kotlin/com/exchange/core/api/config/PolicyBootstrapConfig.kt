@@ -1,6 +1,9 @@
 package com.exchange.core.api.config
 
 import com.exchange.core.api.market.application.port.PolicyDelivery
+import com.exchange.core.api.market.infrastructure.configuration.InitialTradingPolicyLoader
+import com.exchange.core.api.market.infrastructure.persistence.MarketConfigurationDatabaseSettings
+import com.exchange.core.api.market.infrastructure.persistence.PostgresMarketConfigurationStore
 import com.exchange.core.api.market.infrastructure.persistence.PostgresPolicyStore
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.aeron.market.AeronPolicyDelivery
@@ -54,11 +57,14 @@ internal class PolicyBootstrapConfig {
     }
 
     @Bean
+    @DependsOnDatabaseInitialization
+    @ConditionalOnProperty(name = ["exchange.policy-admin.enabled"], havingValue = "true")
     fun initialTradingPolicy(
         @Qualifier("policyFundsNodes") nodes: List<SplitTradingNodeSettings>,
+        writer: MarketConfigurationDatabaseSettings,
     ): TradingPolicyRelease {
-        val topology = nodes.first().configuration.topology
-        return PolicyTopology.seed(topology.fundsManifest, topology.assignments)
+        val loader = InitialTradingPolicyLoader(PostgresMarketConfigurationStore(writer))
+        return loader.load(nodes.first().configuration.topology)
     }
 
     @Bean

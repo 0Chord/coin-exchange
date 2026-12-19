@@ -33,7 +33,7 @@ internal class DispatchSnapshotCodec {
         require(version == 2 || !value.isCancellation) { "legacy input cannot contain a cancellation" }
         val context = value.context
         if (context.stamp == null) {
-            require(context.market.rules == null && context.market.entryStep == context.market.quantityStep)
+            require(!context.market.rules.isPublished && context.market.entryStep == context.market.quantityStep)
         } else {
             require(version == 2 && value.reservation.feePolicySnapshot == context.feePolicySnapshot)
             PolicyOrigin.requireBound(

@@ -95,7 +95,7 @@ object PolicyValidation {
     ) {
         validText(market.marketId.value)
         validText(market.scheduleId, 64)
-        require(market.bands.size in 1..32 && market.limits.size in 1..4)
+        require(market.bands.size in 1..OrderRules.MAX_BANDS && market.limits.size in 1..4)
         require(market.limits.distinctBy { it.orderType to it.side }.size == market.limits.size)
         require(market.quoteAssetId in assets)
         val scale = requireNotNull(assets[market.baseAssetId]).scale
@@ -128,7 +128,7 @@ object PolicyValidation {
 
     private fun validText(
         value: String,
-        maximum: Int = 256,
+        maximum: Int = PolicyCodec.MAX_TEXT_BYTES,
     ) {
         require(
             value.isNotBlank() && value.encodeToByteArray(throwOnInvalidSequence = true).size <= maximum && value.none(Char::isISOControl),

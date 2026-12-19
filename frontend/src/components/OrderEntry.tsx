@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { priceText, quantityText, unitText } from "../format";
-import { maxLong, type Market, type OrderPolicy } from "../market-catalog";
+import { maxLong, type Market, type OrderRules } from "../market-catalog";
 import { limitPreview } from "../order-policy";
 import { parseTradingAmount, type OrderInput, type TradeBalance, type TradeReading } from "../trading-client";
 import { PriceText } from "./PriceText";
@@ -31,23 +31,23 @@ export function OrderEntry({ market, access, balances, disabled, commandStatus, 
   const entryStep = rules?.entryStep ?? market.quantityStep;
   const selected = rules?.limits.find((item) => item.orderType === orderType && item.side === side);
   const allowed = !rules || selected?.allowed.includes(limit ? timeInForce : "IOC");
-  const orderPolicy: OrderPolicy | undefined = rules ? {
-    id: "PUBLISHED", priceBands: rules.priceBands,
+  const orderRules: OrderRules | undefined = rules ? {
+    priceBands: rules.priceBands,
     minimumAmount: selected?.minimumAmount ?? 1n, maximumAmount: selected?.maximumAmount ?? maxLong,
-  } : market.orderPolicy;
+  } : market.orderRules;
   const quote = (value: bigint) => unitText(value, quoteAssetScale) + " " + market.quoteAssetId;
   const base = (value: bigint | string) => unitText(value, baseAssetScale) + " " + market.baseAssetId;
   const priceAtoms = limit ? parseTradingAmount(price, quoteAssetScale) : undefined;
   const quantityAtoms = marketBuy ? undefined : parseTradingAmount(quantity, baseAssetScale);
   const budgetAtoms = marketBuy ? parseTradingAmount(budget, quoteAssetScale) : undefined;
   const priceValue = BigInt(priceAtoms ?? 0);
-  const preview = limit ? limitPreview({ ...market, quantityStep: entryStep, orderPolicy }, priceValue, BigInt(quantityAtoms ?? 0)) : undefined;
+  const preview = limit ? limitPreview({ ...market, quantityStep: entryStep, orderRules }, priceValue, BigInt(quantityAtoms ?? 0)) : undefined;
   const amounts = preview?.amounts;
   const amount = budgetAtoms ? BigInt(budgetAtoms) : amounts?.total;
   const amountLabel = marketBuy ? "주문 예산" : "주문 금액";
-  const amountError = orderPolicy && amount !== undefined && (
-    amount < orderPolicy.minimumAmount ? amountLabel + "은 " + quote(orderPolicy.minimumAmount) + " 이상이어야 합니다." :
-    amount > orderPolicy.maximumAmount ? amountLabel + "은 " + quote(orderPolicy.maximumAmount) + " 이하여야 합니다." : undefined
+  const amountError = orderRules && amount !== undefined && (
+    amount < orderRules.minimumAmount ? amountLabel + "은 " + quote(orderRules.minimumAmount) + " 이상이어야 합니다." :
+    amount > orderRules.maximumAmount ? amountLabel + "은 " + quote(orderRules.maximumAmount) + " 이하여야 합니다." : undefined
   );
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -121,7 +121,7 @@ export function OrderEntry({ market, access, balances, disabled, commandStatus, 
           { asset: market.quoteAssetId, scale: market.quoteAssetScale },
         ].map(({ asset, scale }) => {
           const reading = balances.get(asset) ?? { status: "waiting" };
-          const format = (value: string) => orderPolicy ? unitText(value, scale)
+          const format = (value: string) => orderRules ? unitText(value, scale)
             : asset === market.baseAssetId ? quantityText(value, scale) : priceText(value, scale);
           return (
             <div className="trade-balance" key={asset} role="group" aria-label={asset + " 잔고"}>
@@ -208,7 +208,7 @@ export function OrderEntry({ market, access, balances, disabled, commandStatus, 
             )}
           </div>
           {!allowed && <p className="trade-form-note">현재 허용되지 않는 주문 조건입니다.</p>}
-          {orderPolicy && allowed && (
+          {orderRules && allowed && (
             <dl className="trade-policy">
               {!marketBuy && <div><dt>수량 단위</dt><dd>{base(entryStep)}</dd></div>}
               {amounts && (amounts.minimum <= amounts.maximum ? (
@@ -220,7 +220,7 @@ export function OrderEntry({ market, access, balances, disabled, commandStatus, 
               <div>
                 <dt>주문 한도</dt>
                 <dd>{rules && !selected?.minimumAmount ? "무제한" :
-                  unitText(orderPolicy.minimumAmount, quoteAssetScale) + " ~ " + quote(orderPolicy.maximumAmount)}</dd>
+                  unitText(orderRules.minimumAmount, quoteAssetScale) + " ~ " + quote(orderRules.maximumAmount)}</dd>
               </div>
               {limit && (
                 <div className="trade-total" data-out-of-range={Boolean(amountError)}>
@@ -233,7 +233,7 @@ export function OrderEntry({ market, access, balances, disabled, commandStatus, 
           {!limit && rules?.marketOrderProtectionBps !== undefined &&
             <p className="trade-form-note">최우선 호가 기준 보호 폭 {rules.marketOrderProtectionBps}bp</p>}
           {marketBuy && <p className="trade-form-note">예산은 수수료를 포함한 최대 사용 금액입니다.</p>}
-          {orderPolicy && !limit && !marketBuy && (
+          {orderRules && !limit && !marketBuy && (
             <p className="trade-form-note">매칭 시작 시 최우선 매수 호가와 주문 수량으로 금액을 확인합니다. 한도를 벗어나면 체결 없이 수량 전부를 반환합니다.</p>
           )}
           {error && <p className="trade-form-error" role="alert">{error}</p>}

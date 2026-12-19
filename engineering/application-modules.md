@@ -128,7 +128,7 @@
 
 ### 마켓 등록과 활성화
 
-[`OrderPolicy`](../domain-market/src/main/kotlin/com/exchange/core/market/OrderPolicy.kt)는 정책 버전마다 호가표와 주문 한도를 정의합니다. `MarketDefinition`은 한 번에 주문할 수 있는 최소 수량을 정확히 정산할 수 있는 구간만 선택합니다. 자금과 매칭 노드는 같은 정책 코드로 [원주문과 부분 체결](krw-order-policy.md)을 검증합니다.
+고정 호가, DB에 등록한 최초 호가표, 발행된 정책은 모두 [`OrderRules`](../domain-market/src/main/kotlin/com/exchange/core/market/OrderRules.kt)로 계산합니다. `MarketDefinition`은 체결 수량 한 단위의 대금을 정확히 표현할 수 있는 가격 구간만 선택합니다. 자금과 매칭 노드는 주문에 고정한 규칙으로 [원주문과 부분 체결](krw-order-policy.md)을 검증합니다.
 
 [`MarketCatalog`](../domain-market/src/main/kotlin/com/exchange/core/market/MarketCatalog.kt)는 마켓 ID와 거래쌍의 중복, 같은 자산의 소수 자릿수 충돌을 검사합니다. [`ConfiguredMarket`](../app-market/src/main/kotlin/com/exchange/core/api/market/application/model/ConfiguredMarket.kt)은 각 마켓의 거래 조건에 수수료 정책을 연결합니다. [`MarketRegistry`](../app-market/src/main/kotlin/com/exchange/core/api/market/application/model/MarketRegistry.kt)는 설정 버전과 지문을 보관하고 목록 검증과 조회를 `MarketCatalog`에 맡깁니다. 마켓을 추가할 때는 [`MarketActivationManifest`](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/market/MarketActivationManifest.kt)와 [`SplitTradingConfiguration`](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/configuration/SplitTradingConfiguration.kt)이 [`TradingClusterManifest`](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/topology/TradingClusterManifest.kt)의 `requireAppendOnlySuccessor`를 호출합니다. 기존 마켓의 순서와 거래 조건이 그대로인지 검사한 뒤 새 마켓을 준비합니다.
 

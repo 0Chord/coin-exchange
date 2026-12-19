@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.market.TradingConfigurationPlanner
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
@@ -15,6 +16,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.topology.ClusterLineage
@@ -22,6 +24,7 @@ import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.driver.MediaDriver
 import io.aeron.driver.ThreadingMode
+import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
 import org.junit.jupiter.api.io.TempDir
@@ -62,12 +65,92 @@ class PolicyManagementHttpTest {
     private val terms = "/api/trading/v3/me/markets/BTC-USDT/terms"
     private lateinit var redis: GenericContainer<Nothing>
     private var administration = emptyMap<String, String>()
+    private val fixedMarket =
+        """
+        [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT",
+          "baseQuantityScale":0,"quoteAssetScale":0,"priceTick":1,"quantityStep":1,
+          "feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,
+              "makerPartsPerMillion":500,"takerPartsPerMillion":500}}]
+        """.trimIndent()
     private lateinit var redisUrl: String
     private lateinit var http: HttpClient
 
     @Test
     fun `두 WAS가 운영자 정책과 회원 변경을 재기동 없이 반영하고 이전 주문의 체결과 취소를 한 번만 기록한다`(reporter: TestReporter) {
         cluster { first, second, database -> verify(first, second, database, reporter) }
+    }
+
+    @Test
+    fun `두 WAS가 같은 DB 최초 정책을 사용하고 정책 변경 전 주문을 원래 호가로 체결한 뒤 잔량을 한 번만 반환한다`() {
+        val document =
+            """
+            [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT",
+              "baseQuantityScale":0,"quoteAssetScale":0,"priceTick":2,"quantityStep":1,
+              "feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,
+                  "makerPartsPerMillion":500,"takerPartsPerMillion":500},
+              "orderRules":{"minimumAmount":8000,"maximumAmount":100000,
+                  "bands":[{"fromInclusive":2,"tick":2},{"fromInclusive":10000,"tick":20}]}}]
+            """.trimIndent()
+        MarketConfigurationDatabase().use { admin ->
+            administration = admin.register(document)
+            val configured = MarketSettingsLoader.load(administration).single()
+            admin.register(document.replace("8000", "99000"))
+            cluster(initialMarket = configured.market) { first, second, database ->
+                val release = request("$first/api/admin/policy-releases/active", "editor")
+                assertEquals(0, release.path("version").asInt())
+                assertEquals("8000", release.at("/markets/0/limits/0/minimumAmount").asString())
+                assertEquals("2", release.at("/markets/0/bands/0/tick").asString())
+                assertEquals("20", release.at("/markets/0/bands/1/tick").asString())
+                admin.connection().use { db ->
+                    db.createStatement().use { statement ->
+                        statement.executeQuery("select tick_atoms from trading_policy.tick_band where p=0 order by from_atoms").use {
+                            assertEquals(listOf(2L, 20L), buildList { while (it.next()) add(it.getLong(1)) })
+                        }
+                        val sql = "select count(*) from trading_policy.order_limit where p=0 and min_amount=8000 and max_amount=100000"
+                        statement.executeQuery(sql).use {
+                            assertTrue(it.next())
+                            assertEquals(2, it.getInt(1))
+                        }
+                    }
+                }
+                verifyInitialOrder(first, second, database)
+            }
+        }
+    }
+
+    private fun verifyInitialOrder(
+        first: String,
+        second: String,
+        database: OrderQueryTestDatabase,
+    ) {
+        for (user in listOf("alice", "bob")) {
+            request("$first/api/trading/v3/channels/0/epoch", user, "POST", """{"userId":"$user","expectedEpoch":0}""")
+        }
+        val sell = """{"userId":"alice","channel":0,"epoch":1,"sequence":1,"expectedConfigurationVersion":1,
+            "side":"SELL","orderType":"LIMIT","timeInForce":"GTC","price":5006,"quantity":3}"""
+        val id = request("$first$market/orders", "alice", "POST", sell, 202).path("orderId").asString()
+
+        fun waitFor(state: String) {
+            poll({ request("$second$market/orders/$id?minAdmissionSequence=0", "alice", pending = true) }) {
+                it.path("state").asString() == state && it.path("financialStatus").asString() == "APPLIED"
+            }
+        }
+        waitFor("RESTING")
+        applyPolicy(first, second, 1)
+        assertEquals(id, request("$second$market/orders", "alice", "POST", sell, 202).path("orderId").asString())
+        request("$second$market/orders", "bob", "POST", order("bob", 1, "BUY", 5010, 2), 202)
+        waitFor("PARTIALLY_FILLED")
+        applyPolicy(second, first, 2)
+        val path = "$market/orders/$id/cancel"
+        val cancel = """{"userId":"alice","channel":0,"epoch":1,"sequence":2,"expectedConfigurationVersion":1}"""
+        val receipt = request(first + path, "alice", "POST", cancel, 202)
+        val retry = request(second + path, "alice", "POST", cancel, 202)
+        assertEquals(receipt.path("cancelId"), retry.path("cancelId"))
+        waitFor("CANCELLED")
+        val jdbc = database.jdbc()
+        val settlement = jdbc.queryForMap("select price,quantity,maker_fee,taker_fee from order_query.settlement_transaction")
+        assertEquals(listOf(5006L, 2L, 5L, 5L), settlement.values.toList())
+        verifyFinalBalances(first, second, database, ledgerThrough = 6L, buyerUsdt = 19_983L, sellerUsdt = 10_007L)
     }
 
     @Test
@@ -89,7 +172,7 @@ class PolicyManagementHttpTest {
         MarketConfigurationDatabase().use { admin ->
             val password = UUID.randomUUID().toString()
             val relay = UUID.randomUUID().toString()
-            val url = admin.environment(1, "").getValue("FUNDING_MARKET_DB_URL")
+            val url = admin.register(fixedMarket).getValue("FUNDING_MARKET_DB_URL")
             administration =
                 mapOf(
                     "FUNDING_MARKET_DB_URL" to url,
@@ -103,6 +186,7 @@ class PolicyManagementHttpTest {
                 db.createStatement().use { s ->
                     s.execute("create role policy_editor login password '$password'")
                     s.execute("create role policy_relay login password '$relay'")
+                    s.execute("grant select on public.market_configuration_release to policy_editor")
                     s.execute("set search_path=trading_policy")
                     s.execute("grant usage on schema trading_policy to policy_editor,policy_relay")
                     s.execute("grant select on all tables in schema trading_policy to policy_editor,policy_relay")
@@ -242,12 +326,13 @@ class PolicyManagementHttpTest {
 
     private fun cluster(
         reserveMarkets: Boolean = false,
+        initialMarket: MarketDefinition? = null,
         run: (String, String, OrderQueryTestDatabase) -> Unit,
     ) {
         val lineage = ClusterLineage(41, 42)
         val settings = SplitTradingHttpTestSettings(directory, lineage)
         val port = settings.availablePorts(ArchiveReplayCluster.additionalPortOffsets + 34)
-        val manifest = settings.manifest(MakerTakerFeeRates(FeeRate(500), FeeRate(500)), 8)
+        val manifest = settings.manifest(MakerTakerFeeRates(FeeRate(500), FeeRate(500)), 8, initialMarket)
         val configured =
             TradingClusterManifest(
                 lineage,
@@ -291,6 +376,19 @@ class PolicyManagementHttpTest {
                     redis.start()
                     redisUrl = "redis://${redis.host}:${redis.getMappedPort(6379)}/0"
                     OrderQueryTestDatabase().use { database ->
+                        if (administration.isEmpty()) {
+                            val jdbc = database.jdbc()
+                            Flyway
+                                .configure()
+                                .dataSource(checkNotNull(jdbc.dataSource))
+                                .load()
+                                .migrate()
+                            jdbc.update(
+                                "insert into market_configuration_release(config_version, markets_document) values (?, ?)",
+                                configured.configurationVersion,
+                                fixedMarket,
+                            )
+                        }
                         startWas(database, files, funds, port, 1).use { first ->
                             startWas(database, files, funds, port, 2).use { second ->
                                 HttpClient.newHttpClient().use {
@@ -692,7 +790,22 @@ class PolicyManagementHttpTest {
         assertEquals(listOf(1L, 1L, 2L), versions)
         assertEquals(2L, jdbc.queryForObject("select count(*) from trading_policy.policy_decision", Long::class.java))
 
-        val ledgerThrough = checkNotNull(jdbc.queryForObject("select max(sequence) from order_query.funds_ledger_batch", Long::class.java))
+        val ledgerThrough = 8L
+        verifyFinalBalances(first, second, database, ledgerThrough, buyerUsdt = 19_982L, sellerUsdt = 10_005L)
+        reporter.publishEntry("balanceLedgerSequence", ledgerThrough.toString())
+        reporter.publishEntry("orderPolicies", versions.toString())
+        reporter.publishEntry("settlement", settlement.toString())
+    }
+
+    private fun verifyFinalBalances(
+        first: String,
+        second: String,
+        database: OrderQueryTestDatabase,
+        ledgerThrough: Long,
+        buyerUsdt: Long,
+        sellerUsdt: Long,
+    ) {
+        val jdbc = database.jdbc()
 
         fun balance(
             user: String,
@@ -701,7 +814,10 @@ class PolicyManagementHttpTest {
         ) {
             val path = "/api/trading/v3/users/$user/balances/$asset"
             for (was in listOf(first, second)) {
-                val snapshot = poll({ request(was + path, user, pending = true) }) { !it.has("pending") }
+                val snapshot =
+                    poll({ request(was + path, user, pending = true) }) {
+                        !it.has("pending") && it.path("asOfLedgerSequence").longValue() >= ledgerThrough
+                    }
                 assertEquals("BALANCE_FOUND", snapshot.path("code").asString())
                 assertEquals(ledgerThrough, snapshot.path("asOfLedgerSequence").longValue())
                 assertEquals(expected, snapshot.path("available").longValue())
@@ -715,12 +831,11 @@ class PolicyManagementHttpTest {
                 )
             assertEquals(listOf(expected, 0L), row.values.toList())
         }
-        balance("bob", "USDT", 19982)
+        balance("bob", "USDT", buyerUsdt)
         balance("bob", "BTC", 2)
         balance("alice", "BTC", 1)
-        balance("alice", "USDT", 10005)
-        reporter.publishEntry("balanceLedgerSequence", ledgerThrough.toString())
-        reporter.publishEntry("orderPolicies", versions.toString())
-        reporter.publishEntry("settlement", settlement.toString())
+        balance("alice", "USDT", sellerUsdt)
+        val sequences = jdbc.queryForList("select sequence from order_query.funds_ledger_batch order by sequence", Long::class.java)
+        assertEquals((1L..ledgerThrough).toList(), sequences)
     }
 }

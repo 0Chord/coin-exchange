@@ -15,13 +15,16 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.balance.Balance
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.runtime.OrderAdmissionState
+import com.google.protobuf.ByteString
 import com.google.protobuf.Message
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
@@ -33,6 +36,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionAccepted as WireAccepted
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionCommand as WireCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionRejected as WireRejected
@@ -207,8 +211,8 @@ class AdmissionMessageBoundaryTest {
     @Test
     fun `명령의 필수 필드 하나라도 누락하면 0이나 빈 문자열로 채우지 않는다`() {
         val original = wireCommandBuilder().build()
-        assertEquals((1..26).toList(), original.descriptorForType.fields.map { it.number })
-        // 24번 예산, 25번 보호 설정, 26번 주문 정책은 기존 LIMIT 명령에서 생략된다.
+        assertTrue(original.descriptorForType.isReservedNumber(26))
+        assertEquals((1..25).toList() + 27, original.descriptorForType.fields.map { it.number })
         assertEquals(
             (1..23).toList(),
             original.allFields.keys
@@ -241,7 +245,59 @@ class AdmissionMessageBoundaryTest {
     }
 
     @Test
-    fun `같은 마켓과 단위도 정책별로 구별하고 캐시 적중 뒤의 미지 코드도 거절한다`() {
+    fun `최초 정책의 한도까지 구분하고 잘린 표나 중복 정책은 접수 전에 차단한다`() {
+        val fixed =
+            wireCommandBuilder()
+                .setMarketId("PEPE-KRW")
+                .setDefinitionMarketId("PEPE-KRW")
+                .setBaseAssetId("PEPE")
+                .setQuoteAssetId("KRW")
+                .setBaseAssetScale(0)
+                .setPriceTick(1)
+                .setQuantityStep(1)
+                .build()
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(200, 10))
+        for (minimum in listOf(10L, 25L, 10L)) {
+            val rules = OrderRules.initial(AssetId("KRW"), 8, bands, minimum, 1_000)
+            val encoded = ByteString.copyFrom(PolicyCodec.encodeInitialRules(rules))
+            val message = fixed.toBuilder().setInitialOrderRules(encoded).build()
+            val bytes = protobufFrame(1, message.toByteArray())
+            val command = commands.decode(bytes)
+            assertEquals(rules, command.market.rules)
+            assertContentEquals(bytes, commands.encode(command))
+        }
+
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 10, 1_000)
+        val encoded = ByteString.copyFrom(PolicyCodec.encodeInitialRules(rules))
+        val message = fixed.toBuilder().setInitialOrderRules(encoded).build()
+        for (invalid in listOf(
+            message.toBuilder().clearQuantityStep().clearPriceTick(),
+            message.toBuilder().setQuoteAssetId("USD"),
+            message.toBuilder().setInitialOrderRules(ByteString.EMPTY),
+            message.toBuilder().setInitialOrderRules(encoded.substring(0, encoded.size() - 1)),
+            message.toBuilder().setInitialOrderRules(encoded.concat(encoded)),
+            message.toBuilder().setInitialOrderRules(ByteString.copyFrom(ByteArray(PolicyCodec.MAX_INITIAL_RULE_BYTES + 1))),
+        )) {
+            assertCommandRejected("최초 정책 손상", protobufFrame(1, invalid.build().toByteArray()))
+        }
+
+        val policyField =
+            WireCommand
+                .newBuilder()
+                .setInitialOrderRules(encoded)
+                .buildPartial()
+                .toByteArray()
+        assertCommandRejected("최초 정책 중복", protobufFrame(1, message.toByteArray() + policyField))
+        val length = encoded.size()
+        require(length < 128)
+        val prefix = fixed.toByteArray() + "da01".hexToByteArray() + (length or 0x80).toByte()
+        for (suffix in listOf("00", "80808010")) {
+            assertCommandRejected("비표준 정책 길이", protobufFrame(1, prefix + suffix.hexToByteArray() + encoded.toByteArray()))
+        }
+    }
+
+    @Test
+    fun `같은 마켓의 고정 호가와 최초 호가표를 캐시에서 구분하고 금액 위반은 접수 단계에서 거절한다`() {
         val fixed =
             wireCommandBuilder()
                 .setMarketId("PEPE-KRW")
@@ -254,26 +310,28 @@ class AdmissionMessageBoundaryTest {
                 .setPrice(6_000)
                 .setQuantity(83_333_333)
                 .build()
-        val tiered = fixed.toBuilder().setOrderPolicyCode(1).build()
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 10))
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 500_000_000_000L, 900_000_000_000L)
+        val encoded = ByteString.copyFrom(PolicyCodec.encodeInitialRules(rules))
+        val tiered = fixed.toBuilder().setInitialOrderRules(encoded).build()
         for (message in listOf(fixed, tiered, fixed, tiered)) {
             val bytes = protobufFrame(1, message.toByteArray())
             val command = commands.decode(bytes)
-            assertEquals(if (message.hasOrderPolicyCode()) OrderPolicy.KRW_V1 else null, command.market.orderPolicy)
+            assertEquals(
+                if (message.hasInitialOrderRules()) rules else null,
+                command.market.rules.takeUnless { it.isFixed },
+            )
             assertContentEquals(bytes, commands.encode(command))
         }
-        // 최초 금액 위반은 파싱 오류가 아니라 접수 결과로 남겨야 한다.
         val decoded = commands.decode(protobufFrame(1, tiered.toByteArray()))
         val rejected = assertIs<AdmissionDecision.Rejected>(admit(admissionState(), decoded))
         assertEquals(OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE, rejected.reason)
-        for (code in listOf(-1, 0, 2, Int.MAX_VALUE)) {
-            val invalid = fixed.toBuilder().setOrderPolicyCode(code).build()
-            assertCommandRejected("주문 정책 코드 $code", protobufFrame(1, invalid.toByteArray()))
+        for (message in listOf(fixed, tiered)) {
+            for (suffix in listOf("d00101", "d0018180808010", "d00102d00101")) {
+                val bytes = message.toByteArray() + suffix.hexToByteArray()
+                assertCommandRejected("예약된 필드", protobufFrame(1, bytes))
+            }
         }
-        // 필드 26의 2^32 + 1을 Int로 자르면 기존 정책 1과 같아진다.
-        val overflow = fixed.toByteArray() + "d0018180808010".hexToByteArray()
-        assertCommandRejected("주문 정책 코드 초과", protobufFrame(1, overflow))
-        val duplicate = fixed.toByteArray() + "d00102d00101".hexToByteArray()
-        assertCommandRejected("알 수 없는 정책을 덮어쓴 명령", protobufFrame(1, duplicate))
         val duplicatePrice = tiered.toByteArray() + "2064".hexToByteArray()
         assertEquals(Price(100), commands.decode(protobufFrame(1, duplicatePrice)).order.price)
         val missingUnits =

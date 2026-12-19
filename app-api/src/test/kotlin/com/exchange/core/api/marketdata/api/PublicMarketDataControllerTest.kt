@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 class PublicMarketDataControllerTest {
     @Test
     fun `공개 목록은 각 마켓의 실제 호가 구간과 금액을 정수 문자열로 내려주고 고정 호가는 생략한다`() {
-        val krw = MarketConfigurationDocument.parse(MarketFixtures.krwDocument)
+        val krw = MarketConfigurationDocument.parse(MarketFixtures.krwRulesDocument)
         val registry = MarketRegistry(krw.all() + MarketFixtures.btcUsdt.copy(quoteAssetScale = 6))
         val manifest =
             TradingClusterManifest(
@@ -60,14 +60,14 @@ class PublicMarketDataControllerTest {
         assertEquals(json.readTree(response.contentAsByteArray), json.readTree(optedIn.contentAsByteArray))
         val markets = json.readTree(response.contentAsByteArray).path("markets").associateBy { it.path("marketId").asString() }
         assertEquals(setOf("BTC-KRW", "BTC-USDT", "PEPE-KRW"), markets.keys)
-        assertFalse(markets.getValue("BTC-USDT").has("orderPolicy"))
+        assertFalse(markets.getValue("BTC-USDT").has("orderRules"))
         for (marketId in listOf("BTC-KRW", "PEPE-KRW")) {
             val market = markets.getValue(marketId)
             assertEquals(8, market.path("quoteAssetScale").intValue())
             assertTrue(market.path("marketOrderEnabled").booleanValue())
             assertEquals("1", market.path("quantityStep").stringValue())
-            val policy = market.path("orderPolicy")
-            assertEquals("KRW_V1", policy.path("id").stringValue())
+            val policy = market.path("orderRules")
+            assertEquals(setOf("minimumAmount", "maximumAmount", "priceBands"), policy.propertyNames().toSet())
             assertEquals("500000000000", policy.path("minimumAmount").stringValue())
             assertEquals("100000000000000000", policy.path("maximumAmount").stringValue())
             val bands = policy.path("priceBands")
@@ -77,12 +77,10 @@ class PublicMarketDataControllerTest {
         }
         val btc = markets.getValue("BTC-KRW")
         val pepe = markets.getValue("PEPE-KRW")
-        val contract = requireNotNull(javaClass.getResource("/krw-v1.json")).readText()
-        assertEquals(json.readTree(contract), pepe.path("orderPolicy"))
         assertEquals(8, btc.path("baseAssetScale").intValue())
         assertEquals(0, pepe.path("baseAssetScale").intValue())
-        val btcBands = btc.at("/orderPolicy/priceBands")
-        val pepeBands = pepe.at("/orderPolicy/priceBands")
+        val btcBands = btc.at("/orderRules/priceBands")
+        val pepeBands = pepe.at("/orderRules/priceBands")
         assertEquals(7, btcBands.size())
         assertEquals(15, pepeBands.size())
         assertEquals(json.readTree("""{"fromInclusive":"10000000000","tick":"100000000"}"""), btcBands.first())

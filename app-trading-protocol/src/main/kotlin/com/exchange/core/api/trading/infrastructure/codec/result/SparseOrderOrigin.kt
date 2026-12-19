@@ -33,7 +33,7 @@ internal object SparseOrderOrigin {
             if (order.orderType != OrderType.LIMIT || order.timeInForce != TimeInForce.GTC) return false
             origin.requirePolicyOrigin()
         }
-        OrderWireChecks.requireOrderPolicy(market, order)
+        OrderWireChecks.requireOrderRules(market, order)
         return if (order.orderType == OrderType.MARKET) {
             allowMarket && market.marketOrderProtectionBps != null && order.timeInForce == TimeInForce.IOC && order.price == null &&
                 reservation.initialFeeReserveAmount == Amount.ZERO &&
@@ -111,7 +111,7 @@ internal object SparseOrderOrigin {
         val orderType = if (price == null) OrderType.MARKET else OrderType.LIMIT
         val duration = if (price == null) TimeInForce.IOC else timeInForce
         val order = OrderAdmissionInput(stream.marketId, orderId, userId, side, orderType, duration, price, quantity, quoteBudget)
-        OrderWireChecks.requireOrderPolicy(context.market, order)
+        OrderWireChecks.requireOrderRules(context.market, order)
         val reservation =
             OrderReservation.restore(
                 marketId = stream.marketId,

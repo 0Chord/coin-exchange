@@ -6,7 +6,7 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
@@ -32,6 +32,7 @@ import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.AdmissionRequestRecord
 import com.exchange.core.trading.history.BalancePreparationRecord
 import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.policy.PolicyCodec
 import java.io.DataOutputStream
 import java.time.Instant
 
@@ -91,7 +92,7 @@ internal class HistoryRecordWriter(
     }
 
     fun market(value: MarketDefinition) {
-        require(value.rules == null && value.entryStep == value.quantityStep) { "legacy market record cannot store dynamic terms" }
+        require(!value.rules.isPublished && value.entryStep == value.quantityStep) { "market records require the initial order rules" }
         text(value.marketId.value)
         text(value.baseAssetId.value)
         text(value.quoteAssetId.value)
@@ -99,12 +100,17 @@ internal class HistoryRecordWriter(
         out.writeLong(value.priceTick)
         out.writeLong(value.quantityStep)
         if (version >= 2) out.writeInt(value.marketOrderProtectionBps ?: -1)
-        orderPolicy(value.orderPolicy)
+        orderRules(value.rules)
     }
 
-    private fun orderPolicy(value: OrderPolicy?) {
-        require((value != null) == (version >= TradingHistoryCodec.POLICY_VERSION)) { "order policy does not match the history format" }
-        if (value != null) out.writeInt(value.code)
+    private fun orderRules(rules: OrderRules) {
+        if (!TradingHistoryCodec.hasRules(version)) {
+            require(rules.isFixed)
+            return
+        }
+        val bytes = PolicyCodec.encodeInitialRules(rules)
+        out.writeInt(bytes.size)
+        out.write(bytes)
     }
 
     fun order(value: OrderAdmissionInput) {
@@ -196,7 +202,7 @@ internal class HistoryRecordWriter(
     fun referencedAdmission(value: AdmissionRecord) {
         check(value.sequence > 0) { "history admission sequence must be positive" }
         out.writeLong(value.sequence)
-        orderPolicy(value.candidate.market.orderPolicy)
+        orderRules(value.candidate.market.rules)
     }
 
     fun result(value: AdmissionDecision) {
@@ -404,7 +410,7 @@ internal class HistoryRecordWriter(
         val command = value.matchingResult.command
         if (command is SubmitOrderCommand && command.orderType == OrderType.LIMIT) {
             val market = value.admission.candidate.market
-            check(command.marketDefinition == market.takeIf { it.orderPolicy != null }) { "limit command differs from admission market" }
+            check(command.marketDefinition == market.takeIf { !it.rules.isFixed }) { "limit command differs from admission market" }
         }
         text(value.executionId)
         time(value.occurredAt)

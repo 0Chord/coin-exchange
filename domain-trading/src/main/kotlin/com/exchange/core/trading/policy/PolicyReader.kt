@@ -37,7 +37,7 @@ internal class PolicyReader(
             else -> throw IllegalArgumentException("invalid policy boolean")
         }
 
-    private fun text(max: Int = 256): String {
+    private fun text(max: Int = PolicyCodec.MAX_TEXT_BYTES): String {
         val size = blockSize(max)
         val start = data.position()
         val end = start + size
@@ -106,7 +106,7 @@ internal class PolicyReader(
             optional(::int),
             PolicyMarketStatus.valueOf(text()),
             long(),
-            collection(32, ::band),
+            collection(OrderRules.MAX_BANDS, ::band),
             collection(4) {
                 PolicyLimit(
                     OrderType.valueOf(text()),
@@ -137,12 +137,20 @@ internal class PolicyReader(
         val step = long()
         val entry = long()
         val protection = optional(::int)
-        val rules = OrderRules(collection(32, ::band), optional(::long), optional(::long))
+        val rules = OrderRules(collection(OrderRules.MAX_BANDS, ::band), optional(::long), optional(::long))
         val market = MarketDefinition(id, base, quote, scale, tick, step, protection, entryStep = entry, rules = rules)
         val fees = TradingFeePolicySnapshot(FeeProductType.valueOf(text()), FeeTier.of(text(64)), long(), rates())
         return TradingMarketContext(market, fees, ordinal, stamp()).also {
             require(ordinal >= 0 && it.stamp?.tierId == fees.feeTier.name)
         }
+    }
+
+    fun initialRules(): OrderRules {
+        val quote = AssetId(text())
+        val scale = int()
+        val minimum = long()
+        val maximum = long()
+        return OrderRules.initial(quote, scale, collection(OrderRules.MAX_BANDS, ::band), minimum, maximum)
     }
 
     fun decision() = PolicyDecision(long(), text(), digest(), PolicyOutcome.valueOf(text()), long(), long(), long(), optional { text() })

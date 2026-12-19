@@ -292,7 +292,7 @@ tasks.register<JavaExec>("runDevelopmentMarketRegistration") {
 
 tasks.register<JavaExec>("runDevelopmentMarketActivationPlan") {
     group = "application"
-    description = "등록한 마켓 설정과 기존 manifest를 대조해 다음 마켓 활성화 manifest를 생성한다."
+    description = "등록한 마켓 설정과 기존 manifest를 대조해 최초 또는 다음 마켓 활성화 manifest를 생성한다."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketActivationPlanKt")
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))

@@ -30,24 +30,32 @@ class PolicyAdminConfig {
         PolicyAuthentication(environment.getRequiredProperty("exchange.policy-admin.operators"))
 
     @Bean
+    fun policyWriterSettings(environment: Environment): MarketConfigurationDatabaseSettings {
+        val keys = listOf("FUNDING_MARKET_DB_URL", "FUNDING_MARKET_DB_USER", "FUNDING_MARKET_DB_PASSWORD")
+        return MarketConfigurationDatabaseSettings.from(keys.associateWith { environment.getRequiredProperty(it) })
+    }
+
+    @Bean
     @DependsOnDatabaseInitialization
     fun postgresPolicyStore(
         environment: Environment,
         @Qualifier("policyLineage") lineage: String,
         @Qualifier("policyAssignments") assignments: List<PolicyAssignment>,
         seed: TradingPolicyRelease,
+        writer: MarketConfigurationDatabaseSettings,
         planner: ObjectProvider<PolicyConfigurationPlanner>,
     ): PostgresPolicyStore {
-        val keys = listOf("FUNDING_MARKET_DB_URL", "FUNDING_MARKET_DB_USER", "FUNDING_MARKET_DB_PASSWORD")
-        val database = keys.associateWith { environment.getRequiredProperty(it) }
-        val writer = MarketConfigurationDatabaseSettings.from(database)
         val user = environment.getProperty("exchange.policy-admin.relay-user")
         val password = environment.getProperty("exchange.policy-admin.relay-password")
         require((user == null) == (password == null))
         val relay =
             if (user != null && password != null) {
                 MarketConfigurationDatabaseSettings.from(
-                    database + mapOf("FUNDING_MARKET_DB_USER" to user, "FUNDING_MARKET_DB_PASSWORD" to password),
+                    mapOf(
+                        "FUNDING_MARKET_DB_URL" to environment.getRequiredProperty("FUNDING_MARKET_DB_URL"),
+                        "FUNDING_MARKET_DB_USER" to user,
+                        "FUNDING_MARKET_DB_PASSWORD" to password,
+                    ),
                 )
             } else {
                 writer

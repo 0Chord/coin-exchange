@@ -6,7 +6,6 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,13 +16,19 @@ import kotlin.test.assertTrue
 class DevelopmentMarketSettingsTest {
     @Test
     fun `원화 예제는 서로 다른 수량 단위와 공통 원화 자릿수를 등록하고 정책 누락은 고정 호가로 읽는다`() {
-        val registry = read(MarketFixtures.krwDocument)
+        val registry = read(MarketFixtures.krwRulesDocument)
         assertEquals(mapOf(AssetId("BTC") to 8, AssetId("PEPE") to 0, AssetId("KRW") to 8), registry.assetScales)
         val (btc, pepe) = registry.all()
         assertEquals(100_000_000L, btc.market.priceTick)
         assertEquals(1L, pepe.market.priceTick)
+        assertEquals(7, btc.market.priceBands().size)
+        assertEquals(15, pepe.market.priceBands().size)
+        assertEquals(btc.market.rules, pepe.market.rules)
         registry.all().forEach { context ->
-            assertEquals(OrderPolicy.KRW_V1, context.market.orderPolicy)
+            val rules = context.market.rules
+            assertTrue(rules.isConfigured)
+            assertEquals(500_000_000_000L, rules.minimumAmount)
+            assertEquals(100_000_000_000_000_000L, rules.maximumAmount)
             assertEquals(8, context.quoteAssetScale)
             assertEquals(1L, context.market.quantityStep)
             assertEquals(333L, context.feePolicySnapshot.feeRates.makerFeeRate.partsPerMillion)
@@ -31,40 +36,50 @@ class DevelopmentMarketSettingsTest {
             assertFailsWith<IllegalArgumentException> { context.copy(quoteAssetScale = null) }
             assertFailsWith<IllegalArgumentException> { context.copy(quoteAssetScale = 0) }
         }
-        val legacy = market(id = "BTC-KRW").replace("USDT", "KRW")
-        assertNull(read("[$legacy]").single().market.orderPolicy)
+        val fixed = market(id = "BTC-KRW").replace("USDT", "KRW")
+        assertTrue(
+            read("[$fixed]")
+                .single()
+                .market.rules.isFixed,
+        )
     }
 
     @Test
-    fun `구간 호가는 지원 정책과 명시한 가격 수량 단위 및 호가 자산 자릿수가 모두 필요하다`() {
+    fun `구간 호가는 자산 자릿수와 호가 및 수량 단위를 함께 등록해야 한다`() {
         val base = market("BTC-KRW").replace("USDT", "KRW")
-        val policy = """"orderPolicy":"KRW_V1","quoteAssetScale":8,"""
+        val rules = """{"minimumAmount":500,"maximumAmount":1000,"bands":[{"fromInclusive":100000000,"tick":100000000}]}"""
+        val policy = """"orderRules":$rules,"quoteAssetScale":8,"""
         val document = base.replace("\"feePolicy\":", "$policy\"feePolicy\":")
         val configured = withUnits("100000000", "1", document)
-        assertEquals(OrderPolicy.KRW_V1, read("[$configured]").single().market.orderPolicy)
+        assertTrue(
+            read("[$configured]")
+                .single()
+                .market.rules.isConfigured,
+        )
         listOf(
             document,
             configured.replace("\"priceTick\":100000000,", ""),
             configured.replace("\"quantityStep\":1,", ""),
             configured.replace("\"quoteAssetScale\":8,", ""),
-            configured.replace("\"quoteAssetScale\":8", "\"quoteAssetScale\":0"),
-            configured.replace("\"KRW\"", "\"USDT\""),
+            configured.replace("\"orderRules\":", "\"orderRules\":{},\"orderRules\":"),
+            configured.replace("\"orderRules\":", "\"orderPolicy\":"),
             withUnits("1", "1", document),
             withUnits("200000000", "1", document),
         ).forEach { assertInvalid("[$it]") }
-        listOf("null", "1", "false", "{}", "\"KRW_V2\"", "\"krw_v1\"", "\"FIXED\"").forEach { invalid ->
-            assertInvalid("[${configured.replace("\"KRW_V1\"", invalid)}]")
+        for (invalid in listOf("null", "1", "false", "{}", "\"FIXED\"", rules.replace("\"minimumAmount\":500,", ""))) {
+            assertInvalid("[${configured.replace(rules, invalid)}]")
         }
+        val mismatchedScales = MarketFixtures.krwRulesDocument.replaceFirst("\"quoteAssetScale\": 8", "\"quoteAssetScale\": 6")
+        val mismatch = assertFailsWith<IllegalArgumentException> { read(mismatchedScales) }
+        assertTrue("자릿수" in mismatch.message.orEmpty())
     }
 
     @Test
-    fun `미지원 주문 정책 오류는 문제가 있는 마켓의 필드 위치와 지원 정책을 알려준다`() {
-        val document = MarketFixtures.krwDocument.replaceFirst("KRW_V1", "UNKNOWN_POLICY")
+    fun `잘못된 호가 구간은 문제가 있는 마켓과 필드 위치를 알려준다`() {
+        val document = MarketFixtures.krwRulesDocument.replaceFirst("\"tick\": 1", "\"tick\": false")
         val error = assertFailsWith<IllegalArgumentException> { read(document) }
         val message = error.message.orEmpty()
-        assertTrue(message.startsWith("market_configuration_release.markets_document[0].orderPolicy:"), message)
-        assertTrue("KRW_V1" in message, message)
-        assertFalse("No enum constant" in message, message)
+        assertTrue(message.startsWith("market_configuration_release.markets_document[0].orderRules.bands[0].tick:"), message)
     }
 
     @Test

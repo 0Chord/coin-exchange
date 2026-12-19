@@ -146,7 +146,7 @@ internal class ResultContract(
         val market = value.input.context.market
         val outOfRange = terminal.reason == MarketOrderTerminationReason.ORDER_AMOUNT_OUT_OF_RANGE
         val reference = terminal.referencePrice
-        if ((market.orderPolicy == null && market.rules == null) || order.side != Side.SELL || reference == null) {
+        if (market.rules.isFixed || order.side != Side.SELL || reference == null) {
             require(!outOfRange)
             return
         }

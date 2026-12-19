@@ -118,7 +118,7 @@ internal class FundsResultTestFixture(
                     if (firstMarketVersion < 7) put(firstMarketVersion, setOf(a.marketId))
                     put(7L, setOf(a.marketId, b.marketId))
                 },
-            configuredAssetScales = (quoteAssetScale ?: a.orderPolicy?.quoteAssetScale)?.let { mapOf(quote to it) }.orEmpty(),
+            configuredAssetScales = (quoteAssetScale ?: a.rules.initial?.scale)?.let { mapOf(quote to it) }.orEmpty(),
         )
     val topology =
         TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, ClusterLineage(3, 4), 1) })

@@ -31,11 +31,11 @@ internal object OrderWireChecks {
         }
 
     /** 승인된 원주문만 검사한다. 취소·체결에서 바뀐 잔량은 최초 주문 한도와 무관하다. */
-    fun requireOrderPolicy(
+    fun requireOrderRules(
         market: MarketDefinition,
         order: OrderAdmissionInput,
     ) {
-        if (market.orderPolicy == null && market.rules == null) return
+        if (market.rules.isFixed) return
         if (order.orderType == OrderType.LIMIT) {
             market.requireInitialLimit(requireNotNull(order.price), requireNotNull(order.quantity))
         } else {

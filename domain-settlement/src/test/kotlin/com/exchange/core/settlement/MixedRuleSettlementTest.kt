@@ -18,7 +18,6 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
 import com.exchange.core.market.OrderRules
 import com.exchange.core.market.PriceTickBand
 import com.exchange.core.order.OrderAdmissionInput
@@ -140,20 +139,34 @@ class MixedRuleSettlementTest {
     }
 
     @Test
-    fun `최초 발행 뒤에도 KRW V1 매수 주문은 기존 5005원과 기존 요율로 정산한다`() {
-        val legacy =
-            MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), AssetId("KRW"), 8, 100_000_000, 1, orderPolicy = OrderPolicy.KRW_V1)
+    fun `최초 발행 뒤에도 발행 전에 접수한 매수 주문은 기존 5005원과 기존 요율로 정산한다`() {
+        val initialMarket =
+            MarketDefinition(
+                MarketId("BTC-KRW"),
+                AssetId("BTC"),
+                AssetId("KRW"),
+                8,
+                100_000_000,
+                1,
+                rules =
+                    OrderRules.initial(
+                        AssetId("KRW"),
+                        8,
+                        listOf(PriceTickBand(10_000_000_000, 100_000_000), PriceTickBand(500_000_000_000, 500_000_000)),
+                        500_000_000_000,
+                        100_000_000_000_000_000,
+                    ),
+            )
         val active =
-            legacy.copy(
+            initialMarket.copy(
                 priceTick = 1_000_000_000,
-                orderPolicy = null,
                 entryStep = 100_000_000,
                 rules = OrderRules(listOf(PriceTickBand(1_000_000_000, 1_000_000_000)), 500_000_000_000, 1_000_000_000_000),
             )
         val oldPrice = Price(500_500_000_000)
         val quantity = Quantity(100_000_000)
         assertFailsWith<IllegalArgumentException> { active.requireInitialLimit(oldPrice, quantity) }
-        val maker = reserve.open(legacy, OrderId("old"), UserId("old"), Side.BUY, oldPrice, quantity, oldRates)
+        val maker = reserve.open(initialMarket, OrderId("old"), UserId("old"), Side.BUY, oldPrice, quantity, oldRates)
         val taker = reserve.open(active, OrderId("new"), UserId("new"), Side.SELL, Price(500_000_000_000), quantity, newRates)
         val input =
             order.copy(
@@ -185,7 +198,7 @@ class MixedRuleSettlementTest {
                     listOf(event),
                     listOf(maker, taker),
                     listOf(hold(maker), hold(taker)),
-                    makerMarkets = mapOf(TradingOrderKey(maker) to legacy),
+                    makerMarkets = mapOf(TradingOrderKey(maker) to initialMarket),
                 ).settlements
                 .single()
         assertEquals(Amount(150_150_000), result.makerPlan.actualFeeAmount)

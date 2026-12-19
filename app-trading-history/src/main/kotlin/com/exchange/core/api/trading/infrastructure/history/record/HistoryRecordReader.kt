@@ -21,7 +21,7 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
 import com.exchange.core.matching.command.CancelOrderCommand
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.command.SubmitOrderCommand
@@ -51,6 +51,7 @@ import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.BalancePreparationRecord
 import com.exchange.core.trading.history.TradingHistoryValues
+import com.exchange.core.trading.policy.PolicyCodec
 import java.io.DataInputStream
 import java.time.Instant
 
@@ -104,20 +105,23 @@ internal class HistoryRecordReader(
             MakerTakerFeeRates(FeeRate(input.readLong()), FeeRate(input.readLong())),
         )
 
-    fun market() =
-        MarketDefinition(
-            MarketId(text()),
-            AssetId(text()),
-            AssetId(text()),
-            input.readInt(),
-            input.readLong(),
-            input.readLong(),
-            if (version >= 2) input.readInt().also { require(it >= -1) }.takeIf { it >= 0 } else null,
-            orderPolicy(),
-        )
+    fun market(): MarketDefinition {
+        val id = MarketId(text())
+        val base = AssetId(text())
+        val quote = AssetId(text())
+        val scale = input.readInt()
+        val tick = input.readLong()
+        val step = input.readLong()
+        val protection = if (version >= 2) input.readInt().also { require(it >= -1) }.takeIf { it >= 0 } else null
+        return MarketDefinition(id, base, quote, scale, tick, step, protection, initialRules() ?: OrderRules.fixed(tick))
+    }
 
-    private fun orderPolicy(): OrderPolicy? =
-        if (version >= TradingHistoryCodec.POLICY_VERSION) OrderPolicy.fromCode(input.readInt()) else null
+    private fun initialRules(): OrderRules? {
+        if (!TradingHistoryCodec.hasRules(version)) return null
+        val size = input.readInt()
+        require(size in 1..PolicyCodec.MAX_INITIAL_RULE_BYTES)
+        return PolicyCodec.decodeInitialRules(ByteArray(size).also(input::readFully))
+    }
 
     fun nullableLong(): Long? = if (flag()) input.readLong() else null
 
@@ -235,7 +239,7 @@ internal class HistoryRecordReader(
                 order().let {
                     val definition =
                         when (it.orderType) {
-                            OrderType.LIMIT -> admissionMarket.takeIf { market -> market.orderPolicy != null }
+                            OrderType.LIMIT -> admissionMarket.takeIf { market -> !market.rules.isFixed }
                             OrderType.MARKET -> if (flag()) market() else null
                         }
                     SubmitOrderCommand(
@@ -351,10 +355,13 @@ internal class HistoryRecordReader(
     fun referencedAdmission(lookup: (Long) -> AdmissionRecord?): AdmissionRecord {
         val sequence = input.readLong()
         check(sequence > 0) { "invalid history admission reference" }
-        val policy = orderPolicy()
+        val rules = initialRules()
         val record = checkNotNull(lookup(sequence)) { "history admission reference is missing" }
         check(record.sequence == sequence) { "history admission reference sequence mismatch" }
-        check(record.candidate.market.orderPolicy == policy) { "history admission reference policy mismatch" }
+        check(
+            record.candidate.market.rules
+                .takeUnless { it.isFixed } == rules,
+        ) { "history admission reference policy mismatch" }
         return record
     }
 

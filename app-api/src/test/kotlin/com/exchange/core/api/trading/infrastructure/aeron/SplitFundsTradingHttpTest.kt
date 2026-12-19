@@ -5,7 +5,7 @@ import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationFr
 import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
 import com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher
 import com.exchange.core.api.market.fixture.MarketFixtures
-import com.exchange.core.api.market.infrastructure.configuration.MarketConfigurationDocument
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.marketdata.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.api.trading.application.CandleQueryUseCase
 import com.exchange.core.api.trading.application.model.OrderQueryCode
@@ -97,6 +97,7 @@ import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.AdmissionCode
@@ -2606,8 +2607,10 @@ class SplitFundsTradingHttpTest {
 
     @ParameterizedTest
     @CsvSource(
-        "BTC-KRW,  10000000000000000,     5000, 100033300, 499833500000, 499833500000",
-        "PEPE-KRW,              6000, 83333334,      6003, 499833495999, 499833503999",
+        "BTC-KRW,  10000000000000000,     5000, 100033300, 499833500000, 499833500000, true",
+        "PEPE-KRW,              6000, 83333334,      6003, 499833495999, 499833503999, true",
+        "BTC-KRW,  10000000000000000,     5000, 100033300, 499833500000, 499833500000, false",
+        "PEPE-KRW,              6000, 83333334,      6003, 499833495999, 499833503999, false",
     )
     fun `KRW 주문은 한도 미달을 거절하고 매칭 뒤 남은 최소 수량은 복원 후 한 번만 반환한다`(
         marketId: String,
@@ -2616,8 +2619,9 @@ class SplitFundsTradingHttpTest {
         hold: Long,
         buyerAfterCancel: Long,
         sellerProceeds: Long,
+        snapshot: Boolean,
     ) {
-        val markets = MarketConfigurationDocument.parse(MarketFixtures.krwDocument)
+        val markets = MarketConfigurationDatabase().use { db -> MarketSettingsLoader.load(db.register(MarketFixtures.krwRulesDocument)) }
         val entry = requireNotNull(markets[MarketId(marketId)])
         val asset = entry.market.baseAssetId.value
         val path = "/markets/$marketId/orders"
@@ -2679,8 +2683,10 @@ class SplitFundsTradingHttpTest {
                         assertEquals(1L, ended.path("releasedAmount").longValue())
                         awaitBalance(http, url, asset, 7, 1, 0, "seller")
                         awaitBalance(http, url, "KRW", 7, sellerProceeds, 0, "seller")
-                        takeSnapshot(harness.fundsNode, harness.funds)
-                        takeSnapshot(harness.matchingNode, harness.funds)
+                        if (snapshot) {
+                            takeSnapshot(harness.fundsNode, harness.funds)
+                            takeSnapshot(harness.matchingNode, harness.funds)
+                        }
                         id to terminatedId
                     }
 
@@ -2688,7 +2694,7 @@ class SplitFundsTradingHttpTest {
                 harness.funds.close()
                 harness.fundsNode.close()
                 harness.matchingNode.close()
-                withRestartedTradingNodes(harness, expectedResultThrough = 3) {
+                withRestartedTradingNodes(harness, expectedResultThrough = 3, expectSnapshot = snapshot) {
                     archiveBalanceWas(harness, run = 1).use { was ->
                         val url = wasUrl(was)
                         awaitBalance(http, url, "KRW", 7, buyerAfterCancel - hold, hold)
@@ -2710,12 +2716,12 @@ class SplitFundsTradingHttpTest {
                         awaitBalance(http, url, asset, 8, filled, 0)
                         val storedPolicy =
                             harness.database.jdbc().queryForObject(
-                                "select configuration_payload -> 'contexts' -> cast(? as text) -> 'market' ->> 'orderPolicy' " +
+                                "select configuration_payload -> 'contexts' -> cast(? as text) -> 'market' ->> 'initialOrderRules' " +
                                     "from order_query.feed_consumer",
                                 String::class.java,
                                 marketId,
                             )
-                        assertEquals("KRW_V1", storedPolicy)
+                        assertEquals(entry.market.rules, PolicyCodec.decodeInitialRules(requireNotNull(storedPolicy).hexToByteArray()))
                         val rows = storedLedgerRows(harness)
                         assertEquals((1L..8L).toList(), rows.map { it.getValue("sequence") })
                         val ledger = rows.flatMap { readRecoveryTransactions(it.getValue("transactions") as String) }
@@ -6268,6 +6274,7 @@ class SplitFundsTradingHttpTest {
     private fun withRestartedTradingNodes(
         harness: TradingHarness,
         expectedResultThrough: Long = 3L,
+        expectSnapshot: Boolean = true,
         verify: () -> Unit,
     ) {
         harness.fundsSnapshot.set(null)
@@ -6300,8 +6307,8 @@ class SplitFundsTradingHttpTest {
                     fundsNode.tradingReady && matchingNode.tradingReady &&
                         streams?.single()?.resultThrough == expectedResultThrough
                 }
-                assertTrue(fundsRestored.get(), "자금 역할은 기존 스냅샷에서 시작해야 한다")
-                assertTrue(matchingRestored.get(), "매칭 역할은 기존 스냅샷에서 시작해야 한다")
+                assertEquals(expectSnapshot, fundsRestored.get(), "자금 역할의 복원 경로")
+                assertEquals(expectSnapshot, matchingRestored.get(), "매칭 역할의 복원 경로")
                 verify()
                 assertNull(fundsNode.error)
                 assertNull(matchingNode.error)

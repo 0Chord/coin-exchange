@@ -180,7 +180,7 @@ cd /Users/0chord/Desktop/exchange-core
   :domain-settlement:test --rerun :domain-trading:test --rerun \
   :app-market:test --rerun \
   :app-trading-history:test --rerun --tests '*TradingManifestCodecTest' --tests '*TradingHistoryCodecTest' \
-  :app-trading-protocol:test --rerun --tests '*KrwOrderPolicyCodecTest' \
+  :app-trading-protocol:test --rerun --tests '*KrwOrderRulesCodecTest' \
   :app-api:test --rerun --tests '*DevelopmentFundingSettingsTest' --tests '*PostgresDevelopmentMarketSettingsTest' \
   --tests '*MarketConfigurationHttpTest' --tests '*PostgresMarketConfigurationStoreTest' \
   --tests '*MarketActivationHttpTest' --tests '*SplitFundsTradingHttpTest.KRW*'

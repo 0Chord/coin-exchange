@@ -234,6 +234,10 @@ class PostgresPolicyStoreTest {
             },
         )
         assertEquals("APPLIED", resumed.status("id").stage)
+        val replaced = seed.copy(markets = listOf(seed.markets.single().copy(bands = listOf(PriceTickBand(10, 10)))))
+        val conflict = assertFailsWith<PolicyConflict> { resumed.initialize(replaced, listOf(pair)) }
+        assertEquals("WRONG_SEED", conflict.code)
+        assertEquals(1L, store(venue).active().version)
         assertEquals(10L, resumed.applied().logPosition)
         assertEquals("VIP5", resumed.current("member").tierId)
         assertEquals(1L, resumed.current("member").memberRevision)

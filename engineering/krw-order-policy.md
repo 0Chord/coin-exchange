@@ -8,7 +8,7 @@
 
 새 테스트 환경에는 [BTC-KRW와 PEPE-KRW를 함께 등록하는 문서](examples/krw-markets.json)를 쓸 수 있다. [설정 등록](market-configuration-management.md) 후에는 승인된 구성 버전과 SHA-256으로 거래 노드를 시작한다. 등록만으로 기존 노드가 새 마켓을 열지는 않는다. 예시 수수료 333ppm과 시장가 보호 폭 10%는 시험용 설정이다.
 
-마켓을 등록할 때 `orderPolicy`에 `KRW_V1`을 지정한다. 기존 문서처럼 생략하면 고정 호가와 종전 주문 규칙을 유지한다. 마켓 이름으로 정책을 추정하지 않는다. 같은 KRW 잔고를 쓰는 모든 마켓의 `quoteAssetScale`은 8이다. 1원은 내부 정수 100,000,000이다. 기존 원장이 다른 단위를 사용한다면 새 설정만으로 이관할 수 없다.
+[등록 문서](examples/krw-markets.json)의 `orderRules`에 `bands`, `minimumAmount`, `maximumAmount`를 넣어 PostgreSQL에 저장한다. `orderRules`가 없으면 고정 호가와 기존 주문 규칙을 유지한다. 마켓 이름에서는 정책을 추정하지 않는다. 예시의 두 마켓은 `quoteAssetScale`이 8이며 1원이 정수 100,000,000이다. 기존 원장이 다른 단위를 사용한다면 새 설정만으로 이관할 수 없다.
 
 | 설정 | BTC-KRW | PEPE-KRW |
 | --- | ---: | ---: |
@@ -122,34 +122,44 @@ sequenceDiagram
 | domain-order, domain-settlement | 원주문 예약과 잔여 예약을 구별해 검증 |
 | domain-trading, domain-matching | 접수, 승인 대조, 시장가 매도 판정, 결과 검증과 반환 |
 | app-market, app-api | 설정 등록과 유효성 검사, 실행 구성 고정 |
-| app-trading-protocol, app-trading-history | 버전 코드 전달, 명령과 스냅샷 복원 |
+| app-trading-protocol, app-trading-history | 주문에 고정한 호가표와 한도 전달, 명령과 스냅샷 복원 |
 | app-market-data, frontend | 적용 가능한 구간과 금액을 정수 문자열로 전송하고 BigInt로 입력 검증 |
 
-정책은 원화 호가표와 한도를 함께 식별한다. 표 전체를 주문마다 보내는 대신 불변 버전의 코드를 전송한다. 표가 바뀌면 새 버전을 추가한다. 기존 마켓의 규칙·순서를 덮어쓰지 않으며 미지원 코드는 차단한다. 이전 고정 호가 문서와 기록은 계속 고정 호가로 해석한다. 복원 시 실행물·스키마 지문 검사를 유지하므로 구버전 실행물에서 생성한 Archive의 무조건적인 업그레이드를 의미하지 않는다.
+[기동 도구](market-configuration-management.md#최초-기동-구성)는 등록 버전과 SHA-256을 지정해 처음 사용할 호가표와 한도를 읽는다. 자금과 매칭 노드는 이 규칙을 담은 실행 구성을 공유한다. [정책을 발행](trading-policy-admin.md)하면 이후 접수하는 주문부터 새 규칙을 적용한다. 기존 주문을 체결하거나 잔량을 취소할 때, 로그와 스냅샷을 재생할 때는 접수 당시의 규칙을 사용한다. DB에서 최신 등록본을 찾아 과거 주문에 적용하지 않는다.
 
-프론트는 공개 마켓 목록의 `orderPolicy`에서 `id`, `minimumAmount`, `maximumAmount`, `priceBands[{fromInclusive,tick}]`를 받는다. [원화 전체 구간](examples/krw-v1.json) 중 BTC-KRW는 7개, PEPE-KRW는 15개를 사용한다. 화면은 공개 응답의 버전과 구간이 맞는지 검사한다. 고정 호가는 기존 `priceTick`만 사용한다. 서버가 주문을 최종 검증한다. 시장가 매도는 화면에 보이는 매수 호가로 확정하지 않는다.
+공개 마켓 목록은 최초 등록본을 `orderRules`로 전달한다. 이 필드는 `minimumAmount`, `maximumAmount`, `priceBands[{fromInclusive,tick}]`를 포함한다. 이후 발행한 정책은 `rules.priceBands`와 주문 유형 및 방향별 `rules.limits`로 전달한다. 이 예시에서는 BTC-KRW가 7개 구간, PEPE-KRW가 15개 구간을 사용한다. 고정 호가는 `priceTick`만 사용한다. 시장가 매도 한도는 서버가 매칭 시점의 호가로 판정한다.
 
-기존 고정 호가 마켓과 KRW_V1을 함께 구성할 때는 원화를 쓰는 모든 마켓이 자릿수 8을 명시해야 한다. PEPE 역시 다른 마켓에서 이미 소수 수량을 쓴다면 이 예시를 그대로 추가할 수 없다. 같은 자산의 소수 자릿수는 모든 거래쌍에서 일치해야 한다.
+원화 잔고를 공유하는 모든 마켓의 원화 자릿수가 같아야 한다. PEPE가 다른 마켓에서 이미 소수 수량을 쓴다면 이 예시를 그대로 추가할 수 없다. 같은 자산의 소수 자릿수는 모든 거래쌍에서 일치해야 한다.
 
-[메시지의 정책 코드와 사유 번호](order-admission-protocol.md)는 전송과 복구에서 같은 뜻을 가져야 한다. 가격 구간이나 한도를 바꿀 때 기존 정책 코드를 재사용하면 같은 명령이 재생 시 다른 결정을 내릴 수 있다. 버전을 추가할 때는 서버, 공개 응답, 클라이언트의 기준표를 함께 검증한다.
+최초 정책의 호가표와 한도가 빠진 숫자 식별자만으로는 주문을 복원할 수 없다. [전송과 이력 형식](order-admission-protocol.md)에 맞지 않는 기록은 거절한다. 실행물과 스키마의 지문도 일치해야 한다.
 
 ## 검증 순서
 
-호가표 경계, 주문 금액, 시장가 매도, 부분 체결과 복원은 JVM에서 먼저 검사할 수 있다.
+두 주문 전송 계약 모두 호가표와 금액 한도를 그대로 복원해야 한다. 손상된 표나 중복 필드는 거절한다. 스냅샷을 새 이력 저장소에서 복원한 뒤에는 부분 체결한 PEPE 주문에 남은 마지막 한 개도 체결할 수 있어야 한다.
 
 ```sh
 cd "$(git rev-parse --show-toplevel)"
-./gradlew :domain-market:test --tests '*KrwOrderPolicyTest' \
+./gradlew :domain-market:test --tests '*KrwOrderRulesTest' --tests '*OrderRulesTest' \
   :domain-matching:test --tests '*KrwOrderMatchingTest' \
   :domain-trading:test --tests '*KrwOrderLifecycleTest' \
-  :app-trading-protocol:test --tests '*KrwOrderPolicyCodecTest'
+  :app-trading-protocol:test --tests '*KrwOrderRulesCodecTest' \
+  :app-trading-history:test --tests '*TradingManifestCodecTest' --tests '*TradingSnapshotCodecTest' --tests '*TradingHistoryCodecTest'
 ```
 
-Docker를 실행한 뒤 HTTP로 두 마켓의 주문부터 재기동과 취소까지 검사한다. 같은 토큰을 다시 보내고 PostgreSQL에 반환이 한 번만 기록되는지 대조한다.
+Docker를 실행한 뒤 아래 네 가지를 확인한다.
+
+| 상황 | 통과 기준 |
+|---|---|
+| 최초 구성 생성 | 지정한 등록 버전과 지문을 대조한다. 최신 등록본으로 바꿔 읽거나 기존 파일을 덮어쓰면 실패한다. |
+| 두 WAS에서 정책 변경 | 호가 간격이 2일 때 5,006에 접수한 매도 3개 중 2개를 간격이 5로 바뀐 뒤에도 5,006에 체결한다. 간격을 10으로 바꾸고 취소를 재전송해도 1개만 반환한다. |
+| 등록 DB 중단과 리더 교체 | 최초 정책을 읽은 뒤 등록 DB를 중단하고 주문을 접수한다. 정책 변경과 양쪽 리더 교체 뒤에도 스냅샷과 확정 로그로 기존 주문의 가격, 수수료와 취소 결과를 복원한다. |
+| 두 엔진 재기동 | BTC, PEPE 각각에서 DB에서 읽은 호가표를 사용한다. Archive만 재생하는 경우와 스냅샷을 먼저 읽는 경우 모두 원주문 재전송으로 원장 행이 늘지 않고 잔량을 취소하면 한 번만 반환한다. |
 
 ```sh
 cd "$(git rev-parse --show-toplevel)"
-./gradlew :app-api:test --tests '*SplitFundsTradingHttpTest.KRW*'
+./gradlew :app-api:test --tests '*InitialMarketManifestTest' \
+  --tests '*PolicyManagementHttpTest' --tests '*PolicyClusterFailoverTest.*등록*' \
+  --tests '*SplitFundsTradingHttpTest.KRW*'
 ```
 
 [프론트 실행 환경](../frontend/README.md)을 준비한 뒤 주문 입력, 경계 가격 표시, 잘못된 정책의 차단을 확인한다. 브라우저 테스트는 고정 응답을 사용하므로 실제 자금 반환은 위의 HTTP 통합 시험으로 확인한다.

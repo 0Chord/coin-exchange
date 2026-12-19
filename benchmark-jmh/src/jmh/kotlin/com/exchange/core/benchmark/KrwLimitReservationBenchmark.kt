@@ -11,7 +11,8 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.reservation.ReservationRequirement
@@ -38,7 +39,7 @@ open class KrwLimitReservationBenchmark {
     @Param("BTC", "PEPE")
     lateinit var asset: String
 
-    @Param("fixed", "KRW_V1")
+    @Param("fixed", "tiered")
     lateinit var policy: String
 
     private val calculator = OrderReservationCalculator(TradingFeeReserveCalculator())
@@ -60,7 +61,21 @@ open class KrwLimitReservationBenchmark {
         val step = if (btc) 100_000_000_000L else 10L
         val firstPrice = if (btc) 10_000_000_000_000_000L else 6_000L
         val firstQuantity = if (btc) 5_000L else 83_333_334L
-        val tiered = policy == "KRW_V1"
+        val tiered = policy == "tiered"
+        val rules =
+            OrderRules.initial(
+                AssetId("KRW"),
+                8,
+                listOf(
+                    PriceTickBand(1, 1),
+                    PriceTickBand(1_000, 10),
+                    PriceTickBand(10_000_000_000, 100_000_000),
+                    PriceTickBand(500_000_000_000, 500_000_000),
+                    PriceTickBand(100_000_000_000_000, 100_000_000_000),
+                ),
+                500_000_000_000,
+                100_000_000_000_000_000,
+            )
         market =
             MarketDefinition(
                 MarketId("$asset-KRW"),
@@ -69,7 +84,7 @@ open class KrwLimitReservationBenchmark {
                 if (btc) 8 else 0,
                 priceTick = if (tiered) (if (btc) 100_000_000L else 1L) else step,
                 quantityStep = 1,
-                orderPolicy = if (tiered) OrderPolicy.KRW_V1 else null,
+                rules = if (tiered) rules else OrderRules.fixed(step),
             )
         prices = Array(64) { Price(firstPrice + it * step) }
         quantities = Array(64) { Quantity(firstQuantity + it) }

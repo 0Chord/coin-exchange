@@ -21,6 +21,6 @@ data class TradingMarketContext(
             this == other
         } else {
             ordinal == other.ordinal && market.hasSameExecutionUnits(other.market) &&
-                other.market.rules != null && other.feePolicySnapshot.feeTier.name == other.stamp.tierId
+                other.market.rules.isPublished && other.feePolicySnapshot.feeTier.name == other.stamp.tierId
         }
 }

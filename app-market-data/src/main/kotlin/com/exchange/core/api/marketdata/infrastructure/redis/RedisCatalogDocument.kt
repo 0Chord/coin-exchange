@@ -5,21 +5,19 @@ import com.exchange.core.api.marketdata.application.model.PublicMarket
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.fasterxml.jackson.annotation.JsonInclude
 
-/** 구형 고정 호가 목록과 정책 필드가 유실된 목록을 구분한다. */
+/** 호가표 전체가 유실되어도 고정 호가 마켓으로 오인하지 않도록 최초 등록본부터 지문을 대조한다. */
 internal class RedisCatalogDocument(
     val configurationVersion: String,
     val markets: List<PublicMarket>,
-    @get:JsonInclude(JsonInclude.Include.NON_NULL) val policyMarkets: List<String>? = null,
+    val publicHash: String,
     @get:JsonInclude(JsonInclude.Include.NON_NULL) val policyVersion: String? = null,
-    @get:JsonInclude(JsonInclude.Include.NON_NULL) val publicHash: String? = null,
 ) {
     fun catalog(): PublicMarketCatalog {
-        if (policyMarkets != marketsWithPolicy(markets)) throw InvalidMarketCatalogException()
+        if (publicHash != AppliedMarketCatalog.fingerprint(configurationVersion, policyVersion ?: "0", markets)) {
+            throw InvalidMarketCatalogException()
+        }
         return try {
-            if (policyVersion != null) {
-                require(AppliedMarketCatalog.fingerprint(configurationVersion, policyVersion, markets) == publicHash)
-            }
-            PublicMarketCatalog(configurationVersion, markets, policyVersion, publicHash)
+            PublicMarketCatalog(configurationVersion, markets, policyVersion, publicHash.takeIf { policyVersion != null })
         } catch (_: IllegalArgumentException) {
             throw InvalidMarketCatalogException()
         }
@@ -30,12 +28,8 @@ internal class RedisCatalogDocument(
             RedisCatalogDocument(
                 catalog.configurationVersion,
                 catalog.markets,
-                marketsWithPolicy(catalog.markets),
+                catalog.publicHash ?: AppliedMarketCatalog.fingerprint(catalog.configurationVersion, "0", catalog.markets),
                 catalog.policyVersion,
-                catalog.publicHash,
             )
-
-        private fun marketsWithPolicy(markets: List<PublicMarket>): List<String>? =
-            markets.mapNotNull { if (it.orderPolicy != null) it.marketId else null }.ifEmpty { null }
     }
 }

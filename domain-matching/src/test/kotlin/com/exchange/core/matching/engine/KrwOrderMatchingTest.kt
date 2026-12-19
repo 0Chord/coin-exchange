@@ -8,7 +8,8 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
@@ -27,7 +28,15 @@ import kotlin.test.assertNull
 
 class KrwOrderMatchingTest {
     private val marketId = MarketId("BTC-KRW")
-    private val btc = MarketDefinition(marketId, AssetId("BTC"), AssetId("KRW"), 8, 100_000_000, 1, 500, OrderPolicy.KRW_V1)
+    private val rules =
+        OrderRules.initial(
+            AssetId("KRW"),
+            8,
+            listOf(PriceTickBand(10_000_000_000, 100_000_000), PriceTickBand(500_000_000_000, 500_000_000)),
+            500_000_000_000,
+            100_000_000_000_000_000,
+        )
+    private val btc = MarketDefinition(marketId, AssetId("BTC"), AssetId("KRW"), 8, 100_000_000, 1, 500, rules)
     private val price = Price(10_000_000_000_000_000)
     private val buy =
         SubmitOrderCommand(

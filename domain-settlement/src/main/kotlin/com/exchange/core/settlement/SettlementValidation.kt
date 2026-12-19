@@ -46,7 +46,7 @@ internal class SettlementValidation(
         market: MarketDefinition,
         original: MarketDefinition?,
     ): MarketDefinition {
-        if (original == null && market.rules == null) return market
+        if (original == null && !market.rules.isPublished) return market
         require(original != null && market.hasSameExecutionUnits(original)) { "missing or incompatible maker terms" }
         return original
     }

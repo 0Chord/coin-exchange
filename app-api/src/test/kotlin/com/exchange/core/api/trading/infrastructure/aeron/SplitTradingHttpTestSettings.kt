@@ -93,7 +93,12 @@ internal class SplitTradingHttpTestSettings(
                 maxMarkets = 1,
                 maxAssets = 2,
             ),
-            configuredAssetScales = market?.orderPolicy?.let { mapOf(market.quoteAssetId to it.quoteAssetScale) }.orEmpty(),
+            configuredAssetScales =
+                market
+                    ?.rules
+                    ?.initial
+                    ?.let { mapOf(market.quoteAssetId to it.scale) }
+                    .orEmpty(),
         )
 
     fun availablePorts(extraOffsets: List<Int> = emptyList()): Int {

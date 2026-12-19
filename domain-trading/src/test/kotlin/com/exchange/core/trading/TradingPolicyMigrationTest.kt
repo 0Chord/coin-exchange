@@ -8,7 +8,7 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
 import com.exchange.core.market.PriceTickBand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -123,15 +123,17 @@ class TradingPolicyMigrationTest {
     )
 
     @Test
-    fun `기존 원화 호가표 전체를 초기 정책에 포함하되 BTC와 PEPE의 유효 가격은 각각 유지한다`() {
+    fun `등록한 원화 호가표 전체를 초기 정책에 포함하되 BTC와 PEPE의 유효 가격은 각각 유지한다`() {
         val krw = AssetId("KRW")
-        val btc = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), krw, 8, 100_000_000, 1, 500, OrderPolicy.KRW_V1)
-        val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), krw, 0, 1, 1, 500, OrderPolicy.KRW_V1)
+        val initialRules =
+            OrderRules.initial(krw, 8, listOf(PriceTickBand(1, 1), PriceTickBand(10_000_000_000, 100_000_000)), 100, 500_000_000_000)
+        val btc = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), krw, 8, 100_000_000, 1, 500, initialRules)
+        val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), krw, 0, 1, 1, 500, initialRules)
         val original = FundsResultTestFixture(firstMarket = btc, secondMarket = pepe, inputContractVersion = 2)
         val seed = PolicyTopology.seed(original.manifest, original.configuration.assignments)
         val published = PolicyValidation.revise(seed, seed.copy(version = 1))
         for (rules in published.markets) {
-            assertEquals(OrderPolicy.KRW_V1.rawBands(), rules.bands)
+            assertEquals(initialRules.bands, rules.bands)
             val market = original.contexts.single { it.market.marketId == rules.marketId }.market
             for (limit in rules.limits) {
                 val definition = PolicyValidation.definition(rules, limit, market.baseAssetScale)

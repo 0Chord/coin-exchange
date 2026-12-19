@@ -1218,7 +1218,7 @@ class PostgresOrderQueryFeedStoreTest {
                 """
                 select count(*) from order_query.feed_consumer c,
                     jsonb_each(c.configuration_payload -> 'contexts') as entry(key, value)
-                where c.namespace = :namespace and jsonb_exists(entry.value -> 'market', 'orderPolicy')
+                where c.namespace = :namespace and jsonb_exists(entry.value -> 'market', 'initialOrderRules')
                 """.trimIndent(),
                 f.parameters,
                 Long::class.java,

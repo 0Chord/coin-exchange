@@ -7,7 +7,8 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.Side
 import com.exchange.core.trading.history.AdmissionDecision
@@ -97,8 +98,23 @@ class TradingSnapshotCodecTest {
 
     @Test
     fun `원화 정책의 한 개 남은 PEPE 주문은 참조 이력과 함께 복구하고 다음 주문으로 체결한다`() {
-        val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), AssetId("KRW"), 0, orderPolicy = OrderPolicy.KRW_V1)
-        val minimum = 83_333_334L
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 10))
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 500_000_000_000L, 100_000_000_000_000_000L)
+        assertRemainingOrder(rules, 83_333_334L)
+    }
+
+    @Test
+    fun `서로 다른 최초 정책은 한도와 호가표까지 자체 복원해 최소 금액보다 적은 잔량을 체결한다`() {
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(5_000, 25))
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 480_000_000_000L, 800_000_000_000L)
+        assertRemainingOrder(rules, 80_000_000L)
+    }
+
+    private fun assertRemainingOrder(
+        rules: OrderRules,
+        minimum: Long,
+    ) {
+        val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), AssetId("KRW"), 0, rules = rules)
 
         fun TradingHistoryFixture.remaining() = state.book(pepe.marketId).single().remainingQuantity
 

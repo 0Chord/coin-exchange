@@ -60,7 +60,7 @@ class TradingClusterManifest(
         }
         for (context in markets) {
             val market = context.market
-            market.orderPolicy?.requireQuoteScale(this.configuredAssetScales[market.quoteAssetId])
+            market.rules.initial?.let { require(it.scale == this.configuredAssetScales[market.quoteAssetId]) }
         }
         assetScales = Collections.unmodifiableMap(scales)
     }

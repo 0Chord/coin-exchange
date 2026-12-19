@@ -58,7 +58,7 @@ object PolicyOrigin {
         marketAdmissionSequence: Long,
     ) {
         if (context.stamp == null) {
-            require(context.market.rules == null && context.market.entryStep == context.market.quantityStep)
+            require(!context.market.rules.isPublished && context.market.entryStep == context.market.quantityStep)
             return
         }
         require(context.stamp.termsHash == termsHash(context, order, lineage, admissionSequence, marketAdmissionSequence)) {

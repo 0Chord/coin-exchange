@@ -110,7 +110,7 @@ internal class DispatchMapper(
     private fun requireTerms(input: FundsOrderDispatch) {
         require(input.context.feePolicySnapshot == input.reservation.feePolicySnapshot) { "dispatch fee terms differ" }
         input.requirePolicyOrigin()
-        OrderWireChecks.requireOrderPolicy(input.context.market, input.order)
+        OrderWireChecks.requireOrderRules(input.context.market, input.order)
     }
 
     private fun requireCancellation(input: FundsOrderDispatch) {

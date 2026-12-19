@@ -54,7 +54,7 @@ erDiagram
 | `limit_table(P,limit_id)` | 호가 자산 ID. 시장별로 적용할 한도표를 지정한다. |
 | `order_limit(P,limit_id,type,side)` | `min_amount`, `max_amount`. 양끝을 포함한다. 무제한은 명시적으로 둘 다 비운 행이다. 한쪽만 비거나 행이 빠지면 발행을 거부한다. |
 
-마켓별로 허용한 주문 유형과 방향에 한도 행이 정확히 하나 있어야 한다. 호가표와 한도표의 호가 자산은 마켓과 일치해야 한다. 최초 이관에서는 모든 원화 주문에 기존 5,000원~10억 원을 넣고, 기존 무제한 마켓은 무제한 행을 만든다. 1회 주문 금액이 대상이다. 일별 누적 거래액이나 입출금 한도까지 합산하지 않는다.
+마켓별로 허용한 주문 유형과 방향에 한도 행이 정확히 하나 있어야 한다. 호가표와 한도표의 호가 자산은 마켓과 일치해야 한다. 최초 한도는 등록 문서의 `orderRules`에서 읽는다. 아래 [원화 예시](examples/krw-markets.json)는 5,000원부터 10억 원까지 허용한다. 기존 무제한 마켓은 한도가 비어 있는 행을 만든다. 한도는 1회 주문 금액에만 적용한다.
 
 | 공개 값 | BTC-KRW | PEPE-KRW |
 | --- | ---: | ---: |
@@ -66,7 +66,7 @@ erDiagram
 | 예시 단가 | 100,000,000원 | 0.00006원 |
 | 이 단가에서 5,000원을 충족하는 최소 수량 | 5,000사토시 | 83,333,334개 |
 
-발행 시 [현재 대금 정밀도 검사](../domain-market/src/main/kotlin/com/exchange/core/market/MarketDefinition.kt#L36-L49)와 [표에서 정산 가능한 구간을 찾는 규칙](../domain-market/src/main/kotlin/com/exchange/core/market/OrderPolicy.kt#L46-L69)을 일반화한다. 원화라는 심볼이나 `KRW_V1` 분기로 새 값을 선택하지 않는다.
+최초 등록과 후속 발행 모두 [`OrderRules`](../domain-market/src/main/kotlin/com/exchange/core/market/OrderRules.kt)로 구간과 금액을 검증하고 [`MarketDefinition`](../domain-market/src/main/kotlin/com/exchange/core/market/MarketDefinition.kt)에서 부분 체결 대금의 정밀도를 검사한다. 원화라는 심볼로 정책을 선택하지 않는다.
 
 1. `U = 10^baseScale`로 둔다. `q > 0`, `s > 0`이고 `s % q = 0`이어야 한다.
 2. 하한은 오름차순이며 각 하한은 그 구간 간격의 배수다. 다음 간격은 이전 간격의 정수 배수다. 한 구간에서 허용하는 가격은 해당 간격의 양의 배수다.

@@ -6,6 +6,7 @@ import com.exchange.core.api.market.infrastructure.configuration.MarketConfigura
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
 import com.exchange.core.fee.FeeRate
+import com.exchange.core.market.OrderRules
 import org.junit.jupiter.api.io.TempDir
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
@@ -24,7 +25,7 @@ class DevelopmentFundingRunTest {
 
     @Test
     fun `원화 주문 정책과 시장가 보호 비율은 버전 없는 기록과 스냅샷의 복구 설정에 속한다`() {
-        val markets = MarketConfigurationDocument.parse(MarketFixtures.krwDocument)
+        val markets = MarketConfigurationDocument.parse(MarketFixtures.krwRulesDocument)
         val config = DevelopmentFundingSettings(directory.resolve("krw"), markets = markets)
         val original =
             DevelopmentFundingRun.open(config).use { run ->
@@ -32,7 +33,8 @@ class DevelopmentFundingRunTest {
                 run.identitySha256 to run.snapshotIdentitySha256
             }
         val (btc, pepe) = markets.all()
-        val changes = listOf(pepe.market.copy(orderPolicy = null), pepe.market.copy(marketOrderProtectionBps = 500))
+        val changes =
+            listOf(pepe.market.copy(rules = OrderRules.fixed(pepe.market.priceTick)), pepe.market.copy(marketOrderProtectionBps = 500))
         changes.forEachIndexed { index, changed ->
             val other = config.copy(markets = MarketRegistry(listOf(btc, pepe.copy(market = changed))))
             assertFailsWith<IllegalArgumentException> { DevelopmentFundingRun.open(other.copy(recoverExisting = true)) }

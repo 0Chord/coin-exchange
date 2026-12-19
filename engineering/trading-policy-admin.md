@@ -21,6 +21,12 @@
 
 [두 WAS를 시작하는 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/PolicyManagementHttpTest.kt)에는 노드 속성 파일, 접속 주소, 역할별 환경변수와 DB 권한 부여 예가 있다. 최초 구성에 없는 자산 자릿수를 임의로 추정하지 않는다. 거래용 WAS와 접근이 제한된 관리용 WAS를 어떤 네트워크로 구분할지는 배포 환경의 책임이다. 관리 명령에 붙인 서명은 모든 내부 주문 전송의 인증을 대신하지 않는다.
 
+### 최초 등록본과 발행 순번 0
+
+등록 버전과 정책 발행 순번은 독립적이다. 예를 들어 [등록 버전 7로 기동](market-configuration-management.md#최초-기동-구성)하면 관리 WAS는 `market_configuration_release`의 7번을 읽어 실행 구성과 자산 단위, 마켓, 호가표, 한도, 수수료를 대조한 뒤 정책 순번 0으로 저장한다. 이 계정은 등록 테이블을 읽을 수 있어야 한다. 등록본이 없거나 값이 다르면 초기화를 중단한다. 8번이 존재해도 자동으로 선택하지 않는다.
+
+같은 계보로 다시 시작하면 최초 정책의 바이트와 지문을 비교하고 이미 발행한 정책을 유지한다. 고정 호가도 최초 정책과 동일한 등록 버전이 필요하다. 엔진은 주문을 받을 때마다 DB를 조회하지 않는다. 각 주문은 승인 시점의 규칙을 사용하며, 기존 주문과 재전송 결과에 새 정책을 소급하지 않는다.
+
 ## 정책을 발행하는 순서
 
 모든 경로는 `/api/admin`에서 시작한다. [컨트롤러](../app-api/src/main/kotlin/com/exchange/core/api/market/api/PolicyAdminController.kt)와 [권한 검사](../app-market/src/main/kotlin/com/exchange/core/api/market/application/PolicyAdminUseCaseImpl.kt)가 이 순서를 처리한다.

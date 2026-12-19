@@ -17,7 +17,10 @@ internal fun marketActivationManifest(
     require(version > previous.configurationVersion) { "등록한 버전이 현재 거래 구성보다 앞서야 합니다" }
     for (market in previous.markets) {
         val definition = registered[market.market.marketId]
-        require(definition != null && definition.market == market.market && definition.feePolicySnapshot == market.feePolicySnapshot) {
+        require(
+            definition != null && market.market == definition.market &&
+                definition.feePolicySnapshot == market.feePolicySnapshot,
+        ) {
             "기존 마켓의 거래 설정을 바꿀 수 없습니다"
         }
     }

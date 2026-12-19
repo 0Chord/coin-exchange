@@ -1,5 +1,5 @@
 import { intervals, priceText, quantityText, type Interval } from "./format";
-import { maxLong, type OrderPolicy } from "./market-catalog";
+import { maxLong, type OrderRules } from "./market-catalog";
 import type { Candle, CandleSeries } from "./market-data";
 import { tickAt } from "./order-policy";
 
@@ -57,7 +57,7 @@ function ratio(numerator: bigint, denominator: bigint) {
   return Number(numerator * 1_000_000n / denominator) / 1_000_000;
 }
 
-function priceTicks(lower: bigint, upper: bigint, policy?: OrderPolicy) {
+function priceTicks(lower: bigint, upper: bigint, policy?: OrderRules) {
   const target = (upper - lower + 3n) / 4n;
   const unit = 10n ** BigInt(target.toString().length - 1);
   const grid = [unit, 2n * unit, 5n * unit, 10n * unit].find((candidate) => candidate >= target)!;
@@ -77,7 +77,7 @@ export function createChart(
   readout: HTMLElement,
   baseAssetScale: number,
   quoteAssetScale: number,
-  policy?: OrderPolicy,
+  policy?: OrderRules,
 ) {
   let series: CandleSeries | undefined;
   let interval: Interval = "1m";

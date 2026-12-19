@@ -7,7 +7,8 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.matching.event.TradeExecuted
@@ -33,8 +34,22 @@ import kotlin.test.assertTrue
 
 class KrwOrderLifecycleTest {
     private val krw = AssetId("KRW")
-    private val btc = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), krw, 8, 100_000_000, 1, 1_000, OrderPolicy.KRW_V1)
-    private val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), krw, 0, 1, 1, 1_000, OrderPolicy.KRW_V1)
+    private val rules =
+        OrderRules.initial(
+            krw,
+            8,
+            listOf(
+                PriceTickBand(1, 1),
+                PriceTickBand(1_000, 10),
+                PriceTickBand(10_000_000_000, 100_000_000),
+                PriceTickBand(500_000_000_000, 500_000_000),
+                PriceTickBand(100_000_000_000_000, 100_000_000_000),
+            ),
+            500_000_000_000,
+            100_000_000_000_000_000,
+        )
+    private val btc = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), krw, 8, 100_000_000, 1, 1_000, rules)
+    private val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), krw, 0, 1, 1, 1_000, rules)
     private val price = 10_000_000_000_000_000L
     private val min = 500_000_000_000L
     private val max = 100_000_000_000_000_000L

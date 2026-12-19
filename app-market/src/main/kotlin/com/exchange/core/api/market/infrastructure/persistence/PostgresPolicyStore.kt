@@ -33,9 +33,12 @@ class PostgresPolicyStore(
     ) {
         writer.transaction {
             one("select pg_advisory_xact_lock(hashtextextended(?,0))") { true }
-            val existing = one("select release_hash from policy_release where venue_id=? and parent_p is null") { it.getString(1) }
+            val existing =
+                one("select release_hash,canonical from policy_release where venue_id=? and parent_p is null") {
+                    PolicyProjection(this).release(it)
+                }
             if (existing != null) {
-                ensurePolicy(existing == PolicyCodec.hash(PolicyCodec.encodeRelease(seed)), "WRONG_SEED")
+                ensurePolicy(PolicyCodec.encodeRelease(existing).contentEquals(PolicyCodec.encodeRelease(seed)), "WRONG_SEED")
                 PolicyProjection(this).head()
                 return@transaction
             }

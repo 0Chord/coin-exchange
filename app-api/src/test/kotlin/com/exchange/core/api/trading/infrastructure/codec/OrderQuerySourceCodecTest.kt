@@ -30,7 +30,8 @@ import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderAdmissionInput
@@ -42,6 +43,7 @@ import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.ledger.FundsLedgerProgress
 import com.exchange.core.trading.history.query.QueryFactsProgress
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
@@ -112,18 +114,24 @@ class OrderQuerySourceCodecTest {
     }
 
     @Test
-    fun `조회 등록 시 호가 정책 코드의 중복과 잘못된 인코딩을 고정 호가나 정상 코드로 해석하지 않는다`() {
+    fun `조회 등록에서 호가표를 복원하고 중복과 훼손 및 예약된 필드를 거절한다`() {
         val fixed = context.copy(market = context.market.copy(quoteAssetId = AssetId("KRW")))
-        val tiered = fixed.copy(market = fixed.market.copy(orderPolicy = OrderPolicy.KRW_V1))
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 10))
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 100, 1_000_000)
+        val tiered = fixed.copy(market = fixed.market.copy(rules = rules))
+        val bytes = PolicyCodec.encodeInitialRules(rules)
+        require(bytes.size < 128)
+        val field = (byteArrayOf(0x62, bytes.size.toByte()) + bytes).toHexString()
         for (version in 1..2) {
             val decoder = OrderQuerySourceCodec(version)
-            val legacy = metadata().copy(contexts = mapOf(fixed.market.marketId.value to fixed), inputContractVersion = version)
-            val frame = decoder.encodeReply(legacy)
-            assertEquals(legacy, decoder.decodeReply(frame))
-            val expected = legacy.copy(contexts = mapOf(tiered.market.marketId.value to tiered))
-            assertEquals(expected, decoder.decodeReply(appendContextField(frame, "5001")))
-            for (code in listOf("508180808010", "508100", "50025001", "520101", "50015001")) {
-                assertFailsWith<IllegalArgumentException>(code) { decoder.decodeReply(appendContextField(frame, code)) }
+            val source = metadata().copy(contexts = mapOf(fixed.market.marketId.value to fixed), inputContractVersion = version)
+            val frame = decoder.encodeReply(source)
+            assertEquals(source, decoder.decodeReply(frame))
+            val expected = source.copy(contexts = mapOf(tiered.market.marketId.value to tiered))
+            assertEquals(expected, decoder.decodeReply(appendContextField(frame, field)))
+            assertEquals(expected, decoder.decodeReply(decoder.encodeReply(expected)))
+            for (invalid in listOf("5001", "508180808010", "6200", "620101", field.dropLast(2), field + field)) {
+                assertFailsWith<IllegalArgumentException>(invalid) { decoder.decodeReply(appendContextField(frame, invalid)) }
             }
         }
     }

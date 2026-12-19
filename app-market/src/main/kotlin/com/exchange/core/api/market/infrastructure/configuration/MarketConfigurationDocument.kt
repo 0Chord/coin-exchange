@@ -11,7 +11,8 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import tools.jackson.core.JacksonException
 import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
@@ -31,7 +32,7 @@ object MarketConfigurationDocument {
             .build()
     private val marketKeys = setOf("marketId", "baseAssetId", "quoteAssetId", "baseQuantityScale", "feePolicy")
     private val marketUnitKeys = setOf("priceTick", "quantityStep")
-    private val optionalMarketKeys = setOf("quoteAssetScale", "marketOrderProtectionBps", "orderPolicy")
+    private val optionalMarketKeys = setOf("quoteAssetScale", "marketOrderProtectionBps", "orderRules")
     private val policyKeys = setOf("productType", "feeTier", "scheduleVersion", "makerPartsPerMillion", "takerPartsPerMillion")
 
     /** DB에서 읽은 원문을 검증한다. 공백·순서·식별자를 정규화하거나 다른 내용으로 대체하지 않는다. */
@@ -56,7 +57,7 @@ object MarketConfigurationDocument {
         location: String,
     ): ConfiguredMarket {
         require(node.isObject) { "$location: 객체가 필요합니다" }
-        val hasMarketUnits = node.has("orderPolicy") || marketUnitKeys.any(node::has)
+        val hasMarketUnits = node.has("orderRules") || marketUnitKeys.any(node::has)
         val requiredKeys = if (hasMarketUnits) marketKeys + marketUnitKeys else marketKeys
         requireFields(node, requiredKeys + optionalMarketKeys.filter(node::has), location)
         val quoteScale =
@@ -75,7 +76,7 @@ object MarketConfigurationDocument {
             } else {
                 null
             }
-        val orderPolicy = readOrderPolicy(node, location)
+        val quote = AssetId(text(node, "quoteAssetId", location))
         val policy = node.path("feePolicy")
         val policyLocation = "$location.feePolicy"
         requireFields(policy, policyKeys, policyLocation)
@@ -84,21 +85,22 @@ object MarketConfigurationDocument {
         try {
             val market =
                 if (hasMarketUnits) {
+                    val tick = integer(node, "priceTick", location)
                     MarketDefinition(
                         MarketId(text(node, "marketId", location)),
                         AssetId(text(node, "baseAssetId", location)),
-                        AssetId(text(node, "quoteAssetId", location)),
+                        quote,
                         scale.toInt(),
-                        priceTick = integer(node, "priceTick", location),
+                        priceTick = tick,
                         quantityStep = integer(node, "quantityStep", location),
                         marketOrderProtectionBps = protectionBps,
-                        orderPolicy = orderPolicy,
+                        rules = readOrderRules(node, quote, quoteScale, tick, location),
                     )
                 } else {
                     MarketDefinition(
                         MarketId(text(node, "marketId", location)),
                         AssetId(text(node, "baseAssetId", location)),
-                        AssetId(text(node, "quoteAssetId", location)),
+                        quote,
                         scale.toInt(),
                         marketOrderProtectionBps = protectionBps,
                     )
@@ -117,19 +119,35 @@ object MarketConfigurationDocument {
                 quoteAssetScale = quoteScale,
             )
         } catch (error: IllegalArgumentException) {
+            if (error.message?.startsWith("$location.") == true) throw error
             throw IllegalArgumentException("$location: ${error.message}", error)
         }
     }
 
-    private fun readOrderPolicy(
+    private fun readOrderRules(
         node: JsonNode,
+        quote: AssetId,
+        quoteScale: Int?,
+        tick: Long,
         location: String,
-    ): OrderPolicy? {
-        if (!node.has("orderPolicy")) return null
-        val name = text(node, "orderPolicy", location)
-        return requireNotNull(OrderPolicy.entries.find { it.name == name }) {
-            "$location.orderPolicy: 지원하지 않는 주문 정책입니다. 사용 가능한 정책은 ${OrderPolicy.entries.joinToString { it.name }}입니다"
-        }
+    ): OrderRules {
+        if (!node.has("orderRules")) return OrderRules.fixed(tick)
+        val rules = node.path("orderRules")
+        val path = "$location.orderRules"
+        requireFields(rules, setOf("minimumAmount", "maximumAmount", "bands"), path)
+        val bands = rules.path("bands")
+        require(bands.isArray && bands.size() in 1..OrderRules.MAX_BANDS) { "$path.bands: 1~${OrderRules.MAX_BANDS}개 구간이 필요합니다" }
+        return OrderRules.initial(
+            quote,
+            requireNotNull(quoteScale) { "$location.quoteAssetScale: 호가 자산의 자릿수가 필요합니다" },
+            bands.mapIndexed { index, band ->
+                val item = "$path.bands[$index]"
+                requireFields(band, setOf("fromInclusive", "tick"), item)
+                PriceTickBand(integer(band, "fromInclusive", item), integer(band, "tick", item))
+            },
+            integer(rules, "minimumAmount", path),
+            integer(rules, "maximumAmount", path),
+        )
     }
 
     private fun requireFields(

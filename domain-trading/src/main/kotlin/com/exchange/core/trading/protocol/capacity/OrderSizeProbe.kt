@@ -9,32 +9,20 @@ import com.exchange.core.market.MarketDefinition
 internal class OrderSizeProbe(
     market: MarketDefinition,
 ) {
-    val price: Price
+    val price: Price = market.admissibleLimitPrice()
     val quantity: Quantity
-    val budget = market.orderPolicy?.minimumAmount ?: Amount(1)
+    val budget = Amount(market.rules.minimumAmount ?: 1L)
 
     init {
-        if (market.orderPolicy == null) {
-            price = Price(market.priceTick)
-            quantity = Quantity(market.quantityStep)
-        } else {
-            val band =
-                requireNotNull(
-                    market.priceBands().firstOrNull {
-                        stepsFor(market, Price(it.fromInclusive)) <= Long.MAX_VALUE / market.quantityStep
-                    },
-                ) { "minimum order quantity exceeds capacity" }
-            price = Price(band.fromInclusive)
-            quantity = Quantity(stepsFor(market, price) * market.quantityStep)
-            market.requireInitialLimit(price, quantity)
-        }
-    }
-
-    private fun stepsFor(
-        market: MarketDefinition,
-        price: Price,
-    ): Long {
-        val perStep = market.quoteAmount(price, Quantity(market.quantityStep))
-        return 1 + (budget.value - 1) / perStep.value
+        val entry = Quantity(market.entryStep)
+        quantity =
+            if (market.rules.isFixed) {
+                entry
+            } else {
+                val perStep = market.quoteAmount(price, entry)
+                val steps = Math.ceilDiv(budget.value, perStep.value)
+                Quantity(Math.multiplyExact(steps, entry.value))
+            }
+        market.requireInitialLimit(price, quantity)
     }
 }

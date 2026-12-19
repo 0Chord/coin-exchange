@@ -7,26 +7,33 @@ import com.exchange.core.trading.policy.PolicyCodec
 import com.google.protobuf.ByteString
 import com.google.protobuf.Descriptors.FieldDescriptor
 
-/** 합성한 최대 원본에서 레거시 필드와 동적 정책 필드가 동시에 등장하지 않게 한다. */
+/** 최초 호가표와 발행 정책은 서로 배타적이므로 전송 상한을 따로 계산한다. */
 internal object PolicyDispatchSizing {
     private const val TIER_BYTES = 64
     val chargedBytes: Int get() = PolicyCodec.MAX_CONTEXT_BYTES + TIER_BYTES
 
     fun isDynamic(field: FieldDescriptor): Boolean =
         field == SplitMarketContext.getDescriptor().findFieldByNumber(SplitMarketContext.POLICY_CONTEXT_FIELD_NUMBER) ||
+            field == SplitMarketContext.getDescriptor().findFieldByNumber(SplitMarketContext.INITIAL_ORDER_RULES_FIELD_NUMBER) ||
             field == SplitFeePolicy.getDescriptor().findFieldByNumber(SplitFeePolicy.TIER_ID_FIELD_NUMBER)
 
-    fun maximum(legacy: SplitDispatch): SplitDispatch {
+    fun maximumInitial(dispatch: SplitDispatch): SplitDispatch {
+        val context = dispatch.context.toBuilder()
+        context.initialOrderRules = ByteString.copyFrom(ByteArray(PolicyCodec.MAX_INITIAL_RULE_BYTES))
+        return dispatch.toBuilder().setContext(context).build()
+    }
+
+    fun maximum(dispatch: SplitDispatch): SplitDispatch {
         val context = ByteString.copyFrom(ByteArray(PolicyCodec.MAX_CONTEXT_BYTES))
         val policy =
-            legacy.reservation.feePolicy
+            dispatch.reservation.feePolicy
                 .toBuilder()
                 .clearFeeTier()
                 .setTierId("X".repeat(TIER_BYTES))
-        return legacy
+        return dispatch
             .toBuilder()
             .setContext(SplitMarketContext.newBuilder().setPolicyContext(context))
-            .setReservation(legacy.reservation.toBuilder().setFeePolicy(policy))
+            .setReservation(dispatch.reservation.toBuilder().setFeePolicy(policy))
             .build()
     }
 }

@@ -1,7 +1,6 @@
 package com.exchange.core.trading.policy
 
 import com.exchange.core.common.AssetId
-import com.exchange.core.market.PriceTickBand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -79,8 +78,10 @@ object PolicyTopology {
     fun seed(
         manifest: TradingClusterManifest,
         assignments: List<TradingMarketAssignment>,
+        markets: List<TradingMarketContext> = manifest.markets,
     ): TradingPolicyRelease {
-        val assets = manifest.markets.flatMap { listOf(it.market.baseAssetId, it.market.quoteAssetId) }.distinct()
+        require(markets == manifest.markets) { "registered markets and fees must match the manifest" }
+        val assets = markets.flatMap { listOf(it.market.baseAssetId, it.market.quoteAssetId) }.distinct()
         val seed =
             TradingPolicyRelease(
                 0,
@@ -90,7 +91,7 @@ object PolicyTopology {
                 "NORMAL",
                 assets.map { PolicyAsset(it, scale(manifest, it), it.value, true) },
                 listOf(PolicyTier("NORMAL", "Normal", true)),
-                manifest.markets.map(::market),
+                markets.map(::market),
             )
         PolicyValidation.validate(seed)
         return PolicyCodec.decodeRelease(PolicyCodec.encodeRelease(seed))
@@ -103,12 +104,12 @@ object PolicyTopology {
 
     private fun market(context: TradingMarketContext): PolicyMarket {
         val market = context.market
-        val old = market.orderPolicy
+        val rules = market.rules
+        val min = rules.minimumAmount
+        val max = rules.maximumAmount
         val limits =
             buildList {
                 for (side in Side.entries) {
-                    val min = old?.minimumAmount?.value
-                    val max = old?.maximumAmount?.value
                     add(PolicyLimit(OrderType.LIMIT, side, min, max, TimeInForce.entries.toSet()))
                     if (market.supportsMarketOrders()) add(PolicyLimit(OrderType.MARKET, side, min, max, setOf(TimeInForce.IOC)))
                 }
@@ -122,7 +123,7 @@ object PolicyTopology {
             market.marketOrderProtectionBps,
             PolicyMarketStatus.OPEN,
             0,
-            old?.rawBands() ?: market.priceBands().ifEmpty { listOf(PriceTickBand(market.priceTick, market.priceTick)) },
+            rules.bands,
             limits,
             "initial-${context.ordinal}",
             context.feePolicySnapshot.scheduleVersion,

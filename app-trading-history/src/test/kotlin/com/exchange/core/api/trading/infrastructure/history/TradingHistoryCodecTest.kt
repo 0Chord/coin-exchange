@@ -4,7 +4,8 @@ import com.exchange.core.api.trading.infrastructure.history.record.TradingHistor
 import com.exchange.core.common.Price
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.transaction.LedgerTransaction
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.command.SubmitOrderCommand
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
@@ -44,27 +45,33 @@ class TradingHistoryCodecTest {
     }
 
     @Test
-    fun `일반 요청과 GTD 거절은 정책을 쓸 때만 v4와 v5로 기록하고 미지 코드는 체크섬이 맞아도 거절한다`() {
-        for (version in 2..5) {
+    fun `고정 호가의 일반 주문과 GTD 거절 이력을 복원하고 지원하지 않는 버전은 거절한다`() {
+        for (version in 2..3) {
             val frame = originalRejectionFrame(version)
             val restored = codec.decodeRequest(frame)
-            assertEquals(if (version >= 4) OrderPolicy.KRW_V1 else null, restored.market.orderPolicy)
-            assertEquals(if (version == 3 || version == 5) Long.MAX_VALUE else null, restored.order.expiresAtEpochMillis)
+            assertTrue(restored.market.rules.isFixed)
+            assertEquals(if (version == 3) Long.MAX_VALUE else null, restored.order.expiresAtEpochMillis)
             assertContentEquals(frame, codec.encodeRequest(restored))
-            if (version >= 4) {
-                for (code in listOf(-1, 0, 2, Int.MAX_VALUE)) {
-                    assertFailsWith<IllegalStateException> { codec.decodeRequest(originalRejectionFrame(version, code)) }
-                }
-                ByteBuffer.wrap(frame).putInt(4, version - 2)
-                assertFailsWith<IllegalStateException> { codec.decodeRequest(frame) }
+            for (invalidVersion in listOf(4, 5, 6, 9)) {
+                val invalid = ByteBuffer.wrap(frame.copyOf()).putInt(4, invalidVersion).array()
+                assertFailsWith<IllegalStateException> { codec.decodeRequest(invalid) }
             }
         }
     }
 
     @Test
-    fun `정책을 담은 원문과 참조는 정확히 왕복하고 같은 승인 순번의 고정 호가 원본은 거절한다`() {
+    fun `직접 등록한 호가표도 승인 원문과 참조 이력에서 동일하게 복원한다`() {
+        val quote = TradingHistoryFixture().market.quoteAssetId
+        val bands = listOf(PriceTickBand(100_000_000, 100_000_000))
+        assertPolicyFrames(OrderRules.initial(quote, 8, bands, 500_000_000_000, 900_000_000_000), 7)
+    }
+
+    private fun assertPolicyFrames(
+        rules: OrderRules,
+        expectedVersion: Int,
+    ) {
         val fixture = TradingHistoryFixture().apply { funding("seller", "BTC", 5_000) }
-        val market = fixture.market.copy(baseAssetScale = 8, priceTick = 100_000_000, orderPolicy = OrderPolicy.KRW_V1)
+        val market = fixture.market.copy(baseAssetScale = 8, priceTick = 100_000_000, rules = rules)
         val order = fixture.order("btc", "seller", Side.SELL, 5_000).copy(price = Price(10_000_000_000_000_000))
         val decision = fixture.state.admit("request", order, market, fixture.policy, "reserve", fixture.time)
         val admission = assertIs<AdmissionDecision.Accepted>(decision).record
@@ -80,7 +87,7 @@ class TradingHistoryCodecTest {
         val requestRef = codec.encodeReferencedRequest(request)
         val completionRef = codec.encodeReferencedCompletion(completion)
         for (bytes in listOf(admissionBytes, requestBytes, completionBytes, requestRef, completionRef)) {
-            assertEquals(4, ByteBuffer.wrap(bytes).getInt(4))
+            assertEquals(expectedVersion, ByteBuffer.wrap(bytes).getInt(4))
         }
         val restored = codec.decodeAdmission(admissionBytes)
         assertEquals(market, restored.candidate.market)
@@ -95,14 +102,22 @@ class TradingHistoryCodecTest {
         assertContentEquals(completionBytes, codec.encodeCompletion(referenced))
 
         val fixed = TradingHistoryFixture().apply { funding("seller", "BTC", 5_000) }
-        val other = fixed.state.admit("request", order, market.copy(orderPolicy = null), fixed.policy, "reserve", fixed.time)
+        val other =
+            fixed.state.admit(
+                "request",
+                order,
+                market.copy(rules = OrderRules.fixed(market.priceTick)),
+                fixed.policy,
+                "reserve",
+                fixed.time,
+            )
         val sameSequence = assertIs<AdmissionDecision.Accepted>(other).record
         assertEquals(admission.sequence, sameSequence.sequence)
         val old = codec.decodeCompletion(codec.encodeCompletion(fixed.execute(sameSequence)))
         assertEquals(null, assertIs<SubmitOrderCommand>(old.matchingResult.command).marketDefinition)
         assertFailsWith<IllegalStateException> { codec.decodeStoredRequest(requestRef) { sameSequence } }
         assertFailsWith<IllegalStateException> { codec.decodeStoredCompletion(completionRef) { sameSequence } }
-        for (version in listOf(3, 5)) {
+        for (version in listOf(3, 5, 8)) {
             ByteBuffer.wrap(admissionBytes).putInt(4, version)
             assertFailsWith<IllegalStateException> { codec.decodeAdmission(admissionBytes) }
         }
@@ -128,6 +143,27 @@ class TradingHistoryCodecTest {
         val frame = codec.encodeRequest(timed)
         assertEquals(3, ByteBuffer.wrap(frame).getInt(4))
         assertEquals(expiry, codec.decodeRequest(frame).order)
+
+        val tick = fixture.market.priceTick
+        val rules = OrderRules.initial(fixture.market.quoteAssetId, 0, listOf(PriceTickBand(tick, tick)), 1, 1_000_000)
+        val configured =
+            TradingHistoryValues.requestRecord(
+                request.requestId,
+                expiry,
+                fixture.market.copy(rules = rules),
+                fixture.policy,
+                request.ledgerTransactionId,
+                fixture.time,
+                AdmissionDecision.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION),
+            )
+        val timedRules = codec.encodeRequest(configured)
+        assertEquals(8, ByteBuffer.wrap(timedRules).getInt(4))
+        val restored = codec.decodeRequest(timedRules)
+        assertEquals(expiry, restored.order)
+        assertEquals(rules, restored.market.rules)
+        assertContentEquals(timedRules, codec.encodeRequest(restored))
+        ByteBuffer.wrap(timedRules).putInt(4, 7)
+        assertFailsWith<IllegalStateException> { codec.decodeRequest(timedRules) }
 
         ByteBuffer.wrap(frame).putInt(4, 2)
         assertFailsWith<IllegalStateException> { codec.decodeRequest(frame) }
@@ -380,10 +416,7 @@ class TradingHistoryCodecTest {
         }
     }
 
-    private fun originalRejectionFrame(
-        version: Int,
-        policyCode: Int = 1,
-    ): ByteArray {
+    private fun originalRejectionFrame(version: Int): ByteArray {
         val payload = ByteArrayOutputStream()
         DataOutputStream(payload).use { out ->
             fun text(value: String) {
@@ -396,7 +429,7 @@ class TradingHistoryCodecTest {
             text("buyer")
             text("BUY")
             text("LIMIT")
-            val expires = version == 3 || version == 5
+            val expires = version == 3
             text(if (expires) "GTD" else "GTC")
             if (version >= 2) out.writeBoolean(true)
             out.writeLong(1_000)
@@ -411,7 +444,6 @@ class TradingHistoryCodecTest {
             out.writeLong(1)
             out.writeLong(1)
             if (version >= 2) out.writeInt(-1)
-            if (version >= 4) out.writeInt(policyCode)
             text("SPOT")
             text("NORMAL")
             out.writeLong(1)

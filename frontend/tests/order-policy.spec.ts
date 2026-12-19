@@ -1,24 +1,38 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const fixture = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_FIXTURE_PORT ?? 17843);
 const app = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_TRADING_CLIENT_PORT ?? 17845);
-const priceBands = [
-  ["1", "1"], ["1000", "10"], ["10000", "100"], ["100000", "1000"],
-  ["1000000", "10000"], ["10000000", "100000"], ["100000000", "1000000"],
-  ["1000000000", "10000000"], ["10000000000", "100000000"],
-  ["500000000000", "500000000"], ["1000000000000", "1000000000"],
-  ["5000000000000", "5000000000"], ["10000000000000", "10000000000"],
-  ["50000000000000", "50000000000"], ["100000000000000", "100000000000"],
-].map(([fromInclusive, tick]) => ({ fromInclusive, tick }));
-const policy = { id: "KRW_V1", minimumAmount: "500000000000", maximumAmount: "100000000000000000", priceBands };
-const pepe = {
-  marketId: "PEPE-KRW", baseAssetId: "PEPE", baseAssetScale: 0, quoteAssetId: "KRW", quoteAssetScale: 8,
-  priceTick: "1", quantityStep: "1", marketOrderEnabled: true, orderPolicy: policy,
+type RegisteredMarket = {
+  marketId: string; baseAssetId: string; quoteAssetId: string;
+  baseQuantityScale: string; quoteAssetScale: string;
+  priceTick: string; quantityStep: string; marketOrderProtectionBps?: string;
+  orderRules: {
+    bands: { fromInclusive: string; tick: string }[];
+    minimumAmount: string; maximumAmount: string;
+  };
 };
-const btc = {
-  ...pepe, marketId: "BTC-KRW", baseAssetId: "BTC", baseAssetScale: 8, priceTick: "100000000",
-  orderPolicy: { ...policy, priceBands: priceBands.slice(8) },
-};
+
+const examples = readFileSync(new URL("../../engineering/examples/krw-markets.json", import.meta.url), "utf8");
+const registered: RegisteredMarket[] = JSON.parse(examples, (_key, value, context?: { source: string }) =>
+  typeof value === "number" ? context!.source : value,
+);
+
+function publicMarket(market: RegisteredMarket) {
+  const { marketId, baseAssetId, quoteAssetId, priceTick, quantityStep } = market;
+  const { minimumAmount, maximumAmount, bands } = market.orderRules;
+  const priceBands = bands.filter(band => BigInt(band.tick) >= BigInt(priceTick));
+  return {
+    marketId, baseAssetId, quoteAssetId, priceTick, quantityStep,
+    baseAssetScale: Number(market.baseQuantityScale), quoteAssetScale: Number(market.quoteAssetScale),
+    marketOrderEnabled: market.marketOrderProtectionBps !== undefined,
+    orderRules: { minimumAmount, maximumAmount, priceBands },
+  };
+}
+
+const [btc, pepe] = registered.map(publicMarket);
+const policy = pepe.orderRules;
+const { priceBands } = policy;
 
 async function catalog(request: APIRequestContext, markets: object[], configurationVersion = "1") {
   const response = await request.post(fixture + "/__fixture", {
@@ -60,12 +74,23 @@ test.afterEach(async ({ request }) => {
   await request.post(fixture + "/__fixture", { data: { op: "reset" } });
 });
 
+test("rejects a policy identifier even if the price and quantity units are valid", async ({ page, request }) => {
+  for (const orderRules of [undefined, policy]) {
+    await catalog(request, [{ ...pepe, orderRules, orderPolicy: 1 }]);
+    await page.goto(app);
+    await expect(page.getByText("마켓 목록을 가져올 수 없습니다.")).toBeVisible();
+    await expect(page.getByLabel("주문 가격")).toHaveCount(0);
+  }
+});
+
 test("rejects malformed policies without falling back to a fixed market", async ({ page, request }) => {
-  for (const orderPolicy of [
-    null, { ...policy, id: "KRW_V2" }, { ...policy, minimumAmount: undefined },
-    { ...policy, minimumAmount: "1" }, { ...policy, maximumAmount: "100000000000000001" },
-    { ...policy, priceBands: priceBands.filter((band) => band.fromInclusive !== "500000000000") },
-    { ...policy, priceBands: priceBands.slice(0, -1) },
+  for (const orderRules of [
+    null, { ...policy, id: "UNKNOWN" },
+    { ...policy, minimumAmount: "7", maximumAmount: "6" },
+    { ...policy, priceBands: [{ fromInclusive: "1", tick: "1" }, { fromInclusive: "15", tick: "2" }] },
+    { ...policy, priceBands: [{ fromInclusive: "2", tick: "2" }] }, { ...policy, minimumAmount: undefined },
+    { ...policy, minimumAmount: "0" }, { ...policy, maximumAmount: "9223372036854775808" },
+    { ...policy, priceBands: Array.from({ length: 33 }, (_, i) => ({ fromInclusive: String(i + 1), tick: "1" })) },
     { ...policy, maximumAmount: "499999999999" }, { ...policy, maximumAmount: 100000000000000000 },
     { ...policy, priceBands: [] }, { ...policy, priceBands: [priceBands[1]] },
     { ...policy, priceBands: [priceBands[0], priceBands[2], priceBands[1]] },
@@ -73,17 +98,49 @@ test("rejects malformed policies without falling back to a fixed market", async 
     { ...policy, priceBands: [{ fromInclusive: "1", tick: "0" }] },
     { ...policy, priceBands: [priceBands[0], { fromInclusive: "1001", tick: "10" }] },
   ]) {
-    await catalog(request, [{ ...pepe, orderPolicy }]);
+    await catalog(request, [{ ...pepe, orderRules }]);
     await page.goto(app);
     await expect(page.getByText("마켓 목록을 가져올 수 없습니다.")).toBeVisible();
     await expect(page.getByLabel("주문 가격")).toHaveCount(0);
   }
-  await catalog(request, [{ ...pepe, orderPolicy: undefined }]);
+  await catalog(request, [{ ...pepe, orderRules: undefined }]);
   await page.goto(app);
   await page.getByLabel("주문 가격").fill("5001");
   await page.getByLabel("주문 수량").fill("1");
   await expect(page.getByText("주문 한도")).toHaveCount(0);
   await page.getByRole("button", { name: "매수 주문" }).click();
+  await expect.poll(async () => (await trading(request)).booked).toBe(1);
+});
+
+test("uses the registered initial bands and limits for a non-KRW market", async ({ page, request }) => {
+  const initial = {
+    minimumAmount: "8000", maximumAmount: "100000",
+    priceBands: [{ fromInclusive: "2", tick: "2" }, { fromInclusive: "10000", tick: "20" }],
+  };
+  const market = {
+    marketId: "BTC-USDT", baseAssetId: "BTC", baseAssetScale: 0, quoteAssetId: "USDT", quoteAssetScale: 0,
+    priceTick: "2", quantityStep: "1", marketOrderEnabled: false, orderRules: initial,
+  };
+  await catalog(request, [market]);
+  await trading(request, { op: "reset", scenario: "forms", balances: { BTC: "100", USDT: "200000" } });
+  await page.goto(app);
+  const price = page.getByLabel("주문 가격");
+  const submit = page.getByRole("button", { name: "매수 주문" });
+  await price.fill("9998");
+  await page.getByRole("button", { name: "한 호가 올리기" }).click();
+  await expect(price).toHaveValue("10000");
+  await page.getByRole("button", { name: "한 호가 올리기" }).click();
+  await expect(price).toHaveValue("10020");
+  await page.getByLabel("주문 수량").fill("1");
+  await price.fill("7998");
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("8,000 USDT 이상");
+  await price.fill("100020");
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("100,000 USDT 이하");
+  expect(await submissions(request)).toHaveLength(0);
+  await price.fill("8000");
+  await submit.click();
   await expect.poll(async () => (await trading(request)).booked).toBe(1);
 });
 

@@ -4,6 +4,7 @@ import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
 import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.trading.policy.PolicyCodec
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
@@ -212,13 +213,17 @@ internal class DevelopmentFundingRun private constructor(
                 writeLong(policy.feeRates.makerFeeRate.partsPerMillion)
                 writeLong(policy.feeRates.takerFeeRate.partsPerMillion)
             }
-            // 기존 고정 호가 실행의 복구 지문을 유지하고 정책이 있을 때만 마켓 순서대로 확장한다.
-            if (contexts.any { it.market.orderPolicy != null }) {
-                writeUTF("order-policy-v1")
-                for ((market) in contexts) {
-                    writeInt(market.orderPolicy?.code ?: 0)
-                    writeInt(market.marketOrderProtectionBps ?: -1)
+            if (contexts.none { it.market.rules.isConfigured }) return
+            writeUTF("order-rules-v2")
+            for ((market) in contexts) {
+                if (market.rules.isConfigured) {
+                    val rules = PolicyCodec.encodeInitialRules(market.rules)
+                    writeInt(rules.size)
+                    write(rules)
+                } else {
+                    writeInt(0)
                 }
+                writeInt(market.marketOrderProtectionBps ?: -1)
             }
         }
 

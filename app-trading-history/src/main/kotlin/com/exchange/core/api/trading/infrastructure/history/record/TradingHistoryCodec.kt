@@ -30,8 +30,9 @@ internal class TradingHistoryCodec(
         val version =
             when {
                 !expires -> marketVersion(value.market)
-                value.market.orderPolicy == null -> GTD_REJECTION_VERSION
-                else -> POLICY_GTD_REJECTION_VERSION
+                value.market.rules.isConfigured -> RULES_GTD_REJECTION_VERSION
+                value.market.rules.isFixed -> GTD_REJECTION_VERSION
+                else -> error("published rules require a stamped order")
             }
         return encode(REQUEST, version) { request(value) }
     }
@@ -132,19 +133,41 @@ internal class TradingHistoryCodec(
     private fun marketVersion(
         market: MarketDefinition,
         fixedVersion: Int = MARKET_ORDER_VERSION,
-    ): Int = if (market.orderPolicy == null) fixedVersion else POLICY_VERSION
+    ): Int =
+        when {
+            market.rules.isFixed -> fixedVersion
+            market.rules.isConfigured -> RULES_VERSION
+            else -> error("published rules require a stamped order")
+        }
 
     private fun supportedVersion(
         kind: Int,
         version: Int,
     ): Boolean =
         when (kind) {
-            REQUEST -> version in 1..POLICY_GTD_REJECTION_VERSION
-            ADMISSION, COMPLETION, REFERENCED_COMPLETION -> version in 1..MARKET_ORDER_VERSION || version == POLICY_VERSION
-            REFERENCED_REQUEST -> version == 1 || version == POLICY_VERSION
-            PREPARATION, TRANSACTION -> version == 1
-            RESERVATION -> version in 1..MARKET_ORDER_VERSION || version == PUBLISHED_TIER_VERSION
-            else -> false
+            REQUEST -> {
+                version in 1..GTD_REJECTION_VERSION || hasRules(version)
+            }
+
+            ADMISSION, COMPLETION, REFERENCED_COMPLETION -> {
+                version in 1..MARKET_ORDER_VERSION || version == RULES_VERSION
+            }
+
+            REFERENCED_REQUEST -> {
+                version == 1 || version == RULES_VERSION
+            }
+
+            PREPARATION, TRANSACTION -> {
+                version == 1
+            }
+
+            RESERVATION -> {
+                version in 1..MARKET_ORDER_VERSION || version == PUBLISHED_TIER_VERSION
+            }
+
+            else -> {
+                false
+            }
         }
 
     private fun frameKind(bytes: ByteArray): Int {
@@ -199,12 +222,14 @@ internal class TradingHistoryCodec(
         const val MAGIC = 0x54484831
         private const val MARKET_ORDER_VERSION = 2
         private const val GTD_REJECTION_VERSION = 3
-        const val POLICY_VERSION = 4
-        private const val POLICY_GTD_REJECTION_VERSION = 5
         const val PUBLISHED_TIER_VERSION = 6
+        private const val RULES_VERSION = 7
+        private const val RULES_GTD_REJECTION_VERSION = 8
         const val HEADER_BYTES = 16
         const val FRAME_BYTES = HEADER_BYTES + Int.SIZE_BYTES
 
-        fun hasExpiry(version: Int): Boolean = version == GTD_REJECTION_VERSION || version == POLICY_GTD_REJECTION_VERSION
+        fun hasRules(version: Int): Boolean = version == RULES_VERSION || version == RULES_GTD_REJECTION_VERSION
+
+        fun hasExpiry(version: Int): Boolean = version == GTD_REJECTION_VERSION || version == RULES_GTD_REJECTION_VERSION
     }
 }

@@ -1,5 +1,6 @@
 package com.exchange.core.trading.policy
 
+import com.exchange.core.market.OrderRules
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.request.tradingTextBytes
@@ -14,6 +15,11 @@ object PolicyCodec {
     const val MAX_STAMP_BYTES = 384
     const val MAX_SNAPSHOT_BYTES = 2 * 1_024 * 1_024
     const val MAX_FRAME_BYTES = PolicyFrame.PART_BYTES + 1_024
+    internal const val MAX_TEXT_BYTES = 256
+    private const val INITIAL_RULE_HEADER_BYTES = 4 * Int.SIZE_BYTES + 2 * Long.SIZE_BYTES
+    private const val BAND_BYTES = 2 * Long.SIZE_BYTES
+    const val MAX_INITIAL_RULE_BYTES = INITIAL_RULE_HEADER_BYTES + MAX_TEXT_BYTES + OrderRules.MAX_BANDS * BAND_BYTES
+    private const val INITIAL_RULES = 0x52554c01
     private const val RELEASE = 0x52454c01
     private const val COMMAND = 0x434d4401
     private const val CONTEXT = 0x43545801
@@ -23,6 +29,19 @@ object PolicyCodec {
     private const val REPLY = 0x52504c01
 
     fun hash(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    fun encodeInitialRules(rules: OrderRules): ByteArray = encode(INITIAL_RULES, initialRuleSize(rules)) { initialRules(rules) }
+
+    fun decodeInitialRules(bytes: ByteArray): OrderRules =
+        decode(bytes, INITIAL_RULES, MAX_INITIAL_RULE_BYTES, ::encodeInitialRules, PolicyReader::initialRules)
+
+    internal fun initialRuleSize(rules: OrderRules): Int {
+        val unit = requireNotNull(rules.initial)
+        require(rules.isConfigured)
+        val assetBytes = tradingTextBytes(unit.assetId.value)
+        require(assetBytes <= MAX_TEXT_BYTES) { "quote asset exceeds policy text limit" }
+        return INITIAL_RULE_HEADER_BYTES + assetBytes + rules.bands.size * BAND_BYTES
+    }
 
     fun encodeRelease(release: TradingPolicyRelease) = encode(RELEASE, MAX_CHANGE_BYTES) { release(release) }
 
@@ -42,7 +61,7 @@ object PolicyCodec {
         fun optionalLong(value: Long?) = 1 + if (value == null) 0 else Long.SIZE_BYTES
 
         val market = context.market
-        val rules = requireNotNull(market.rules)
+        val rules = market.rules
         val fees = context.feePolicySnapshot
         val stamp = requireNotNull(context.stamp)
         val identity = 3 * Int.SIZE_BYTES + text(market.marketId.value) + text(market.baseAssetId.value) + text(market.quoteAssetId.value)

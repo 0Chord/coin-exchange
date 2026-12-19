@@ -1,6 +1,6 @@
-import { maxLong, type Market, type OrderPolicy } from "./market-catalog";
+import { maxLong, type Market, type OrderRules } from "./market-catalog";
 
-export function tickAt({ priceBands }: OrderPolicy, price: bigint): bigint {
+export function tickAt({ priceBands }: OrderRules, price: bigint): bigint {
   for (let index = priceBands.length - 1; index > 0; index--) {
     if (price >= priceBands[index].fromInclusive) return priceBands[index].tick;
   }
@@ -8,7 +8,7 @@ export function tickAt({ priceBands }: OrderPolicy, price: bigint): bigint {
 }
 
 export function limitPreview(market: Market, price: bigint, quantity: bigint) {
-  const policy = market.orderPolicy;
+  const policy = market.orderRules;
   if (!policy) return;
   const minimum = policy.priceBands[0].fromInclusive;
   const tick = tickAt(policy, price);
@@ -22,7 +22,7 @@ export function limitPreview(market: Market, price: bigint, quantity: bigint) {
   return { minimum, tick, lower, higher: higher <= maxLong ? higher : undefined, amounts };
 }
 
-function limitAmounts(policy: OrderPolicy, price: bigint, quantity: bigint, step: bigint, baseScale: number) {
+function limitAmounts(policy: OrderRules, price: bigint, quantity: bigint, step: bigint, baseScale: number) {
   // Catalog validation guarantees a whole number of quote atoms for every step.
   const amountPerStep = price * step / (10n ** BigInt(baseScale));
   const minimum = (policy.minimumAmount + amountPerStep - 1n) / amountPerStep * step;

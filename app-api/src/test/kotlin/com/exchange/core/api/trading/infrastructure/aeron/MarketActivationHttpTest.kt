@@ -203,7 +203,7 @@ class MarketActivationHttpTest {
         previous: Path?,
         db: OrderQueryTestDatabase,
         redisUrl: String,
-        work: (RunningWas, SplitOrderDeliveryClient, SplitOrderDeliveryClient) -> T,
+        work: (RunningWas, SplitOrderDeliveryEndpoint, SplitOrderDeliveryEndpoint) -> T,
     ): T {
         val fundsEnvironment = environment(current, previous, TradingServiceRole.FUNDS)
         val matchingEnvironment = environment(current, previous, TradingServiceRole.MATCHING)
@@ -227,40 +227,36 @@ class MarketActivationHttpTest {
                 MediaDriver.launch(driverContext).use { driver ->
                     val fundsEndpoint = endpoint(driver, fundsSettings, fundsSettings.fundsIngressEndpoints)
                     val matchingEndpoint = endpoint(driver, matchingSettings, matchingSettings.matchingIngressEndpoints)
-                    SplitOrderDeliveryClient(fundsEndpoint, 10_000).use { funds ->
-                        SplitOrderDeliveryClient(matchingEndpoint, 10_000).use { matching ->
-                            val markets = fundsSettings.configuration.topology.fundsManifest.markets
-                            val properties =
-                                db.properties +
-                                    mapOf(
-                                        "exchange.order-query.supported-markets" to markets.joinToString(",") { it.market.marketId.value },
-                                        "exchange.order-query.source" to "archive",
-                                        "exchange.order-query.consumer-id" to "activation-test",
-                                        "exchange.order-query.archive-node-configs" to propertyFiles.joinToString(","),
-                                        "exchange.order-query.order-book-enabled" to "true",
-                                        "exchange.market-data.redis-url" to redisUrl,
-                                        "exchange.market-data.redis-publisher" to "true",
-                                        "exchange.market-data.legacy-asset-scales" to "USDT=6",
-                                        "exchange.market-admin.enabled" to "true",
-                                        "FUNDING_MARKET_DB_URL" to db.properties.getValue("spring.datasource.url"),
-                                        "FUNDING_MARKET_DB_USER" to db.properties.getValue("spring.datasource.username"),
-                                        "FUNDING_MARKET_DB_PASSWORD" to db.properties.getValue("spring.datasource.password"),
-                                        "TRADING_GATEWAY_RUN_ROOT" to directory.resolve("gateway-${previous != null}").toString(),
-                                        "TRADING_GATEWAY_INGRESS_ENDPOINTS" to fundsSettings.fundsIngressEndpoints,
-                                        "TRADING_GATEWAY_EGRESS_ENDPOINT" to "127.0.0.1:${basePort + 32}",
-                                        "server.port" to "0",
-                                        "spring.main.banner-mode" to "off",
-                                        "logging.level.root" to "ERROR",
-                                    )
-                            application().run(*properties.map { (key, value) -> "--$key=$value" }.toTypedArray()).use { context ->
-                                try {
-                                    return work(RunningWas(origin(context) + API, fundsSettings), funds, matching)
-                                } catch (failure: Throwable) {
-                                    fundsNode.error?.let { failure.addSuppressed(it) }
-                                    matchingNode.error?.let { failure.addSuppressed(it) }
-                                    throw failure
-                                }
-                            }
+                    val markets = fundsSettings.configuration.topology.fundsManifest.markets
+                    val properties =
+                        db.properties +
+                            mapOf(
+                                "exchange.order-query.supported-markets" to markets.joinToString(",") { it.market.marketId.value },
+                                "exchange.order-query.source" to "archive",
+                                "exchange.order-query.consumer-id" to "activation-test",
+                                "exchange.order-query.archive-node-configs" to propertyFiles.joinToString(","),
+                                "exchange.order-query.order-book-enabled" to "true",
+                                "exchange.market-data.redis-url" to redisUrl,
+                                "exchange.market-data.redis-publisher" to "true",
+                                "exchange.market-data.legacy-asset-scales" to "USDT=6",
+                                "exchange.market-admin.enabled" to "true",
+                                "FUNDING_MARKET_DB_URL" to db.properties.getValue("spring.datasource.url"),
+                                "FUNDING_MARKET_DB_USER" to db.properties.getValue("spring.datasource.username"),
+                                "FUNDING_MARKET_DB_PASSWORD" to db.properties.getValue("spring.datasource.password"),
+                                "TRADING_GATEWAY_RUN_ROOT" to directory.resolve("gateway-${previous != null}").toString(),
+                                "TRADING_GATEWAY_INGRESS_ENDPOINTS" to fundsSettings.fundsIngressEndpoints,
+                                "TRADING_GATEWAY_EGRESS_ENDPOINT" to "127.0.0.1:${basePort + 32}",
+                                "server.port" to "0",
+                                "spring.main.banner-mode" to "off",
+                                "logging.level.root" to "ERROR",
+                            )
+                    application().run(*properties.map { (key, value) -> "--$key=$value" }.toTypedArray()).use { context ->
+                        try {
+                            return work(RunningWas(origin(context) + API, fundsSettings), fundsEndpoint, matchingEndpoint)
+                        } catch (failure: Throwable) {
+                            fundsNode.error?.let { failure.addSuppressed(it) }
+                            matchingNode.error?.let { failure.addSuppressed(it) }
+                            throw failure
                         }
                     }
                 }
@@ -269,12 +265,12 @@ class MarketActivationHttpTest {
     }
 
     private fun initialize(
-        funds: SplitOrderDeliveryClient,
-        matching: SplitOrderDeliveryClient,
+        funds: SplitOrderDeliveryEndpoint,
+        matching: SplitOrderDeliveryEndpoint,
         was: RunningWas,
     ) {
         val command = SplitOrderDeliveryCommand.InitializeRole(was.settings.configuration.topologySha256)
-        for (client in listOf(matching, funds)) assertEquals("INITIALIZED", client.request(command).code)
+        for (target in listOf(matching, funds)) assertEquals("INITIALIZED", setupCommand(target, command))
     }
 
     private fun activate(
@@ -296,7 +292,7 @@ class MarketActivationHttpTest {
     private fun tradeAdditionalMarket(
         http: HttpClient,
         url: String,
-        funds: SplitOrderDeliveryClient,
+        funds: SplitOrderDeliveryEndpoint,
     ) {
         val orders = url + "/markets/ZETA-USDT/orders"
         fund(funds, "taker", "USDT", 1_000)
@@ -463,8 +459,13 @@ class MarketActivationHttpTest {
         ingress: String,
     ): SplitOrderDeliveryEndpoint = SplitOrderDeliveryEndpoint(driver.aeronDirectoryName(), ingress, "127.0.0.1:0", settings.clusterId, 2)
 
+    private fun setupCommand(
+        target: SplitOrderDeliveryEndpoint,
+        command: SplitOrderDeliveryCommand,
+    ): String = SplitOrderDeliveryClient(target, 10_000).use { it.request(command).code }
+
     private fun fund(
-        client: SplitOrderDeliveryClient,
+        target: SplitOrderDeliveryEndpoint,
         user: String,
         asset: String,
         amount: Long,
@@ -472,7 +473,7 @@ class MarketActivationHttpTest {
         val opening = OpeningBalance("$user-$asset", UserId(user), AssetId(asset), Amount(amount))
         val payload = DevelopmentBalanceCommandPayload(opening, "opening-$user-$asset", Instant.EPOCH)
         val command = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Funding(payload))
-        assertEquals("PREPARED", client.request(command).code)
+        assertEquals("PREPARED", setupCommand(target, command))
     }
 
     private fun issueChannel(

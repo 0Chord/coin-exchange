@@ -1,6 +1,7 @@
 package com.exchange.core.trading.policy
 
 import com.exchange.core.fee.MakerTakerFeeRates
+import com.exchange.core.market.OrderRules
 import com.exchange.core.market.PriceTickBand
 import com.exchange.core.trading.request.topology.PolicyStamp
 import com.exchange.core.trading.request.topology.TradingMarketContext
@@ -183,8 +184,8 @@ internal class PolicyWriter {
         includeTermsHash: Boolean = true,
     ) {
         val market = value.market
-        val rules = requireNotNull(market.rules)
-        require(market.orderPolicy == null)
+        val rules = market.rules
+        require(rules.isPublished)
         int(value.ordinal)
         text(market.marketId.value)
         text(market.baseAssetId.value)
@@ -203,6 +204,16 @@ internal class PolicyWriter {
         long(fees.scheduleVersion)
         rates(fees.feeRates)
         stamp(requireNotNull(value.stamp), includeTermsHash)
+    }
+
+    fun initialRules(rules: OrderRules) {
+        require(rules.isConfigured)
+        val unit = requireNotNull(rules.initial)
+        text(unit.assetId.value)
+        int(unit.scale)
+        long(requireNotNull(rules.minimumAmount))
+        long(requireNotNull(rules.maximumAmount))
+        collection(rules.bands, ::band)
     }
 
     fun decision(value: PolicyDecision) {

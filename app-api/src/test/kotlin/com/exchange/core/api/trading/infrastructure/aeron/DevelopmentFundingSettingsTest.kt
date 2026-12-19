@@ -11,6 +11,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderRules
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
@@ -41,7 +42,7 @@ class DevelopmentFundingSettingsTest {
 
     @Test
     fun `실행 구성과 READY 출력에서 원화 정책을 복원하고 자릿수가 없는 기존 마켓은 그대로 둔다`() {
-        val krw = MarketConfigurationDocument.parse(MarketFixtures.krwDocument)
+        val krw = MarketConfigurationDocument.parse(MarketFixtures.krwRulesDocument)
         val contexts = krw.all() + btc
         val manifest =
             TradingClusterManifest(
@@ -63,8 +64,11 @@ class DevelopmentFundingSettingsTest {
 
     @Test
     fun `원화 호가 정책과 고정 호가를 함께 쓰는 READY 출력은 두 마켓의 자릿수와 보호 비율을 보존한다`() {
-        val (btcKrw, pepeKrw) = MarketConfigurationDocument.parse(MarketFixtures.krwDocument).all()
-        val fixed = pepeKrw.copy(market = pepeKrw.market.copy(orderPolicy = null, marketOrderProtectionBps = 0))
+        val (btcKrw, pepeKrw) = MarketConfigurationDocument.parse(MarketFixtures.krwRulesDocument).all()
+        val fixed =
+            pepeKrw.copy(
+                market = pepeKrw.market.copy(rules = OrderRules.fixed(pepeKrw.market.priceTick), marketOrderProtectionBps = 0),
+            )
         val registry = MarketRegistry(listOf(btcKrw, fixed))
         val ready = jacksonObjectMapper().writeValueAsString(TradingValueFields.markets(registry))
         assertEquals(registry.all(), MarketConfigurationDocument.parse(ready).all())

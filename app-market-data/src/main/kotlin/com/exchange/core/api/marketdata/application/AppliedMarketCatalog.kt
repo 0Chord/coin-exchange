@@ -69,7 +69,7 @@ internal object AppliedMarketCatalog {
         return market.copy(
             priceTick = firstTick.toString(),
             marketOrderEnabled = terms.marketOrderProtectionBps != null,
-            orderPolicy = null,
+            orderRules = null,
             rules =
                 PublicMarketRules(
                     terms.marketRevision.toString(),

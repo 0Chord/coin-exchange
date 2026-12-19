@@ -1,6 +1,8 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.feed.OrderQuerySourceClient
+import com.exchange.core.api.trading.infrastructure.aeron.market.initialMarketManifest
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
 import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
@@ -21,6 +23,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.OrderRules
 import com.exchange.core.market.PriceTickBand
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
@@ -54,6 +57,7 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -80,8 +84,47 @@ class PolicyClusterFailoverTest {
     @Test
     fun `재기동 없는 발행과 리더 교체 및 스냅샷 이후 로그 복구에서 최초 체결 수수료와 취소 반환을 유지한다`(reporter: TestReporter) {
         val settings = SplitTradingHttpTestSettings(directory, lineage)
+        recoverFromSnapshot(reporter, settings, manifest(settings), sell)
+    }
+
+    @Test
+    fun `등록 DB를 닫고 최초 주문을 받은 뒤 정책 발행과 두 리더 교체 후에도 원래 호가와 수수료로 복원한다`(reporter: TestReporter) {
+        val document =
+            """
+            [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT",
+              "baseQuantityScale":0,"quoteAssetScale":0,"priceTick":5,"quantityStep":1,
+              "feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,
+                  "makerPartsPerMillion":10000,"takerPartsPerMillion":10000},
+              "orderRules":{"minimumAmount":2000,"maximumAmount":100000,
+                  "bands":[{"fromInclusive":5,"tick":5},{"fromInclusive":2000,"tick":20}]}}]
+            """.trimIndent()
+        val settings = SplitTradingHttpTestSettings(directory, lineage)
+        val template = manifest(settings)
+        val configured =
+            MarketConfigurationDatabase().use { database ->
+                val registry = MarketSettingsLoader.load(database.register(document))
+                initialMarketManifest(registry, lineage, template.algorithmId, template.limits)
+            }
+        assertTrue(
+            configured.markets
+                .single()
+                .market.rules.isConfigured,
+        )
+        recoverFromSnapshot(reporter, settings, configured, order(seller, Side.SELL, 1_050, 5, null, null))
+    }
+
+    private fun recoverFromSnapshot(
+        reporter: TestReporter,
+        settings: SplitTradingHttpTestSettings,
+        configured: TradingClusterManifest,
+        originalSell: SplitOrderDeliveryCommand.Control,
+    ) {
         val port = settings.availablePorts(ArchiveReplayCluster.additionalPortOffsets)
-        val configured = manifest(settings)
+        val initialRules =
+            configured.markets
+                .single()
+                .market.rules
+                .takeIf { it.isConfigured }
         val path = directory.resolve("policy.bin")
         Files.write(path, BoundedTradingStateCodec().encodeManifest(configured))
 
@@ -107,7 +150,7 @@ class PolicyClusterFailoverTest {
                     initialize(fundsSettings.configuration.topologySha256)
                     val oldFundsLeader = funds.awaitLeader()
                     val oldMatchingLeader = matching.awaitLeader()
-                    val maker = activateAndRest(first)
+                    val maker = activateAndRest(first, originalSell.takeIf { initialRules != null })
                     // 스냅샷에는 봉인까지 넣고 실제 적용과 체결은 이후 로그로만 복원한다.
                     client(fundsEndpoint).use { client ->
                         for (frame in second.dropLast(1)) assertEquals("READY", client.send(frame).status)
@@ -119,7 +162,7 @@ class PolicyClusterFailoverTest {
                             val decision = assertNotNull(client.send(second.last()).decision)
                             assertEquals(PolicyOutcome.APPLIED, decision.outcome)
                             assertEquals(2L, decision.policyVersion)
-                            assertEquals(maker, client.request(sell).control?.admission)
+                            assertEquals(maker, client.request(originalSell).control?.admission)
                             val stale = order(buyer, Side.BUY, 1_100, 2, 1, 0)
                             assertEquals("POLICY_CHANGED", client.request(stale).code)
                             decision
@@ -130,13 +173,13 @@ class PolicyClusterFailoverTest {
                     failover(funds, reporter)
                     client(fundsEndpoint).use { client ->
                         for (frame in second) assertEquals(decision, client.send(frame).decision)
-                        assertEquals(maker, client.request(sell).control?.admission)
+                        assertEquals(maker, client.request(originalSell).control?.admission)
                     }
                     failover(matching, reporter)
                     val taker = client(fundsEndpoint).use { it.admit(buy) }
                     assertEquals("PARTNER", taker.stamp?.tierId)
                     awaitSettlement(2)
-                    val digest = verifyFill(maker, taker)
+                    val digest = verifyFill(maker, taker, initialRules)
                     funds.assertHealthy()
                     matching.assertHealthy()
                     funds.close()
@@ -148,11 +191,11 @@ class PolicyClusterFailoverTest {
                             awaitSettlement(2)
                             client(fundsEndpoint).use { client ->
                                 assertEquals(decision, client.send(second.last()).decision)
-                                assertEquals(maker, client.request(sell).control?.admission)
+                                assertEquals(maker, client.request(originalSell).control?.admission)
                                 assertEquals(taker, client.request(buy).control?.admission)
                             }
                             assertEquals(refused, rejectOldTerms())
-                            assertEquals(digest, verifyFill(maker, taker))
+                            assertEquals(digest, verifyFill(maker, taker, initialRules))
                             cancelAndVerify(maker)
                             restoredFunds.assertHealthy()
                             restoredMatching.assertHealthy()
@@ -308,17 +351,29 @@ class PolicyClusterFailoverTest {
             assertNotNull(it.policy)
         }
 
-    private fun activateAndRest(frames: List<PolicyFrame>): AdmissionReceipt {
+    private fun activateAndRest(
+        frames: List<PolicyFrame>,
+        beforeActivation: SplitOrderDeliveryCommand.Control? = null,
+    ): AdmissionReceipt {
+        val initialMaker =
+            beforeActivation?.let { command ->
+                val recorded = client(fundsEndpoint).use { it.admit(command) }
+                assertNull(recorded.stamp)
+                awaitSettlement(1)
+                recorded
+            }
         val maker =
             client(fundsEndpoint).use { client ->
                 val invalid = SplitOrderDeliveryCommand.ApplyPolicy(frames.first(), ByteArray(64))
                 assertEquals("POLICY_FORBIDDEN", client.request(invalid).code)
                 for (frame in frames.dropLast(1)) assertEquals("READY", client.send(frame).status)
                 assertEquals(PolicyOutcome.APPLIED, client.send(frames.last()).decision?.outcome)
-                client.admit(sell)
+                initialMaker ?: client.admit(sell)
             }
-        assertEquals(1L, maker.stamp?.policyVersion)
-        awaitSettlement(1)
+        if (initialMaker == null) {
+            assertEquals(1L, maker.stamp?.policyVersion)
+            awaitSettlement(1)
+        }
         return maker
     }
 
@@ -327,8 +382,8 @@ class PolicyClusterFailoverTest {
         side: Side,
         price: Long,
         quantity: Long,
-        policy: Long,
-        member: Long,
+        policy: Long?,
+        member: Long?,
         sequence: Long = 1,
     ): SplitOrderDeliveryCommand.Control {
         val intent =
@@ -410,12 +465,14 @@ class PolicyClusterFailoverTest {
     private fun verifyFill(
         maker: AdmissionReceipt,
         taker: AdmissionReceipt,
+        initialRules: OrderRules? = null,
     ): String {
         OrderQuerySourceClient(matchingEndpoint, 10_000).use { source ->
             val result = assertNotNull(source.request(OrderQuerySourceCommand.Read(consumer, market.value, 2)).result)
             assertEquals(taker.stamp, result.input.context.stamp)
             val resting = result.effects[1]
             assertEquals(maker.stamp, resting.origin.context.stamp)
+            if (initialRules != null) assertEquals(initialRules, resting.origin.context.market.rules)
             assertEquals(Quantity(3), resting.afterQuantity)
         }
         return OrderQuerySourceClient(fundsEndpoint, 10_000).use { source ->

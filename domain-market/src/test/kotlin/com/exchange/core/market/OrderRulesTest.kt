@@ -17,6 +17,31 @@ class OrderRulesTest {
         MarketDefinition(MarketId("B-Q"), AssetId("B"), AssetId("Q"), 1, 10, 1, entryStep = 10, rules = rules)
 
     @Test
+    fun `구간 시작가로 금액을 맞출 수 없어도 입력 가능한 지정가를 찾는다`() {
+        val onlyThree = OrderRules.initial(AssetId("Q"), 0, listOf(PriceTickBand(2, 1)), 3, 3)
+        val configured = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 1, rules = onlyThree)
+        assertEquals(Price(3), configured.admissibleLimitPrice())
+        configured.requireInitialLimit(configured.admissibleLimitPrice(), Quantity(1))
+
+        val middle = OrderRules.initial(AssetId("Q"), 0, listOf(PriceTickBand(3, 1), PriceTickBand(10, 10)), 35, 35)
+        val restricted = configured.copy(rules = middle)
+        val price = restricted.admissibleLimitPrice()
+        restricted.requireInitialLimit(price, Quantity(35 / price.value))
+    }
+
+    @Test
+    fun `초기 등록한 호가표와 발행한 호가표는 같은 주문을 검증하되 기존 체결 가격 허용 범위가 다르다`() {
+        val initial = market.copy(rules = OrderRules.initial(market.quoteAssetId, 2, bands, 100, 500))
+        assertEquals(market.priceBands(), initial.priceBands())
+        initial.requireInitialLimit(Price(500), Quantity(10))
+        assertFailsWith<OrderAmountOutOfRangeException> { initial.requireInitialBudget(Amount(99)) }
+        assertFailsWith<IllegalArgumentException> { initial.requireExecutionUnits(Price(510), Quantity(3)) }
+        market.requireExecutionUnits(Price(510), Quantity(3))
+        assertFailsWith<IllegalArgumentException> { initial.copy(quoteAssetId = AssetId("X")) }
+        assertFailsWith<IllegalArgumentException> { OrderRules.initial(AssetId("Q"), 0, bands, 501, 500) }
+    }
+
+    @Test
     fun `원본 구간을 보존하고 정산 가능한 첫 구간부터 신규 호가를 판정한다`() {
         val source = bands.toMutableList()
         val snapshot = OrderRules(source, 100, 500)
@@ -64,7 +89,7 @@ class OrderRulesTest {
 
     @Test
     fun `한도 검산 예산을 넘으면 주문 불가능과 구별하고 뒤 구간의 가능한 주문도 확인한다`() {
-        val fixed = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 1, rules = null)
+        val fixed = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 1, rules = OrderRules.fixed(1))
         val amount = 10_007L * 20_011L
         val narrow = listOf(PriceTickBand(2, 1), PriceTickBand(50_000, 50_000))
         fixed.requireInitialLimit(Price(10_007), Quantity(20_011))
@@ -77,7 +102,7 @@ class OrderRulesTest {
 
     @Test
     fun `한도 하나의 검산 예산은 모든 호가 구간이 공유하고 각 구간의 경계를 먼저 검사한다`() {
-        val fixed = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 1, rules = null)
+        val fixed = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 1, rules = OrderRules.fixed(1))
         val amount = 10_007L * 20_011L
 
         fun segmented(boundary: Long): OrderRules {
@@ -96,7 +121,7 @@ class OrderRulesTest {
     @Test
     fun `작은 호가표의 금액 한도는 모든 정수 주문을 열거한 결과와 같다`() {
         val table = listOf(PriceTickBand(3, 1), PriceTickBand(12, 4), PriceTickBand(64, 16))
-        val fixed = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 2, rules = null)
+        val fixed = market.copy(baseAssetScale = 0, priceTick = 1, entryStep = 2, rules = OrderRules.fixed(1))
         val amounts =
             buildSet {
                 for (price in 3L..180) {
@@ -108,11 +133,17 @@ class OrderRulesTest {
         for (minimum in 1L..160) {
             for (maximum in listOf(minimum, minimum + 1, minimum + 10)) {
                 val expected = (minimum..maximum).any { it in amounts }
-                val rule = OrderRules(table, minimum, maximum)
-                if (expected) {
-                    fixed.copy(rules = rule)
-                } else {
-                    assertFailsWith<IllegalArgumentException>("min=$minimum, max=$maximum") { fixed.copy(rules = rule) }
+                val initial = OrderRules.initial(fixed.quoteAssetId, 0, table, minimum, maximum)
+                val published = OrderRules(table, minimum, maximum)
+                for (rule in listOf(initial, published)) {
+                    if (!expected) {
+                        assertFailsWith<IllegalArgumentException>("min=$minimum, max=$maximum") { fixed.copy(rules = rule) }
+                        continue
+                    }
+                    val configured = fixed.copy(rules = rule)
+                    val price = configured.admissibleLimitPrice()
+                    val steps = Math.ceilDiv(minimum, price.value * configured.entryStep)
+                    configured.requireInitialLimit(price, Quantity(steps * configured.entryStep))
                 }
             }
         }

@@ -224,12 +224,13 @@ class SplitOrderDeliveryCodec
                     }
                     return builder.build()
                 }
-                val legacy = maximum(SplitDispatch.getDefaultInstance()) as SplitDispatch
+                val fixed = maximum(SplitDispatch.getDefaultInstance()) as SplitDispatch
+                val initial = PolicyDispatchSizing.maximumInitial(fixed)
                 val dispatch =
                     if (inputContractVersion == 1) {
-                        legacy
+                        initial
                     } else {
-                        maxOf(legacy, PolicyDispatchSizing.maximum(legacy), compareBy { it.serializedSize })
+                        maxOf(initial, PolicyDispatchSizing.maximum(fixed), compareBy { it.serializedSize })
                     }
                 return HEADER_BYTES +
                     SplitDeliveryCommand

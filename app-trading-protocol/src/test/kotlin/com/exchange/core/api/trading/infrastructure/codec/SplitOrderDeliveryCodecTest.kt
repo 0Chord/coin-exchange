@@ -972,7 +972,7 @@ class SplitOrderDeliveryCodecTest {
                 "SplitDispatch" to setOf("input_kind", "cancellation"),
                 "SplitDispatchStream" to emptySet(),
                 "SplitOrderInput" to setOf("price", "quantity", "quote_budget", "expires_at_epoch_millis"),
-                "SplitMarketContext" to setOf("market_order_protection_bps", "order_policy_code", "policy_context"),
+                "SplitMarketContext" to setOf("market_order_protection_bps", "policy_context", "initial_order_rules"),
                 "SplitReservation" to
                     setOf("released_amount", "limit_price", "initial_quantity", "remaining_quantity", "order_type", "quote_budget"),
                 "SplitLineage" to emptySet(),
@@ -982,6 +982,10 @@ class SplitOrderDeliveryCodecTest {
             val reader = SplitOrderDeliveryCodec(version)
             val original = dispatch().copy(inputContractVersion = version)
             val valid = command(reader.encode(91, SplitOrderDeliveryCommand.Apply(original)))
+            assertTrue(
+                valid.apply.context.descriptorForType
+                    .isReservedNumber(10),
+            )
             val messages =
                 listOf(
                     valid.apply,

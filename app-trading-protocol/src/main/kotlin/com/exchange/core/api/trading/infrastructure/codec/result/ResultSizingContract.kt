@@ -23,9 +23,10 @@ internal class ResultSizingContract(
     private val inputContractVersion: Int,
 ) {
     fun verify() {
-        val dispatch = maximum(SplitDispatch.getDefaultInstance())
+        val dispatch = maximum(SplitDispatch.getDefaultInstance()) as SplitDispatch
         verifyDispatch(dispatch)
-        if (inputContractVersion == 2) verifyPolicyDispatch(dispatch as SplitDispatch)
+        verifyDispatch(PolicyDispatchSizing.maximumInitial(dispatch))
+        if (inputContractVersion == 2) verifyPolicyDispatch(dispatch)
         verifyEvents()
         val effect = maximum(SplitMatchingEffect.getDefaultInstance())
         check(effect.serializedSize - dispatch.serializedSize + 4 - 20 <= 32)
@@ -42,19 +43,20 @@ internal class ResultSizingContract(
     }
 
     /** 고정 크기에는 취소 ID 40자와 중첩 필드의 태그, 길이를 포함한다. v2는 요청 사용자와 순번도 포함한다. */
-    private fun verifyDispatch(dispatch: Message) {
+    private fun verifyDispatch(dispatch: SplitDispatch) {
+        val size = dispatch.serializedSize - dispatch.context.initialOrderRules.size()
         if (inputContractVersion == 1) {
             check(stringFieldCount(dispatch.descriptorForType) == 11)
-            check(dispatch.serializedSize - 11 * 256 - (293 + 72) <= 256)
+            check(size - 11 * 256 - (293 + 72) <= 256)
         } else {
             check(stringFieldCount(dispatch.descriptorForType) == 13)
-            check(dispatch.serializedSize - 12 * 256 - (293 + 96 + 72) <= 256)
+            check(size - 12 * 256 - (293 + 96 + 72) <= 256)
         }
     }
 
     /** 동적 원본에서는 기존 마켓 필드가 사라지고 정책 원문과 등급 문자열은 논리 비용에 별도로 포함된다. */
-    private fun verifyPolicyDispatch(legacy: SplitDispatch) {
-        val dynamic = PolicyDispatchSizing.maximum(legacy)
+    private fun verifyPolicyDispatch(fixed: SplitDispatch) {
+        val dynamic = PolicyDispatchSizing.maximum(fixed)
         check(dynamic.serializedSize - PolicyDispatchSizing.chargedBytes - 9 * 256 - (293 + 96 + 72) <= 256)
     }
 

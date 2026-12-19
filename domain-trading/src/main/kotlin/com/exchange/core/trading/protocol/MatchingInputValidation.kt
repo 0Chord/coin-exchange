@@ -141,7 +141,7 @@ internal object MatchingInputValidation {
             price = order.price,
             quantity = order.quantity,
             quoteBudget = order.quoteBudget,
-            marketDefinition = input.context.market.takeIf { isMarket || it.orderPolicy != null || it.rules != null },
+            marketDefinition = input.context.market.takeIf { isMarket || !it.rules.isFixed },
             takerFeePartsPerMillion = takerFeeRate,
         )
     }

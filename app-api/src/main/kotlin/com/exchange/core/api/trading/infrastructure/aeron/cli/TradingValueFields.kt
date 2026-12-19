@@ -14,7 +14,7 @@ internal object TradingValueFields {
     /** 고정 호가만 쓰면 기존 READY 형식을 유지한다. 혼합 구성은 같은 자산을 쓰는 마켓의 자릿수까지 복원해야 한다. */
     fun markets(markets: MarketRegistry): List<Map<String, Any?>> {
         val contexts = markets.all()
-        val includeOrderSettings = contexts.any { it.market.orderPolicy != null }
+        val includeOrderSettings = contexts.any { it.market.rules.initial != null }
         return contexts.map { context ->
             marketFields(context.market, context.quoteAssetScale, includeOrderSettings) +
                 ("feePolicy" to feePolicy(context.feePolicySnapshot))
@@ -41,7 +41,7 @@ internal object TradingValueFields {
     }
 
     fun market(market: MarketDefinition): Map<String, Any?> =
-        marketFields(market, market.orderPolicy?.quoteAssetScale, includeOrderSettings = market.orderPolicy != null)
+        marketFields(market, market.rules.initial?.scale, includeOrderSettings = market.rules.initial != null)
 
     private fun marketFields(
         market: MarketDefinition,
@@ -56,7 +56,17 @@ internal object TradingValueFields {
             put("priceTick", market.priceTick)
             put("quantityStep", market.quantityStep)
             if (includeOrderSettings) {
-                market.orderPolicy?.let { put("orderPolicy", it.name) }
+                val rules = market.rules
+                if (rules.isConfigured) {
+                    put(
+                        "orderRules",
+                        mapOf(
+                            "minimumAmount" to rules.minimumAmount,
+                            "maximumAmount" to rules.maximumAmount,
+                            "bands" to rules.bands.map { mapOf("fromInclusive" to it.fromInclusive, "tick" to it.tick) },
+                        ),
+                    )
+                }
                 quoteAssetScale?.let { put("quoteAssetScale", it) }
                 market.marketOrderProtectionBps?.let { put("marketOrderProtectionBps", it) }
             }

@@ -29,21 +29,30 @@ class AdmissionMessageReader(
 
     private fun unsignedShort(index: Int): Int = (bytes[index].toInt() and 0xFF) or ((bytes[index + 1].toInt() and 0xFF) shl 8)
 
-    /** 기존 거절 사유는 마지막 값으로 복원하고, 새 주문 정책은 한 번만 허용한다. */
-    internal fun verifyCodeField(
-        fieldNumber: Int,
-        allowDuplicate: Boolean,
-    ) {
+    internal fun verifyCodeField(fieldNumber: Int) {
         val headerLength = AdmissionMessageFormat.HEADER_LENGTH
         val input = CodedInputStream.newInstance(bytes, offset + headerLength, length - headerLength)
-        var seen = false
         while (!input.isAtEnd) {
             val tag = input.readTag()
             if (WireFormat.getTagFieldNumber(tag) == fieldNumber) {
                 require(WireFormat.getTagWireType(tag) == WireFormat.WIRETYPE_VARINT)
-                require(allowDuplicate || !seen) { "duplicate code field" }
-                seen = true
                 input.readNonNegativeCode()
+            } else {
+                require(input.skipField(tag))
+            }
+        }
+    }
+
+    internal fun verifyInitialRules(fieldNumber: Int) {
+        val start = AdmissionMessageFormat.HEADER_LENGTH
+        val input = CodedInputStream.newInstance(bytes, offset + start, length - start)
+        var seen = false
+        while (!input.isAtEnd) {
+            val tag = input.readTag()
+            if (WireFormat.getTagFieldNumber(tag) == fieldNumber) {
+                require(!seen && WireFormat.getTagWireType(tag) == WireFormat.WIRETYPE_LENGTH_DELIMITED)
+                seen = true
+                input.skipInitialRules()
             } else {
                 require(input.skipField(tag))
             }

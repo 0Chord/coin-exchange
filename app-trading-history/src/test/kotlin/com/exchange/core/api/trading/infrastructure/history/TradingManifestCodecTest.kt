@@ -4,7 +4,9 @@ import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTrad
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
 import com.exchange.core.trading.request.topology.ClusterLineage
@@ -29,16 +31,46 @@ class TradingManifestCodecTest {
     private val fees = TradingHistoryFixture().policy
 
     @Test
-    fun `기존 세 형식의 고정 바이트를 보존하고 정책을 쓰면 모든 마켓에 4바이트를 더한다`() {
-        // 필드 순서와 big-endian 정수 폭으로 독립 계산한 SHA-256이다.
+    fun `구간 호가와 고정 호가를 복원하고 잘못된 길이나 지원하지 않는 버전을 거부한다`() {
+        val previous = example(3)
+        val btc = previous.markets.first()
+        val table = listOf(PriceTickBand(100_000_000, 100_000_000))
+        val initial = OrderRules.initial(krw, 8, table, 500, 1_000)
+        val manifest =
+            TradingClusterManifest(
+                funds,
+                previous.algorithmId,
+                previous.executionArtifactSha256,
+                previous.schemaSha256,
+                2,
+                listOf(btc.copy(market = btc.market.copy(rules = initial)), previous.markets.last()),
+                previous.limits,
+                previous.configurationMarkets,
+                previous.configuredAssetScales,
+            )
+        val bytes = codec.encodeManifest(manifest)
+        val fields = ByteBuffer.wrap(bytes)
+        val size = PolicyCodec.encodeInitialRules(initial).size
+        assertEquals(5, fields.getInt(4))
+        assertEquals(size, fields.getInt(313))
+        assertEquals(0, fields.getInt(414 + size))
+        assertEquals(codec.encodeManifest(previous).size + size + 2 * Int.SIZE_BYTES, bytes.size)
+        assertEquals(manifest, codec.decodeManifest(bytes))
+        for ((offset, value) in listOf(4 to 4, 313 to Int.MAX_VALUE, 313 to (size - 1), 414 + size to -2)) {
+            val damaged = ByteBuffer.wrap(bytes.copyOf()).putInt(offset, value).array()
+            assertFailsWith<IllegalArgumentException> { codec.decodeManifest(damaged) }
+        }
+    }
+
+    @Test
+    fun `고정 호가 마켓의 세 가지 매니페스트 형식은 바이트 단위로 보존한다`() {
         val hashes =
             listOf(
                 "208b148d3c349b32e74e450a607ade35cc9b9ea92dc0bc3f68012ecf7b323c94",
                 "bc58c9878bd88550ec40d1d0c57572bb28a6c6519e4da3e5a33090881fccfdb1",
                 "bdb695a4154ed360b94a0b145f3339a00fcf29b280669a61739bdf9fb61515f8",
-                "7a7965c7c3046a48ac06d5462ea5ce135dba9d2f1a2210c3ea30d02dafbe61ee",
             )
-        for (version in 1..4) {
+        for (version in 1..3) {
             val manifest = example(version)
             val bytes = codec.encodeManifest(manifest)
             assertEquals(version, ByteBuffer.wrap(bytes).getInt(4))
@@ -46,24 +78,31 @@ class TradingManifestCodecTest {
             assertEquals(hashes[version - 1], digest.toHexString())
             assertEquals(manifest, codec.decodeManifest(bytes))
         }
-        val mixed = codec.encodeManifest(example(4))
-        assertEquals(codec.encodeManifest(example(3)).size + 2 * Int.SIZE_BYTES, mixed.size)
-        val fields = ByteBuffer.wrap(mixed)
-        assertEquals(0, fields.getInt(313))
-        assertEquals(1, fields.getInt(414))
-        for (code in listOf(-1, 0, 2, Int.MAX_VALUE)) {
-            // 마지막 정책을 지운 v4도 고정 마켓의 정규 인코딩인 v3과 다르므로 거절한다.
-            fields.putInt(414, code)
-            assertFailsWith<IllegalArgumentException> { codec.decodeManifest(mixed) }
-        }
     }
 
     @Test
     fun `원화 정책을 포함한 3072바이트 경계를 코덱과 자금 및 매칭 역할이 똑같이 판정한다`() {
+        val rules = OrderRules.initial(krw, 8, listOf(PriceTickBand(1, 1)), 1, 1_000_000)
         val markets =
-            List(25) { index ->
+            List(24) { index ->
                 val base = "M" + index.toString().padStart(2, '0')
-                val market = MarketDefinition(MarketId("$base-KRW"), AssetId(base), krw, 0, 1, 1, 100, OrderPolicy.KRW_V1)
+                val market =
+                    MarketDefinition(
+                        MarketId("$base-KRW"),
+                        AssetId(base),
+                        krw,
+                        0,
+                        1,
+                        1,
+                        100,
+                        if (index ==
+                            0
+                        ) {
+                            rules
+                        } else {
+                            OrderRules.fixed(1)
+                        },
+                    )
                 TradingMarketContext(market, fees, index)
             }
         val declaration =
@@ -84,15 +123,15 @@ class TradingManifestCodecTest {
             return TradingRoleTopology(manifest, markets.map { TradingMarketAssignment(it.market.marketId, matching, 1) })
         }
 
-        // 248바이트 헤더, 25개 마켓 각 99바이트, 구성·자산 306바이트를 뺀 43바이트가 알고리즘 ID 한도다.
-        val exact = topology(43)
+        val boundary = BoundedTradingStateCodec.MAX_MANIFEST_BYTES - codec.encodeManifest(topology(1).fundsManifest).size + 1
+        val exact = topology(boundary)
         val bytes = codec.encodeManifest(exact.fundsManifest)
         assertEquals(BoundedTradingStateCodec.MAX_MANIFEST_BYTES, bytes.size)
         assertEquals(exact.fundsManifest, codec.decodeManifest(bytes))
         FundsDispatchConfiguration(exact, inputContractVersion = 2)
         MatchingIntakeConfiguration(exact, declaration, inputContractVersion = 2)
 
-        val excessive = topology(44)
+        val excessive = topology(boundary + 1)
         assertFailsWith<IllegalArgumentException> { codec.encodeManifest(excessive.fundsManifest) }
         assertFailsWith<IllegalArgumentException> { FundsDispatchConfiguration(excessive, inputContractVersion = 2) }
         assertFailsWith<IllegalArgumentException> { MatchingIntakeConfiguration(excessive, declaration, inputContractVersion = 2) }
@@ -107,7 +146,6 @@ class TradingManifestCodecTest {
                 krw,
                 0,
                 marketOrderProtectionBps = if (version >= 2) 100 else null,
-                orderPolicy = if (version >= 4) OrderPolicy.KRW_V1 else null,
             )
         val all = setOf(btc.marketId, pepe.marketId)
         return TradingClusterManifest(

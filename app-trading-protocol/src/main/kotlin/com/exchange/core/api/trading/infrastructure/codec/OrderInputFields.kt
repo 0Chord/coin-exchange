@@ -1,8 +1,8 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
-import com.exchange.core.market.OrderPolicy
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.trading.policy.PolicyCodec
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 
@@ -31,11 +31,13 @@ internal fun requireOrderInputFields(
     require(valid) { "order fields do not match its type and side" }
 }
 
-internal fun CodedInputStream.requirePolicyCode() {
-    OrderPolicy.fromCode(readNonNegativeCode())
+internal fun CodedInputStream.skipInitialRules() {
+    val length = readNonNegativeCode("initial order rules length", minimum = 1)
+    require(length <= PolicyCodec.MAX_INITIAL_RULE_BYTES)
+    skipRawBytes(length)
 }
 
-/** int32 파서가 상위 비트를 잘라 정상 정책이나 종료 사유로 읽기 전에 원본 길이까지 검사한다. */
+/** 원본 길이와 값의 범위를 확인해 int32 변환 과정에서 상위 비트가 잘리지 않도록 한다. */
 internal fun CodedInputStream.readNonNegativeCode(
     field: String = "numeric code",
     minimum: Long = 0L,

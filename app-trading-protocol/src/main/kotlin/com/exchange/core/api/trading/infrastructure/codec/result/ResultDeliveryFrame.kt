@@ -5,7 +5,6 @@ import com.exchange.core.api.trading.infrastructure.codec.DeliveryFields
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
 import com.exchange.core.api.trading.infrastructure.codec.readNonNegativeCode
-import com.exchange.core.api.trading.infrastructure.codec.requirePolicyCode
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.HEADER_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.INDEPENDENT_SEQUENCES_FLAG
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.LZ4_FLAG
@@ -14,6 +13,7 @@ import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeli
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MAX_MESSAGE_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.MAX_RESULT_EVENTS
 import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec.Companion.SCHEMA
+import com.exchange.core.api.trading.infrastructure.codec.skipInitialRules
 import com.exchange.core.trading.policy.PolicyCodec
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
@@ -182,11 +182,15 @@ internal class ResultDeliveryFrame(
                     }
 
                     JavaType.BYTE_STRING -> {
-                        require(inputContractVersion == 2 && field.name == "policy_context")
                         require(wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED)
-                        val size = input.readRawVarint32()
-                        require(size in 1..PolicyCodec.MAX_CONTEXT_BYTES)
-                        input.skipRawBytes(size)
+                        if (field.name == "initial_order_rules") {
+                            input.skipInitialRules()
+                        } else {
+                            require(inputContractVersion == 2 && field.name == "policy_context")
+                            val size = input.readRawVarint32()
+                            require(size in 1..PolicyCodec.MAX_CONTEXT_BYTES)
+                            input.skipRawBytes(size)
+                        }
                     }
 
                     JavaType.STRING -> {
@@ -215,10 +219,6 @@ internal class ResultDeliveryFrame(
 
                     JavaType.INT, JavaType.BOOLEAN -> {
                         require(wireType == WireFormat.WIRETYPE_VARINT)
-                        if (field.name == "order_policy_code") {
-                            input.requirePolicyCode()
-                            continue
-                        }
                         val value = input.readInt64()
                         if (field.javaType == JavaType.BOOLEAN) {
                             require(value == 0L || value == 1L)

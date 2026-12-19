@@ -1,6 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.persistence.feed
 
 import com.exchange.core.api.trading.application.model.feed.OrderQueryMarketActivation
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.result.MatchingResultStream
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import tools.jackson.databind.JsonNode
@@ -57,13 +58,14 @@ internal class FeedRegistration(
         if (subscription.settlementEnabled) sourceConfiguration["settlementEnabled"] = true
         val payload: ObjectNode = mapper.valueToTree(sourceConfiguration)
         for ((id, context) in subscription.contexts) {
-            require(context.stamp == null && context.market.rules == null && context.market.entryStep == context.market.quantityStep)
+            require(context.stamp == null && !context.market.rules.isPublished && context.market.entryStep == context.market.quantityStep)
             val source = payload.path("contexts").path(id) as ObjectNode
             source.remove("stamp")
             val market = source.path("market") as ObjectNode
             market.remove("entryStep")
             market.remove("rules")
-            if (context.market.orderPolicy == null) market.remove("orderPolicy")
+            val rules = context.market.rules
+            if (rules.isConfigured) market.put("initialOrderRules", PolicyCodec.encodeInitialRules(rules).toHexString())
         }
         return mapper.writeValueAsString(payload)
     }

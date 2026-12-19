@@ -24,7 +24,8 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.order.OrderAdmissionInput
@@ -43,6 +44,7 @@ import com.exchange.core.trading.protocol.result.MatchingResultStream
 import com.exchange.core.trading.request.TradingIdentifiers
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.google.protobuf.ByteString
 import com.google.protobuf.CodedOutputStream
 import com.google.protobuf.UnknownFieldSet
 import org.junit.jupiter.api.Test
@@ -54,7 +56,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 
-class KrwOrderPolicyCodecTest {
+class KrwOrderRulesCodecTest {
     private val market =
         MarketDefinition(
             MarketId("PEPE-KRW"),
@@ -62,7 +64,14 @@ class KrwOrderPolicyCodecTest {
             AssetId("KRW"),
             0,
             marketOrderProtectionBps = 100,
-            orderPolicy = OrderPolicy.KRW_V1,
+            rules =
+                OrderRules.initial(
+                    AssetId("KRW"),
+                    8,
+                    listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 10)),
+                    500_000_000_000L,
+                    100_000_000_000_000_000L,
+                ),
         )
     private val fees = admissionCommand().feePolicySnapshot
     private val context = TradingMarketContext(market, fees, 0)
@@ -73,65 +82,76 @@ class KrwOrderPolicyCodecTest {
     private val minimum = Amount(500_000_000_000)
 
     @Test
-    fun `두 전송 계약에서 정책 코드 누락과 잘못된 코드를 구별한다`() {
+    fun `최초 주문 규칙은 두 전송 형식 모두 원문으로 복원하고 누락된 조각과 중복 필드를 거절한다`() {
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 5))
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 300_000_000_000, 900_000_000_000)
+        val configured = context.copy(market = market.copy(rules = rules))
         for (version in 1..2) {
             val codec = SplitOrderDeliveryCodec(version)
-            val original = dispatch(1).copy(inputContractVersion = version)
+            val original = dispatch(1).copy(context = configured, inputContractVersion = version)
             val command = SplitOrderDeliveryCommand.Apply(original)
             assertEquals(command, codec.decode(codec.encode(1, command)).command)
             val wire = DispatchMapper(version).dispatch(original)
-            assertEquals(1, wire.context.orderPolicyCode)
-
-            fun frame(
-                code: Int?,
-                extra: UnknownFieldSet = UnknownFieldSet.getDefaultInstance(),
-            ): ByteArray {
-                val policy = wire.context.toBuilder()
-                if (code == null) policy.clearOrderPolicyCode() else policy.orderPolicyCode = code
-                policy.mergeUnknownFields(extra)
-                val altered = wire.toBuilder().setContext(policy)
+            val initial = wire.context.initialOrderRules
+            val duplicate =
+                UnknownFieldSet.Field
+                    .newBuilder()
+                    .addLengthDelimited(initial)
+                    .build()
+            val variants =
+                listOf(
+                    wire.context.toBuilder().setInitialOrderRules(ByteString.EMPTY),
+                    wire.context.toBuilder().setInitialOrderRules(initial.substring(1)),
+                    wire.context.toBuilder().setInitialOrderRules(initial.concat(initial)),
+                    wire.context.toBuilder().mergeUnknownFields(UnknownFieldSet.newBuilder().addField(12, duplicate).build()),
+                )
+            for (variant in variants) {
+                val altered = wire.toBuilder().setContext(variant)
                 val message =
                     SplitDeliveryCommand
                         .newBuilder()
                         .setCorrelationId(1)
                         .setApply(altered)
                         .build()
-                return OrderDeliveryFrame(version).frame(1, message)
+                val frame = OrderDeliveryFrame(version).frame(1, message)
+                assertFailsWith<AdmissionMessageException> { codec.decode(frame) }
             }
-
-            val fixed = original.copy(context = context.copy(market = market.copy(orderPolicy = null)))
-            assertEquals(SplitOrderDeliveryCommand.Apply(fixed), codec.decode(frame(null)).command)
-            for (invalid in listOf(-1, 0, 2, Int.MAX_VALUE)) {
-                assertFailsWith<AdmissionMessageException> { codec.decode(frame(invalid)) }
-            }
-
-            fun extraCode(code: Long): UnknownFieldSet {
-                val field =
-                    UnknownFieldSet.Field
-                        .newBuilder()
-                        .addVarint(code)
-                        .build()
-                return UnknownFieldSet.newBuilder().addField(10, field).build()
-            }
-
-            assertFailsWith<AdmissionMessageException> { codec.decode(frame(null, extraCode((1L shl 32) + 1))) }
-            assertFailsWith<AdmissionMessageException> { codec.decode(frame(1, extraCode(1))) }
         }
     }
 
     @Test
-    fun `원본 정책 코드 1의 비정규 varint를 주문과 결과 양쪽에서 거절한다`() {
-        val context = DispatchMapper(2).dispatch(dispatch(1)).context
-        val base = context.toBuilder().clearOrderPolicyCode().build()
-        // 필드 10의 값 1을 두 바이트로 늘리거나 2^64 + 1로 인코딩한 경우다.
-        for (suffix in listOf("508100", "5081808080808080808002")) {
-            val bytes = base.toByteArray() + suffix.hexToByteArray()
-            for (version in 1..2) {
-                assertFailsWith<IllegalArgumentException> {
-                    OrderDeliveryFrame(version).scanContractFields(bytes, 0, bytes.size, context.descriptorForType)
-                }
-                assertFailsWith<IllegalArgumentException> {
-                    ResultDeliveryFrame(version).scan(bytes, 0, bytes.size, context.descriptorForType)
+    fun `고정 호가와 최초 정책 전송에서 예약된 필드를 주문과 결과 양쪽 모두 거부한다`() {
+        val fixed = context.copy(market = market.copy(rules = OrderRules.fixed(market.priceTick)))
+        for (version in 1..2) {
+            val codec = SplitOrderDeliveryCodec(version)
+            for (settings in listOf(fixed, context)) {
+                val original = dispatch(1).copy(inputContractVersion = version, context = settings)
+                val command = SplitOrderDeliveryCommand.Apply(original)
+                assertEquals(command, codec.decode(codec.encode(1, command)).command)
+                val wire = DispatchMapper(version).dispatch(original)
+                val field =
+                    UnknownFieldSet.Field
+                        .newBuilder()
+                        .addVarint(1L)
+                        .build()
+                val unknown = UnknownFieldSet.newBuilder().addField(10, field).build()
+                val altered = wire.toBuilder().setContext(wire.context.toBuilder().mergeUnknownFields(unknown))
+                val message =
+                    SplitDeliveryCommand
+                        .newBuilder()
+                        .setCorrelationId(1)
+                        .setApply(altered)
+                        .build()
+                val frame = OrderDeliveryFrame(version).frame(1, message)
+                assertFailsWith<AdmissionMessageException> { codec.decode(frame) }
+                for (suffix in listOf("5001", "508100", "5081808080808080808002")) {
+                    val bytes = wire.context.toByteArray() + suffix.hexToByteArray()
+                    assertFailsWith<IllegalArgumentException> {
+                        OrderDeliveryFrame(version).scanContractFields(bytes, 0, bytes.size, wire.context.descriptorForType)
+                    }
+                    assertFailsWith<IllegalArgumentException> {
+                        ResultDeliveryFrame(version).scan(bytes, 0, bytes.size, wire.context.descriptorForType)
+                    }
                 }
             }
         }

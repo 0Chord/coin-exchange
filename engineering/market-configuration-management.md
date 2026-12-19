@@ -37,7 +37,11 @@ UTF-8 PostgreSQL에 기존 [V9 마이그레이션](../app-api/src/main/resources
 [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]
 ```
 
-[원화 마켓 등록 예시](examples/krw-markets.json)는 BTC-KRW와 PEPE-KRW에 `orderPolicy: "KRW_V1"`을 지정한다. 두 마켓 모두 원화 자릿수는 8이다. `priceTick`에는 해당 마켓에서 정확하게 정산할 수 있는 가장 작은 호가 간격을 넣는다. 주문할 때는 [단가에 따른 호가](krw-order-policy.md)를 적용한다. 이 파일은 새 환경에서 쓸 수 있는 전체 목록이다. 기존 환경에 마켓을 추가할 때는 현재 목록을 보존해야 한다. 자릿수가 다른 원화 잔고는 이 설정으로 변환할 수 없다.
+[원화 마켓 예시](examples/krw-markets.json)는 BTC-KRW와 PEPE-KRW의 `orderRules`를 등록한다. 두 마켓의 `quoteAssetScale`은 8이다. 가격과 금액은 모두 호가 자산의 최소 단위로 적는다. 예를 들어 5,000원은 `500000000000`이다. `market_configuration_release`는 원문을 보관한다.
+
+- `bands`에 `fromInclusive`와 `tick`을 정수로 넣는다. 가격 구간은 1개부터 32개까지 시작가 오름차순으로 등록한다. 시작가는 해당 호가의 배수이고, 다음 호가는 직전 호가의 배수여야 한다.
+- `minimumAmount`와 `maximumAmount`는 양끝을 포함한다. 두 한도와 `quoteAssetScale`, `priceTick`, `quantityStep`을 함께 적는다. `priceTick`은 수량 한 단위로 대금을 정확히 정산할 수 있는 첫 구간의 호가다. 주문은 [가격별 호가와 금액 한도](krw-order-policy.md)를 모두 만족해야 한다.
+- `orderRules`를 생략하면 고정 호가를 사용한다. 구간 호가는 호가표와 최소·최대 주문 금액, 자산 자릿수를 모두 지정한다. 마켓을 추가할 때는 기존 마켓의 단위, 한도, 호가표와 수수료를 보존한다.
 
 저장소에서 실행한다. `--document`에는 실제 JSON 파일의 절대 경로를 지정한다.
 
@@ -391,9 +395,21 @@ cd "$(git rev-parse --show-toplevel)"
 
 [http-347]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L347
 
-[http-373]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L373
-
 [http-412]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L412
+
+## 최초 기동 구성
+
+분리형 엔진을 처음 구성할 때는 등록에 사용한 PostgreSQL 연결 정보와 등록 결과의 `FUNDING_MARKET_CONFIG_VERSION`, `FUNDING_MARKET_CONFIG_SHA256`을 설정한다. 도구는 이 버전의 원문과 지문이 일치할 때만 파일을 쓴다. 아래 예시에서 `41 42`는 자금 계보를 나타내는 두 정수이고 `spot`은 알고리즘 ID다. 실제 실행 환경의 계보와 ID를 지정한다.
+
+```sh
+cd "$(git rev-parse --show-toplevel)"
+./gradlew :app-api:runDevelopmentMarketActivationPlan \
+  --args='--initial /absolute/config/markets-v1.bin 41 42 spot'
+```
+
+관리 WAS는 고정 호가를 포함한 모든 마켓의 최초 정책을 같은 등록 버전에서 읽는다. 등록본이 없거나 엔진의 실행 구성과 다르면 초기화를 멈춘다. 호가표를 식별자만으로 대체한 문서나 기록은 지원하지 않는다.
+
+마지막에 마켓 수와 자산 수 한도를 함께 지정할 수 있다. 같은 위치에 같은 내용으로 다시 실행해도 결과가 같다. 내용이 다르면 파일을 덮어쓰지 않는다. 자금과 매칭 노드에서 같은 구성을 사용한다. 이후 [정책 발행](trading-policy-admin.md)으로 호가표와 한도를 변경한다. 재기동하거나 Archive를 복원할 때는 기존 구성 파일을 사용한다.
 
 ## 분리 엔진에서 마켓 추가
 

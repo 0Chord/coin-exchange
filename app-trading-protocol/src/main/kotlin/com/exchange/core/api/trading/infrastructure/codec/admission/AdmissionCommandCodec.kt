@@ -17,11 +17,13 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.policy.PolicyCodec
+import com.google.protobuf.ByteString
 import java.time.Instant
 import com.exchange.core.api.trading.infrastructure.codec.generated.FeeTier as WireFeeTier
 import com.exchange.core.api.trading.infrastructure.codec.generated.OrderType as WireOrderType
@@ -36,7 +38,7 @@ class AdmissionCommandCodec {
     private var marketDefinitions: List<MarketDefinition> = emptyList()
 
     fun encode(command: AdmissionCommandPayload): ByteArray {
-        require(command.market.rules == null && command.market.entryStep == command.market.quantityStep) {
+        require(!command.market.rules.isPublished && command.market.entryStep == command.market.quantityStep) {
             "dynamic order rules require split input contract 2"
         }
         require(command.order.timeInForce != TimeInForce.FOK && command.order.timeInForce != TimeInForce.GTD) {
@@ -75,7 +77,9 @@ class AdmissionCommandCodec {
                     command.order.quantity?.let { quantity = it.value }
                     command.order.quoteBudget?.let { quoteBudget = it.value }
                     command.market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it }
-                    command.market.orderPolicy?.let { orderPolicyCode = it.code }
+                    if (command.market.rules.isConfigured) {
+                        initialOrderRules = ByteString.copyFrom(PolicyCodec.encodeInitialRules(command.market.rules))
+                    }
                 }.build()
         return AdmissionMessageFormat.encode(AdmissionMessageFormat.COMMAND, message)
     }
@@ -107,9 +111,9 @@ class AdmissionCommandCodec {
                 message.hasPriceTick() == message.hasQuantityStep(),
                 "가격·수량 단위는 함께 존재하거나 함께 생략해야 합니다",
             )
-            if (message.hasOrderPolicyCode()) {
-                AdmissionMessageFormat.verify(message.hasPriceTick(), "주문 정책에는 가격·수량 단위가 필요합니다")
-                reader.verifyCodeField(AdmissionCommand.ORDER_POLICY_CODE_FIELD_NUMBER, allowDuplicate = false)
+            if (message.hasInitialOrderRules()) {
+                require(message.hasPriceTick())
+                reader.verifyInitialRules(AdmissionCommand.INITIAL_ORDER_RULES_FIELD_NUMBER)
             }
             AdmissionMessageFormat.verify(message.occurredAtNano in 0..999_999_999, "나노초 범위가 잘못됐습니다")
             val legacyOrderFields = message.hasPrice() && message.hasQuantity() && !message.hasQuoteBudget()
@@ -153,51 +157,36 @@ class AdmissionCommandCodec {
         val baseAssetId = AdmissionMessageFormat.text(message.baseAssetId)
         val quoteAssetId = AdmissionMessageFormat.text(message.quoteAssetId)
         val scale = message.baseAssetScale
-        val priceTick = if (message.hasPriceTick()) message.priceTick else 1L
-        val quantityStep = if (message.hasQuantityStep()) message.quantityStep else legacyQuantitySteps.getOrNull(scale)
         val protectionBps = if (message.hasMarketOrderProtectionBps()) message.marketOrderProtectionBps else null
-        val orderPolicy = if (message.hasOrderPolicyCode()) OrderPolicy.fromCode(message.orderPolicyCode) else null
+        val priceTick = if (message.hasPriceTick()) message.priceTick else MarketDefinition.DEFAULT_PRICE_TICK
+        val quantityStep = if (message.hasQuantityStep()) message.quantityStep else MarketDefinition.defaultQuantityStep(scale)
+        val rules = if (message.hasInitialOrderRules()) PolicyCodec.decodeInitialRules(message.initialOrderRules.toByteArray()) else null
         val previous = marketDefinitions
         for (definition in previous) {
             if (definition.marketId.value == marketId && definition.baseAssetId.value == baseAssetId &&
                 definition.quoteAssetId.value == quoteAssetId && definition.baseAssetScale == scale &&
                 definition.priceTick == priceTick && definition.quantityStep == quantityStep &&
-                definition.marketOrderProtectionBps == protectionBps && definition.orderPolicy == orderPolicy
+                definition.marketOrderProtectionBps == protectionBps && definition.rules.takeUnless { it.isFixed } == rules
             ) {
                 return definition
             }
         }
         val definition =
-            if (message.hasPriceTick()) {
-                MarketDefinition(
-                    MarketId(marketId),
-                    AssetId(baseAssetId),
-                    AssetId(quoteAssetId),
-                    scale,
-                    priceTick = message.priceTick,
-                    quantityStep = message.quantityStep,
-                    marketOrderProtectionBps = protectionBps,
-                    orderPolicy = orderPolicy,
-                )
-            } else {
-                MarketDefinition(
-                    MarketId(marketId),
-                    AssetId(baseAssetId),
-                    AssetId(quoteAssetId),
-                    scale,
-                    marketOrderProtectionBps = protectionBps,
-                )
-            }
+            MarketDefinition(
+                MarketId(marketId),
+                AssetId(baseAssetId),
+                AssetId(quoteAssetId),
+                scale,
+                priceTick = priceTick,
+                quantityStep = quantityStep,
+                marketOrderProtectionBps = protectionBps,
+                rules = rules ?: OrderRules.fixed(priceTick),
+            )
         if (previous.size < MARKET_DEFINITION_CACHE_CAPACITY) marketDefinitions = previous + definition
         return definition
     }
 
     private companion object {
         const val MARKET_DEFINITION_CACHE_CAPACITY = 16
-        val legacyQuantitySteps =
-            LongArray(19).apply {
-                this[0] = 1L
-                for (index in 1 until size) this[index] = this[index - 1] * 10L
-            }
     }
 }

@@ -35,7 +35,7 @@ B의 최초 예약액 15,042.024원은 사용액 10,018.008원과 두 번의 서
 
 ## 2. 현재 구조에서 바꿔야 할 지점
 
-지금도 [기동할 때 지정한 PostgreSQL 설정과 해시를 대조한다](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketSettingsLoader.kt#L21-L40). 다만 [현재 테이블](../app-api/src/main/resources/db/migration/V9__create_market_configuration_release.sql#L1-L17)은 마켓 목록을 JSON 원문으로 보관한다. [원화 호가와 한도](../domain-market/src/main/kotlin/com/exchange/core/market/OrderPolicy.kt#L9-L40)는 코드에 있고 [등급](../domain-fee/src/main/kotlin/com/exchange/core/fee/FeeTier.kt#L4-L9)은 네 종류다. [등록 문서](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketConfigurationDocument.kt#L78-L116)가 마켓 하나에 수수료 조건 하나를 지정한다.
+[마켓 등록본](../app-api/src/main/resources/db/migration/V9__create_market_configuration_release.sql)은 호가표와 주문 한도를 포함한 JSON 원문을 보관한다. [기동 도구](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketSettingsLoader.kt)가 지정한 버전과 지문을 대조한다. [최초 정책을 만드는 과정](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/InitialTradingPolicyLoader.kt)에서는 등록한 규칙과 실행 구성이 일치해야 한다. 이후 변경은 운영자가 발행하고 자금 엔진이 적용한 순서를 따른다.
 
 [현재 구성 이력](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/topology/TradingClusterManifest.kt#L37-L44)은 버전이 올라갈 때 마켓 수가 늘어야 한다. [후속 구성 검사](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/topology/TradingClusterManifest.kt#L68-L95)는 기존 마켓, 순서와 자산 단위를 고정한다. [주문 전달 스트림](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/dispatch/FundsDispatchConfiguration.kt#L28-L40)도 마켓이 처음 등록된 버전을 쓴다. 이 버전으로 수수료 변경까지 표현하면 과거 전달 기록을 식별하는 기준이 흔들린다.
 

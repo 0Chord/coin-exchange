@@ -4,7 +4,7 @@ import com.exchange.core.api.marketdata.application.model.PublicMarket
 import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalog
 import com.exchange.core.api.marketdata.application.model.PublicMarketCatalogRead
-import com.exchange.core.api.marketdata.application.model.PublicOrderPolicy
+import com.exchange.core.api.marketdata.application.model.PublicOrderRules
 import com.exchange.core.api.marketdata.application.port.PublicMarketCatalogSource
 import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.market.CandleQueryResult
@@ -16,7 +16,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
 import com.exchange.core.market.PriceTickBand
 import com.exchange.core.marketdata.book.PublicOrderBookLevel
 import com.exchange.core.marketdata.candle.CandleInterval
@@ -44,8 +44,13 @@ import kotlin.test.assertTrue
 class RedisPublicMarketCatalogTest {
     @Test
     fun `공개 원화 정책은 Redis 왕복 후에도 정수 문자열을 유지하고 변조된 구간과 한도는 공개하지 않는다`() {
-        val definition = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), AssetId("KRW"), 0, orderPolicy = OrderPolicy.KRW_V1)
-        val policy = requireNotNull(PublicOrderPolicy.from(definition))
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 10), PriceTickBand(10_000, 100))
+        assertCatalogRoundTrip(OrderRules.initial(AssetId("KRW"), 8, bands, 500_000_000_000L, 100_000_000_000_000_000L))
+    }
+
+    private fun assertCatalogRoundTrip(rules: OrderRules) {
+        val definition = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), AssetId("KRW"), 0, rules = rules)
+        val policy = requireNotNull(PublicOrderRules.from(definition))
         val market = PublicMarket("PEPE-KRW", "PEPE", "KRW", 0, 8, "1", "1", false, policy)
         val catalog = PublicMarketCatalog("1", listOf(market))
         val lineage = ClusterLineage(41, 42)
@@ -61,8 +66,9 @@ class RedisPublicMarketCatalogTest {
                 val raw = redis.execInContainer("redis-cli", "GET", key).stdout.trim()
                 val changes =
                     listOf(
-                        raw.replace(",\"orderPolicy\":" + json.writeValueAsString(policy), ""),
-                        raw.replace("KRW_V1", "KRW_V2"),
+                        raw.replace(",\"orderRules\":" + json.writeValueAsString(policy), ""),
+                        raw.replace("\"publicHash\":", "\"omitted\":"),
+                        raw.replace("\"orderRules\":", "\"orderPolicy\":1,\"orderRules\":"),
                         raw.replace(json.writeValueAsString(policy), "null"),
                         raw.replace("\"500000000000\"", "\"500000000001\""),
                         raw.replace("\"100000000000000000\"", "100000000000000000"),
@@ -74,6 +80,7 @@ class RedisPublicMarketCatalogTest {
                     assertEquals(0, redis.execInContainer("redis-cli", "SET", key, changed).exitCode)
                     assertEquals(PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_INCONSISTENT), cache.catalog())
                     assertEquals(PublicMarketAccess.CATALOG_UNAVAILABLE, cache.marketAccess(market.marketId))
+                    publishEmptyMarket(cache, market.marketId, "1")
                     assertTrue(cache.publishCatalog(catalog))
                     assertEquals(PublicMarketCatalogRead.Ready(catalog), cache.catalog())
                 }

@@ -8,6 +8,7 @@ import com.exchange.core.api.marketdata.infrastructure.redis.RedisMarketDataCach
 import com.exchange.core.api.marketdata.infrastructure.redis.RedisMarketDataCacheWorker
 import com.exchange.core.api.trading.application.CandleQueryUseCaseImpl
 import com.exchange.core.api.trading.application.OrderQueryUseCaseImpl
+import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.aeron.PolicyExpansionFixture
 import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveRead
@@ -66,6 +67,7 @@ class PolicyFeedTransitionTest {
                     fixture.original.fundsLineage,
                     JsonMapper.builder().addModule(KotlinModule.Builder().build()).build(),
                 ).use { cache ->
+                    awaitEmptyCatalog(cache)
                     val projection = Projection(fixture, database, cache)
                     projection.verify(restarting = false)
                     assertEquals(0, redis.execInContainer("redis-cli", "FLUSHDB").exitCode)
@@ -73,6 +75,17 @@ class PolicyFeedTransitionTest {
                 }
             }
         }
+    }
+
+    private fun awaitEmptyCatalog(cache: RedisMarketDataCache) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val unavailable = PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_UNAVAILABLE)
+        var result = cache.catalog()
+        while (result == unavailable && System.nanoTime() < deadline) {
+            Thread.sleep(50)
+            result = cache.catalog()
+        }
+        assertEquals(PublicMarketCatalogRead.Unavailable(OrderQueryCode.QUERY_NOT_READY), result)
     }
 
     private class Projection(

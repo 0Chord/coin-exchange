@@ -35,8 +35,9 @@ message AdmissionCommand {
   optional int64 quantity_step = 23;
   optional int64 quote_budget = 24;
   optional int32 market_order_protection_bps = 25;
-  // 생략하면 고정 호가다. 명시한 코드는 등록된 양수만 허용한다.
-  optional int32 order_policy_code = 26;
+  reserved 26;
+  // 최초 등록본의 화폐 단위, 호가표, 주문 한도. 고정 호가면 생략한다.
+  optional bytes initial_order_rules = 27;
 }
 
 message AdmissionAccepted {

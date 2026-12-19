@@ -1,9 +1,6 @@
-import krwV1 from "../../engineering/examples/krw-v1.json";
-
 type PriceBand = { fromInclusive: bigint; tick: bigint };
 
-export type OrderPolicy = {
-  id: "KRW_V1" | "PUBLISHED";
+export type OrderRules = {
   minimumAmount: bigint;
   maximumAmount: bigint;
   priceBands: PriceBand[];
@@ -36,7 +33,7 @@ export type Market = {
   priceTick: string;
   quantityStep: string;
   marketOrderEnabled: boolean;
-  orderPolicy?: OrderPolicy;
+  orderRules?: OrderRules;
   rules?: MarketRules;
 };
 
@@ -77,26 +74,39 @@ function positiveLong(value: unknown): value is string {
   return typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= maxLong;
 }
 
-function orderPolicy(value: unknown, market: Market): OrderPolicy {
-  if (!object(value) || value.id !== "KRW_V1" || market.quoteAssetId !== "KRW" || market.quoteAssetScale !== 8 ||
-      value.minimumAmount !== krwV1.minimumAmount || value.maximumAmount !== krwV1.maximumAmount ||
-      !Array.isArray(value.priceBands) || value.priceBands.length === 0) {
-    throw new TypeError("주문 정책을 읽을 수 없습니다.");
-  }
+function parsePriceBands(bands: unknown, market: Market): PriceBand[] {
+  if (!Array.isArray(bands) || !bands.length || bands.length > 32) throw new TypeError("호가 구간이 필요합니다.");
   const unit = 10n ** BigInt(market.baseAssetScale);
   const step = BigInt(market.quantityStep);
-  const expected = krwV1.priceBands.filter((band) => BigInt(band.tick) * step % unit === 0n);
-  if (value.priceBands.length !== expected.length || market.priceTick !== expected[0]?.tick ||
-      BigInt(expected[0].fromInclusive) * step / unit > BigInt(value.maximumAmount)) {
-    throw new TypeError("호가 구간과 주문 단위가 일치하지 않습니다.");
-  }
-  const priceBands = value.priceBands.map((band: unknown, index: number) => {
-    if (!object(band) || band.fromInclusive !== expected[index].fromInclusive || band.tick !== expected[index].tick) {
-      throw new TypeError("호가 구간을 읽을 수 없습니다.");
+  const priceBands: PriceBand[] = [];
+  for (const band of bands) {
+    if (!object(band) || !positiveLong(band.tick) || !positiveLong(band.fromInclusive)) throw new TypeError("호가 구간이 필요합니다.");
+    const tick = BigInt(band.tick);
+    const fromInclusive = BigInt(band.fromInclusive);
+    const previous = priceBands.at(-1);
+    if (fromInclusive % tick || tick * step % unit ||
+        (previous ? previous.fromInclusive >= fromInclusive || tick % previous.tick !== 0n : market.priceTick !== band.tick)) {
+      throw new TypeError("호가표와 체결 단위가 일치하지 않습니다.");
     }
-    return { fromInclusive: BigInt(band.fromInclusive), tick: BigInt(band.tick) };
-  });
-  return { id: value.id, minimumAmount: BigInt(value.minimumAmount), maximumAmount: BigInt(value.maximumAmount), priceBands };
+    priceBands.push({ tick, fromInclusive });
+  }
+  return priceBands;
+}
+
+function orderRules(value: unknown, market: Market): OrderRules {
+  if (!object(value) || Object.keys(value).length !== 3 ||
+      !positiveLong(value.minimumAmount) || !positiveLong(value.maximumAmount)) {
+    throw new TypeError("주문 정책을 읽을 수 없습니다.");
+  }
+  const priceBands = parsePriceBands(value.priceBands, market);
+  const minimumAmount = BigInt(value.minimumAmount);
+  const maximumAmount = BigInt(value.maximumAmount);
+  const unit = 10n ** BigInt(market.baseAssetScale);
+  const step = BigInt(market.quantityStep);
+  if (minimumAmount > maximumAmount || priceBands[0].fromInclusive * step / unit > maximumAmount) {
+    throw new TypeError("주문 금액 한도를 읽을 수 없습니다.");
+  }
+  return { minimumAmount, maximumAmount, priceBands };
 }
 
 function publishedLimit(value: unknown): OrderLimit {
@@ -119,10 +129,9 @@ function publishedRules(value: unknown, market: Market): MarketRules {
   const { marketRevision, status, assetsEnabled, entryStep, limits, marketOrderProtectionBps: protection } = value;
   const step = BigInt(market.quantityStep);
   const unit = 10n ** BigInt(market.baseAssetScale);
-  if (market.orderPolicy || !positiveLong(marketRevision) || !positiveLong(entryStep) || BigInt(entryStep) % step !== 0n ||
+  if (market.orderRules || !positiveLong(marketRevision) || !positiveLong(entryStep) || BigInt(entryStep) % step !== 0n ||
       typeof status !== "string" || !["PREPARING", "OPEN", "CANCEL_ONLY", "RETIRED"].includes(status) ||
-      typeof assetsEnabled !== "boolean" || !Array.isArray(limits) || !limits.length ||
-      !Array.isArray(value.priceBands) || !value.priceBands.length) {
+      typeof assetsEnabled !== "boolean" || !Array.isArray(limits) || !limits.length) {
     throw new TypeError("신규 주문 조건을 확인할 수 없습니다.");
   }
   const parsed = limits.map(publishedLimit);
@@ -130,18 +139,7 @@ function publishedRules(value: unknown, market: Market): MarketRules {
       market.marketOrderEnabled !== parsed.some((l) => l.orderType === "MARKET") ||
       (market.marketOrderEnabled ? typeof protection !== "number" || !Number.isInteger(protection) || protection < 0 || protection > 9999
         : protection !== undefined)) throw new TypeError("시장가 조건이 일치하지 않습니다.");
-  const priceBands: PriceBand[] = [];
-  for (const band of value.priceBands) {
-    if (!object(band) || !positiveLong(band.tick) || !positiveLong(band.fromInclusive)) throw new TypeError("호가 구간이 필요합니다.");
-    const tick = BigInt(band.tick);
-    const fromInclusive = BigInt(band.fromInclusive);
-    const previous = priceBands.at(-1);
-    if (fromInclusive % tick || tick * step % unit ||
-        (previous ? previous.fromInclusive >= fromInclusive || tick % previous.tick !== 0n : market.priceTick !== band.tick)) {
-      throw new TypeError("호가표와 체결 단위가 일치하지 않습니다.");
-    }
-    priceBands.push({ tick, fromInclusive });
-  }
+  const priceBands = parsePriceBands(value.priceBands, market);
   const firstCost = priceBands[0].fromInclusive * BigInt(entryStep) / unit;
   if (parsed.some((limit) => firstCost > (limit.maximumAmount ?? maxLong))) throw new TypeError("주문 단위가 한도를 넘습니다.");
   return { marketRevision, status, assetsEnabled, entryStep, priceBands, limits: parsed,
@@ -157,7 +155,10 @@ function market(value: unknown): Market {
     throw new TypeError("마켓 설정을 읽을 수 없습니다.");
   }
   const result: Market = { marketId, baseAssetId, quoteAssetId, baseAssetScale, quoteAssetScale, priceTick, quantityStep, marketOrderEnabled };
-  if (value.orderPolicy !== undefined) result.orderPolicy = orderPolicy(value.orderPolicy, result);
+  if (Object.keys(value).some(key => !(Object.hasOwn(result, key) || key === "orderRules" || key === "rules"))) {
+    throw new TypeError("알 수 없는 마켓 설정입니다.");
+  }
+  if (value.orderRules !== undefined) result.orderRules = orderRules(value.orderRules, result);
   if (value.rules !== undefined) result.rules = publishedRules(value.rules, result);
   return result;
 }

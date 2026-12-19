@@ -14,7 +14,7 @@ import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDelive
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.MAX_MESSAGE_BYTES
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.SCHEMA
 import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec.Companion.VERSION_OFFSET
-import com.exchange.core.api.trading.infrastructure.codec.requirePolicyCode
+import com.exchange.core.api.trading.infrastructure.codec.skipInitialRules
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 import com.google.protobuf.Descriptors.Descriptor
@@ -146,15 +146,15 @@ internal class OrderDeliveryFrame(
                 if (type.name == "SplitDispatchBatch") {
                     require(++dispatchEntries <= MAX_BATCH_ENTRIES) { "dispatch batch exceeds entry limit" }
                 }
-                val policyCode = field.name == "order_policy_code"
-                if ((inputContractVersion == 2 || policyCode) && !field.isRepeated) fields.requireUnique(field)
+                val initialRules = field.name == "initial_order_rules"
+                if ((inputContractVersion == 2 || initialRules) && !field.isRepeated) fields.requireUnique(field)
                 val wireType = WireFormat.getTagWireType(tag)
-                if (inputContractVersion == 2 || policyCode) {
+                if (inputContractVersion == 2 || initialRules) {
                     require(wireType == field.liteType.wireType) { "wrong split field wire type" }
                 }
                 when {
-                    policyCode -> {
-                        input.requirePolicyCode()
+                    initialRules -> {
+                        input.skipInitialRules()
                     }
 
                     field.javaType == JavaType.MESSAGE && wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED -> {

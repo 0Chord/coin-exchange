@@ -101,7 +101,7 @@ class AdmissionResultCodec {
 
     private fun decodeRejected(reader: AdmissionMessageReader): AdmissionResultPayload.Rejected {
         val message = reader.parse(AdmissionRejected.parser())
-        reader.verifyCodeField(AdmissionRejected.REASON_FIELD_NUMBER, allowDuplicate = true)
+        reader.verifyCodeField(AdmissionRejected.REASON_FIELD_NUMBER)
         AdmissionMessageFormat.verify(
             message.hasReason() && message.hasRequestId() && message.hasUserId() && message.hasMarketId() && message.hasOrderId(),
             "거절 응답의 필수 필드가 누락됐습니다",

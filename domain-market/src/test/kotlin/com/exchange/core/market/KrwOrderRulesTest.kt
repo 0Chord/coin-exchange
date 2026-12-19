@@ -12,47 +12,54 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class KrwOrderPolicyTest {
-    private val policy = OrderPolicy.KRW_V1
+class KrwOrderRulesTest {
     private val krw = AssetId("KRW")
-    private val btc = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), krw, 8, 100_000_000, 1, 500, policy)
-    private val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), krw, 0, 1, 1, 500, policy)
     private val min = 500_000_000_000L
     private val max = 100_000_000_000_000_000L
+    private val table =
+        listOf(
+            "0.00000001" to "0.00000001",
+            "0.00001" to "0.0000001",
+            "0.0001" to "0.000001",
+            "0.001" to "0.00001",
+            "0.01" to "0.0001",
+            "0.1" to "0.001",
+            "1" to "0.01",
+            "10" to "0.1",
+            "100" to "1",
+            "1000" to "1",
+            "5000" to "5",
+            "10000" to "10",
+            "50000" to "50",
+            "100000" to "100",
+            "500000" to "500",
+            "1000000" to "1000",
+            "2000000" to "1000",
+        )
+    private val policy =
+        OrderRules.initial(
+            krw,
+            8,
+            table.distinctBy { it.second }.map { (from, tick) -> PriceTickBand(atoms(from), atoms(tick)) },
+            min,
+            max,
+        )
+    private val btc = MarketDefinition(MarketId("BTC-KRW"), AssetId("BTC"), krw, 8, 100_000_000, 1, 500, policy)
+    private val pepe = MarketDefinition(MarketId("PEPE-KRW"), AssetId("PEPE"), krw, 0, 1, 1, 500, policy)
 
     @Test
     fun `발행 초기값에는 체결 정밀도로 걸러내기 전의 불변 전체 구간을 보존한다`() {
-        val full = policy.rawBands()
+        val full = policy.bands
         assertEquals(pepe.priceBands(), full)
         assertEquals(btc.priceBands(), full.drop(8))
         assertFailsWith<UnsupportedOperationException> { (full as MutableList).clear() }
-        val restored = btc.copy(orderPolicy = null, rules = OrderRules(full, min, max))
+        val restored = btc.copy(rules = OrderRules(full, min, max))
         assertEquals(btc.priceBands(), restored.priceBands())
-        assertEquals(full, restored.rules?.bands)
+        assertEquals(full, restored.rules.bands)
     }
 
     @Test
     fun `모든 원화 호가 경계에서는 새 가격 구간이 적용되고 바로 아래는 직전 간격이다`() {
-        val table =
-            listOf(
-                "0.00000001" to "0.00000001",
-                "0.00001" to "0.0000001",
-                "0.0001" to "0.000001",
-                "0.001" to "0.00001",
-                "0.01" to "0.0001",
-                "0.1" to "0.001",
-                "1" to "0.01",
-                "10" to "0.1",
-                "100" to "1",
-                "1000" to "1",
-                "5000" to "5",
-                "10000" to "10",
-                "50000" to "50",
-                "100000" to "100",
-                "500000" to "500",
-                "1000000" to "1000",
-                "2000000" to "1000",
-            )
         var previous = 1L
         for ((from, step) in table) {
             val lower = atoms(from)
@@ -82,7 +89,7 @@ class KrwOrderPolicyTest {
             market.requireOrderUnits(Price(atoms("5005")), Quantity(1))
             assertFailsWith<UnsupportedOperationException> { (market.priceBands() as MutableList).clear() }
         }
-        val fixed = btc.copy(orderPolicy = null)
+        val fixed = btc.copy(rules = OrderRules.fixed(btc.priceTick))
         assertTrue(fixed.priceBands().isEmpty())
         fixed.requireInitialLimit(Price(atoms("5001")), Quantity(1))
         fixed.requireInitialBudget(Amount(1))
@@ -157,10 +164,7 @@ class KrwOrderPolicyTest {
     }
 
     @Test
-    fun `정책 코드와 원화 자릿수 및 최저 호가가 어긋나면 설정을 거부한다`() {
-        assertEquals(policy, OrderPolicy.fromCode(1))
-        assertFailsWith<IllegalArgumentException> { OrderPolicy.fromCode(0) }
-        assertFailsWith<IllegalArgumentException> { OrderPolicy.fromCode(2) }
+    fun `호가 자산과 자릿수 또는 최저 호가가 어긋나면 설정을 거부한다`() {
         assertFailsWith<IllegalArgumentException> { btc.copy(quoteAssetId = AssetId("USDT")) }
         assertFailsWith<IllegalArgumentException> { pepe.copy(priceTick = 10) }
         assertFailsWith<IllegalArgumentException> { btc.copy(baseAssetScale = 18) }
@@ -187,7 +191,7 @@ class KrwOrderPolicyTest {
             override val market = definition
             override val quoteAssetScale = scale
         }
-        val fixed = pepe.copy(orderPolicy = null)
+        val fixed = pepe.copy(rules = OrderRules.fixed(pepe.priceTick))
         val policyMarket = listed(btc, 8)
         MarketCatalog(listOf(listed(fixed, null)))
         MarketCatalog(listOf(listed(fixed, 8), policyMarket))

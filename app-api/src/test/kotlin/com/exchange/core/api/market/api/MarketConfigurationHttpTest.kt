@@ -3,7 +3,6 @@ package com.exchange.core.api.market.api
 import com.exchange.core.api.market.fixture.MarketFixtures
 import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.MarketConfigurationDatabase
-import com.exchange.core.market.OrderPolicy
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -45,7 +44,7 @@ class MarketConfigurationHttpTest {
 
     @Test
     fun `원화 주문 정책은 관리 HTTP와 DB 원문 및 노드 설정에서 유지되고 같은 버전에서 제거할 수 없다`() {
-        val markets = mapper.readTree(MarketFixtures.krwDocument)
+        val markets = mapper.readTree(MarketFixtures.krwRulesDocument)
         val request = """{"markets":$markets}"""
         val created = server.put("5900", request)
         assertEquals(200, created.statusCode(), created.body())
@@ -55,15 +54,43 @@ class MarketConfigurationHttpTest {
         val settings = MarketSettingsLoader.load(database.environment(5900, document))
         assertEquals(json(created).path("sha256").asString(), settings.contentSha256)
         assertEquals(listOf("BTC-KRW", "PEPE-KRW"), settings.all().map { it.market.marketId.value })
-        assertTrue(settings.all().all { it.market.orderPolicy == OrderPolicy.KRW_V1 && it.quoteAssetScale == 8 })
+        for (context in settings.all()) {
+            val rules = context.market.rules
+            assertTrue(rules.isConfigured)
+            assertEquals(15, rules.bands.size)
+            assertEquals(500_000_000_000L, rules.minimumAmount)
+            assertEquals(100_000_000_000_000_000L, rules.maximumAmount)
+            assertEquals(8, context.quoteAssetScale)
+        }
         assertEquals(200, server.put("5900", request).statusCode())
-        assertEquals(409, server.put("5900", request.replace("\"orderPolicy\":\"KRW_V1\",", "")).statusCode())
+        val changed = request.replace("\"minimumAmount\":500000000000", "\"minimumAmount\":700000000000")
+        assertEquals(409, server.put("5900", changed).statusCode())
         assertEquals(detail, json(server.get("/5900")))
-
-        assertInvalidRequest(5901, request.replace("\"KRW_V1\"", "null").toByteArray())
-        assertInvalidRequest(5902, request.replace("\"KRW_V1\"", "1").toByteArray())
-        assertInvalidRequest(5903, request.replace("KRW_V1", "KRW_V2").toByteArray(), expectedStage = "document")
+        assertEquals(200, server.put("5905", changed).statusCode())
+        val next = json(server.get("/5905")).path("document").asString()
+        val updated = MarketSettingsLoader.load(database.environment(5905, next))
+        assertTrue(updated.all().all { it.market.rules.minimumAmount == 700_000_000_000L })
         assertInvalidRequest(5904, request.replace("\"quoteAssetScale\":8,", "").toByteArray(), expectedStage = "document")
+        assertInvalidRequest(
+            5906,
+            request.replace("\"orderRules\":", "\"orderPolicy\":1,\"orderRules\":").toByteArray(),
+        )
+        assertInvalidRequest(
+            5907,
+            request.replace("\"tick\":10,", "\"tick\":13,").replace("\"tick\":10}", "\"tick\":13}").toByteArray(),
+            "document",
+        )
+    }
+
+    @Test
+    fun `호가표 대신 식별자를 보내거나 한도와 구간을 빠뜨린 요청은 등록하지 않는다`() {
+        val markets = mapper.readTree(MarketFixtures.krwRulesDocument)
+        val rules = markets.path(0).path("orderRules")
+        val request = """{"markets":$markets}"""
+        assertInvalidRequest(5901, request.replace("\"orderRules\":", "\"orderPolicy\":").toByteArray())
+        assertInvalidRequest(5902, request.replace("\"minimumAmount\":500000000000,", "").toByteArray())
+        assertInvalidRequest(5903, request.replaceFirst(rules.path("bands").toString(), "[]").toByteArray())
+        assertInvalidRequest(5908, request.replaceFirst(rules.toString(), "1").toByteArray())
     }
 
     @Test

@@ -12,7 +12,7 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
 
 object MarketFixtures {
-    val krwDocument: String by lazy { requireNotNull(javaClass.getResource("/krw-markets.json")).readText() }
+    val krwRulesDocument: String by lazy { requireNotNull(javaClass.getResource("/krw-markets.json")).readText() }
 
     const val BTC_DOCUMENT =
         """[{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,""" +

@@ -20,7 +20,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.market.MarketDefinition
-import com.exchange.core.market.OrderPolicy
+import com.exchange.core.market.OrderRules
 import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
@@ -158,7 +158,7 @@ internal class OrderReservationMapper(
             require(bytes.size in 1..PolicyCodec.MAX_CONTEXT_BYTES)
             return SplitMarketContext.newBuilder().setPolicyContext(ByteString.copyFrom(bytes)).build()
         }
-        require(market.rules == null && market.entryStep == market.quantityStep && value.feePolicySnapshot.feeTier in FeeTier.entries)
+        require(!market.rules.isPublished && market.entryStep == market.quantityStep && value.feePolicySnapshot.feeTier in FeeTier.entries)
         return SplitMarketContext
             .newBuilder()
             .setMarketId(OrderWireChecks.text(market.marketId.value))
@@ -171,7 +171,9 @@ internal class OrderReservationMapper(
             .setOrdinal(value.ordinal)
             .apply {
                 market.marketOrderProtectionBps?.let { marketOrderProtectionBps = it }
-                market.orderPolicy?.let { orderPolicyCode = it.code }
+                if (market.rules.isConfigured) {
+                    initialOrderRules = ByteString.copyFrom(PolicyCodec.encodeInitialRules(market.rules))
+                }
             }.build()
     }
 
@@ -197,7 +199,11 @@ internal class OrderReservationMapper(
                 wire.priceTick,
                 wire.quantityStep,
                 if (wire.hasMarketOrderProtectionBps()) wire.marketOrderProtectionBps else null,
-                if (wire.hasOrderPolicyCode()) OrderPolicy.fromCode(wire.orderPolicyCode) else null,
+                if (wire.hasInitialOrderRules()) {
+                    PolicyCodec.decodeInitialRules(wire.initialOrderRules.toByteArray())
+                } else {
+                    OrderRules.fixed(wire.priceTick)
+                },
             ),
             fee(wire.feePolicy),
             wire.ordinal,

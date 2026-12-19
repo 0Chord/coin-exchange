@@ -31,11 +31,13 @@ class MarketCatalog<T : ListedMarket>(
                 val previous = putIfAbsent(asset, scale)
                 require(previous == null || previous == scale) { "자산별 소수 자릿수가 다릅니다" }
             }
-            val policiesByQuote = markets.mapNotNull { it.market.orderPolicy }.distinct().groupBy { it.quoteAssetId }
+            val requiredQuotes = markets.mapNotNull { it.market.rules.initial }.associateBy { it.assetId }
             for (listing in markets) {
-                policiesByQuote[listing.market.quoteAssetId]?.forEach { it.requireQuoteScale(listing.quoteAssetScale) }
-                declare(listing.market.baseAssetId, listing.market.baseAssetScale)
-                listing.quoteAssetScale?.let { declare(listing.market.quoteAssetId, it) }
+                val market = listing.market
+                val unit = market.rules.initial ?: requiredQuotes[market.quoteAssetId]
+                if (unit != null) require(listing.quoteAssetScale == unit.scale) { "호가 자산과 주문 규칙의 소수 자릿수가 다릅니다" }
+                declare(market.baseAssetId, market.baseAssetScale)
+                listing.quoteAssetScale?.let { declare(market.quoteAssetId, it) }
             }
         }
 

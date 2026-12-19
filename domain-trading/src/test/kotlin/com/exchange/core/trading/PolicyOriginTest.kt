@@ -151,6 +151,21 @@ class PolicyOriginTest {
     }
 
     @Test
+    fun `최초 정책은 256바이트 자산 ID와 32개 구간까지 복원하며 한도 밖의 ID는 기록하지 않는다`() {
+        val quote = String(Character.toChars(0x10000)).repeat(64)
+        val bands = (1L..32L).map { PriceTickBand(it, 1) }
+        val rules = OrderRules.initial(AssetId(quote), 8, bands, 1, Long.MAX_VALUE)
+        val bytes = PolicyCodec.encodeInitialRules(rules)
+        assertEquals(800, bytes.size)
+        assertEquals(PolicyCodec.MAX_INITIAL_RULE_BYTES, bytes.size)
+        assertEquals(PolicyCodec.initialRuleSize(rules), bytes.size)
+        assertEquals(rules, PolicyCodec.decodeInitialRules(bytes))
+        val oversized = OrderRules.initial(AssetId(quote + "a"), 8, bands.take(1), 1, 100)
+        assertFailsWith<IllegalArgumentException> { PolicyCodec.encodeInitialRules(oversized) }
+        assertFailsWith<IllegalArgumentException> { PolicyCodec.decodeInitialRules(bytes + 0.toByte()) }
+    }
+
+    @Test
     fun `전달 용량은 다른 호가표와 회원 등급에서도 실제 정책 인코딩 크기와 같다`() {
         for (bands in listOf(1, 32)) {
             for (limits in listOf(true, false)) {
