@@ -184,6 +184,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -339,7 +340,7 @@ class SplitFundsTradingHttpTest {
                     "--exchange.order-query.consumer-id=public-must-not-consume",
                     "--TRADING_GATEWAY_RUN_ROOT=${directory.resolve("public-market-a")}",
                     "--TRADING_GATEWAY_INGRESS_ENDPOINTS=${harness.fundsSettings.fundsIngressEndpoints}",
-                    "--TRADING_GATEWAY_EGRESS_ENDPOINT=127.0.0.1:${harness.basePort + 34}",
+                    "--TRADING_GATEWAY_EGRESS_ENDPOINT=${harness.nextGatewayEndpoint()}",
                 )
         try {
             harness.database.whileStopped {
@@ -3247,7 +3248,7 @@ class SplitFundsTradingHttpTest {
                 file
             }
         val args =
-            wasArguments(harness, gatewayRoot = "balance-gateway-$run", egressOffset = 32 + run) +
+            wasArguments(harness, gatewayRoot = "balance-gateway-$run") +
                 arrayOf(
                     "--exchange.order-query.source=archive",
                     "--exchange.order-query.consumer-id=balance-test",
@@ -4993,7 +4994,7 @@ class SplitFundsTradingHttpTest {
             val original = checkNotNull(lostReceipt.get()) { "자금 엔진의 성공 응답이 유실돼야 한다" }
             val originalOrderId = checkNotNull(original.orderId).value
             // 새 클라이언트 세션이 이전 WAS의 Aeron 응답 채널을 재사용하지 않도록 분리한다.
-            val restartedArguments = wasArguments(harness, queryEnabled = true, gatewayRoot = "gateway-restart", egressOffset = 33)
+            val restartedArguments = wasArguments(harness, queryEnabled = true, gatewayRoot = "gateway-restart")
             OrderRecoveryWas.start(restartedArguments, directory.resolve("restarted-was.log")).use { was ->
                 assertTrue(was.pid != initialPid, "새 JVM에서 같은 요청을 다시 보내야 한다")
                 HttpClient.newHttpClient().use { http ->
@@ -5078,7 +5079,7 @@ class SplitFundsTradingHttpTest {
                 AeronGatewaySettings(
                     runRoot = directory.resolve("gateway"),
                     ingressEndpoints = harness.fundsSettings.fundsIngressEndpoints,
-                    egressEndpoint = "127.0.0.1:${harness.basePort + 32}",
+                    egressEndpoint = harness.nextGatewayEndpoint(),
                     resultTimeoutMs = 1_500,
                 )
             val application = SpringApplicationBuilder(ExchangeCoreApplication::class.java)
@@ -5100,7 +5101,7 @@ class SplitFundsTradingHttpTest {
                         }
                 }
             })
-            application.run(*wasArguments(harness, queryEnabled = true)).use { context ->
+            application.run(*wasArguments(harness, queryEnabled = true, egressEndpoint = settings.egressEndpoint)).use { context ->
                 val url = wasUrl(context)
                 val path = "/markets/BTC-USDT/orders"
                 val request = orderBody("buyer", "BUY", 1)
@@ -5834,6 +5835,7 @@ class SplitFundsTradingHttpTest {
         withTradingNodes("query-test", persistSettlements = true) { harness ->
             val gate = CallbackGate()
             val jdbc = harness.database.jdbc()
+            val firstEgress: String
 
             fun storedSequences() =
                 jdbc.queryForList("select sequence from order_query.funds_ledger_batch order by sequence", Long::class.java)
@@ -5847,7 +5849,8 @@ class SplitFundsTradingHttpTest {
                             return committed
                         }
                     }
-                }).use {
+                }).use { context ->
+                    firstEgress = context.environment.getRequiredProperty("TRADING_GATEWAY_EGRESS_ENDPOINT")
                     assertTrue(gate.reached.await(10, TimeUnit.SECONDS), "두 지급 기록이 커밋된 뒤 ACK 전에서 멈춰야 한다")
                     assertEquals(listOf(1L, 2L), storedSequences())
                     OrderQuerySourceClient(harness.fundsEndpoint, 10_000).use { funds ->
@@ -5863,6 +5866,7 @@ class SplitFundsTradingHttpTest {
             assertEquals(1, jdbc.update("delete from order_query.funds_ledger_batch where sequence = 1"))
             assertEquals(listOf(2L), storedSequences())
             queryWas(harness, gatewayRoot = "ledger-ack-gap").use { context ->
+                assertNotEquals(firstEgress, context.environment.getRequiredProperty("TRADING_GATEWAY_EGRESS_ENDPOINT"))
                 val blocked = awaitRecoveryVerdict(context, OrderQueryRecoveryStatus.BLOCKED)
                 assertEquals(OrderQueryRecoveryFailure.LEDGER_INCOMPLETE, blocked.reason)
                 assertEquals(listOf(2L), storedSequences())
@@ -6710,7 +6714,7 @@ class SplitFundsTradingHttpTest {
                         val accepted = submitSeller(http, firstUrl)
                         val orderId = json.readTree(accepted.body()).path("orderId").asString()
                         assertTrue(pause.reached.await(10, TimeUnit.SECONDS), "WAS A는 소스 head 1을 확인한 뒤 DB cursor 0을 보유해야 한다")
-                        queryWas(harness, gatewayRoot = "gateway-b", egressOffset = 33).use { second ->
+                        queryWas(harness, gatewayRoot = "gateway-b").use { second ->
                             val secondUrl = wasUrl(second)
                             awaitQuery(harness, http, secondUrl, orderId, "RESTING", 0, 3, 0)
                             await("WAS B가 저장한 원본 1의 확정 ACK") {
@@ -7058,7 +7062,7 @@ class SplitFundsTradingHttpTest {
         return commands
     }
 
-    private data class TradingHarness(
+    private class TradingHarness(
         val database: OrderQueryTestDatabase,
         val basePort: Int,
         val fundsSettings: SplitTradingNodeSettings,
@@ -7077,6 +7081,18 @@ class SplitFundsTradingHttpTest {
             fundsSettings.configuration.topology.fundsManifest.markets
                 .single()
                 .market.marketId.value
+
+        private val gatewayOffsets = GATEWAY_OFFSETS.iterator()
+
+        /** 직전에 종료한 WAS의 Aeron 응답 채널을 새 세션이 재사용하지 않도록 한다. */
+        fun nextGatewayEndpoint(): String {
+            check(gatewayOffsets.hasNext()) { "이 시험에서 확인한 WAS 응답 포트를 모두 사용했습니다" }
+            return "127.0.0.1:${basePort + gatewayOffsets.nextInt()}"
+        }
+
+        companion object {
+            val GATEWAY_OFFSETS = 32..47
+        }
     }
 
     private fun withTradingNodes(
@@ -7094,7 +7110,7 @@ class SplitFundsTradingHttpTest {
         decorateFunds: (ClusteredService) -> ClusteredService = { it },
         verify: (TradingHarness) -> Unit,
     ) {
-        val basePort = testSettings.availablePorts()
+        val basePort = testSettings.availablePorts(gatewayOffsets = TradingHarness.GATEWAY_OFFSETS)
         val feeRates = MakerTakerFeeRates(makerFeeRate = feeRate, takerFeeRate = takerFeeRate)
         val manifest = testSettings.manifest(feeRates, maxFundingAccounts, market)
         val manifestFile = directory.resolve("manifest.bin").also { Files.write(it, BoundedTradingStateCodec().encodeManifest(manifest)) }
@@ -7207,7 +7223,6 @@ class SplitFundsTradingHttpTest {
     private fun queryWas(
         harness: TradingHarness,
         gatewayRoot: String = "gateway",
-        egressOffset: Int = 32,
         requireRecoveryReady: Boolean = false,
         decorate: (OrderQueryFeedStore) -> OrderQueryFeedStore = { it },
     ): ConfigurableApplicationContext =
@@ -7225,7 +7240,7 @@ class SplitFundsTradingHttpTest {
                 }
             })
             .run(
-                *wasArguments(harness, true, gatewayRoot, egressOffset, requireRecoveryReady),
+                *wasArguments(harness, true, gatewayRoot, requireRecoveryReady = requireRecoveryReady),
                 "--logging.level.${OrderQueryFeedWorker::class.java.name}=WARN",
             )
 
@@ -7457,7 +7472,7 @@ class SplitFundsTradingHttpTest {
         harness: TradingHarness,
         queryEnabled: Boolean = false,
         gatewayRoot: String = "gateway",
-        egressOffset: Int = 32,
+        egressEndpoint: String = harness.nextGatewayEndpoint(),
         requireRecoveryReady: Boolean = false,
     ): Array<String> {
         val properties =
@@ -7466,7 +7481,7 @@ class SplitFundsTradingHttpTest {
                     "exchange.order-query.supported-markets" to harness.marketId,
                     "TRADING_GATEWAY_RUN_ROOT" to directory.resolve(gatewayRoot).toString(),
                     "TRADING_GATEWAY_INGRESS_ENDPOINTS" to harness.fundsSettings.fundsIngressEndpoints,
-                    "TRADING_GATEWAY_EGRESS_ENDPOINT" to "127.0.0.1:${harness.basePort + egressOffset}",
+                    "TRADING_GATEWAY_EGRESS_ENDPOINT" to egressEndpoint,
                 ) +
                 if (queryEnabled) {
                     mapOf(

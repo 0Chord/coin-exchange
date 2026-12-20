@@ -101,13 +101,16 @@ internal class SplitTradingHttpTestSettings(
                     .orEmpty(),
         )
 
-    fun availablePorts(extraOffsets: List<Int> = emptyList()): Int {
+    fun availablePorts(
+        extraOffsets: List<Int> = emptyList(),
+        gatewayOffsets: IntRange = 32..33,
+    ): Int {
         repeat(100) {
             // 노드 기동 뒤에 바인딩하는 WAS의 고정 포트를 OS 임시 UDP 응답 포트와 분리한다.
             val base = ThreadLocalRandom.current().nextInt(16_000, 30_000)
             val sockets = mutableListOf<DatagramSocket>()
             try {
-                for (offset in (0..8) + (16..24) + (32..33) + extraOffsets) sockets.add(DatagramSocket(base + offset))
+                for (offset in (0..8) + (16..24) + gatewayOffsets + extraOffsets) sockets.add(DatagramSocket(base + offset))
                 return base
             } catch (_: BindException) {
             } finally {
