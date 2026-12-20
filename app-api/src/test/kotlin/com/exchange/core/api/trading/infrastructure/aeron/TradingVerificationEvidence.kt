@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.matching.engine.RestingOrderSnapshot
@@ -14,7 +15,7 @@ import com.exchange.core.trading.runtime.TradingState
 
 private val verificationTradingStateField = DevelopmentFundingAdapter::class.java.getDeclaredField("state").apply { isAccessible = true }
 
-private fun verificationTradingState(service: DevelopmentFundingAdapter): TradingState =
+internal fun verificationTradingState(service: DevelopmentFundingAdapter): TradingState =
     verificationTradingStateField.get(service) as TradingState
 
 internal fun isVerificationTradingBlocked(service: DevelopmentFundingAdapter): Boolean = verificationTradingState(service).isBlocked

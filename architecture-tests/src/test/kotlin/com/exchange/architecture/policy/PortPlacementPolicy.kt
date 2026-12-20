@@ -16,7 +16,7 @@ data class PortLocations(
         mapOf(
             "Persistent" to PublisherLocation("matching-ports", "matching-persistence"),
             "NoOp" to PublisherLocation("matching-ports", "matching-publish"),
-            "Kafka" to PublisherLocation("trading-ports", "trading-kafka"),
+            "Kafka" to PublisherLocation("ledger-stream-ports", "trading-kafka"),
         ),
 )
 

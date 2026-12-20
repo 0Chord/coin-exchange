@@ -7,6 +7,7 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.book.BookOrder
 import com.exchange.core.matching.book.OrderBook
 import com.exchange.core.matching.book.PriceLevel
@@ -20,7 +21,6 @@ import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals

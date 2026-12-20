@@ -1,11 +1,23 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
-import com.exchange.core.api.trading.application.port.PreencodedLedgerPublicationFrame
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFactory
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaPreencodedLedgerRecord
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.model.PreencodedLedgerPublicationFrame
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaLedgerProducerFactory
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaPreencodedLedgerRecord
+import com.exchange.core.api.trading.infrastructure.aeron.archive.AeronSplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.archive.ArchiveReplayReuseMetrics
+import com.exchange.core.api.trading.infrastructure.aeron.archive.ArchiveReplayStage
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveMember
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveRead
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveLedgerPublicationSource
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.PreencodedArchiveLedger
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
 import com.exchange.core.common.AssetId
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransactionType
@@ -59,7 +71,7 @@ fun main() {
     val bootstrapServers = environment.getValue("KAFKA_BENCH_BOOTSTRAP_SERVERS")
     val control = Path.of(environment["FUNDING_CONTROL_DIRECTORY"] ?: "/control")
     val topics = LedgerBenchmarkTopics(environment["KAFKA_BENCH_GROUPED_LEDGER_VALUES"]?.toBooleanStrict() ?: false)
-    val settings = splitTradingSettings(environment)
+    val settings = SplitClusterSettings(environment).node()
     require(settings.role == TradingServiceRole.FUNDS)
     val transport = settings.transport
     val lineage = settings.configuration.fundsLineage
@@ -147,19 +159,25 @@ fun main() {
             bootstrapServers = bootstrapServers,
             ledgerTopic = topics.ledger,
             positionTopic = topics.position,
-            configuration = settings.configuration,
-            openSource = {
-                val archive =
-                    AeronSplitArchiveSource(
-                        listOf(source),
-                        settings.clusterId,
-                        settings.configuration.resultTopologySha256,
-                        targetReplayBytes = replayPageKiB * 1024L,
-                        replayReuse = replayReuse,
-                        recordReplayStage = replayMetrics.stageTiming?.let { it::record },
-                    )
-                BenchmarkLedgerArchive(archive, replayMetrics, if (replayLookahead) followerRing?.let { it::isUsable } else null)
-            },
+            source =
+                ArchiveLedgerPublicationSource(
+                    configuration = settings.configuration,
+                    openSource = {
+                        val archive =
+                            AeronSplitArchiveSource(
+                                listOf(source),
+                                settings.clusterId,
+                                settings.configuration.resultTopologySha256,
+                                targetReplayBytes = replayPageKiB * 1024L,
+                                replayReuse = replayReuse,
+                                recordReplayStage = replayMetrics.stageTiming?.let { it::record },
+                            )
+                        BenchmarkLedgerArchive(archive, replayMetrics, if (replayLookahead) followerRing?.let { it::isUsable } else null)
+                    },
+                    ledgerOnlyReplay = ledgerOnlyReplay,
+                    maxTransactionSequences = maxTransactionSequences,
+                    openPreencoded = followerRing?.let { it::open },
+                ),
             newTopics = true,
             producerFactory =
                 KafkaLedgerProducerFactory { brokers, transactionalId ->
@@ -168,9 +186,6 @@ fun main() {
                 },
             frameEncoder = encoder,
             ownershipNamespace = topics.ledger,
-            ledgerOnlyReplay = ledgerOnlyReplay,
-            maxTransactionSequences = maxTransactionSequences,
-            openPreencoded = followerRing?.let { it::open },
             preencodedRecord = followerRing?.let { KafkaPreencodedLedgerRecord(it::record) },
         )
     val publicationEnd =

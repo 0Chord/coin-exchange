@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
 import com.exchange.core.common.MarketId
 import com.exchange.core.trading.request.execution.ExecutionReceipt
 import org.junit.jupiter.api.Test

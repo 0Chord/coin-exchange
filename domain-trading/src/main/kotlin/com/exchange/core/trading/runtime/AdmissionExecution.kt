@@ -5,20 +5,20 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.matching.engine.SubmitOrderPlan
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.matching.result.MatchingResultState
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.SettlementExecution
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.admissionCommand
 import com.exchange.core.trading.request.execution.TradingExecutionPhase
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.SettlementExecution
 import com.exchange.core.trading.settlement.settlementExecution
 import java.time.Instant
 
@@ -41,7 +41,7 @@ internal class AdmissionExecution(
             check(first === record) { "승인 원본과 처리 대기가 연결되지 않습니다" }
             val original = record.candidate
             val order = original.order
-            val command = admissionCommand(order)
+            val command = admissionCommand(order, original.market)
             val plan =
                 phases.observedExecutionPhase(admissionSequence, TradingExecutionPhase.MATCHING_CANDIDATE, observer) {
                     engine.prepareSubmit(command)

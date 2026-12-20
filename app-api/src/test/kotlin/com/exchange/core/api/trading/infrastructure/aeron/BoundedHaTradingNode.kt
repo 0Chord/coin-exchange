@@ -1,8 +1,10 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.trading.request.execution.ExecuteAdmission
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingClusterManifest
@@ -37,6 +39,12 @@ internal fun haBoundedProbeManifest(): TradingClusterManifest =
         },
         TradingResourceLimits(),
     )
+
+internal fun writeProbeManifest(directory: Path): String {
+    val path = Files.createTempFile(directory, "markets-", ".bin")
+    Files.write(path, BoundedTradingStateCodec().encodeManifest(haBoundedProbeManifest()))
+    return path.toString()
+}
 
 fun main(args: Array<String>) {
     require(args.isEmpty())

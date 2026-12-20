@@ -131,10 +131,10 @@ flowchart TD
 | --- | --- |
 | [TradingRequestInbox](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt)는 취소 목록·세대·retiredThrough·processedThrough를 메모리 snapshot에 보존 | 기존 의미와 복원 검증을 재사용. 같은 메모리 테스트만 추가하고 새 저장 근거라고 세지 않음 |
 | [TradingInboxSnapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingInboxSnapshot.kt)의 공통 복사가 취소 목록을 거절 | TradingRecoveryState·BoundedFundingRecoveryState 양쪽에서 주문/취소 목록을 각각 불변 복사. 거절만 없애고 cancelEntries를 빈 목록으로 대입하는 조용한 누락 금지 |
-| [BoundedTradingStateCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/BoundedTradingStateCodec.kt)는 v2만 읽고 쓰며 주문 entries만 저장 | v2/v3 이행과 취소 항목 직렬화의 주 변경점 |
-| [FundsRoleSnapshotCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodec.kt)는 bounded 금융 blob을 포함하고 빈 자금 소유자로 관계를 검증 | 내부 blob 재사용. outer 형식·정산/전달 검증을 넓히거나 제거하지 않음 |
+| [BoundedTradingStateCodec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/BoundedTradingStateCodec.kt)는 v2만 읽고 쓰며 주문 entries만 저장 | v2/v3 이행과 취소 항목 직렬화의 주 변경점 |
+| [FundsRoleSnapshotCodec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/funds/FundsRoleSnapshotCodec.kt)는 bounded 금융 blob을 포함하고 빈 자금 소유자로 관계를 검증 | 내부 blob 재사용. outer 형식·정산/전달 검증을 넓히거나 제거하지 않음 |
 | [BoundedFundingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)·TradingState는 금융 후보를 검증한 뒤 게시 | 계정·잔고·예약·총량·신규 승인 관계 검증 유지. 취소 응답을 실제 취소 의무로 추론하는 검사를 새로 발명하지 않음 |
-| [SplitTradingClusterAdapter](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt)의 onStart/onTakeSnapshot이 기존 자금 codec을 사용 | 현재 callback 경로로 새 자료가 통과하는지 검증. 취소 ingress·새 source 조회 API를 추가하지 않음 |
+| [SplitTradingClusterAdapter](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cluster/SplitTradingClusterAdapter.kt)의 onStart/onTakeSnapshot이 기존 자금 codec을 사용 | 현재 callback 경로로 새 자료가 통과하는지 검증. 취소 ingress·새 source 조회 API를 추가하지 않음 |
 
 제품 변경의 중심은 위 복구 값과 bounded codec 두 곳이다. 자금 wrapper·서비스 callback은 현재 분석상 바이트 경로를 재사용할 수 있다. 새 복구 프레임워크·공통 범용 codec 리팩터링·매칭 결과의 취소 이벤트 지원은 이번 PR에 묶지 않는다.
 

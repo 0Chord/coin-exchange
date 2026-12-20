@@ -1,9 +1,21 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -18,11 +30,11 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
@@ -34,6 +46,7 @@ import java.net.DatagramSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,7 +66,7 @@ class DevelopmentMultiMarketOrderNodeTest {
     fun `BTC 600 예약 뒤 SUI 500은 부족하고 SUI 400 승인 뒤에도 최초 부족값은 유지된다`() {
         val config = config()
         startObservedTradingNode(config).use { node ->
-            val ready = jacksonObjectMapper().valueToTree<JsonNode>(fundingReadyFields(config, node))
+            val ready = jacksonObjectMapper().valueToTree<JsonNode>(FundingNodeFields.ready(config, node))
             val expectedMarkets =
                 jacksonObjectMapper().readTree(
                     """
@@ -169,8 +182,9 @@ class DevelopmentMultiMarketOrderNodeTest {
                     field,
                 )
                 assertNull(assertIs<AdmissionResultPayload.Rejected>(rejected.admissionResult).insufficientBalance, field)
-                assertEquals(before, snapshotValues(assertNotNull(rejected.snapshot)), field)
-                assertTrue(rejected.snapshot.requests.none { it.requestId == correct.requestId }, field)
+                val snapshot = assertNotNull(rejected.snapshot)
+                assertEquals(before, snapshotValues(snapshot), field)
+                assertTrue(snapshot.requests.none { it.requestId == correct.requestId }, field)
 
                 val accepted = request(node, correct)
                 assertEquals(index + 1L, assertIs<AdmissionResultPayload.Accepted>(accepted.admissionResult, field).sequence, field)
@@ -405,7 +419,8 @@ class DevelopmentMultiMarketOrderNodeTest {
                  {"marketId":"SUI-USDT","baseAssetId":"SUI","quoteAssetId":"USDT","baseQuantityScale":9,
                   "feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":2,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]
                 """.trimIndent()
-            val settings = config().copy(markets = readDevelopmentMarkets(database.register(document)))
+            val markets = MarketSettingsLoader.load(database.register(document))
+            val settings = config(markets)
             startObservedTradingNode(settings).use { node ->
                 prepare(node)
                 DevelopmentOrderClient(settings).use { client ->
@@ -461,7 +476,7 @@ class DevelopmentMultiMarketOrderNodeTest {
         )
 
     private fun order(
-        context: DevelopmentMarketContext,
+        context: ConfiguredMarket,
         requestId: String,
         orderId: String,
         price: Long,
@@ -577,7 +592,7 @@ class DevelopmentMultiMarketOrderNodeTest {
 
     private fun approvedOrders(
         snapshot: TradingSnapshot,
-        context: DevelopmentMarketContext,
+        context: ConfiguredMarket,
     ): List<String> =
         originalApprovalRecords(snapshot)
             .filter { it.candidate.order.marketId == context.market.marketId }
@@ -688,16 +703,16 @@ class DevelopmentMultiMarketOrderNodeTest {
             transaction.postings,
         )
 
-    private fun config(): DevelopmentFundingSettings {
+    private fun config(markets: MarketRegistry = MarketRegistry(listOf(BTC, SUI))): DevelopmentFundingSettings {
         repeat(100) {
-            val base = DatagramSocket(0).use { it.localPort }.coerceAtMost(65528)
+            val base = ThreadLocalRandom.current().nextInt(16_000, 30_000)
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
                 return DevelopmentFundingSettings(
                     Files.createTempDirectory(temporaryDirectory, "multi-market114-").resolve("run"),
                     base,
-                    markets = DevelopmentMarketRegistry(listOf(BTC, SUI)),
+                    markets = markets,
                 )
             } catch (_: java.net.BindException) {
                 // 실제 UDP 노드끼리 포트가 겹치면 이 테스트의 연속 포트를 다시 찾는다.
@@ -709,13 +724,9 @@ class DevelopmentMultiMarketOrderNodeTest {
     }
 
     companion object {
-        private val BTC =
-            DevelopmentMarketContext(
-                MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 8),
-                TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO)),
-            )
+        private val BTC = MarketFixtures.btcUsdt
         private val SUI =
-            DevelopmentMarketContext(
+            ConfiguredMarket(
                 MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), AssetId("USDT"), 9),
                 TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 2, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO)),
             )

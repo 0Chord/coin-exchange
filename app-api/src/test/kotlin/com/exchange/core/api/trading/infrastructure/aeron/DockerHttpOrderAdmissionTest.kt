@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.net.Socket
@@ -115,9 +116,6 @@ private fun order(
         "quantity" to 100_000_000L,
     )
 
-private const val HTTP_MARKET_DOCUMENT =
-    """[{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]"""
-
 /** 제품 코드에 관찰용 HTTP API나 완료 gate를 추가하지 않는다. */
 private class DockerHttpOrderVerification : AutoCloseable {
     private val mapper = jacksonObjectMapper()
@@ -139,6 +137,7 @@ private class DockerHttpOrderVerification : AutoCloseable {
     private var databaseMoney: JsonNode? = null
     private var network: String? = null
     private var composeAttempted = false
+    private var ownsImage = false
     private var port = 0
     private var gatewayId: String? = null
     private var expectedConfiguration: ExpectedMarketConfiguration? = null
@@ -166,9 +165,10 @@ private class DockerHttpOrderVerification : AutoCloseable {
             ),
             "이미지 준비",
         )
+        ownsImage = true
         val db = MarketConfigurationDatabase(password)
         database = db
-        val settings = db.register(HTTP_MARKET_DOCUMENT)
+        val settings = db.register(BTC_DOCUMENT)
         environment.putAll(settings)
         environment["FUNDING_MARKET_DB_URL"] = db.containerJdbcUrl
         expectedConfiguration =
@@ -750,6 +750,7 @@ private class DockerHttpOrderVerification : AutoCloseable {
 
     override fun close() {
         val cleanup = mutableListOf<String>()
+        var recordVolumesDeleted = false
 
         fun safely(
             label: String,
@@ -792,7 +793,14 @@ private class DockerHttpOrderVerification : AutoCloseable {
                     ) { must(command(listOf("docker", "network", "disconnect", "--force", net, db.containerId), 15_000), "DB 네트워크 해제") }
                 }
             }
-            safely("Compose 정리") { must(compose(listOf("down", "--remove-orphans", "--timeout", "15"), 30_000), "Compose 정리") }
+            safely("Compose 정리") {
+                must(compose(listOf("down", "--volumes", "--remove-orphans", "--timeout", "15"), 30_000), "Compose 정리")
+                commands.verifyNoRecordVolumes(runId)
+                recordVolumesDeleted = true
+            }
+        }
+        if (ownsImage) {
+            safely("이미지 정리") { must(command(listOf("docker", "image", "rm", image), 15_000), "실행 전용 이미지 정리") }
         }
         safely("DB 종료") { database?.close() }
         safely("HTTP client 종료") { http.close() }
@@ -807,12 +815,13 @@ private class DockerHttpOrderVerification : AutoCloseable {
                     "commands" to commands.records,
                     "issues" to issues,
                     "cleanupFailures" to cleanup,
-                    "recordVolumesDeleted" to false,
+                    "recordVolumesDeleted" to recordVolumesDeleted,
                 ),
             ),
         )
         assertTrue(credentialLeakFiles(reports, password).isEmpty(), "DB 비밀번호가 보고서에 남으면 안 된다")
         assertTrue(cleanup.isEmpty(), "정리 실패: $cleanup. 보고서: $reports")
+        if (issues.isEmpty()) commands.archiveOutputs()
     }
 
     companion object {

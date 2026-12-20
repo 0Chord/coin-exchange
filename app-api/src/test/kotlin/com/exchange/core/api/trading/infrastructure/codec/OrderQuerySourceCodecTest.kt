@@ -1,5 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.ledger.SettlementFactCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecovery
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecoveryOrder
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCodec
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceProgress
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -17,18 +29,21 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.market.OrderRules
+import com.exchange.core.market.PriceTickBand
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.ledger.FundsLedgerProgress
 import com.exchange.core.trading.history.query.QueryFactsProgress
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
@@ -95,6 +110,29 @@ class OrderQuerySourceCodecTest {
             val padded = ByteArray(7) + bytes + ByteArray(3)
             assertTrue(OrderQuerySourceCodec.isQueryFrame(UnsafeBuffer(padded), 7, bytes.size))
             assertFalse(OrderQuerySourceCodec.isQueryFrame(UnsafeBuffer(padded), 7, 3))
+        }
+    }
+
+    @Test
+    fun `조회 등록에서 호가표를 복원하고 중복과 훼손 및 예약된 필드를 거절한다`() {
+        val fixed = context.copy(market = context.market.copy(quoteAssetId = AssetId("KRW")))
+        val bands = listOf(PriceTickBand(1, 1), PriceTickBand(1_000, 10))
+        val rules = OrderRules.initial(AssetId("KRW"), 8, bands, 100, 1_000_000)
+        val tiered = fixed.copy(market = fixed.market.copy(rules = rules))
+        val bytes = PolicyCodec.encodeInitialRules(rules)
+        require(bytes.size < 128)
+        val field = (byteArrayOf(0x62, bytes.size.toByte()) + bytes).toHexString()
+        for (version in 1..2) {
+            val decoder = OrderQuerySourceCodec(version)
+            val source = metadata().copy(contexts = mapOf(fixed.market.marketId.value to fixed), inputContractVersion = version)
+            val frame = decoder.encodeReply(source)
+            assertEquals(source, decoder.decodeReply(frame))
+            val expected = source.copy(contexts = mapOf(tiered.market.marketId.value to tiered))
+            assertEquals(expected, decoder.decodeReply(appendContextField(frame, field)))
+            assertEquals(expected, decoder.decodeReply(decoder.encodeReply(expected)))
+            for (invalid in listOf("5001", "508180808010", "6200", "620101", field.dropLast(2), field + field)) {
+                assertFailsWith<IllegalArgumentException>(invalid) { decoder.decodeReply(appendContextField(frame, invalid)) }
+            }
         }
     }
 
@@ -181,6 +219,28 @@ class OrderQuerySourceCodecTest {
         ByteBuffer.wrap(damaged).putInt(damaged.size - 4, 3)
         assertFailsWith<IllegalArgumentException> { codec.decodeReply(damaged) }
     }
+
+    @Test
+    fun `기존 자금과 매칭 로그를 두 버전 모두 재생하고 같은 바이트를 발행한다`() {
+        for (version in 1..2) {
+            val query = OrderQuerySourceCodec(version)
+            val order = input(version)
+            val matching = result(order)
+            val dispatchBytes = recordedFrame("dispatch-v$version")
+            val resultBytes = recordedFrame("result-v$version")
+
+            assertEquals(order, query.decodeReply(dispatchBytes).admission)
+            assertEquals(matching, query.decodeReply(resultBytes).result)
+            assertContentEquals(dispatchBytes, query.admissionBytes(99, order))
+            assertContentEquals(resultBytes, query.resultBytes(83, matching))
+        }
+        val description = recordedFrame("source-funds")
+        assertEquals(metadata(), codec.decodeReply(description))
+        assertContentEquals(description, codec.encodeReply(metadata()))
+    }
+
+    private fun recordedFrame(name: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/trading/delivery/$name.bin")).use { it.readBytes() }
 
     @Test
     fun `접수와 전체 결과 응답은 기존 단일 원문 frame의 bytes와 정책을 그대로 유지한다`() {
@@ -424,6 +484,29 @@ class OrderQuerySourceCodecTest {
         offset: Int,
         value: Long,
     ): ByteArray = bytes.copyOf().also { ByteBuffer.wrap(it).putLong(offset, value) }
+
+    private fun appendContextField(
+        bytes: ByteArray,
+        hex: String,
+    ): ByteArray {
+        val field =
+            java.util.HexFormat
+                .of()
+                .parseHex(hex)
+        val offset =
+            DataInputStream(ByteArrayInputStream(bytes)).use {
+                it.skipNBytes(streamCountOffset(bytes).toLong())
+                check(it.readInt() == 1)
+                it.readUTF()
+                it.skipNBytes(6L * Long.SIZE_BYTES)
+                bytes.size - it.available()
+            }
+        val size = ByteBuffer.wrap(bytes).getInt(offset)
+        val end = offset + Int.SIZE_BYTES + size
+        val result = bytes.copyOf(end) + field + bytes.copyOfRange(end, bytes.size)
+        ByteBuffer.wrap(result).putInt(offset, size + field.size)
+        return result
+    }
 
     private fun streamCountOffset(bytes: ByteArray): Int =
         DataInputStream(ByteArrayInputStream(bytes)).use {

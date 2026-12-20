@@ -1,9 +1,16 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
@@ -15,14 +22,14 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition

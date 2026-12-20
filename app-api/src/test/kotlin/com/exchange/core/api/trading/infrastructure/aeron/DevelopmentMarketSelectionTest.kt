@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderCommand
 import com.exchange.core.common.MarketId
 import com.exchange.core.order.Side
 import org.junit.jupiter.api.AfterAll
@@ -20,7 +21,7 @@ class DevelopmentMarketSelectionTest {
     @BeforeAll
     fun startDatabase() {
         database = MarketConfigurationDatabase()
-        environment = baseEnvironment + database.register("[$BTC_MARKET,$SUI_MARKET]")
+        environment = baseEnvironment + database.register(MULTI_MARKET_DOCUMENT)
         suiEnvironment = baseEnvironment + database.register("[$SUI_MARKET]")
         invalidEnvironment = baseEnvironment + database.register("[]")
     }
@@ -34,7 +35,7 @@ class DevelopmentMarketSelectionTest {
     fun `두 실행 모드에서 선택한 SUI의 정의 정책 수량을 함께 보낸다`() {
         listOf(false, true).forEach { structured ->
             listOf("BUY", "SELL").forEach { side ->
-                val invocation = parseDevelopmentOrderInvocation(arguments(structured, side) + arrayOf("--market", "SUI-USDT"), environment)
+                val invocation = DevelopmentOrderCommand.parse(arguments(structured, side) + arrayOf("--market", "SUI-USDT"), environment)
                 val command = invocation.command
                 assertEquals(MarketId("SUI-USDT"), command.order.marketId)
                 assertEquals(command.order.marketId, command.market.marketId)
@@ -54,40 +55,46 @@ class DevelopmentMarketSelectionTest {
         listOf(false, true).forEach { structured ->
             val error =
                 assertFailsWith<IllegalArgumentException> {
-                    parseDevelopmentOrderInvocation(arguments(structured), invalidEnvironment)
+                    DevelopmentOrderCommand.parse(arguments(structured), invalidEnvironment)
                 }
             assertTrue(error.message.orEmpty().contains("마켓 배열"), error.message)
         }
     }
 
     @Test
-    fun `선택 생략은 BTC이고 단일 SUI 등록에서도 명시 선택이 필요하다`() {
+    fun `여러 마켓에서 선택을 생략하면 임의로 고르지 않고 옵션을 안내한다`() {
         listOf(false, true).forEach { structured ->
-            assertEquals(
-                "BTC-USDT",
-                parseDevelopmentOrderInvocation(arguments(structured), environment)
-                    .command.order.marketId.value,
-            )
-            assertEquals(
-                "BTC-USDT",
-                parseDevelopmentOrderInvocation(arguments(structured), baseEnvironment)
-                    .command.order.marketId.value,
-            )
-            assertFailsWith<IllegalArgumentException> { parseDevelopmentOrderInvocation(arguments(structured), suiEnvironment) }
-            assertEquals(
-                "SUI-USDT",
-                parseDevelopmentOrderInvocation(
-                    arguments(structured) + arrayOf("--market", "SUI-USDT"),
-                    suiEnvironment,
-                ).command.order.marketId.value,
-            )
+            val error = assertFailsWith<IllegalArgumentException> { DevelopmentOrderCommand.parse(arguments(structured), environment) }
+            assertTrue(error.message.orEmpty().contains("--market"), error.message)
+        }
+    }
+
+    @Test
+    fun `마켓을 생략하면 유일하게 등록된 SUI의 정의와 정책을 사용한다`() {
+        listOf(false, true).forEach { structured ->
+            val implicit = DevelopmentOrderCommand.parse(arguments(structured), suiEnvironment)
+            val explicit = DevelopmentOrderCommand.parse(arguments(structured) + arrayOf("--market", "SUI-USDT"), suiEnvironment)
+            assertEquals(MarketId("SUI-USDT"), implicit.command.order.marketId)
+            assertEquals(2L, implicit.command.feePolicySnapshot.scheduleVersion)
+            assertEquals(explicit.command, implicit.command)
+        }
+    }
+
+    @Test
+    fun `단일 마켓에서도 명시한 미등록 마켓을 다른 마켓으로 대체하지 않는다`() {
+        listOf(false, true).forEach { structured ->
+            val error =
+                assertFailsWith<IllegalArgumentException> {
+                    DevelopmentOrderCommand.parse(arguments(structured) + arrayOf("--market", "BTC-USDT"), suiEnvironment)
+                }
+            assertTrue(error.message.orEmpty().contains("BTC-USDT"), error.message)
         }
     }
 
     @Test
     fun `선택 정책 버전만 덮어쓰고 등록된 SUI 정책은 바꾸지 않는다`() {
         listOf(false, true).forEach { structured ->
-            val invocation = parseDevelopmentOrderInvocation(arguments(structured) + arrayOf("3", "--market", "SUI-USDT"), environment)
+            val invocation = DevelopmentOrderCommand.parse(arguments(structured) + arrayOf("3", "--market", "SUI-USDT"), environment)
             assertEquals(3L, invocation.command.feePolicySnapshot.scheduleVersion)
             assertEquals(
                 2L,
@@ -112,7 +119,7 @@ class DevelopmentMarketSelectionTest {
                 args + arrayOf("--market", "SUI-USDT", "--market", "BTC-USDT"),
                 args + "--unknown",
                 arrayOf("--market", "SUI-USDT") + args,
-            ).forEach { invalid -> assertFailsWith<IllegalArgumentException> { parseDevelopmentOrderInvocation(invalid, environment) } }
+            ).forEach { invalid -> assertFailsWith<IllegalArgumentException> { DevelopmentOrderCommand.parse(invalid, environment) } }
         }
     }
 
@@ -132,11 +139,6 @@ class DevelopmentMarketSelectionTest {
         )
 
     companion object {
-        private val BTC_MARKET =
-            """
-            {"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,
-              "feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}
-            """.trimIndent()
         private val SUI_MARKET =
             """
             {"marketId":"SUI-USDT","baseAssetId":"SUI","quoteAssetId":"USDT","baseQuantityScale":9,

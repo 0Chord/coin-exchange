@@ -3,9 +3,9 @@ package com.exchange.core.order.reservation
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 
 sealed class ReservedLimitOrder(
     side: Side,
@@ -28,7 +28,7 @@ sealed class ReservedLimitOrder(
             quantity != null && initialQuantity == quantity && remainingQuantity == quantity
 
     override fun validateMarketUnits(market: MarketDefinition) {
-        market.requireOrderUnits(limitPrice, initialQuantity)
+        market.requireInitialLimit(limitPrice, initialQuantity)
         if (remainingQuantity != initialQuantity) {
             market.requireQuantityUnits(remainingQuantity)
         }

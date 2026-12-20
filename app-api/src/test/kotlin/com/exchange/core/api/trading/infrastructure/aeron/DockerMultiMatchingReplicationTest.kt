@@ -1,6 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.orders.FundsOrderDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
@@ -298,6 +304,7 @@ internal class MultiMatchingRun(
             writeReport()
         }
         assertTrue(issues.isEmpty() && resourcesRemoved, "실제9노드 검증 실패: $issues · 보고서 $reports")
+        commands.archiveOutputs()
     }
 
     fun quorumLive(): Set<String> = SERVICES.toSet() - stoppedServices
@@ -822,7 +829,7 @@ internal class MultiMatchingRun(
                             },
                         )
                     val dbEnvironment = database.register(document)
-                    val registry = readDevelopmentMarkets(dbEnvironment)
+                    val registry = MarketSettingsLoader.load(dbEnvironment)
                     check(registry.all().map { it.market.marketId.value } == listOf("BTC-USDT", "SUI-USDT"))
                     check(registry.contentSha256 == sha(document.toByteArray()))
                     check(
@@ -833,7 +840,7 @@ internal class MultiMatchingRun(
                     )
                     val invalid =
                         runCatching {
-                            readDevelopmentMarkets(
+                            MarketSettingsLoader.load(
                                 dbEnvironment + ("FUNDING_MARKET_CONFIG_SHA256" to "0".repeat(64)),
                             )
                         }.exceptionOrNull()
@@ -1889,7 +1896,7 @@ internal class MultiMatchingRun(
                     Files.writeString(reports.resolve("$service.log"), log)
                 }
             }
-            attempt { compose(listOf("down", "--remove-orphans", "--timeout", "10"), 25_000, true) }
+            attempt { compose(listOf("down", "--volumes", "--remove-orphans", "--timeout", "10"), 25_000, true) }
         }
         var containersRemoved = false
         attempt {
@@ -2043,30 +2050,29 @@ internal class MultiMatchingRun(
         Files.write(reports.resolve("result.json"), mapper.writeValueAsBytes(finalReport))
     }
 
-    private fun currentSourceHashes() =
-        (
-            SOURCES +
-                if (quorumCase == null) {
-                    emptyList()
-                } else {
-                    listOf(
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumObservation.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumRuntimeObservation.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AeronSplitOrderDeliveryObservation.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumClient.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumNetworkControl.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumConvergence.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumScenario.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumLossTest.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumPartitionTest.kt",
-                        "src/test/docker/aeron-multi-matching/quorum.Dockerfile",
-                        "src/test/docker/aeron-multi-matching/quorum.compose.yml",
-                        "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitOrderDeliveryClient.kt",
-                        "../.github/ci-test-groups.json",
-                        "../gradle.properties",
-                    )
-                }
-        ).associateWith { sha(Files.readAllBytes(project.resolve(it))) }
+    private fun currentSourceHashes(): Map<String, String> {
+        val scenarioFiles =
+            if (quorumCase == null) {
+                emptyList()
+            } else {
+                listOf(
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumObservation.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumRuntimeObservation.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AeronSplitOrderDeliveryObservation.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumClient.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumNetworkControl.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumConvergence.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumScenario.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumLossTest.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumPartitionTest.kt",
+                    "src/test/docker/aeron-multi-matching/quorum.Dockerfile",
+                    "src/test/docker/aeron-multi-matching/quorum.compose.yml",
+                    "../.github/ci-test-groups.json",
+                    "../gradle.properties",
+                )
+            }
+        return TradingVerificationSources(project).fingerprints(SOURCES + scenarioFiles)
+    }
 
     private fun elapsedMs() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
 
@@ -2089,10 +2095,6 @@ internal class MultiMatchingRun(
                 "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MarketConfigurationDatabase.kt",
                 "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/VerificationCommands.kt",
                 "src/test/docker/aeron-multi-matching/compose.yml",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt",
             )
 
         private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

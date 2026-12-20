@@ -1,7 +1,7 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
 import com.exchange.core.trading.request.topology.ClusterLineage

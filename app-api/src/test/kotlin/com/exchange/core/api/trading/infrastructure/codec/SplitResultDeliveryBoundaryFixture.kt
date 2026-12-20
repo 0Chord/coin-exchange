@@ -1,5 +1,8 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitDispatch
+import com.exchange.core.api.trading.infrastructure.codec.generated.SplitLineage
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEffect
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingEvent
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitMatchingOutcome
@@ -10,6 +13,9 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultC
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultDirection
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
@@ -21,15 +27,15 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
@@ -60,7 +66,20 @@ internal object SplitResultDeliveryBoundaryFixture {
     private val context = TradingMarketContext(MarketDefinition(MarketId("boundary-X-Q"), AssetId("X"), AssetId("Q"), 0), fees, 0)
     private val stream = MatchingResultStream(matching, funds, context.market.marketId, 1, 1)
     private val reservations = OrderReservationCalculator(TradingFeeReserveCalculator())
-    private val fieldsByVersion = mapOf(1 to SplitOrderDeliveryCodec(), 2 to SplitOrderDeliveryCodec(inputContractVersion = 2))
+    private val orders = mapOf(1 to SplitOrderDeliveryCodec(1), 2 to SplitOrderDeliveryCodec(2))
+
+    private fun dispatch(origin: FundsOrderDispatch): SplitDispatch {
+        val bytes = orders.getValue(origin.inputContractVersion).encode(1, SplitOrderDeliveryCommand.Apply(origin))
+        val header = SplitOrderDeliveryCodec.HEADER_BYTES
+        return SplitDeliveryCommand.parser().parseFrom(bytes, header, bytes.size - header).apply
+    }
+
+    private fun lineage(value: ClusterLineage): SplitLineage =
+        SplitLineage
+            .newBuilder()
+            .setHigh(value.high)
+            .setLow(value.low)
+            .build()
 
     fun frame(
         targetFrameBytes: Int,
@@ -268,7 +287,6 @@ internal object SplitResultDeliveryBoundaryFixture {
     }
 
     private fun wire(result: MatchingResultEnvelope): SplitMatchingResult {
-        val fields = fieldsByVersion.getValue(result.formatVersion)
         val builder =
             SplitMatchingResult
                 .newBuilder()
@@ -276,14 +294,14 @@ internal object SplitResultDeliveryBoundaryFixture {
                 .setStream(
                     SplitResultStream
                         .newBuilder()
-                        .setMatchingLineage(fields.lineage(matching))
-                        .setFundsLineage(fields.lineage(funds))
+                        .setMatchingLineage(lineage(matching))
+                        .setFundsLineage(lineage(funds))
                         .setMarketId(stream.marketId.value)
                         .setDirection(SplitResultDirection.SPLIT_MATCHING_TO_FUNDS)
                         .setOwnershipEpoch(1)
                         .setConfigurationVersion(1),
                 ).setResultSequence(result.resultSequence)
-                .setInput(fields.dispatch(result.input))
+                .setInput(dispatch(result.input))
                 .setOutcome(SplitMatchingOutcome.SPLIT_MATCHED)
                 .setEngineSequenceBefore(result.engineSequenceBefore)
                 .setEngineSequenceAfter(result.engineSequenceAfter)
@@ -342,7 +360,7 @@ internal object SplitResultDeliveryBoundaryFixture {
         SplitMatchingEffect
             .newBuilder()
             .setOrigin(
-                fieldsByVersion.getValue(effect.origin.inputContractVersion).dispatch(effect.origin),
+                dispatch(effect.origin),
             ).setBeforeQuantity(requireNotNull(effect.beforeQuantity).value)
             .setAfterQuantity(requireNotNull(effect.afterQuantity).value)
             .setDisposition(

@@ -1,6 +1,7 @@
 package com.exchange.core.trading.request.inbox
 
 import com.exchange.core.common.UserId
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.AdmissionReceipt
 import com.exchange.core.trading.request.CancelIntent
 import com.exchange.core.trading.request.CancelReceipt
@@ -82,12 +83,13 @@ class TradingRequestInbox(
         token: RequestToken,
         intent: OrderIntent,
         receipt: AdmissionReceipt,
+        appliedContext: com.exchange.core.trading.request.topology.TradingMarketContext? = null,
     ) {
         val state = channels[ChannelKey(token.userId, token.channel)]
         val previous =
             checkOrderRequest(token, intent, state) { channel, bytes ->
                 check(hasReceiptCapacity(bytes)) { "cannot remember request: ${InboxRejection.RETRYABLE_CAPACITY}" }
-                channel.entries[token.sequence] = TradingInboxEntrySnapshot(token.sequence, intent, receipt)
+                channel.entries[token.sequence] = TradingInboxEntrySnapshot(token.sequence, intent, receipt, appliedContext)
                 entryCount = Math.addExact(entryCount, 1)
                 canonicalBytes = Math.addExact(canonicalBytes, bytes)
                 channel.advanceProcessedThrough()
@@ -273,7 +275,7 @@ class TradingRequestInbox(
                 require(entry.sequence > previous) { "unordered or duplicate inbox entry" }
                 val token = RequestToken(saved.userId, saved.channel, saved.epoch, entry.sequence)
                 require(candidate.lookup(token, entry.intent) == InboxLookup.Ready) { "inbox entry exceeds resource limits" }
-                candidate.remember(token, entry.intent, entry.receipt)
+                candidate.remember(token, entry.intent, entry.receipt, entry.appliedContext)
                 previous = entry.sequence
             }
             previous = saved.retiredThrough
@@ -313,6 +315,8 @@ class TradingRequestInbox(
             intent: CancelIntent,
         ): Long = 464L + userIdBytes + intent.marketIdBytes + intent.targetOrderIdBytes
 
+        private const val POLICY_RECEIPT_BYTES = PolicyCodec.MAX_CONTEXT_BYTES + PolicyCodec.MAX_STAMP_BYTES + Long.SIZE_BYTES * 2L
+
         fun canonicalEntryBytes(
             userId: UserId,
             intent: OrderIntent,
@@ -324,6 +328,7 @@ class TradingRequestInbox(
         ): Long =
             64L + Int.SIZE_BYTES * 2 + userIdBytes + intent.marketIdBytes + 384L +
                 (if (intent.quoteBudget == null) 0L else Long.SIZE_BYTES.toLong()) +
-                (if (intent.expiresAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong())
+                (if (intent.expiresAtEpochMillis == null) 0L else Long.SIZE_BYTES.toLong()) +
+                (if (intent.expectedMarketRevision == null) 0L else POLICY_RECEIPT_BYTES)
     }
 }

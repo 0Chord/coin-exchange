@@ -7,12 +7,15 @@ import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCandidate
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.ledger.FundsLedgerProgress
+import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
 import com.exchange.core.trading.funding.recovery.FundingSnapshot
 import com.exchange.core.trading.funding.recovery.FundsRecoveryAccounts
 import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
@@ -30,6 +33,12 @@ import com.exchange.core.trading.history.query.QueryFactsProgress
 import com.exchange.core.trading.history.query.QueryFactsRead
 import com.exchange.core.trading.history.query.QueryFactsReadStatus
 import com.exchange.core.trading.history.query.QueryRetentionConfiguration
+import com.exchange.core.trading.policy.PolicyCodec
+import com.exchange.core.trading.policy.PolicyFrame
+import com.exchange.core.trading.policy.PolicyReply
+import com.exchange.core.trading.policy.PolicySnapshot
+import com.exchange.core.trading.policy.TradingPolicyChange
+import com.exchange.core.trading.policy.TradingPolicyState
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchAck
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchRead
@@ -52,8 +61,7 @@ import com.exchange.core.trading.request.inbox.AckReceipt
 import com.exchange.core.trading.request.inbox.EpochReceipt
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.request.topology.TradingRoleTopology
 import java.math.BigInteger
 import java.time.Instant
 
@@ -90,6 +98,43 @@ class BoundedFundingState(
     val isBlocked: Boolean get() = session.isBlocked
 
     fun initialize(manifest: TradingClusterManifest): InitializationReceipt = session.initialize(manifest)
+
+    fun sealedPolicyChange(frame: PolicyFrame? = null): TradingPolicyChange? = session.bounded?.policies?.sealedChange(frame)
+
+    fun expandedPolicy(
+        frame: PolicyFrame,
+        atLogPosition: Long,
+        successor: TradingRoleTopology,
+    ): PolicySnapshot {
+        val current = session.runningBounded()
+        return requireNotNull(current.policies).expanded(frame, atLogPosition, current.lastAdmissionSequence, successor)
+    }
+
+    fun policy(
+        frame: PolicyFrame,
+        atLogPosition: Long,
+        successor: TradingRoleTopology? = null,
+    ): PolicyReply {
+        val current = session.runningBounded()
+        val configuration = session.dispatchConfiguration ?: return PolicyReply("UNSUPPORTED")
+        if (configuration.inputContractVersion != 2) return PolicyReply("UNSUPPORTED")
+        val ledgerBytes = if (session.ledger != null) FundsLedgerRecovery.SNAPSHOT_BYTES else 0L
+        val bound = session.resultLimits.snapshotByteUpperBound(configuration) + ledgerBytes
+        if (bound + PolicyCodec.MAX_SNAPSHOT_BYTES + 4L > FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES) {
+            return PolicyReply("INSUFFICIENT_CAPACITY")
+        }
+        return session.boundedMutation {
+            val policies = current.policies ?: TradingPolicyState(current.manifest, configuration.assignments)
+            val reply =
+                policies.apply(frame, atLogPosition, current.lastAdmissionSequence, successor) { market ->
+                    current.markets.getValue(market).activeCount == 0 &&
+                        session.dispatch?.issued(market) == session.results?.dispatchedThrough(market) &&
+                        session.cancellations.snapshot().none { it.input.order.marketId == market }
+                }
+            current.policies = policies
+            reply
+        }
+    }
 
     fun rotateEpoch(
         userId: UserId,

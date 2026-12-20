@@ -16,6 +16,7 @@ const zeroFee = { amount: "0", assetId: "BTC" };
 function reset(options = {}) {
   return {
     scenario: options.scenario ?? "partial",
+    balances: options.balances,
     rejectNextOrder: options.rejectNextOrder ?? false,
     configurationVersion: options.configurationVersion,
     loseOrder: options.loseOrder ?? false,
@@ -98,13 +99,16 @@ function fills(url, orderRecord) {
       : state.scenario === "partial" ? [fill("1", "COMPLETED")] : [],
     nextCursor: history && !nextPage ? { resultSequence: raw(highSequence), engineSequence: raw("9007199254740995") } : null,
     coveredAdmissionSequence: orderRecord.admissionSequence,
-    settledFeeTotal: zeroFee,
+    settledFeeTotal: history || state.scenario === "partial" ? zeroFee : null,
   };
 }
 
 function finishReturn(id = orderId(1)) {
   const target = state.orders.get(id);
-  state.orders.set(target.orderId, { ...target, financialStatus: "APPLIED", pendingReason: null });
+  state.orders.set(target.orderId, {
+    ...target, financialStatus: "APPLIED", pendingReason: null,
+    releasedAmount: target.orderType === "MARKET" && target.side === "SELL" ? target.cancelledQuantity : undefined,
+  });
   state.returned++;
 }
 
@@ -130,10 +134,19 @@ function acceptCommand(path, body, marketId) {
     });
     if (!state.holdReturn) finishReturn(id);
     outcome = { ...outcome, orderId: target.orderId, cancelId: "cancel-" + sequence };
+  } else if (state.scenario === "amount-rejected") {
+    return { ...outcome, status: "REJECTED", reason: "ORDER_AMOUNT_OUT_OF_RANGE" };
   } else {
-    const changes = state.scenario === "partial"
+    let changes = state.scenario === "partial"
       ? { state: "PARTIALLY_FILLED", filledQuantity: raw(100000000), remainingQuantity: raw(200000000) }
       : { state: "MATCHING_PENDING", financialStatus: "PENDING" };
+    if (state.scenario === "sell-out-of-range") {
+      changes = {
+        state: "TERMINATED", financialStatus: "PENDING", referencePrice: raw("10000000000000000"),
+        remainingQuantity: raw(0), cancelledQuantity: body.quantity, executedQuoteAmount: raw(0),
+        terminationReason: "ORDER_AMOUNT_OUT_OF_RANGE",
+      };
+    }
     const submittedOrder = order(sequence, body, changes, marketId);
     state.orders.set(submittedOrder.orderId, submittedOrder);
     state.booked++;
@@ -150,7 +163,7 @@ function balance(assetId) {
     : (state.returned > 0 ? 900000000 : balanceAfterOrder ? 700000000 : 1000000000);
   const reserved = !baseAsset && balanceAfterOrder && state.returned === 0 ? 200000000 : 0;
   return {
-    code: "BALANCE_FOUND", userId, assetId, available: raw(available), reserved: raw(reserved),
+    code: "BALANCE_FOUND", userId, assetId, available: raw(state.balances?.[assetId] ?? available), reserved: raw(reserved),
     asOfLedgerSequence: raw(1 + state.booked + state.returned),
   };
 }
@@ -215,7 +228,7 @@ export async function handleTradingFixture(request, response, url, json) {
           json(response, { status: "PAYLOAD_CONFLICT" }, 409);
         } else {
           previous.delivered = true;
-          json(response, previous.outcome, 202);
+          json(response, previous.outcome, previous.outcome.status === "REJECTED" ? 422 : 202);
         }
       } else if (state.configurationVersion && body.expectedConfigurationVersion.toString() !== state.configurationVersion) {
         json(response, {
@@ -233,7 +246,7 @@ export async function handleTradingFixture(request, response, url, json) {
         } else if (lose) {
           response.destroy();
         } else {
-          json(response, outcome, 202);
+          json(response, outcome, outcome.status === "REJECTED" ? 422 : 202);
         }
       }
     }

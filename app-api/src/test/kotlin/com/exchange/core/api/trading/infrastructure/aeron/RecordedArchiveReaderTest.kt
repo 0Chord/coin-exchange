@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingRecording
 import io.aeron.archive.client.AeronArchive
 import io.aeron.archive.status.RecordingPos
 import io.aeron.driver.status.PublisherPos

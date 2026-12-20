@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -12,13 +13,13 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.funding.state.FundsResultStatus
 import com.exchange.core.trading.protocol.MatchingIntakeStatus
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus

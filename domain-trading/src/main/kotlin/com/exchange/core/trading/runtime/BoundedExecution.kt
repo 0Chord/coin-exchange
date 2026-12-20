@@ -8,6 +8,11 @@ import com.exchange.core.matching.engine.SubmitOrderPlan
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.settlement.InitialReservationValidationFailure
+import com.exchange.core.settlement.NoFills
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.SettlementExecution
 import com.exchange.core.trading.funding.BoundedFundingExecution
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.history.admissionCommand
@@ -23,10 +28,6 @@ import com.exchange.core.trading.request.execution.TradingInvariantViolation
 import com.exchange.core.trading.request.execution.validateBoundedStage
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import com.exchange.core.trading.settlement.InitialReservationValidationFailure
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.SettlementExecution
 import com.exchange.core.trading.settlement.settlementExecution
 import java.time.Instant
 
@@ -50,7 +51,7 @@ internal class BoundedExecution(
                 check(live.phase == LiveOrderPhase.PENDING)
             }
             val order = live.order
-            val matchingCommand = admissionCommand(order)
+            val matchingCommand = admissionCommand(order, context.market)
             val plan =
                 phases.observedExecutionPhase(command.admissionSequence, TradingExecutionPhase.MATCHING_CANDIDATE, observer) {
                     validateBoundedStage(TradingInvariantReason.MATCHING_CANDIDATE_INVALID, TradingExecutionPhase.MATCHING_CANDIDATE) {
@@ -85,7 +86,7 @@ internal class BoundedExecution(
                     ) {
                         try {
                             if (executions.isEmpty()) {
-                                settlementCalculator.calculateEmpty(order, context.market)
+                                settlementCalculator.calculateForParticipants(order, context.market, NoFills)
                             } else {
                                 settlementCalculator.calculate(order, context.market, executions, participants, participantBalances)
                             }

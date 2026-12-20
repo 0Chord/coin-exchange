@@ -139,6 +139,10 @@ internal object TradingStateFailureTestSupport {
                 value
             }
 
+            is LongRange -> {
+                value.first to value.last
+            }
+
             is Map<*, *> -> {
                 value.entries.map { freeze(it.key) to freeze(it.value) }
             }

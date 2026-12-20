@@ -14,13 +14,13 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.runtime.OrderAdmissionState
@@ -230,7 +230,7 @@ class OrderAdmissionSequenceIndexTest {
     private fun setLastSequence(
         state: OrderAdmissionState,
         sequence: Long,
-    ) = admissionField("lastSequence").setLong(admissionBook(state), sequence)
+    ) = setLastAdmissionSequence(state, sequence)
 
     /** 공개 장애 API 없이 실제 구간 map put 또는 실제 참조 set 한 지점만 통제한다. */
     private fun failSequenceWrite(
@@ -239,7 +239,7 @@ class OrderAdmissionSequenceIndexTest {
         afterWrite: Boolean,
         failure: Throwable,
     ) {
-        val index = TradingStateFailureTestSupport.read(admissionBook(state), "recordsBySequence")
+        val index = TradingStateFailureTestSupport.read(admissionOrders(admissionBook(state)), "recordsBySequence")
         val segments = TradingStateFailureTestSupport.field(index, "segments")
 
         @Suppress("UNCHECKED_CAST")

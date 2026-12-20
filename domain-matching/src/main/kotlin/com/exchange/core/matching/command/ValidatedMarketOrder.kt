@@ -2,9 +2,9 @@ package com.exchange.core.matching.command
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.market.calculateMarketOrderFee
 import java.math.BigInteger
 
@@ -54,6 +54,7 @@ internal sealed class ValidatedMarketOrder(
                     require(quantity == null && budget != null && budget.value > 0) {
                         "MARKET BUY requires only a positive quote budget"
                     }
+                    market.requireInitialBudget(budget)
                     ValidatedMarketBuyOrder(market, budget, basisPoints, feeRate)
                 }
 
@@ -61,7 +62,7 @@ internal sealed class ValidatedMarketOrder(
                     require(budget == null && quantity != null && quantity.value > 0) {
                         "MARKET SELL requires only a positive quantity"
                     }
-                    market.requireQuantityUnits(quantity)
+                    market.requireEntryQuantity(quantity)
                     ValidatedMarketSellOrder(market, quantity, basisPoints, feeRate)
                 }
             }

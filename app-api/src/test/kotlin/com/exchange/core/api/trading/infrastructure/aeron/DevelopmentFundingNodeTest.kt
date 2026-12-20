@@ -1,8 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceRejectionReason
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceRejectionReason
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistoryStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -271,7 +280,7 @@ class DevelopmentFundingNodeTest {
                 collector.decorate(service)
             }
         node.use {
-            val ready = fundingReadyFields(config, node)
+            val ready = FundingNodeFields.ready(config, node)
             assertFalse((ready.getValue("settings") as Map<*, *>).containsKey("observationCapacity"))
             val testReady = fundingVerificationReadyFields(config, node, collector)
             assertEquals(16, (testReady.getValue("settings") as Map<*, *>)["observationCapacity"])
@@ -420,8 +429,9 @@ class DevelopmentFundingNodeTest {
                 assertIs<DevelopmentBalanceResultPayload.Prepared>(next.result)
                 val observation = assertNotNull(node.captureObservation())
                 assertEquals(3L, observation.malformedMessages)
-                assertEquals(2, observation.snapshot!!.preparations.size)
-                assertTrue(observation.snapshot.pendingOrders.isEmpty())
+                val snapshot = checkNotNull(observation.snapshot)
+                assertEquals(2, snapshot.preparations.size)
+                assertTrue(snapshot.pendingOrders.isEmpty())
                 assertNull(node.error)
             }
         }
@@ -446,10 +456,16 @@ class DevelopmentFundingNodeTest {
 
     @Test
     fun `기본 대기의 별도 클라이언트도 노드 종료 뒤 미확인과 재확인 안내를 남긴다`() {
+        MarketConfigurationDatabase().use { database ->
+            assertUnconfirmedAfterNodeFailure(database.register(BTC_DOCUMENT))
+        }
+    }
+
+    private fun assertUnconfirmedAfterNodeFailure(marketEnvironment: Map<String, String>) {
         val config = config()
         DevelopmentFundingNode.start(config).use { node ->
             val classpath = System.getProperty("developmentFundingRuntimeClasspath")
-            val output = Files.createTempFile("funding-client-fatal-", ".log")
+            val output = Files.createTempFile(temporaryDirectory, "funding-client-fatal-", ".log")
             val process =
                 ProcessBuilder(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),
@@ -467,7 +483,8 @@ class DevelopmentFundingNodeTest {
                     "",
                     command().occurredAt.toString(),
                 ).apply {
-                    DEVELOPMENT_MARKET_ENVIRONMENT_KEYS.forEach { environment().remove(it) }
+                    MarketSettingsLoader.environmentKeys.forEach { environment().remove(it) }
+                    environment().putAll(marketEnvironment)
                 }.redirectErrorStream(true)
                     .redirectOutput(output.toFile())
                     .start()
@@ -493,27 +510,15 @@ class DevelopmentFundingNodeTest {
     @Test
     fun `반영 도중 쓰기가 실패해도 실제 노드가 차단된 상태를 공개하지 않고 닫힌다`() {
         val config = config().copy(resultTimeoutMs = 100)
-        DevelopmentFundingNode.start(config).use { node ->
-            // 실물 노드의 한 메모리 쓰기만 실패시킨다. 제품에 장애 주입 입구를 만들지 않는다.
-            val adapterGetter = DevelopmentFundingNode::class.java.getDeclaredMethod("getService").apply { isAccessible = true }
-            val adapter = adapterGetter.invoke(node)
-            val stateField = DevelopmentFundingAdapter::class.java.getDeclaredField("state").apply { isAccessible = true }
-            val trading = stateField.get(adapter) as com.exchange.core.trading.runtime.TradingState
-            val state = trading.admissionOwnerForTest()
-            val book = state.admissionBookForTest()
-            val preparations = book.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
-
-            @Suppress("UNCHECKED_CAST")
-            val original = preparations.get(book) as MutableMap<Any, Any>
-            preparations.set(
-                book,
-                object : MutableMap<Any, Any> by original {
-                    override fun put(
-                        key: Any,
-                        value: Any,
-                    ): Any? = error("준비 쓰기 중단")
-                },
-            )
+        lateinit var adapter: DevelopmentFundingAdapter
+        val node =
+            DevelopmentFundingNode.start(config) { service ->
+                adapter = service
+                service
+            }
+        node.use {
+            val state = TradingStateTestAccess.admissionOwner(verificationTradingState(adapter))
+            TradingStateTestAccess.failOnPreparationWrite(state, IllegalStateException("준비 쓰기 중단"))
             DevelopmentFundingClient(config).use { client ->
                 assertIs<FundingRequestOutcome.Unconfirmed>(client.request(command()))
                 assertTrue(node.awaitClosed(5_000))
@@ -585,7 +590,7 @@ class DevelopmentFundingNodeTest {
                 .catalogFileSyncLevel(1)
                 .conclude()
         }
-        assertFailsWith<IllegalArgumentException> { DevelopmentFundingSettings(Path.of("relative")) }
+        assertFailsWith<IllegalArgumentException> { DevelopmentFundingSettings(Path.of("relative"), markets = MarketFixtures.btcOnly) }
         assertFailsWith<IllegalArgumentException> { config.copy(startupTimeoutMs = 0) }
     }
 
@@ -618,7 +623,11 @@ class DevelopmentFundingNodeTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory(temporaryDirectory, "funding97-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory(temporaryDirectory, "funding97-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 다른 테스트나 프로세스의 포트를 피한다.
             } finally {

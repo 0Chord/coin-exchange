@@ -1,14 +1,22 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
-import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
-import com.exchange.core.api.trading.application.port.PreencodedLedgerPublicationFrame
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationFrame
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.model.PreencodedLedgerPublicationFrame
+import com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveRead
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.PreencodedArchiveLedger
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -24,10 +32,10 @@ import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.request.OrderIntent
 import com.exchange.core.trading.request.RequestToken
 import com.exchange.core.trading.request.topology.ClusterLineage
@@ -61,17 +69,6 @@ class ArchiveFundsLedgerPublicationTest {
     private val frames = recordedCommands()
     private val opening = LedgerPublicationPosition(128, 1)
     private val reserved = LedgerPublicationPosition(256, 33)
-
-    @Test
-    fun `선행 전송은 바이트 상한으로 프레임 끝을 만들지 않는다`() {
-        val consumedThrough = 64L
-        val withinWindow = consumedThrough + 256 * 1024
-        val beyondWindow = withinWindow + 32
-
-        assertEquals(withinWindow, archiveReplayTransferThrough(consumedThrough, withinWindow, beyondWindow))
-        assertEquals(consumedThrough, archiveReplayTransferThrough(consumedThrough, beyondWindow, beyondWindow))
-        assertEquals(consumedThrough, archiveReplayTransferThrough(consumedThrough, withinWindow, withinWindow - 32))
-    }
 
     @Test
     fun `입금과 32건의 예약을 각 원본 프레임의 분개와 마지막 순번으로 발행한다`() {
@@ -396,8 +393,7 @@ class ArchiveFundsLedgerPublicationTest {
                 listOf(TradingMarketContext(market, noFees, 0)),
                 TradingResourceLimits(),
             )
-        return splitTradingConfiguration(
-            manifest,
+        return SplitClusterSettings(
             mapOf(
                 "SPLIT_INPUT_CONTRACT_VERSION" to "2",
                 "EXCHANGE_ORDER_QUERY_SOURCE" to "archive",
@@ -407,6 +403,6 @@ class ArchiveFundsLedgerPublicationTest {
                 "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "1048576",
                 "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "1048576",
             ),
-        )
+        ).configuration(manifest)
     }
 }

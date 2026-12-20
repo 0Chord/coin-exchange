@@ -18,13 +18,13 @@
 2. **같은 WAS가 확정 기록을 읽어 저장한다.** 해당 마켓의 DB 저장 위치 다음부터 읽고, 단위별 모든 체결의 분개와 저장 위치를 하나의 PostgreSQL 트랜잭션으로 반영한다. 저장이 늦는 동안 기록은 자금 엔진에 남고 주문 조회의 기존 `APPLIED` 의미는 자금 엔진 적용 완료다. PostgreSQL에 저장됐다는 사실은 이번 기록의 저장 위치에서 별도로 확인한다.
 3. **커밋을 확인한 작업만 정리한다.** WAS는 DB에서 확인한 연속 저장 위치까지만 자금에 ACK를 보낸다. 자금 클러스터의 ACK 적용이 확정되면 그 구간의 전송용 원본을 정리한다. PostgreSQL의 정산 내역은 조회·대사에 계속 쓴다. 자금 정산 상태와 PostgreSQL 트랜잭션은 각자 확정된다.
 
-**현재 구현 근거.** 자금 엔진은 정산 시 분개를 계산하고 자금 상태·제한된 결과 영수증을 보존한다. 현재 영수증은 매칭 원문과 최초 적용 시각을 담으며 자체 한도에서 회수된다. 기존 조회 수집은 매칭 원문과 자금 적용 위치를 PostgreSQL에 저장하고, 커밋을 확인한 뒤 조회 원본을 ACK한다. #55는 이 흐름에 자금 엔진이 확정한 체결별 분개와 수수료 전달을 추가하는 명세다. [분개 계산](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt#L115) · [자금 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsResultApplication.kt#L170) · [현재 정산 영수증](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultReceipt.kt) · [기존 저장 확인](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/OrderQueryFeedWorker.kt#L396)
+**현재 구현 근거.** 자금 엔진은 정산 시 분개를 계산하고 자금 상태·제한된 결과 영수증을 보존한다. 현재 영수증은 매칭 원문과 최초 적용 시각을 담으며 자체 한도에서 회수된다. 기존 조회 수집은 매칭 원문과 자금 적용 위치를 PostgreSQL에 저장하고, 커밋을 확인한 뒤 조회 원본을 ACK한다. #55는 이 흐름에 자금 엔진이 확정한 체결별 분개와 수수료 전달을 추가하는 명세다. [분개 계산](../domain-settlement/src/main/kotlin/com/exchange/core/settlement/OrderSettlementCalculator.kt#L81) · [자금 적용](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/FundsResultApplication.kt#L170) · [현재 정산 영수증](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultReceipt.kt) · [기존 저장 확인](../app-trading-feed/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/feed/QueryFeedAcknowledgements.kt#L17)
 
 ## 무엇을 한 건으로 저장하고 어떤 응답을 재사용하나
 
 - **한 체결당 `SETTLEMENT` 한 건.** 기존 자금 계보·마켓 고정 번호·체결 엔진 순번으로 만드는 정산 ID를 재사용한다. 두 주문 ID, 매칭 결과가 속한 마켓·계보·결과 순번, 최초 정산 확정 시각, 가격·수량·자산, 양쪽의 역할과 실제 수수료, 순서 있는 분개 항목을 보존한다. 수수료 0도 값으로 남긴다. 하나의 매칭 결과에 체결 여러 건이 들어갈 수 있어 **결과 순번은 전달 위치**, **정산 ID는 체결별 중복 판정 키**다. 무체결 결과는 전달 위치만 전진한다. [정산 ID](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/TradingIdentifiers.kt#L104) · [매칭 결과의 전체 이벤트](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/result/MatchingResultEnvelope.kt)
 - **자금 재전송과 DB 재시도는 서로 다른 경계다.** 자금은 같은 원문을 받으면 기존 순번·영수증 규칙에 따라 이미 적용된 결과를 응답하고 새 정산 내역을 만들지 않는다. PostgreSQL은 같은 정산 ID에 같은 확정 내용이면 첫 저장 결과를 유지한다. 내용이 다른데 키만 같으면 저장을 실패시키고 해당 위치의 ACK를 보류한다. 최초 정산 시각과 내용은 재시도 시 새로 계산하지 않는다. 원문 비교 창을 벗어난 자금 재전송의 기존 `PRUNED` 처리도 그대로 적용된다. [자금 중복 판정](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultData.kt#L69)
-- **정산 안에서 반환한 돈도 같은 기록에 넣는다.** 지정가보다 유리한 체결이나 미사용 수수료 예약의 반환은 해당 `SETTLEMENT`의 예약→가용 이동이다. 별도의 취소 반환 `RELEASE`를 생성하면 이중 기록이다. PostgreSQL에는 체결별 분개와 저장 위치를 같이 확정한다. 기존 V5의 거래·분개 테이블과 저장 매핑은 재사용 후보다. 기존 `MATCHING:<market>:<sequence>`에는 계보가 없어 공유 DB의 유일 키로 쓰면 충돌할 수 있다. 저장 키에는 계보를 포함한 기존 정산 ID를 사용하고, 같은 DB의 과거 원장 및 전체 잔고 대사와 구분할 수 있는 출처를 남긴다. [기존 분개 생성](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/SettlementLedgerTransactions.kt#L26) · [V5 제약](../app-api/src/main/resources/db/migration/V5__create_ledger_tables.sql#L1)
+- **정산 안에서 반환한 돈도 같은 기록에 넣는다.** 지정가보다 유리한 체결이나 미사용 수수료 예약의 반환은 해당 `SETTLEMENT`의 예약→가용 이동이다. 별도의 취소 반환 `RELEASE`를 생성하면 이중 기록이다. PostgreSQL에는 체결별 분개와 저장 위치를 같이 확정한다. 기존 V5의 거래·분개 테이블과 저장 매핑은 재사용 후보다. 기존 `MATCHING:<market>:<sequence>`에는 계보가 없어 공유 DB의 유일 키로 쓰면 충돌할 수 있다. 저장 키에는 계보를 포함한 기존 정산 ID를 사용하고, 같은 DB의 과거 원장 및 전체 잔고 대사와 구분할 수 있는 출처를 남긴다. [기존 분개 생성](../domain-settlement/src/main/kotlin/com/exchange/core/settlement/SettlementLedgerTransactions.kt#L27) · [V5 제약](../app-api/src/main/resources/db/migration/V5__create_ledger_tables.sql#L1)
 
 | 중간에 끊기는 지점 | 남아야 하는 상태와 이어가는 방식 |
 | --- | --- |
@@ -40,7 +40,7 @@
 
 ## 기존 통합 시험에서 확인할 첫 사례
 
-기존 `SplitFundsTradingHttpTest`가 실제 WAS·분리 자금/매칭 각 1노드·Testcontainers PostgreSQL을 준비하는 방식을 사용한다. 새 사례는 초기 매수자 1,000 USDT, 매도자 3 BTC, 메이커 1%, 테이커 2%다. HTTP로 매도 1개를 가격 100에 먼저 대기시키고, 매수 1개를 지정가 150에 보내 **100에 한 번 체결**시킨다. 결과가 저장된 뒤 사용자 주문 POST를 반복하는 대신 테스트의 자금 Aeron 연결로 **같은 매칭 결과 원문**을 다시 전달한다. [기존 시험 실행기](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1368) · [기존 결과 재전송 사례](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerMatchingResultDeliveryTest.kt#L195)
+기존 `SplitFundsTradingHttpTest`가 실제 WAS·분리 자금/매칭 각 1노드·Testcontainers PostgreSQL을 준비하는 방식을 사용한다. 새 사례는 초기 매수자 1,000 USDT, 매도자 3 BTC, 메이커 1%, 테이커 2%다. HTTP로 매도 1개를 가격 100에 먼저 대기시키고, 매수 1개를 지정가 150에 보내 **100에 한 번 체결**시킨다. 결과가 저장된 뒤 사용자 주문 POST를 반복하는 대신 테스트의 자금 Aeron 연결로 **같은 매칭 결과 원문**을 다시 전달한다. [기존 시험 실행기](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1437) · [기존 결과 재전송 사례](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerMatchingResultDeliveryTest.kt#L195)
 
 | 확인 시점 | 매수자 USDT 가용 / 예약 | 매수자 BTC | 매도자 USDT / BTC 가용 | 누적 수수료 | PostgreSQL 정산 기록 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -52,7 +52,7 @@
 
 **첫 합격 기준.** 최초 POST의 주문 ID로 GET이 `FILLED / APPLIED`가 되고, 동일 원문 재전송은 `DUPLICATE`로 처리된다. 신규 체결이나 자금 적용 순번의 전진 없이 표의 잔고·예약·수수료가 유지돼야 한다. DB에서 분개와 해당 결과까지의 저장 위치를 다시 읽고, 자금의 전달 확인 위치 및 원본 회수까지 각각 대조한다.
 
-**#55의 추가 수용 기준.** 기존 저장소 통합 시험의 실 DB 롤백, 실제 커밋 뒤 응답 유실 장치를 재사용해 위 실패 표를 대조한다. 동일 ID의 내용 충돌이 성공 ACK로 처리되지 않는지, 여러 체결을 가진 결과의 모든 분개가 함께 저장되는지, 무체결 결과는 위치만 전진하는지를 좁은 검사로 확인한다. 활성화 전에는 확인 대기 원본의 스냅샷 복원과 보관 한도에서 이미 확정한 체결의 정산이 이어지는지도 검증한다. [실제 커밋 뒤 응답 유실 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L992) · [SQL 롤백 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt#L252)
+**#55의 추가 수용 기준.** 기존 저장소 통합 시험의 실 DB 롤백, 실제 커밋 뒤 응답 유실 장치를 재사용해 위 실패 표를 대조한다. 동일 ID의 내용 충돌이 성공 ACK로 처리되지 않는지, 여러 체결을 가진 결과의 모든 분개가 함께 저장되는지, 무체결 결과는 위치만 전진하는지를 좁은 검사로 확인한다. 활성화 전에는 확인 대기 원본의 스냅샷 복원과 보관 한도에서 이미 확정한 체결의 정산이 이어지는지도 검증한다. [실제 커밋 뒤 응답 유실 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1061) · [SQL 롤백 시험](../app-trading-projection/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt#L255)
 
 ## 착수 범위와 종료 판단
 

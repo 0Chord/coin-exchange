@@ -4,24 +4,26 @@ import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
-import com.exchange.core.trading.request.TradingBalanceKey
-import com.exchange.core.trading.request.TradingOrderKey
+import com.exchange.core.order.TradingOrderKey
+import com.exchange.core.settlement.SettlementBalanceLookup
+import com.exchange.core.trading.policy.TradingPolicyState
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.inbox.TradingRequestInbox
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.tradingTextBytes
-import com.exchange.core.trading.settlement.SettlementBalanceLookup
 import java.math.BigInteger
 
 /** 금융 소유자만 접근하는 가변 현재 상태다. */
 internal class BoundedTradingData(
     val manifest: TradingClusterManifest,
 ) : SettlementBalanceLookup {
+    var policies: TradingPolicyState? = null
     var lifecycle = TradingLifecycle.RUNNING
     var incident: TradingIncident? = null
     val contexts = manifest.markets.associateBy { it.market.marketId }
@@ -57,8 +59,8 @@ internal class BoundedTradingData(
     ): AdmissionSlot? {
         val progress = markets.getValue(market.marketId)
         if (!hasOrderCapacity(progress)) return null
-        val reservedKey = TradingBalanceKey(userId, market.reservationAsset(side))
-        val newCreditKey = TradingBalanceKey(userId, market.settlementCreditAsset(side)).takeUnless { it in balances }
+        val reservedKey = TradingBalanceKey(userId, side.reservationAsset(market))
+        val newCreditKey = TradingBalanceKey(userId, side.settlementCreditAsset(market)).takeUnless { it in balances }
         val previous = balances[reservedKey]
         val requiredKeys = (if (previous == null) 1 else 0) + (if (newCreditKey == null) 0 else 1)
         if (!hasAccountCapacity(userId, requiredKeys)) return null

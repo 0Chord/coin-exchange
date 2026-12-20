@@ -5,9 +5,9 @@ import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.runtime.TradingState
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.codecs.MessageHeaderEncoder
 import io.aeron.cluster.codecs.SessionMessageHeaderEncoder

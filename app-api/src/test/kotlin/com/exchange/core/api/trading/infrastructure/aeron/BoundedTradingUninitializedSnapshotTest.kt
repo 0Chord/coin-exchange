@@ -1,6 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -131,6 +134,7 @@ class BoundedTradingUninitializedSnapshotTest {
     }
 
     private fun config(): DevelopmentFundingSettings {
+        val manifest = haBoundedProbeManifest()
         repeat(100) {
             val base = DatagramSocket(0).use { it.localPort }.coerceAtMost(65528)
             val sockets = mutableListOf<DatagramSocket>()
@@ -139,8 +143,9 @@ class BoundedTradingUninitializedSnapshotTest {
                 return DevelopmentFundingSettings(
                     directory.resolve("run"),
                     base,
+                    markets = DevelopmentFundingSettings.marketsFrom(manifest),
                     startupTimeoutMs = 30_000,
-                    boundedManifest = haBoundedProbeManifest(),
+                    boundedManifest = manifest,
                     trustedBoundedControl = true,
                 )
             } catch (_: java.net.BindException) {

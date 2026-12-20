@@ -3,19 +3,18 @@ package com.exchange.core.trading.funding.state
 import com.exchange.core.common.AssetId
 import com.exchange.core.ledger.account.LedgerAccounts
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.admission.OrderAdmissionInput
-import com.exchange.core.trading.request.TradingBalanceKey
-import com.exchange.core.trading.request.TradingOrderKey
+import com.exchange.core.settlement.OrderSettlementCandidate
 import com.exchange.core.trading.request.execution.TradingExecutionPhase
 import com.exchange.core.trading.request.execution.TradingInvariantReason
 import com.exchange.core.trading.request.execution.validateBoundedStage
 import com.exchange.core.trading.request.topology.TradingMarketContext
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.orderKeyOf
 import java.math.BigInteger
 
 internal class FundsBalanceValidation(
@@ -41,7 +40,7 @@ internal class FundsBalanceValidation(
             check(balances[TradingBalanceKey(change.previous.userId, change.previous.assetId)] == change.previous)
         }
         for (change in settlement.reservationChanges) {
-            check(liveByOrder[orderKeyOf(change.previous)]?.reservation == change.previous)
+            check(liveByOrder[TradingOrderKey(change.previous)]?.reservation == change.previous)
         }
     }
 

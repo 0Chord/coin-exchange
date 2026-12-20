@@ -1,17 +1,19 @@
 package com.exchange.core.api.config
 
 import com.exchange.core.api.market.api.MarketConfigurationRequestConverter
-import com.exchange.core.api.market.application.MarketConfigurationError
-import com.exchange.core.api.market.application.MarketConfigurationException
 import com.exchange.core.api.market.application.MarketConfigurationUseCase
+import com.exchange.core.api.market.application.MarketConfigurationUseCaseImpl
+import com.exchange.core.api.market.application.model.MarketConfigurationError
+import com.exchange.core.api.market.application.model.MarketConfigurationException
 import com.exchange.core.api.market.infrastructure.persistence.MarketConfigurationDatabaseSettings
 import com.exchange.core.api.market.infrastructure.persistence.PostgresMarketConfigurationStore
 import com.exchange.core.api.trading.application.port.OrderQueryInconsistentException
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
 import com.exchange.core.api.trading.application.port.OrderQueryWriteConflictException
-import com.exchange.core.api.trading.infrastructure.aeron.AeronMarketConfigurationActivation
-import com.exchange.core.api.trading.infrastructure.aeron.ArchiveOrderQueryFeedWorker
-import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.feed.QueryMarketActivation
+import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.market.AeronMarketConfigurationActivation
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -45,7 +47,7 @@ class MarketConfigurationAdminConfig {
                 verificationFailed = { archiveWorker.ifAvailable?.configurationVerificationFailed == true },
                 verifyAssetScales = { configuration -> verifyActivationScales(configuration, feedStore.ifAvailable) },
             )
-        return MarketConfigurationUseCase(store, activation)
+        return MarketConfigurationUseCaseImpl(store, activation)
     }
 
     private fun verifyActivationScales(
@@ -53,7 +55,7 @@ class MarketConfigurationAdminConfig {
         store: PostgresOrderQueryFeedStore?,
     ) {
         val prior = checkNotNull(configuration.previousConfiguration)
-        val activation = checkNotNull(configuration.orderQueryMarketActivation())
+        val activation = checkNotNull(QueryMarketActivation.from(configuration))
         val manifest = configuration.topology.fundsManifest
         try {
             if (store == null) throw OrderQueryUnavailableException("order query store is not configured")

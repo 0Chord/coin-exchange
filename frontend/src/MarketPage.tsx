@@ -69,7 +69,11 @@ export function MarketPage() {
       if (request.signal.aborted) return;
       setList((previous) => {
         if (result.status !== "ready") return { ...previous, status: result.status };
-        if (previous.catalog && BigInt(result.catalog.configurationVersion) < BigInt(previous.catalog.configurationVersion)) {
+        const old = previous.catalog;
+        const next = result.catalog;
+        if (old && (BigInt(next.configurationVersion) < BigInt(old.configurationVersion) ||
+            BigInt(next.policyVersion ?? 0) < BigInt(old.policyVersion ?? 0) ||
+            (old.policyVersion && next.policyVersion === old.policyVersion && next.publicHash !== old.publicHash))) {
           return { ...previous, status: "inconsistent" };
         }
         return result;
@@ -113,6 +117,7 @@ export function MarketPage() {
 
   return (
     <>
+      <title>{market ? label + " | 업이더" : "업이더"}</title>
       <header className="top-bar">
         <div className="top-bar-inner">
           <strong className="brand">업이더</strong>

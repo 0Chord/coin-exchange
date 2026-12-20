@@ -15,7 +15,7 @@ class KafkaPublicationBoundaryTest {
                 ProductionScope.nonProductionTargets(),
             )
         assertTrue(scope.problems.isEmpty(), scope.problems.toString())
-        val adapter = "com.exchange.core.api.trading.infrastructure.kafka.."
+        val adapter = "com.exchange.core.api.ledger.stream.infrastructure.kafka.."
         val config = "com.exchange.core.api.config.."
         val clientBoundary =
             noClasses()

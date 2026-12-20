@@ -1,15 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceRejectionReason
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeTelemetry
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceRejectionReason
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -591,14 +594,14 @@ class DevelopmentFundingAdapterTest {
             val observation = assertNotNull(fixture.service.captureObservation().join())
             assertEquals(expected, observation.replyStatus)
             assertEquals(if (offer == Publication.BACK_PRESSURED) 2 else 1, observation.replyAttempts)
+            val snapshot = assertNotNull(observation.snapshot)
             assertEquals(
                 300_000_000L,
-                observation.snapshot!!
-                    .balances
+                snapshot.balances
                     .single()
                     .hold.value,
             )
-            assertEquals(1, observation.snapshot.pendingOrders.size)
+            assertEquals(1, snapshot.pendingOrders.size)
             assertTrue(fixture.failures.isEmpty())
         }
         listOf(Cluster.Role.FOLLOWER to true, Cluster.Role.LEADER to false, Cluster.Role.LEADER to true).forEach { (role, hasSession) ->
@@ -636,7 +639,7 @@ class DevelopmentFundingAdapterTest {
             val fixture = fixture()
             sendBytes(fixture, commands.encode(command()), null)
             val order = admissionCommand().let { it.copy(order = it.order.copy(userId = UserId("U1"))) }
-            if (failDuringWrite) failOnWrite(fixture.state, "records", IllegalStateException("주문 저장 실패"))
+            if (failDuringWrite) TradingStateTestAccess.failOnOrderWrite(fixture.state, IllegalStateException("주문 저장 실패"))
             val bad = if (failDuringWrite) order else order.copy(ledgerTransactionId = "")
 
             val fatal = assertFailsWith<AgentTerminationException> { sendBytes(fixture, AdmissionCommandCodec().encode(bad)) }
@@ -824,7 +827,8 @@ class DevelopmentFundingAdapterTest {
     fun `반영 중 Exception과 Error는 blocked 상태의 정상 snapshot을 읽지 않고 중단한다`() {
         listOf(IllegalStateException("쓰기 실패"), AssertionError("쓰기 Error")).forEach { failure ->
             val fixture = fixture()
-            failOnPreparationWrite(fixture.state, failure)
+            val admission = TradingStateTestAccess.admissionOwner(fixture.state)
+            TradingStateTestAccess.failOnPreparationWrite(admission, failure)
 
             val fatal = assertFailsWith<AgentTerminationException> { send(fixture, command()) }
 
@@ -883,7 +887,7 @@ class DevelopmentFundingAdapterTest {
     fun `종료 알림 자체의 오류는 원래 fatal 원인을 가리지 않는다`() {
         val notificationFailure = IllegalStateException("종료 알림 오류")
         val service =
-            DevelopmentFundingAdapter(tradingState(), onFatal = { throw notificationFailure })
+            DevelopmentFundingAdapter(tradingState(), markets = MarketFixtures.btcOnly, onFatal = { throw notificationFailure })
         val cluster = mock(Cluster::class.java)
         `when`(cluster.timeUnit()).thenReturn(TimeUnit.MILLISECONDS)
         service.onStart(cluster, null)
@@ -960,6 +964,7 @@ class DevelopmentFundingAdapterTest {
                 state,
                 maxReplyAttempts,
                 replyTimeoutNs,
+                markets = MarketFixtures.btcOnly,
                 maxExecutionOfferAttempts = maxExecutionOfferAttempts,
                 onFatal = { failures += it },
             )
@@ -996,31 +1001,4 @@ class DevelopmentFundingAdapterTest {
     )
 
     private fun <T : Any> matchedEq(value: T): T = eq(value) ?: value
-
-    /** 기존 코어 오류 검증처럼 실제 쓰기 한 지점만 실패시킨다. */
-    private fun failOnPreparationWrite(
-        state: TradingState,
-        failure: Throwable,
-    ) = failOnWrite(state, "preparations", failure)
-
-    private fun failOnWrite(
-        state: TradingState,
-        fieldName: String,
-        failure: Throwable,
-    ) {
-        val admission = state.admissionOwnerForTest().admissionBookForTest()
-        val field = admission.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
-
-        @Suppress("UNCHECKED_CAST")
-        val original = field.get(admission) as MutableMap<Any, Any>
-        field.set(
-            admission,
-            object : MutableMap<Any, Any> by original {
-                override fun put(
-                    key: Any,
-                    value: Any,
-                ): Any? = throw failure
-            },
-        )
-    }
 }

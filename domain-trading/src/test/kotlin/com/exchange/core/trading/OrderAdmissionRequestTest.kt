@@ -17,14 +17,14 @@ import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
@@ -82,8 +82,8 @@ class OrderAdmissionRequestTest {
         }
         assertEquals(1, state.pendingOrders(market.marketId).size)
         assertResultValue(first, AdmissionDecision.Accepted(state.pendingOrders(market.marketId).single()))
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
-        assertEquals(setOf(first.record.candidate.reserveTransaction.sourceEventId), usedIds(state, "sourceEventIds"))
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(setOf(first.record.candidate.reserveTransaction.sourceEventId), usedAdmissionIds(state, "sourceEventIds"))
         assertEquals(initial, balance(1_000_000_000))
         assertFalse(state.isBlocked)
     }
@@ -101,8 +101,8 @@ class OrderAdmissionRequestTest {
         assertEquals(0L, afterRejection.lastSequence)
         assertEquals(1, afterRejection.requests.size)
         assertRequest(afterRejection.requests.single(), "R1", input, first)
-        assertEquals(emptySet(), usedIds(state, "transactionIds"))
-        assertEquals(emptySet(), usedIds(state, "sourceEventIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "sourceEventIds"))
 
         creditOwnedBalance(state, Amount(1_000_000_000))
         val beforeReplay = state.snapshot()
@@ -123,8 +123,8 @@ class OrderAdmissionRequestTest {
         assertInitialInsufficientBalance(assertIs<AdmissionDecision.Rejected>(admit(state, "R1", input)))
         assertSnapshotValue(afterAccepted, state.snapshot())
         assertEquals(listOf(accepted.record), state.pendingOrders(market.marketId))
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
-        assertEquals(setOf(accepted.record.candidate.reserveTransaction.sourceEventId), usedIds(state, "sourceEventIds"))
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(setOf(accepted.record.candidate.reserveTransaction.sourceEventId), usedAdmissionIds(state, "sourceEventIds"))
         assertInitialInsufficientBalance(first)
         assertFalse(state.isBlocked)
     }
@@ -179,8 +179,8 @@ class OrderAdmissionRequestTest {
         assertEquals(1, snapshot.pendingOrders.size)
         assertEquals(1, snapshot.requests.size)
         assertRequest(snapshot.requests.single(), "R1", input, first, appliedPolicy = applied)
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
-        assertEquals(1, usedIds(state, "sourceEventIds").size)
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(1, usedAdmissionIds(state, "sourceEventIds").size)
     }
 
     @Test
@@ -211,8 +211,8 @@ class OrderAdmissionRequestTest {
         }
         assertResultValue(first, assertIs<AdmissionDecision.Accepted>(admit(state, "R1", input)))
         assertRequest(state.snapshot().requests.single(), "R1", input, first)
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
-        assertEquals(1, usedIds(state, "sourceEventIds").size)
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(1, usedAdmissionIds(state, "sourceEventIds").size)
         assertFalse(state.isBlocked)
     }
 
@@ -238,8 +238,8 @@ class OrderAdmissionRequestTest {
         assertEquals(2, beforeReplay.requests.size)
         assertRequest(beforeReplay.requests.single { it.requestId == "R1" }, "R1", input, first)
         assertRequest(beforeReplay.requests.single { it.requestId == "R2" }, "R2", input, duplicate, ledgerId = "duplicate-context")
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
-        assertEquals(1, usedIds(state, "sourceEventIds").size)
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(1, usedAdmissionIds(state, "sourceEventIds").size)
     }
 
     @Test
@@ -262,7 +262,7 @@ class OrderAdmissionRequestTest {
             assertResultValue(first, AdmissionDecision.Accepted(snapshot.pendingOrders.single()))
             assertEquals(1, snapshot.requests.size)
             assertRequest(snapshot.requests.single(), if (requestFirst) "R1" else "R2", input, if (requestFirst) first else duplicate)
-            assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
+            assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
         }
     }
 
@@ -287,8 +287,8 @@ class OrderAdmissionRequestTest {
             assertEquals(0L, snapshot.lastSequence)
             assertEquals(1, snapshot.requests.size)
             assertRequest(snapshot.requests.single(), "rejected", input, expected)
-            assertEquals(emptySet(), usedIds(state, "transactionIds"))
-            assertEquals(emptySet(), usedIds(state, "sourceEventIds"))
+            assertEquals(emptySet(), usedAdmissionIds(state, "transactionIds"))
+            assertEquals(emptySet(), usedAdmissionIds(state, "sourceEventIds"))
             assertFalse(state.isBlocked)
         }
     }
@@ -329,7 +329,7 @@ class OrderAdmissionRequestTest {
             assertFalse(state.isBlocked)
         }
         assertRequest(state.snapshot().requests.single(), "R1", input, first)
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
     }
 
     @Test
@@ -372,7 +372,7 @@ class OrderAdmissionRequestTest {
         assertRequest(beforeConflict.requests.single { it.order.userId == other && it.requestId == "R1" }, "R1", otherInput, second)
         assertRequest(beforeConflict.requests.single { it.requestId == "R2" }, "R2", duplicateInput, duplicate)
         assertResultValue(second, admit(state, "R1", otherInput))
-        assertEquals(setOf("ledger-order-1", "ledger-other-order"), usedIds(state, "transactionIds"))
+        assertEquals(setOf("ledger-order-1", "ledger-other-order"), usedAdmissionIds(state, "transactionIds"))
     }
 
     @Test
@@ -420,7 +420,7 @@ class OrderAdmissionRequestTest {
             assertFailsWith<IllegalArgumentException> { MarketId(blank) }
             assertFailsWith<IllegalArgumentException> { OrderId(blank) }
         }
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
         assertFalse(state.isBlocked)
     }
 
@@ -480,7 +480,7 @@ class OrderAdmissionRequestTest {
                 assertFailsWith<IllegalArgumentException> { admit(state, "R1", input, definition, applied, ledger) }
             }
             assertSnapshotValue(before, state.snapshot())
-            assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
+            assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
             assertFalse(state.isBlocked)
             val retried = assertIs<AdmissionDecision.Accepted>(admit(state, "R1", input, ledgerId = "fixed-ledger"))
             assertBuyRecord(retried.record, input, balance(700_000_000, 300_000_000), balance(400_000_000, 600_000_000), 2, "fixed-ledger")
@@ -492,15 +492,15 @@ class OrderAdmissionRequestTest {
     @Test
     fun `R10 승인 순번 overflow도 반영 전 오류이며 최초 요청 결과를 만들지 않는다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-        admissionField("lastSequence").setLong(admissionBook(state), Long.MAX_VALUE)
+        setLastAdmissionSequence(state, Long.MAX_VALUE)
         val before = state.snapshot()
 
         assertFailsWith<ArithmeticException> { admit(state, "R1") }
 
         assertSnapshotValue(before, state.snapshot())
         assertEquals(emptyList(), state.snapshot().requests)
-        assertEquals(emptySet(), usedIds(state, "transactionIds"))
-        assertEquals(emptySet(), usedIds(state, "sourceEventIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "sourceEventIds"))
         assertFalse(state.isBlocked)
     }
 
@@ -515,16 +515,16 @@ class OrderAdmissionRequestTest {
             ).candidate
 
         @Suppress("UNCHECKED_CAST")
-        val sourceIds = admissionField("sourceEventIds").get(admissionBook(state)) as MutableSet<String>
+        val sourceIds = admissionLedgerField("sourceEventIds").get(admissionLedger(admissionBook(state))) as MutableSet<String>
         assertTrue(sourceIds.add(candidate.reserveTransaction.sourceEventId))
         val before = state.snapshot()
-        val beforeSourceIds = usedIds(state, "sourceEventIds")
+        val beforeSourceIds = usedAdmissionIds(state, "sourceEventIds")
 
         assertFailsWith<IllegalStateException> { admit(state, "R1", input) }
 
         assertSnapshotValue(before, state.snapshot())
-        assertEquals(beforeSourceIds, usedIds(state, "sourceEventIds"))
-        assertEquals(setOf("ledger-order-1"), usedIds(state, "transactionIds"))
+        assertEquals(beforeSourceIds, usedAdmissionIds(state, "sourceEventIds"))
+        assertEquals(setOf("ledger-order-1"), usedAdmissionIds(state, "transactionIds"))
         assertFalse(state.isBlocked)
         assertTrue(sourceIds.remove(candidate.reserveTransaction.sourceEventId))
         val retried = assertIs<AdmissionDecision.Accepted>(admit(state, "R1", input))
@@ -569,8 +569,8 @@ class OrderAdmissionRequestTest {
         assertFailsWith<UnsupportedOperationException> { (first.requests as MutableList).clear() }
         assertFailsWith<UnsupportedOperationException> { (first.balances as MutableList).clear() }
         assertFailsWith<UnsupportedOperationException> { (first.pendingOrders as MutableList).clear() }
-        assertEquals(emptySet(), usedIds(state, "transactionIds"))
-        assertEquals(emptySet(), usedIds(state, "sourceEventIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "sourceEventIds"))
         assertEquals(0L, first.lastSequence)
 
         val input = order()
@@ -595,8 +595,8 @@ class OrderAdmissionRequestTest {
         assertEquals(listOf(balance(1_000_000_000)), first.balances)
         assertEquals(emptyList(), first.pendingOrders)
         assertEquals(1, first.requests.size)
-        assertEquals(setOf("shared-ledger"), usedIds(state, "transactionIds"))
-        assertEquals(1, usedIds(state, "sourceEventIds").size)
+        assertEquals(setOf("shared-ledger"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(1, usedAdmissionIds(state, "sourceEventIds").size)
     }
 
     @Test
@@ -777,7 +777,7 @@ class OrderAdmissionRequestTest {
         val before = state.snapshot()
         val input = order("failing").let { if (rejection) it.copy(timeInForce = TimeInForce.IOC) else it }
         val failure = if (error) AssertionError("$target 쓰기 Error") else IllegalStateException("$target 쓰기 실패")
-        failOnWrite(state, target, afterWrite, failure)
+        failOnAdmissionWrite(state, target, afterWrite, failure)
 
         assertSame(failure, assertFailsWith<Throwable> { admit(state, "failing", input) })
         assertTrue(state.isBlocked)
@@ -804,56 +804,14 @@ class OrderAdmissionRequestTest {
         assertRequest(before.requests.last(), "previous-rejected", rejectedInput, previousRejected)
     }
 
-    private fun failOnWrite(
-        state: OrderAdmissionState,
-        target: String,
-        afterWrite: Boolean,
-        failure: Throwable,
-    ) {
-        if (target == "transactionIds" || target == "sourceEventIds") {
-            @Suppress("UNCHECKED_CAST")
-            val original = admissionField(target).get(admissionBook(state)) as MutableSet<String>
-            val failing =
-                object : MutableSet<String> by original {
-                    override fun add(element: String): Boolean {
-                        if (afterWrite) original.add(element)
-                        throw failure
-                    }
-                }
-            admissionField(target).set(admissionBook(state), failing)
-        } else {
-            @Suppress("UNCHECKED_CAST")
-            val original = admissionField(target).get(admissionBook(state)) as MutableMap<Any, Any>
-            val failing =
-                object : MutableMap<Any, Any> by original {
-                    override fun put(
-                        key: Any,
-                        value: Any,
-                    ): Any? {
-                        if (afterWrite) original[key] = value
-                        throw failure
-                    }
-                }
-            admissionField(target).set(admissionBook(state), failing)
-        }
-    }
-
     private fun creditOwnedBalance(
         state: OrderAdmissionState,
         amount: Amount,
     ) {
         @Suppress("UNCHECKED_CAST")
-        val balances = admissionField("balances").get(admissionBook(state)) as MutableMap<Any, Balance>
+        val balances = admissionLedgerField("balances").get(admissionLedger(admissionBook(state))) as MutableMap<Any, Balance>
         val owned = balances.entries.single { it.value.userId == user && it.value.assetId == usdt }
         balances[owned.key] = owned.value.credit(amount)
-    }
-
-    private fun usedIds(
-        state: OrderAdmissionState,
-        name: String,
-    ): Set<String> {
-        @Suppress("UNCHECKED_CAST")
-        return (admissionField(name).get(admissionBook(state)) as Set<String>).toSet()
     }
 
     private fun order(id: String = "order-1") =

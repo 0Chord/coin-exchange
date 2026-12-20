@@ -6,8 +6,8 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 
 data class ReservedLimitBuy(
     override val limitPrice: Price,

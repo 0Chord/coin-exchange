@@ -1,7 +1,7 @@
 package com.exchange.core.trading.funding.dispatch
 
 import com.exchange.core.common.MarketId
-import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.trading.history.checkpoint.LiveOrderView
 import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
 import com.exchange.core.trading.history.checkpoint.TradingMarketProgressSnapshot
@@ -17,6 +17,7 @@ import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
 import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.request.topology.TradingMarketContext
 
 /** 자금 소유자만 전달 상태를 쓰고, 직접 조회는 소유자가 공개한 순번 범위만 읽는다. */
 internal class FundsDispatchData(
@@ -59,9 +60,12 @@ internal class FundsDispatchData(
 
     fun canAdmit(order: OrderAdmissionInput): Boolean = admission(order) != null
 
-    fun admission(order: OrderAdmissionInput): DispatchAdmission? {
+    fun admission(
+        order: OrderAdmissionInput,
+        context: TradingMarketContext? = null,
+    ): DispatchAdmission? {
         val progress = markets[order.marketId] ?: return null
-        val admission = DispatchAdmission(order, configuration.context(order.marketId))
+        val admission = DispatchAdmission(order, context ?: configuration.context(order.marketId))
         return if (hasAdmissionCapacity(order.marketId, progress, admission.dispatchBytes, admission.activeBytes)) admission else null
     }
 
@@ -86,7 +90,8 @@ internal class FundsDispatchData(
         admission: DispatchAdmission? = null,
     ): FundsOrderDispatch {
         val marketId = live.order.marketId
-        val context = configuration.context(marketId)
+        val context = live.appliedContext ?: configuration.context(marketId)
+        require(configuration.context(marketId).accepts(context))
         live.requireInitialReservation(context, configuration.manifest.lineage)
         val progress = markets.getValue(marketId)
         val checked = admission ?: DispatchAdmission(live.order, context)
@@ -112,7 +117,7 @@ internal class FundsDispatchData(
         admission: DispatchAdmission? = null,
     ) {
         val progress = markets.getValue(prepared.order.marketId)
-        check(configuration.matches(prepared.stream) && prepared.context == configuration.context(prepared.order.marketId))
+        check(configuration.matches(prepared.stream) && configuration.context(prepared.order.marketId).accepts(prepared.context))
         check(prepared.dispatchSequence == Math.addExact(progress.issued, 1L))
         check(!prepared.isCancellation && prepared.formatVersion == configuration.inputContractVersion)
         if (configuration.inputContractVersion == 1) check(prepared.marketAdmissionSequence == prepared.dispatchSequence)
@@ -151,7 +156,7 @@ internal class FundsDispatchData(
     fun recordCancellation(input: FundsOrderDispatch) {
         val progress = markets.getValue(input.stream.marketId)
         check(configuration.inputContractVersion == 2 && input.isCancellation && input.formatVersion == 2)
-        check(configuration.matches(input.stream) && input.context == configuration.context(input.stream.marketId))
+        check(configuration.matches(input.stream) && configuration.context(input.stream.marketId).accepts(input.context))
         check(input.dispatchSequence == nextSequence(input.stream.marketId) && canCancel(input))
         progress.retain(input)
         progress.issued = input.dispatchSequence

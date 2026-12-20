@@ -17,10 +17,10 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.InsufficientHoldException
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.ReservationRequirement
 import com.exchange.core.order.reservation.ReservedQuantityOrder

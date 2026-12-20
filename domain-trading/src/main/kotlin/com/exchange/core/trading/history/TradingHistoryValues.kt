@@ -4,18 +4,15 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalanceResult
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.command.MatchingCommand
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.matching.result.MatchingCommandResult
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.settlement.OrderSettlementCandidate
 import com.exchange.core.trading.admission.OrderAdmissionCandidate
-import com.exchange.core.trading.admission.OrderAdmissionInput
-import com.exchange.core.trading.settlement.BalanceChange
-import com.exchange.core.trading.settlement.FillSettlement
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.ReservationChange
 import com.exchange.core.trading.settlement.settlementExecution
 import java.time.Instant
 
@@ -82,30 +79,6 @@ object TradingHistoryValues {
     ): MatchingCommandResult =
         MatchingCommandResult.restore(commandId, command, expectedEventCount, firstEngineSequence, lastEngineSequence, events)
 
-    fun settlementCandidate(
-        order: OrderAdmissionInput,
-        market: MarketDefinition,
-        settlements: List<FillSettlement>,
-        balanceChanges: List<BalanceChange>,
-        reservationChanges: List<ReservationChange>,
-    ): OrderSettlementCandidate {
-        require(order.marketId == market.marketId)
-        for (change in balanceChanges) {
-            require(change.previous.userId == change.next.userId && change.previous.assetId == change.next.assetId)
-        }
-        for (change in reservationChanges) {
-            require(change.previous.marketId == change.next.marketId && change.previous.orderId == change.next.orderId)
-        }
-        for (settlement in settlements) {
-            require(settlement.execution.marketId == market.marketId)
-            require(settlement.transaction.ledgerTransactionId == settlement.execution.ledgerTransactionId)
-            require(settlement.transaction.occurredAt == settlement.execution.occurredAt)
-            require(settlement.makerPlan.updatedReservation.orderId == settlement.execution.makerOrderId)
-            require(settlement.takerPlan.updatedReservation.orderId == settlement.execution.takerOrderId)
-        }
-        return OrderSettlementCandidate(order, market, settlements, balanceChanges, reservationChanges).compactForHistory()
-    }
-
     fun completion(
         admission: AdmissionRecord,
         executionId: String,
@@ -116,7 +89,7 @@ object TradingHistoryValues {
         require(executionId == "EXECUTE:v1:${admission.sequence}" && matchingResult.commandId == executionId)
         require(admission.candidate.order == settlement.order && admission.candidate.market == settlement.market)
         val order = admission.candidate.order
-        require(matchingResult.command == admissionCommand(order))
+        require(matchingResult.command == admissionCommand(order, admission.candidate.market))
         val trades = matchingResult.events.filterIsInstance<TradeExecuted>()
         require(trades.size == settlement.settlements.size)
         trades.forEachIndexed { index, trade ->

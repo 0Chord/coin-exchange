@@ -6,4 +6,5 @@ enum class MarketOrderTerminationReason {
     BUDGET_EXHAUSTED,
     NO_LIQUIDITY,
     PRICE_PROTECTION,
+    ORDER_AMOUNT_OUT_OF_RANGE,
 }

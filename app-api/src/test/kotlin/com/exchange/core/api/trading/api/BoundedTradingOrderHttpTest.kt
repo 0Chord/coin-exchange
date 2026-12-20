@@ -2,15 +2,15 @@ package com.exchange.core.api.trading.api
 
 import com.exchange.core.api.common.TradingOrderHttpExceptionHandler
 import com.exchange.core.api.config.TradingHttpConfig
-import com.exchange.core.api.trading.application.BoundedTradingOrderGateway
-import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
-import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronGateway
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedGatewayTransport
-import com.exchange.core.api.trading.infrastructure.codec.BoundedCommandEnvelope
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCaseImpl
+import com.exchange.core.api.order.application.port.BoundedTradingOrderGateway
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedCommandEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
@@ -184,7 +184,7 @@ class BoundedTradingOrderHttpTest {
 )
 @Import(BoundedTradingOrderController::class, TradingOrderHttpExceptionHandler::class)
 internal class BoundedTradingHttpConfig {
-    @Bean fun boundedHttpUseCase(gateway: BoundedTradingOrderGateway) = BoundedTradingOrderUseCase(gateway)
+    @Bean fun boundedHttpUseCase(gateway: BoundedTradingOrderGateway) = BoundedTradingOrderUseCaseImpl(gateway)
 
     @Bean fun boundedHttpRoot(): Path = Files.createTempDirectory("bounded-http-")
 

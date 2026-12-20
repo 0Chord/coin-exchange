@@ -78,7 +78,7 @@ class NamingPlacementRuleTest {
         val normal = namingInspect(namingPolicy("matching-application" to namingPkg), MatchingCoordinator::class.java)
         normal.assertReady()
         assertEquals(emptyList(), normal.violations)
-        assertEquals(setOf("package"), namingInspect(p, MatchingCoordinator::class.java).items(MatchingCoordinator::class.java))
+        assertEquals(setOf("module", "package"), namingInspect(p, MatchingCoordinator::class.java).items(MatchingCoordinator::class.java))
     }
 
     @Test fun `UseCase와 Service의 업무상 정확한 이름은 형식 검사로 결정하지 않는다`() {
@@ -198,7 +198,8 @@ class NamingPlacementRuleTest {
             r.assertReady()
             assertEquals(emptySet(), r.items(good))
             assertEquals(setOf("name"), r.items(bad))
-            assertEquals(setOf("package"), namingInspect(namingPolicy(), good).items(good))
+            val missingLocation = if (area == "http-errors") setOf("package") else setOf("package", "module")
+            assertEquals(missingLocation, namingInspect(namingPolicy(), good).items(good))
         }
     }
 

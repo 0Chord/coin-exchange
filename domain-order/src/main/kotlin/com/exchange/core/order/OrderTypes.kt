@@ -1,12 +1,26 @@
 package com.exchange.core.order
 
+import com.exchange.core.common.AssetId
 import com.exchange.core.common.Price
+import com.exchange.core.market.MarketDefinition
 
 /** [BUY]는 quote 자산으로 base 자산을 사고, [SELL]은 base 자산을 팔아 quote 자산을 받는다. */
 enum class Side {
     BUY,
     SELL,
     ;
+
+    fun reservationAsset(market: MarketDefinition): AssetId =
+        when (this) {
+            BUY -> market.quoteAssetId
+            SELL -> market.baseAssetId
+        }
+
+    fun settlementCreditAsset(market: MarketDefinition): AssetId =
+        when (this) {
+            BUY -> market.baseAssetId
+            SELL -> market.quoteAssetId
+        }
 
     fun allowsExecutionPrice(
         limitPrice: Price,

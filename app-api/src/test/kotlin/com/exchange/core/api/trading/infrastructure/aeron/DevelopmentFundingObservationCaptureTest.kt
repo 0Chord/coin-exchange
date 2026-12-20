@@ -1,11 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -157,7 +160,7 @@ class DevelopmentFundingObservationCaptureTest {
     private class Fixture {
         val state = spy(tradingState())
         val cluster = mock(Cluster::class.java)
-        val service = DevelopmentFundingAdapter(state, onFatal = {})
+        val service = DevelopmentFundingAdapter(state, markets = MarketFixtures.btcOnly, onFatal = {})
         private val time = Instant.parse("2026-10-17T00:00:00Z")
 
         init {

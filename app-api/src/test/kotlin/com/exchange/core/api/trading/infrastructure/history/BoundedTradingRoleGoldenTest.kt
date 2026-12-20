@@ -1,8 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.history
 
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedExecutionIdentity
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingRun
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -18,12 +19,14 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
 import com.exchange.core.trading.request.AdmissionCode
@@ -39,8 +42,6 @@ import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.request.topology.TradingResourceLimits
 import com.exchange.core.trading.runtime.TradingState
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
@@ -139,7 +140,12 @@ class BoundedTradingRoleGoldenTest {
         val actualSchema = BoundedExecutionIdentity.schemaSha256
         val currentManifest = manifest(actualArtifact, actualSchema)
         val config =
-            DevelopmentFundingSettings(directory.resolve("current-run"), boundedManifest = currentManifest, trustedBoundedControl = true)
+            DevelopmentFundingSettings(
+                directory.resolve("current-run"),
+                markets = DevelopmentFundingSettings.marketsFrom(currentManifest),
+                boundedManifest = currentManifest,
+                trustedBoundedControl = true,
+            )
         // 원본 형식은 유지하되 실행물 1곳과 스키마 2곳의 지문만 현재 값으로 대조한다.
         val expectedIdentity = replaceIdentityFingerprints(resource("recovery-identity.bin"), actualArtifact, actualSchema)
         lateinit var snapshotIdentity: String
@@ -166,7 +172,7 @@ class BoundedTradingRoleGoldenTest {
         assertTrue(differentArtifact != actualArtifact)
         val failure =
             assertFailsWith<IllegalArgumentException> {
-                DevelopmentFundingSettings(directory.resolve("different-run"), boundedManifest = manifest(differentArtifact, actualSchema))
+                config.copy(runRoot = directory.resolve("different-run"), boundedManifest = manifest(differentArtifact, actualSchema))
             }
         assertTrue(failure.message.orEmpty().contains("financial artifact"))
         assertFalse(Files.exists(directory.resolve("different-run")))
@@ -176,8 +182,8 @@ class BoundedTradingRoleGoldenTest {
         assertTrue(differentSchema != actualSchema)
         val schemaFailure =
             assertFailsWith<IllegalArgumentException> {
-                DevelopmentFundingSettings(
-                    directory.resolve("different-schema-run"),
+                config.copy(
+                    runRoot = directory.resolve("different-schema-run"),
                     boundedManifest = manifest(actualArtifact, differentSchema),
                 )
             }

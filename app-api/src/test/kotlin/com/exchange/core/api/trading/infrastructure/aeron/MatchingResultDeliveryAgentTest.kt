@@ -1,9 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryEnvelope
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.MatchingResultDeliveryLimits
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.MatchingResultSource
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -17,10 +25,10 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.funding.state.FundsResultStatus
 import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
 import com.exchange.core.trading.protocol.MatchingIntakeLimits

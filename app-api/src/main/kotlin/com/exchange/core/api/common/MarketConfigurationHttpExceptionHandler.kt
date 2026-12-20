@@ -1,8 +1,8 @@
 package com.exchange.core.api.common
 
 import com.exchange.core.api.market.api.MarketConfigurationFailureResponse
-import com.exchange.core.api.market.application.MarketConfigurationError
-import com.exchange.core.api.market.application.MarketConfigurationException
+import com.exchange.core.api.market.application.model.MarketConfigurationError
+import com.exchange.core.api.market.application.model.MarketConfigurationException
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
@@ -52,6 +52,7 @@ class MarketConfigurationHttpExceptionHandler {
         return ResponseEntity.status(status).body(MarketConfigurationFailureResponse.from(error))
     }
 
+    /** JSON을 명시적으로 거부한 경우에는 더 넓은 미디어 타입이 허용돼도 거부한다. */
     @ModelAttribute
     fun requireJsonResponse(
         @RequestHeader("Accept", required = false) accept: List<String>?,
@@ -71,7 +72,6 @@ class MarketConfigurationHttpExceptionHandler {
                 else -> 2
             }
         val mostSpecific = matching.maxOfOrNull(::specificity) ?: return
-        // 구체적인 JSON 거부(q=0)를 더 넓은 */* 허용으로 뒤집지 않는다.
         if (matching.none { specificity(it) == mostSpecific && it.qualityValue > 0.0 }) {
             throw HttpMediaTypeNotAcceptableException(listOf(MediaType.APPLICATION_JSON))
         }

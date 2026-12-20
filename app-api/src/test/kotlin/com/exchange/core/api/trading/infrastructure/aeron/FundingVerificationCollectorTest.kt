@@ -1,7 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -192,7 +194,7 @@ class FundingVerificationCollectorTest {
         doAnswer { offers[(replyCount++).coerceAtMost(offers.lastIndex)] }
             .`when`(session)
             .offer(any(DirectBuffer::class.java), anyInt(), anyInt())
-        val service = DevelopmentFundingAdapter(state, onFatal = { failures += it })
+        val service = DevelopmentFundingAdapter(state, markets = MarketFixtures.btcOnly, onFatal = { failures += it })
         val collector = FundingVerificationCollector(capacity)
         val decorated = collector.decorate(service)
         assertFalse(service.started)

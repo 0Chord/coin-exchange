@@ -2,6 +2,7 @@ package com.exchange.core.trading.request
 
 import com.exchange.core.common.OrderId
 import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.request.topology.PolicyStamp
 
 /** 금융 후보/원장/과거 Balance를 참조하지 않는 최초 응답. */
 data class AdmissionReceipt(
@@ -11,6 +12,7 @@ data class AdmissionReceipt(
     val marketAdmissionSequence: Long? = null,
     val insufficientBalance: OrderAdmissionResult.InsufficientBalance? = null,
     val reason: OrderAdmissionResult.Reason? = null,
+    val stamp: PolicyStamp? = null,
 ) {
     init {
         when (code) {

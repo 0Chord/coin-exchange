@@ -29,11 +29,11 @@
 
 이후 주문이 300 USDT를 예약하면 현재 값은 사용 가능 700 USDT·예약 300 USDT다. 같은 준비 요청의 변환을 여러 번 하거나 엔진에 재전송해도 1,000으로 다시 채우지 않는다. 첫 지급 기록만 확인한다. 변환만 성공했다고 지급 성공을 응답해서도 안 된다.
 
-1. [DevelopmentBalanceCommandPayload.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/DevelopmentBalanceCommandPayload.kt)는 준비 원본과 호출자가 정한 원장 ID·시각을 담는다. 현재 잔고나 자동 생성한 ID는 넣지 않는다.
-2. [DevelopmentBalanceCommandCodec.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/DevelopmentBalanceCommandCodec.kt)의 `encode`는 값을 바이트로, `decode`는 바이트를 값으로 바꾼다. `OpeningBalance`를 다시 만들어 기존 식별자·양수 금액 규칙을 적용한다.
+1. [DevelopmentBalanceCommandPayload.kt](../app-trading-protocol/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/admission/DevelopmentBalanceCommandPayload.kt)는 준비 원본과 호출자가 정한 원장 ID·시각을 담는다. 현재 잔고나 자동 생성한 ID는 넣지 않는다.
+2. [DevelopmentBalanceCommandCodec.kt](../app-trading-protocol/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/admission/DevelopmentBalanceCommandCodec.kt)의 `encode`는 값을 바이트로, `decode`는 바이트를 값으로 바꾼다. `OpeningBalance`를 다시 만들어 기존 식별자·양수 금액 규칙을 적용한다.
 3. 테스트는 복원한 값으로 기존 `OrderAdmissionState.prepareDevelopmentBalance`를 호출한다. 여기에서만 실제 지급·재전송·충돌을 판단한다. 이번 제품 코드에 범용 실행기나 서버 연결을 추가하지 않았다.
-4. [DevelopmentBalanceResultPayload.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/DevelopmentBalanceResultPayload.kt)는 현재 요청과 실제 결과를 연결한다. 다른 요청의 성공을 섞거나 최초 성공의 ID·시각을 바꾸면 내부 오류다. 반복 성공은 과거의 첫 결과를 유지한다.
-5. [DevelopmentBalanceResultCodec.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/DevelopmentBalanceResultCodec.kt)는 성공 또는 두 예상 충돌만 변환한다. 차단·내부 계산 오류를 업무 거절로 바꾸지 않는다.
+4. [DevelopmentBalanceResultPayload.kt](../app-trading-protocol/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/admission/DevelopmentBalanceResultPayload.kt)는 현재 요청과 실제 결과를 연결한다. 다른 요청의 성공을 섞거나 최초 성공의 ID·시각을 바꾸면 내부 오류다. 반복 성공은 과거의 첫 결과를 유지한다.
+5. [DevelopmentBalanceResultCodec.kt](../app-trading-protocol/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/admission/DevelopmentBalanceResultCodec.kt)는 성공 또는 두 예상 충돌만 변환한다. 차단·내부 계산 오류를 업무 거절로 바꾸지 않는다.
 
 **원장 ID를 요청과 응답에서 다르게 확인하는 이유:** 같은 P1 재전송은 새 원장 ID를 사용하지 않는다. 따라서 요청에 빈 ID가 명시되어 있어도 바이트로 표현 가능하면 기존 엔진까지 전달한다. 신규 P1이라면 엔진이 잘못된 ID를 거절한다. 반면 성공 응답의 ID는 실제 사용한 첫 원장 ID이므로 비어 있거나 손상된 ID를 허용하면 안 된다. 성공 응답은 엄격한 UTF-8 검사 뒤 기존 코어와 같은 비공백·NUL 금지·64 code point 이내 조건을 확인한다. 기존 주문의 검사 순서·접근 범위는 바꾸지 않았다.
 
@@ -46,7 +46,7 @@
 <details markdown="1">
 <summary>전송 계약: 무엇을 유지하고 무엇을 추가했나</summary>
 
-기존 [order_admission.proto](../app-api/src/main/proto/order_admission.proto)의 주문 메시지·enum 번호는 유지했다. 같은 generated package·Protobuf 라이브러리·Gradle 생성 설정을 사용하며 생성된 Java 파일은 build 폴더에만 둔다. 제품 코드 변경은 새 payload·codec 네 파일, 기존 proto의 메시지 추가, 기존 프레임의 종류 상수 추가다. 도메인 지급 코드·SQL·API·Bean 연결은 변경하지 않았다.
+기존 [order_admission.proto](../app-trading-protocol/src/main/proto/order_admission.proto)의 주문 메시지·enum 번호는 유지했다. 같은 generated package·Protobuf 라이브러리·Gradle 생성 설정을 사용하며 생성된 Java 파일은 build 폴더에만 둔다. 제품 코드 변경은 새 payload·codec 네 파일, 기존 proto의 메시지 추가, 기존 프레임의 종류 상수 추가다. 도메인 지급 코드·SQL·API·Bean 연결은 변경하지 않았다.
 
 | 종류 번호 | 본문 |
 | --- | --- |
@@ -55,7 +55,7 @@
 | 새 5 | 첫 준비 원본·실제 첫 원장 ID·시각·`alreadyPrepared` |
 | 새 6 | 지금 제출한 준비 원본·내용 충돌(1) 또는 계정 사용 충돌(2) |
 
-기존 [AdmissionMessageFormat.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionMessageFormat.kt)의 8바이트 헤더·schema 87/version 2·전체 4,096바이트 상한·문자열별 UTF-8 256바이트 상한·구간 읽기·변환 오류 처리를 재사용했다. 기존 코덱은 새 종류를 거절한다. 같은 버전 번호를 사용한다는 이유로 혼합 배포를 보장하지 않는다.
+기존 [AdmissionMessageFormat.kt](../app-trading-protocol/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/AdmissionMessageFormat.kt)의 8바이트 헤더·schema 87/version 2·전체 4,096바이트 상한·문자열별 UTF-8 256바이트 상한·구간 읽기·변환 오류 처리를 재사용했다. 기존 코덱은 새 종류를 거절한다. 같은 버전 번호를 사용한다는 이유로 혼합 배포를 보장하지 않는다.
 
 모든 필드는 `optional`로 presence를 확인한다. 명시한 false·epoch 0·nano 0과 누락을 구분한다. 미지 필드와 알려진 필드의 잘못된 wire type도 거절한다. 정상 타입의 단일 필드가 반복되면 Protobuf의 마지막 값 규칙을 유지한다. 나노초는 `Instant`가 보정하기 전에 범위를 확인하고 초·나노초를 손실 없이 보존한다.
 

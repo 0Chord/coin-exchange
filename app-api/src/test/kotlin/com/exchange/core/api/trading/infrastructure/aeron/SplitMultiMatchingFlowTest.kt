@@ -1,16 +1,29 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.history.FundsRoleSnapshotCodec
-import com.exchange.core.api.trading.infrastructure.history.MatchingRoleSnapshotCodec
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.SplitTradingDeliveryTasks
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.splitTradingDeliveryTasks
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.history.snapshot.funds.FundsRoleSnapshotCodec
+import com.exchange.core.api.trading.infrastructure.history.snapshot.matching.MatchingRoleSnapshotCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -24,13 +37,13 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.matching.ReservedMatchingState
@@ -604,11 +617,11 @@ class SplitMultiMatchingFlowTest {
                 f.prepare()
                 assertEquals(2, f.fundsTasks.orders.size)
                 assertNull(f.fundsTasks.result)
-                for (agent in f.fundsTasks.orders) assertSame(f.funds.service, field(agent, "source"))
+                for (agent in f.fundsTasks.orders) assertSame(f.funds.service, SplitServiceInspection.source(agent))
                 for (owner in f.owners()) {
                     val tasks = f.tasks.getValue(owner)
                     assertTrue(tasks.orders.isEmpty())
-                    assertSame(owner.service, field(assertNotNull(tasks.result), "source"))
+                    assertSame(owner.service, SplitServiceInspection.source(assertNotNull(tasks.result)))
                 }
                 f.admit(buyer, btc, 1)
                 f.admit(buyer, sui, 1)
@@ -734,7 +747,7 @@ class SplitMultiMatchingFlowTest {
                     "FUNDING_MEMBERS" to "0,${(0..4).joinToString(",") { "127.0.0.1:${base + it}" }}",
                     "FUNDING_RUN_ID" to "multi-flow",
                 )
-            return splitTradingSettings(environment)
+            return SplitClusterSettings(environment).node()
         }
 
         private fun assemble() {
@@ -1008,8 +1021,8 @@ class SplitMultiMatchingFlowTest {
         }
 
         fun orderPeerEpoch(lineage: ClusterLineage): Long {
-            val agent = fundsTasks.orders.single { (field(it, "configuration") as SplitTradingConfiguration).matchingLineage == lineage }
-            return field(assertNotNull(field(agent, "matching")), "epoch") as Long
+            val agent = fundsTasks.orders.single { SplitServiceInspection.matchingLineage(it) == lineage }
+            return SplitServiceInspection.matchingEpoch(agent)
         }
 
         fun assertHealthy() {
@@ -1134,9 +1147,9 @@ class SplitMultiMatchingFlowTest {
                 }.join()
                 .entries
 
-        fun funds() = field(service, "funds") as BoundedFundingState
+        fun funds() = checkNotNull(SplitServiceInspection.funds(service))
 
-        fun matching() = field(service, "matching") as ReservedMatchingState
+        fun matching() = checkNotNull(SplitServiceInspection.matching(service))
 
         fun stateBytes(): List<ByteArray> =
             listOf(
@@ -1360,15 +1373,6 @@ class SplitMultiMatchingFlowTest {
         result.events,
         effects,
     )
-
-    private fun field(
-        target: Any,
-        name: String,
-    ): Any? =
-        target.javaClass.getDeclaredField(name).let {
-            it.isAccessible = true
-            it.get(target)
-        }
 
     private fun assertChunks(
         expected: List<ByteArray>,

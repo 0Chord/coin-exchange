@@ -6,9 +6,9 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 
 data class ReservedMarketSell(
     override val initialQuantity: Quantity,
@@ -25,7 +25,7 @@ data class ReservedMarketSell(
     override fun withRemainingQuantity(remainingQuantity: Quantity): ReservedMarketSell = copy(remainingQuantity = remainingQuantity)
 
     override fun validateMarketUnits(market: MarketDefinition) {
-        market.requireQuantityUnits(initialQuantity)
+        market.requireEntryQuantity(initialQuantity)
         if (remainingQuantity != initialQuantity) {
             market.requireQuantityUnits(remainingQuantity)
         }

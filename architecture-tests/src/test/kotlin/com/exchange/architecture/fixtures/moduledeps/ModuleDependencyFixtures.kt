@@ -61,4 +61,38 @@ class ExternalOnly(
     val timestamp: java.time.Instant,
 )
 
+class MarketMarker
+
+class MarketDataMarker
+
+class SettlementMarker
+
 class TradingMarker
+
+class ProtocolMarker
+
+class HistoryMarker
+
+class AppLedgerMarker
+
+class AppLedgerStreamMarker
+
+class AppMarketMarker
+
+class AppMarketDataMarker
+
+class AppMatchingMarker
+
+class AppOrderMarker
+
+class AppTradingEngineMarker
+
+class AppTradingFeedMarker
+
+class AppTradingGatewayMarker
+
+class AppTradingProjectionMarker
+
+class AppTradingQueryMarker
+
+class AppTradingRecoveryMarker

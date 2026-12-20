@@ -6,9 +6,9 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.fee.LiquidityRole
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 
 data class ReservedMarketBuy(
     override val quoteBudget: Amount,
@@ -23,7 +23,7 @@ data class ReservedMarketBuy(
         quoteBudget: Amount?,
     ): Boolean = limitPrice == null && quantity == null && quoteBudget != null && this.quoteBudget == quoteBudget
 
-    override fun validateMarketUnits(market: MarketDefinition) = Unit
+    override fun validateMarketUnits(market: MarketDefinition) = market.requireInitialBudget(quoteBudget)
 
     override fun validateExecution(
         executionPrice: Price,

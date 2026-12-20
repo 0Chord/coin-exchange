@@ -1,9 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingRun
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.haBoundedProbeManifest
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
+import com.exchange.core.api.trading.infrastructure.recovery.run.RemotePromotionAuthority
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -105,7 +107,13 @@ class RemotePromotionStartupTest {
         val root = Files.createDirectory(directory.resolve(name))
         val backup = Files.createDirectory(root.resolve("backup"))
         val manifest = haBoundedProbeManifest()
-        val target = DevelopmentFundingSettings(root.resolve("target"), boundedManifest = manifest, trustedBoundedControl = true)
+        val target =
+            DevelopmentFundingSettings(
+                root.resolve("target"),
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
+                trustedBoundedControl = true,
+            )
         val identity = DevelopmentFundingRun.open(target).use { it.identitySha256 }
         Files.createDirectory(target.archiveDirectory)
         Files.createDirectory(target.clusterDirectory)

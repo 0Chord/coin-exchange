@@ -1,11 +1,22 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingRecording
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -17,7 +28,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.ledger.transaction.LedgerTransaction
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.runtime.TradingSnapshot
@@ -198,9 +209,9 @@ class AeronRecordedInputTest {
         val config =
             basic.copy(
                 markets =
-                    DevelopmentMarketRegistry(
+                    MarketRegistry(
                         listOf(
-                            DevelopmentMarketContext(
+                            ConfiguredMarket(
                                 market,
                                 basic.feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(1_000), FeeRate(2_000))),
                             ),
@@ -514,7 +525,11 @@ class AeronRecordedInputTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory(temporaryDirectory, "recorded99-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory(temporaryDirectory, "recorded99-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 테스트마다 별도 포트 묶음과 새 실행 폴더를 사용한다.
             } finally {

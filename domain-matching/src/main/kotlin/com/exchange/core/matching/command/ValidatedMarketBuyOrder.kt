@@ -3,8 +3,8 @@ package com.exchange.core.matching.command
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
 
 /** 체결 대금과 누적 수수료를 합쳐 예산 안에서 매수할 수 있는 수량을 구한다. */
 internal class ValidatedMarketBuyOrder(

@@ -7,9 +7,14 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.settlement.SettlementExecution
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.TradingStateFixtures.balance
 import com.exchange.core.trading.TradingStateFixtures.btc
 import com.exchange.core.trading.TradingStateFixtures.buyer
@@ -21,15 +26,7 @@ import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCandidate
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
-import com.exchange.core.trading.settlement.BalanceChange
-import com.exchange.core.trading.settlement.CompactSettlementBalanceHistory
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.OrderSettlementCandidate
-import com.exchange.core.trading.settlement.SettlementExecution
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
-import java.lang.reflect.Modifier
 import java.util.RandomAccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -79,62 +76,6 @@ class CompactSettlementBalanceHistoryTest {
         assertFailsWith<IndexOutOfBoundsException> { compact.balanceChanges[-1] }
         assertFailsWith<IndexOutOfBoundsException> { compact.balanceChanges[compact.balanceChanges.size] }
         assertEquals(original.balanceChanges, compact.balanceChanges)
-    }
-
-    @Test
-    fun `저장 표현은 원래 잔고와 목록을 붙잡지 않으며 size는 값 복원을 수행하지 않는다`() {
-        val original = candidate(2, paid = true)
-        val history = CompactSettlementBalanceHistory(original.balanceChanges)
-        var identityArrays = 0
-        var numericArrays = 0
-        for (field in CompactSettlementBalanceHistory::class.java.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }) {
-            field.isAccessible = true
-            when (val value = field.get(history)) {
-                is Int -> {
-                    Unit
-                }
-
-                is LongArray -> {
-                    numericArrays++
-                }
-
-                is Array<*> -> {
-                    identityArrays++
-                    assertTrue(value.all { it is String })
-                }
-
-                else -> {
-                    error("과거 잔고에 예상하지 않은 객체 보관: ${field.name}=${value?.javaClass?.name}")
-                }
-            }
-        }
-        assertEquals(1, identityArrays)
-        assertEquals(1, numericArrays)
-        assertEquals(original.balanceChanges, history)
-        (field(history, "amounts") as LongArray)[0] = -1
-        assertEquals(original.balanceChanges.size, history.size)
-        assertFailsWith<IllegalArgumentException> { history[0] }
-    }
-
-    @Test
-    fun `빈 변경은 그대로 재사용하고 이전 이후의 소유자 자산 금액은 각각 보존한다`() {
-        val empty = candidate(0)
-        assertSame(empty, empty.compactForHistory())
-        val original =
-            OrderSettlementCandidate(
-                empty.order,
-                empty.market,
-                emptyList(),
-                listOf(BalanceChange(balance(buyer, usdt, 123, 456), balance(seller, btc, 789, 0))),
-                emptyList(),
-            )
-
-        val compact = original.compactForHistory()
-
-        assertEquals(original.balanceChanges, compact.balanceChanges)
-        assertSame(original.settlements, compact.settlements)
-        assertSame(original.reservationChanges, compact.reservationChanges)
-        assertFailsWith<UnsupportedOperationException> { (compact.settlements as MutableList).clear() }
     }
 
     private fun candidate(
@@ -196,13 +137,4 @@ class CompactSettlementBalanceHistoryTest {
             listOf(approvedBuy.nextBalance, balance(seller, btc, 0, 2)),
         )
     }
-
-    private fun field(
-        owner: Any,
-        name: String,
-    ): Any =
-        owner.javaClass
-            .getDeclaredField(name)
-            .apply { isAccessible = true }
-            .get(owner)
 }

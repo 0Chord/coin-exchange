@@ -43,9 +43,9 @@
 | [FundsResultData](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultData.kt) | 결과 수신 한도·응답·불변 receipt·유한 FIFO·정산/회수 경계와 복원 검사. 최종 거절의 균형 반환 분개 |
 | [MatchingInputValidation](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/MatchingInputValidation.kt) | 매칭·자금이 공유하는 순수 전체 결과 검사. 자금에서 주문장을 생성하지 않음 |
 | [FundsDispatchData](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/dispatch/FundsDispatchData.kt) | 정산 종료의 활성 건수/bytes 회수, PENDING·RESTING과 전달 prefix의 복원 관계 |
-| [기존 정산 계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/settlement/OrderSettlementCalculator.kt) | 현재 예약·잔고에서 복수 체결을 이어 계산. 이번에 정산 규칙을 다시 구현하지 않음 |
-| [자금 snapshot codec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodec.kt) | v2의 금융·전달·정산 경계·receipt와 제한적 v1 읽기, 길이/체크섬·빈 owner 의미 검증 |
-| [공통 결과 snapshot codec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingResultSnapshotCodec.kt) | 매칭 결과 바이트 표현을 재사용. 기존 매칭 v1 필드 순서는 유지 |
+| [기존 정산 계산기](../domain-settlement/src/main/kotlin/com/exchange/core/settlement/OrderSettlementCalculator.kt) | 현재 예약·잔고에서 복수 체결을 이어 계산. 이번에 정산 규칙을 다시 구현하지 않음 |
+| [자금 snapshot codec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/funds/FundsRoleSnapshotCodec.kt) | v2의 금융·전달·정산 경계·receipt와 제한적 v1 읽기, 길이/체크섬·빈 owner 의미 검증 |
+| [공통 결과 snapshot codec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/result/MatchingResultSnapshotCodec.kt) | 매칭 결과 바이트 표현을 재사용. 기존 매칭 v1 필드 순서는 유지 |
 
 조립·복구 값의 연결은 [TradingRoleAssembly](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt)와 [FundsRoleRecoveryState](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/recovery/FundsRoleRecoveryState.kt)에 있다. 도메인에는 Aeron·Spring·Protobuf·파일 쓰기를 넣지 않았다.
 
@@ -81,7 +81,7 @@
 
 자금 snapshot-v2에는 그 경계·원문·최초 시각·회수 순서를 보관한다. 결과 하나의 frame 길이는 할당 전에 제한하며, 잘린 frame·범위 밖 나노초·과대한 건수를 거절한다. checksum이 맞아도 금융/전달 prefix·receipt 구멍·수량 효과 연결·hold·공급 총량·카운터가 틀리면 빈 임시 owner에서 복원을 거절한다.
 
-기존 자금 v1은 초기 PENDING 자료에 한해 읽는다. 기존 writer가 만든 **2,337-byte 실제 v1 자료**로 읽기와 v2 업그레이드를 검증한다. 매칭 v1은 기존 writer의 **5,407-byte 복수 체결 자료**를 새 codec이 동일 바이트로 다시 쓰는지 확인한다. 자료·SHA·생성 근거는 [test resources 기록](../app-api/src/test/resources/trading/funds167/README.md)에 있다. 임시 과거 writer/생성 테스트는 최종 소스에서 제거했다.
+기존 자금 v1은 초기 PENDING 자료에 한해 읽는다. 기존 writer가 만든 **2,337-byte 실제 v1 자료**로 읽기와 v2 업그레이드를 검증한다. 매칭 v1은 기존 writer의 **5,407-byte 복수 체결 자료**를 새 codec이 동일 바이트로 다시 쓰는지 확인한다. 자료·SHA·생성 근거는 [test resources 기록](../app-trading-history/src/test/resources/trading/funds167/README.md)에 있다. 임시 과거 writer/생성 테스트는 최종 소스에서 제거했다.
 
 ## 새 테스트를 상황·실행·확인으로 읽기
 
@@ -100,7 +100,7 @@
 | 사용자 수명·포화·MAX | 사용자 ACK/세대 회전·신규 접수 포화·마지막 순번 → 정산/재전송 → 금융 수명 유지·공간 회수·wraparound 금지 |
 | 바이트 호환·v2 | 실제 옛 자료·v2 자료 → 읽기/쓰기/변조 → 제한적 v1 업그레이드·매칭 v1 정확한 바이트·길이/의미 검사 |
 
-새 정산 테스트는 [FundsResultSettlementTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt), 복원은 [FundsResultRecoveryTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultRecoveryTest.kt), bytes는 [FundsResultSnapshotCodecTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsResultSnapshotCodecTest.kt)에서 읽는다. 기존 [FundsRoleSnapshotCodecTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodecTest.kt)·[MatchingRoleSnapshotCodecTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodecTest.kt)에 옛 자료 검사를 추가했다. 독립 리뷰의 두 지적은 [FundsResultValidationRegressionTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultValidationRegressionTest.kt)에 정상 대조와 함께 남겼다. F1~F30과 실제 실행 결과의 대응은 아래 최종 검증 표에 연결한다.
+새 정산 테스트는 [FundsResultSettlementTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultSettlementTest.kt), 복원은 [FundsResultRecoveryTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultRecoveryTest.kt), bytes는 [FundsResultSnapshotCodecTest](../app-trading-history/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsResultSnapshotCodecTest.kt)에서 읽는다. 기존 [FundsRoleSnapshotCodecTest](../app-trading-history/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodecTest.kt)·[MatchingRoleSnapshotCodecTest](../app-trading-history/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodecTest.kt)에 옛 자료 검사를 추가했다. 독립 리뷰의 두 지적은 [FundsResultValidationRegressionTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsResultValidationRegressionTest.kt)에 정상 대조와 함께 남겼다. F1~F30과 실제 실행 결과의 대응은 아래 최종 검증 표에 연결한다.
 
 ## 실행·독립 리뷰와 남은 한계
 

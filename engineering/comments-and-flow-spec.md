@@ -357,7 +357,7 @@ JDK 25가 필요하며 위 작업은 주석 변경의 컴파일 확인이다. DB
 
 before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. before 정상 반환 뒤 엔진 실패 또는 매칭 뒤 eventHandler 실패면 같은 마켓의 대기·신규 명령을 거절한다. before 없는 엔진 실패는 해당 명령만 실패시키며, 이 차이를 전체 상태 복구 보장으로 해석하지 않는다. close는 접수를 막고 종료를 시작하지만 기존 작업 완료를 기다리지 않는다.
 
-수정: Processor/Worker·Coordinator·PriceLevel·BookOrder와 OrderBook 그림/인덱스. [실패 표·종료 경계](flow-and-scope-contract.md#거절부분-실패시간-초과), [동일 참조 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/book/MatchingStateOwnershipTest.kt), [worker 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), [timeout·interrupt 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt)를 연결한다.
+수정: Processor/Worker·Coordinator·PriceLevel·BookOrder와 OrderBook 그림/인덱스. [실패 표·종료 경계](flow-and-scope-contract.md#거절부분-실패시간-초과), [동일 참조 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/book/MatchingStateOwnershipTest.kt), [worker 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), [timeout·interrupt 테스트](../app-matching/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt)를 연결한다.
 
 ### 4. 한 체결의 DB 계약을 전체 요청으로 확대하지 않는다
 
@@ -371,12 +371,12 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 
 | 구분 | 파일 | 읽기 단위 |
 | --- | --- | --- |
-| 제품 파일의 주석만 수정 | [MatchingConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 1 |
-| 제품 파일의 주석만 수정 | [PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt) | 4 |
-| 제품 파일의 주석만 수정 | [MatchingCoordinator](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 3 |
-| 제품 파일의 주석만 수정 | [OrderController](../app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 4 |
-| 제품 파일의 주석만 수정 | [SubmitOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) | 1 |
-| 제품 파일의 주석만 수정 | [TradeSettlementService](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) | 4 |
+| 제품 파일의 주석만 수정 | [MatchingConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 1 |
+| 제품 파일의 주석만 수정 | [PostgresBalanceStore](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt) | 4 |
+| 제품 파일의 주석만 수정 | [MatchingCoordinator](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 3 |
+| 제품 파일의 주석만 수정 | [OrderController](../app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 4 |
+| 제품 파일의 주석만 수정 | [SubmitOrderUseCase](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) | 1 |
+| 제품 파일의 주석만 수정 | [TradeSettlementService](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) | 4 |
 | 제품 파일의 주석만 수정 | [FeeRemainder](../domain-fee/src/main/kotlin/com/exchange/core/fee/FeeRemainder.kt) | 2 |
 | 제품 파일의 주석만 수정 | [BookOrder](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/BookOrder.kt) | 3 |
 | 제품 파일의 주석만 수정 | [MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) | 3 |
@@ -396,7 +396,7 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 <details markdown="1">
 <summary>SubmitOrderUseCase의 실제 변경 후 계약</summary>
 
-[전체 파일](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) · 실제 반영 35~46행 · SHA256 `3943daebafb7745561819e15f42f9249688927246f03718acbb80056336e75ec`.
+[전체 파일](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) · 실제 반영 35~46행 · SHA256 `3943daebafb7745561819e15f42f9249688927246f03718acbb80056336e75ec`.
 
 ```kotlin
     /**
@@ -462,7 +462,7 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 <details markdown="1">
 <summary>TradeSettlementService의 실제 변경 후 계약</summary>
 
-[전체 파일](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) · 실제 반영 24~32행 · SHA256 `f2d75dfdfa470a60a27a78dff9ee327f46c460e4bff510a54a86d412af55305e`.
+[전체 파일](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) · 실제 반영 24~32행 · SHA256 `f2d75dfdfa470a60a27a78dff9ee327f46c460e4bff510a54a86d412af55305e`.
 
 ```kotlin
 /**

@@ -61,7 +61,7 @@ flowchart TD
 | [DockerFundsOrderDeliveryTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsOrderDeliveryTest.kt)의 `restartResults`, `verifyFundsProgressWhileMatchingStopped` | 전자는 6노드 동시 재시작, 후자는 신규 전용 매칭 3노드 중단/복구다. 취소에도 쓸 작은 역할별 helper와 상대 역할의 boot/container 유지 검사를 추가할 필요가 있다. |
 | 같은 실행기의 fixture 환경 | 현재 `cap`은 결과1칸, `cancellation`은 wire2라 동시에 선택할 수 없다. 시험 profile을 조립하도록 확장하되 각 실행 시작 전에 고정하고 복구 중 바꾸지 않는다. |
 | [BoundedFundingState.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)의 `admit`, `cancel` | 신규 pending 한도와 취소 의무 한도는 별개다. `RETRYABLE_CAPACITY`는 신규 순번/예약/최초 응답을 추가하지 않는다. |
-| [FundsOrderDeliveryAgent.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt)의 `doWork` / [MatchingResultDeliveryAgent.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt)의 `doWork` | 신규 전송보다 기존 ACK/진행 확인을 먼저 시도하고 재연결 후 소유자 기록에서 다시 읽는다. 이 실제 경로의 진행을 관찰한다. |
+| [FundsOrderDeliveryAgent.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/delivery/orders/FundsOrderDeliveryAgent.kt)의 `doWork` / [MatchingResultDeliveryAgent.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/delivery/results/MatchingResultDeliveryAgent.kt)의 `doWork` | 신규 전송보다 기존 ACK/진행 확인을 먼저 시도하고 재연결 후 소유자 기록에서 다시 읽는다. 이 실제 경로의 진행을 관찰한다. |
 
 ## 3. 공통 입력과 독립 기대값
 
@@ -199,12 +199,12 @@ cd /Users/0chord/.codex/worktrees/issue148-http-aeron/exchange-core
 
 | 준비 → 실행 | 실제 확인과 근거 |
 | --- | --- |
-| 실제 두 소유자에 같은5입력을 중단 없이 적용 | 단계별303→202→0, 최종998/98/수수료4·engine5·체결2와 자산 보존. [코어 대조1개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L61) |
-| 정상6사본 / 취소 전달 전 서로 다른 prefix 관찰 | 두 역할의 의미 값 일치와 자금 입력3·매칭 입력2를 따로 판정. [정상2개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L122) |
-| 사본 누락·빈 목록·옛 boot / 취소만 완료·후속 주문 대기 | 빈 대상·과거 자료·후속 미완료는 최종 성공이 아님. [반례3개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L160) |
-| 추가 반환/수수료 / 필수 값 누락·비정수 / 미초기화·차단 | 금액 보존이나 코드 이름만으로 통과시키지 않고 각 위반 거절. [반례3개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L189) |
-| 진행 중 payload/active bytes의 정확한 상한과 상한+1·Long.MAX_VALUE | 고정 profile의 실제 유효 한도까지는 허용하고 초과는 거절. [상한1개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L230) |
-| 실제 owner의 응답·결과 의미 / 대상·수량·engine·사건·효과 변조 / 결과·고유ID 누락 | 정상만 허용하고 최초 취소·대상 주문과 고정5입력의 결속을 검사. [의미3개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L274) |
+| 실제 두 소유자에 같은5입력을 중단 없이 적용 | 단계별303→202→0, 최종998/98/수수료4·engine5·체결2와 자산 보존. [코어 대조1개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L62) |
+| 정상6사본 / 취소 전달 전 서로 다른 prefix 관찰 | 두 역할의 의미 값 일치와 자금 입력3·매칭 입력2를 따로 판정. [정상2개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L123) |
+| 사본 누락·빈 목록·옛 boot / 취소만 완료·후속 주문 대기 | 빈 대상·과거 자료·후속 미완료는 최종 성공이 아님. [반례3개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L161) |
+| 추가 반환/수수료 / 필수 값 누락·비정수 / 미초기화·차단 | 금액 보존이나 코드 이름만으로 통과시키지 않고 각 위반 거절. [반례3개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L190) |
+| 진행 중 payload/active bytes의 정확한 상한과 상한+1·Long.MAX_VALUE | 고정 profile의 실제 유효 한도까지는 허용하고 초과는 거절. [상한1개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L231) |
+| 실제 owner의 응답·결과 의미 / 대상·수량·engine·사건·효과 변조 / 결과·고유ID 누락 | 정상만 허용하고 최초 취소·대상 주문과 고정5입력의 결속을 검사. [의미3개](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitRecoveryConvergenceTest.kt#L275) |
 
 이 경량 대조는 실제 소유자를 사용하지만 Aeron/Archive 실행은 아니다. 실제 3+3 실행의 근거와 합쳐서 구분해 읽는다.
 

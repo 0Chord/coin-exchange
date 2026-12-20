@@ -1,10 +1,10 @@
 package com.exchange.core.trading.protocol.result
 
 import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.LimitOrderTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
 import com.exchange.core.matching.event.TradeExecuted
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.request.tradingTextBytes
 
 /** 순번은 매칭 결과 단위다. 체결 없는 결과도 저장 위치가 이어지도록 빈 목록을 남긴다. */

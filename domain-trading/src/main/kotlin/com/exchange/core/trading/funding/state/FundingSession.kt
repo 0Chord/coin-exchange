@@ -5,6 +5,7 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
 import com.exchange.core.trading.funding.dispatch.FundsDispatchData
@@ -15,7 +16,6 @@ import com.exchange.core.trading.history.query.QueryFactRetention
 import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.request.execution.InitializationReceipt
 import com.exchange.core.trading.request.execution.TradingIncident
 import com.exchange.core.trading.request.execution.TradingLifecycle

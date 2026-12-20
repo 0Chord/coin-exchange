@@ -5,6 +5,7 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.ledger.account.LedgerAccounts
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.settlement.OrderSettlementCalculator
 import com.exchange.core.trading.funding.dispatch.FundsDispatchData
 import com.exchange.core.trading.funding.ledger.FundsLedger
 import com.exchange.core.trading.funding.state.BoundedTradingData
@@ -13,12 +14,12 @@ import com.exchange.core.trading.funding.state.FundsResultData
 import com.exchange.core.trading.funding.state.requireFundsOriginal
 import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
 import com.exchange.core.trading.history.query.QueryFactRetention
+import com.exchange.core.trading.policy.TradingPolicyState
 import com.exchange.core.trading.protocol.MatchingInputValidation
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.LiveOrderPhase
 import com.exchange.core.trading.request.TradingIdentifiers
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
 import java.math.BigInteger
 
 internal class FundsRoleRestore(
@@ -100,12 +101,19 @@ internal class FundsRoleRestore(
         allowImmediateLimit: Boolean,
     ): BoundedTradingData {
         session.validateBoundedManifest(saved.manifest)
+        val policies =
+            saved.policySnapshot?.let { snapshot ->
+                val configuration = requireNotNull(session.dispatchConfiguration)
+                require(configuration.inputContractVersion == 2)
+                TradingPolicyState(saved.manifest, configuration.assignments).also { it.restore(snapshot, saved.lastAdmissionSequence) }
+            }
         return FundingRestore(
             saved,
             session.admissionCalculator,
             settlementCalculator,
             restoreActiveDispatchBytes,
             allowImmediateLimit,
+            policies,
         ).restore()
     }
 

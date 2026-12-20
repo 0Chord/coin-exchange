@@ -154,3 +154,23 @@ java -jar benchmark-jmh/build/libs/benchmark-jmh-0.0.1-SNAPSHOT-jmh.jar \
 실제 측정 시 출력 경로만 `benchmark-jmh/results/2026-09-12-core-engine.{json,log}`를 사용했습니다.
 
 JMH 공식 자료: [배치당 연산 수의 의미](https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/annotations/OperationsPerInvocation.java), [JVM을 분리하는 이유](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java).
+
+## 단일 JVM에서 거래 정책에 따른 왕복 비용 비교
+
+저장소 루트에서 아래 명령으로 실행합니다. `policyBench`는 한 스레드에서 두 역할의 도메인 상태와 실제 단건 코덱을 호출하는 별도 실행 도구입니다. JMH 기본 실행에서는 제외됩니다.
+
+```bash
+./gradlew :benchmark-jmh:policyBench -PpolicyPairs=5000 -PpolicyRounds=6
+```
+
+두 경로 모두 A-QUOTE에서 지정가 GTC 매도 1개와 매수 1개를 가격 100에 체결합니다. 매도 수수료는 1, 매수 수수료는 2입니다. 자금 전달과 활성 주문 보존 예산은 각각 256KiB입니다. 정적 경로는 초기 조건을 유지합니다. 동적 경로는 매 회차를 다섯 구간으로 나누고 각 구간을 시작할 때 호가 단위를 2와 1로 번갈아 바꿉니다. 새 조건을 적용해도 100은 계속 유효합니다. 경로별로 최대 5,000쌍씩 네 차례 예열한 뒤 실행 순서를 매 회차 바꿉니다. 주문 쌍 수는 5의 배수, 회차는 짝수로 지정합니다.
+
+`POLICY_BENCH`로 시작하는 CSV 행에서 `total`은 예열을 제외한 회차를 합친 값입니다.
+
+- `settled_per_s`는 접수부터 직렬화, 매칭, 결과 전달, 정산, 양쪽 전송 ACK와 영수증 ACK까지 한 루프에서 처리한 초당 결과 수입니다. 한 쌍에서 매도 대기 결과와 매수 체결 결과가 하나씩 발생합니다. 초당 체결 수는 이 값의 절반입니다.
+- `admit_p99_ns`와 `settle_p99_ns`는 각각 도메인 접수와 결과 반영 호출의 p99입니다. 두 코덱의 p99는 주문과 결과를 각각 인코딩하고 디코딩하는 시간을 합쳐 측정합니다. `bytes_per_approval`은 주문 전달, 결과 전달과 두 전송 ACK 명령의 실제 인코딩 바이트 합계를 승인 수로 나눕니다.
+- `change_max_ns`는 정책 개정부터 분할, 서명, 명령 직렬화·역직렬화, 검증과 엔진 적용까지 가장 오래 걸린 시간입니다. 경로별 처리량 측정과 분리하며 정적 경로의 0은 해당 없음입니다.
+- 각 회차에 매도 주문 32개를 추가로 남겨 두 역할의 스냅샷 바이트를 잽니다. `recovery_p50_ns`는 새 역할 생성부터 메모리에 보관한 두 스냅샷을 읽어 복원할 때까지의 중앙 순위 값입니다. 각 계정의 잔고와 보류액, 주문장과 정책을 복원 후 다시 검증합니다.
+- 분개 ID 중복과 거래별·자산별 차대 균형을 검사합니다. 두 경로의 전체 분개 지문이 다르거나 ACK가 누락되면 실행이 실패합니다.
+
+클러스터 합의, 네트워크, WAS, 디스크, DB 및 일괄 압축은 제외됩니다. 이 결과로 운영 환경의 전체 처리량을 추정할 수 없습니다.

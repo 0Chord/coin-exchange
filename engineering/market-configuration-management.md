@@ -37,10 +37,16 @@ UTF-8 PostgreSQL에 기존 [V9 마이그레이션](../app-api/src/main/resources
 [{"marketId":"BTC-USDT","baseAssetId":"BTC","quoteAssetId":"USDT","baseQuantityScale":8,"feePolicy":{"productType":"SPOT","feeTier":"NORMAL","scheduleVersion":1,"makerPartsPerMillion":0,"takerPartsPerMillion":0}}]
 ```
 
-구현 폴더는 `/Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core`, 브랜치는 `feat/market-configuration-registration/118`이다. 실제 입력 파일의 절대 경로로 바꿔 실행한다. 다른 체크아웃에서는 각 `cd` 경로를 그 저장소의 절대 경로로 바꾼다.
+[원화 마켓 예시](examples/krw-markets.json)는 BTC-KRW와 PEPE-KRW의 `orderRules`를 등록한다. 두 마켓의 `quoteAssetScale`은 8이다. 가격과 금액은 모두 호가 자산의 최소 단위로 적는다. 예를 들어 5,000원은 `500000000000`이다. `market_configuration_release`는 원문을 보관한다.
+
+- `bands`에 `fromInclusive`와 `tick`을 정수로 넣는다. 가격 구간은 1개부터 32개까지 시작가 오름차순으로 등록한다. 시작가는 해당 호가의 배수이고, 다음 호가는 직전 호가의 배수여야 한다.
+- `minimumAmount`와 `maximumAmount`는 양끝을 포함한다. 두 한도와 `quoteAssetScale`, `priceTick`, `quantityStep`을 함께 적는다. `priceTick`은 수량 한 단위로 대금을 정확히 정산할 수 있는 첫 구간의 호가다. 주문은 [가격별 호가와 금액 한도](krw-order-policy.md)를 모두 만족해야 한다.
+- `orderRules`를 생략하면 고정 호가를 사용한다. 구간 호가는 호가표와 최소·최대 주문 금액, 자산 자릿수를 모두 지정한다. 마켓을 추가할 때는 기존 마켓의 단위, 한도, 호가표와 수수료를 보존한다.
+
+저장소에서 실행한다. `--document`에는 실제 JSON 파일의 절대 경로를 지정한다.
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 ./gradlew :app-api:runDevelopmentMarketRegistration \
   --args='--version 7 --document /absolute/config/markets.json'
 ```
@@ -49,9 +55,9 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 
 `--version`은 양수 Long이며 자동 증가·latest 선택은 없다. `--version`, `--document`를 각각 한 번만 받고 미지정·중복·알 수 없는 옵션을 거절한다. 파일은 한 번, 최대 65,537바이트만 읽고 상한 초과를 검사한다. 파싱 뒤 재읽기·trim·JSON 재직렬화를 하지 않는다. 등록은 노드용 `FUNDING_MARKET_CONFIG_VERSION`·`FUNDING_MARKET_CONFIG_SHA256`을 읽지 않는다.
 
-등록 후 노드 시작 시에는 기존 [시작 로더](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketSettings.kt#L48)에 같은 DB 연결값과 `FUNDING_MARKET_CONFIG_VERSION=7`, 반환받은 `FUNDING_MARKET_CONFIG_SHA256`을 전달한다. 이 별도 시작 과정에서 DB 원문과 지문을 대조한다.
+등록 후 개발 노드와 두 클라이언트에 위 DB 접속 정보와 `FUNDING_MARKET_CONFIG_VERSION=7`, `FUNDING_MARKET_CONFIG_SHA256`을 모두 설정한다. 마지막 값은 등록 응답의 `sha256`이다. [기동 시 동작과 마켓 선택 규칙](multi-market-client-review.md)을 참고한다.
 
-근거: [CLI main·인자·파일 읽기](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistration.kt#L15), [실행 작업](../app-api/build.gradle.kts#L145).
+근거: [CLI main·인자·파일 읽기](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistration.kt), [실행 작업](../app-api/build.gradle.kts).
 
 </details>
 
@@ -61,7 +67,7 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 관리 API는 기본 비활성화되어 404를 반환한다. 기존 서버 실행 설정과 DB 환경값을 준비한 뒤 `EXCHANGE_MARKET_ADMIN_ENABLED=true`로 명시적으로 켠다. **활성화되면 인증 없이 등록·상세·목록을 호출할 수 있다.** 이 토글은 기능 활성화 조건이며 사용자 인증이나 권한 검사가 아니다. 인증 설계·구현은 후속이며, 이번에는 인증 필터나 인터셉터를 두지 않는다.
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 # 기존 서버 설정과 위의 DB 환경값을 준비한 환경에서 실행
 EXCHANGE_MARKET_ADMIN_ENABLED=true ./gradlew :app-api:bootRun
 ```
@@ -74,7 +80,7 @@ API 입력 파일 `market-registration.json`은 CLI 파일과 다르게 `markets
 
 아래는 로컬 기본 포트 예시다. 서버가 다른 포트를 쓰면 주소를 바꾼다. 활성화된 API에는 인증 헤더 없이 요청한다.
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 curl --fail-with-body --header 'Content-Type: application/json' \
   --request PUT --data-binary @/absolute/config/market-registration.json \
   http://127.0.0.1:8080/api/admin/market-configurations/7
@@ -96,11 +102,11 @@ PUT은 `Content-Type: application/json` 또는 `application/json; charset=UTF-8`
 
 응답은 JSON이다. `Accept: application/json`처럼 JSON을 받을 수 있는 요청을 사용한다. `Accept: text/plain`이나 JSON에 적용되는 `q=0`은 **DB 처리 전에 406**으로 거절한다. 이 검사는 PUT·상세 GET·목록 GET에 공통으로 적용한다. 406은 HTTP 응답 형식 협상 오류이며, 지원되는 요청에서 반환하는 아래의 정제된 입력·업무 오류와 별개다. 406에 업무 오류의 `code/stage/configVersion` 형식을 보장하지 않는다.
 
-`q`는 해당 응답 형식을 받을 의향을 나타내며 `0`은 거절이다. JSON에 일치하는 범위 중 **`application/json` → `application/*` → `*/*` 순으로 더 구체적인 범위의 q**를 적용한다. 따라서 `application/json;q=0, */*;q=1`은 JSON을 명시적으로 거부했으므로 406이고, `application/json;q=1, */*;q=0`은 JSON을 명시적으로 허용했으므로 처리한다. 양수 q와 허용 wildcard도 지원한다. Spring의 `produces`만으로는 q=0 요청이 통과하는 경계가 있어 [마켓 설정 API 패키지에만 적용하는 공통 Advice](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L55)의 `@ModelAttribute`·`@RequestHeader` 검사로 이 조건을 유지한다. Controller의 각 메서드는 `HttpServletRequest`를 받지 않는다.
+`q`는 해당 응답 형식을 받을 의향을 나타내며 `0`은 거절이다. JSON에 일치하는 범위 중 **`application/json` → `application/*` → `*/*` 순으로 더 구체적인 범위의 q**를 적용한다. 따라서 `application/json;q=0, */*;q=1`은 JSON을 명시적으로 거부했으므로 406이고, `application/json;q=1, */*;q=0`은 JSON을 명시적으로 허용했으므로 처리한다. 양수 q와 허용 wildcard도 지원한다. Spring의 `produces`만으로는 q=0 요청이 통과하는 경계가 있어 [마켓 설정 API 패키지에만 적용하는 공통 Advice](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L56)의 `@ModelAttribute`·`@RequestHeader` 검사로 이 조건을 유지한다. Controller의 각 메서드는 `HttpServletRequest`를 받지 않는다.
 
 `limit`은 기본 20, 허용 범위 1~100이다. 조회 조건은 기존 `@RequestParam`을 유지하며 limit의 `defaultValue="20"`, nullable beforeVersion을 사용한다. 따라서 `?limit=`은 20, `?beforeVersion=`은 커서 없음으로 처리하며 모두 정상 요청이다. 숫자가 아닌 값·Long 범위 초과·0 이하 버전/커서·한도 밖 limit은 400 `INVALID_INPUT`, `stage=request`로 거절한다. 알 수 없는 쿼리 키는 이전 `@RequestParam` 방식처럼 무시한다. `limit[0]` 같은 인덱스 키·중첩 키·`pageLimit`·폼 별칭(`!limit`, `_limit` 등)은 조회 조건을 바꾸지 않는다. `limit[]=1`은 Spring의 기존 `@RequestParam` 별칭 동작에 따라 limit 1로 처리한다. `limit=1&limit[0]=1`에서도 유효한 `limit=1`을 유지한다. 응답의 `nextBeforeVersion`을 다음 요청의 `beforeVersion`으로 전달한다. 페이지가 꽉 차면 마지막 버전을 반환하므로 **다음 페이지가 반드시 있다는 뜻은 아니다**. 다음 조회가 빈 목록일 수 있다. 전체 개수·활성 버전도 반환하지 않는다.
 
-근거: [Controller](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationController.kt#L21), [활성화·조립](../app-api/src/main/kotlin/com/exchange/core/api/config/MarketConfigurationAdminConfig.kt#L14), [기본 설정](../app-api/src/main/resources/application.yaml).
+근거: [Controller](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationController.kt#L20), [활성화·조립](../app-api/src/main/kotlin/com/exchange/core/api/config/MarketConfigurationAdminConfig.kt), [기본 설정](../app-api/src/main/resources/application.yaml).
 
 </details>
 
@@ -121,19 +127,19 @@ MarketConfigurationUseCase → MarketConfigurationStore → PostgreSQL
 
 | 파일·진입점 | 하는 일과 이유 |
 | --- | --- |
-| [DevelopmentMarketRegistration.main](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistration.kt#L15) | 파일·환경·종료 코드·출력을 처리한다. 서버 없이 등록하는 진입점이다. |
-| [MarketConfigurationController](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationController.kt#L21) | 양수 Long 버전·검증된 등록 Request DTO·기존 조회 파라미터로 UseCase를 호출하고, 결과를 `Response.from`으로 변환한다. |
-| [MarketConfigurationRegistrationRequest](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRegistrationRequest.kt#L12) | `markets` 목록과 마켓·수수료의 실제 입력 필드, 중첩 검증을 담는다. |
-| [MarketConfigurationResponses](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationResponses.kt#L9) | 등록·상세·요약·페이지·오류 DTO를 관리한다. application 결과를 기존 응답 키로 명시적으로 변환한다. |
+| [DevelopmentMarketRegistration.main](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/cli/MarketRegistrationCommand.kt#L18) | 파일·환경·종료 코드·출력을 처리한다. 서버 없이 등록하는 진입점이다. |
+| [MarketConfigurationController](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationController.kt#L20) | 양수 Long 버전·검증된 등록 Request DTO·기존 조회 파라미터로 UseCase를 호출하고, 결과를 `Response.from`으로 변환한다. |
+| [MarketConfigurationRegistrationRequest](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRegistrationRequest.kt#L6) | `markets` 목록과 마켓·수수료의 실제 입력 필드, 중첩 검증을 담는다. |
+| [MarketConfigurationRegistrationResponse](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRegistrationResponse.kt) | 등록·상세·요약·페이지·오류 DTO를 관리한다. application 결과를 기존 응답 키로 명시적으로 변환한다. |
 | [MarketConfigurationRequestConverter](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRequestConverter.kt#L26) | 전체 HTTP 본문을 최대 65,537바이트만 읽어 한도를 검사하고, 엄격한 UTF-8과 Jackson 필드 읽기로 등록 DTO를 만든다. |
 | [MarketConfigurationHttpExceptionHandler](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L26) | 마켓 설정 API 패키지에만 적용되는 Advice다. JSON 응답 수용 조건과 입력·업무 오류의 HTTP 응답 변환을 모은다. |
 | [기존 ApiExceptionHandler (현재 테스트 구성)](../app-api/src/test/kotlin/com/exchange/core/api/common/ApiExceptionHandler.kt#L30) | `HttpMediaTypeNotSupportedException`을 명시적으로 415로 반환한다. 기존 IllegalArgumentException 원인 매칭이 본문 형식 오류를 400으로 바꾸는 일을 막는다. |
-| [MarketConfigurationUseCase](../app-api/src/main/kotlin/com/exchange/core/api/market/application/MarketConfigurationUseCase.kt#L7) | 공통 버전·크기·페이지 한도를 검사하고, 미존재를 명시적 오류로 바꾼다. |
-| [MarketConfigurationStore](../app-api/src/main/kotlin/com/exchange/core/api/market/application/port/MarketConfigurationStore.kt#L7) | 등록·상세·목록 저장 계약이다. HTTP나 JDBC 타입을 요구하지 않는다. |
-| [PostgresMarketConfigurationStore.register](../app-api/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L22) | 실제 DB 등록·경합·도메인 설정 내용 비교·최초 저장 지문 반환·커밋과 실패 분류를 맡는다. |
-| [validateDocument·release](../app-api/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L154) | 손상 UTF-8·BOM·NUL을 거절하고 기존 문서 파서를 재사용한다. DB에서 읽은 문서도 재검사해 손상 내용을 정상 설정으로 반환하지 않는다. |
-| [MarketConfigurationDatabaseSettings](../app-api/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/MarketConfigurationDatabaseSettings.kt#L9) | 필수 환경과 기존 URL 규칙을 검사하고 유한한 연결·SQL 대기를 적용한다. |
-| [MarketConfigurationAdminConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MarketConfigurationAdminConfig.kt#L14) | 활성화 때 UseCase·PostgreSQL 구현과 RequestConverter Bean을 조립한다. Spring Boot가 이 변환기를 HTTP 변환기에 등록한다. |
+| [MarketConfigurationUseCase](../app-market/src/main/kotlin/com/exchange/core/api/market/application/MarketConfigurationUseCaseImpl.kt#L14) | 공통 버전·크기·페이지 한도를 검사하고, 미존재를 명시적 오류로 바꾼다. |
+| [MarketConfigurationStore](../app-market/src/main/kotlin/com/exchange/core/api/market/application/port/MarketConfigurationStore.kt#L7) | 등록·상세·목록 저장 계약이다. HTTP나 JDBC 타입을 요구하지 않는다. |
+| [PostgresMarketConfigurationStore.register](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L23) | 실제 DB 등록·경합·도메인 설정 내용 비교·최초 저장 지문 반환·커밋과 실패 분류를 맡는다. |
+| [validateDocument·release](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L157) | 손상 UTF-8·BOM·NUL을 거절하고 기존 문서 파서를 재사용한다. DB에서 읽은 문서도 재검사해 손상 내용을 정상 설정으로 반환하지 않는다. |
+| [MarketConfigurationDatabaseSettings](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/MarketConfigurationDatabaseSettings.kt#L9) | 필수 환경과 기존 URL 규칙을 검사하고 유한한 연결·SQL 대기를 적용한다. |
+| [MarketConfigurationAdminConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MarketConfigurationAdminConfig.kt) | 활성화 때 UseCase·PostgreSQL 구현과 RequestConverter Bean을 조립한다. Spring Boot가 이 변환기를 HTTP 변환기에 등록한다. |
 
 **API 요청은 `{"markets":[...]}`이고 DB·CLI 문서는 기존 JSON 배열이다.** 등록 DTO에는 바이트 덩어리 대신 `marketId`, 자산 ID, 수량 소수 자릿수와 `feePolicy`의 실제 필드를 둔다. Controller의 `@Valid @RequestBody`와 중첩 Bean Validation으로 입력을 검사한다. [`document(request)`](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRequestConverter.kt#L81)는 검증한 markets를 기존 배열 JSON으로 써서 Store에 전달한다. 따라서 새 API 등록은 직렬화된 배열 문서를 저장하며 요청의 공백·필드 순서를 그대로 보관하지 않는다.
 
@@ -143,6 +149,8 @@ MarketConfigurationUseCase → MarketConfigurationStore → PostgreSQL
 | --- | --- |
 | `markets` | 1~32개, 각 마켓 중첩 검증 |
 | marketId·baseAssetId·quoteAssetId | 빈 문자열·공백만 있는 값 거절 |
+| marketId | 조회 설정의 구분자인 쉼표와 앞뒤 공백을 새 ID에 쓸 수 없다. |
+| marketId, baseAssetId, quoteAssetId | 공개 목록에서 사용할 수 없는 제어 문자를 신규 등록에서 거절한다. 기존 버전의 조회와 동일 설정 재등록은 최초 문서의 지문을 유지한다. |
 | `baseQuantityScale` | 0~18 |
 | `feePolicy.productType`·`feeTier` | SPOT / NORMAL·VIP·VVIP·VVVIP |
 | `scheduleVersion` | 양수 Long |
@@ -151,11 +159,11 @@ MarketConfigurationUseCase → MarketConfigurationStore → PostgreSQL
 
 필수 본문·필드 형식·DTO 검증·숫자 변환 오류는 공통 Advice에서 400 `INVALID_INPUT`, `stage=request`로 정제한다. Store에 전달된 배열 문서의 규칙 오류도 저장 전에 거절한다. JSON 중복 필드·알 수 없는 필드·뒤따르는 추가 JSON·누락/null·문자/숫자 자동 변환도 Jackson 설정으로 거절한다.
 
-[목록 조회](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationController.kt#L40)는 기존 `@RequestParam` 두 개를 유지한다. `beforeVersion: Long?`은 `@Positive`, 기본값 20인 `limit: Int`는 `@Min(1)`·`@Max(100)`으로 검증한다. 누락·빈 limit은 20, 누락·빈 beforeVersion은 커서 없음으로 처리한다. 입력 본문과 응답만 별도 DTO로 관리하므로 조회 파라미터를 객체 속성으로 확장하거나 헤더에서 가져오지 않는다. 알 수 없는 중첩·폼 별칭 키는 무시하고 Spring의 기존 `limit[]` 별칭은 유지한다. 경로의 버전도 `@Positive Long`이며 기존 [starter-validation](../app-api/build.gradle.kts#L56)의 Hibernate Validator를 사용한다.
+[목록 조회](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationController.kt#L39)는 기존 `@RequestParam` 두 개를 유지한다. `beforeVersion: Long?`은 `@Positive`, 기본값 20인 `limit: Int`는 `@Min(1)`·`@Max(100)`으로 검증한다. 누락·빈 limit은 20, 누락·빈 beforeVersion은 커서 없음으로 처리한다. 입력 본문과 응답만 별도 DTO로 관리하므로 조회 파라미터를 객체 속성으로 확장하거나 헤더에서 가져오지 않는다. 알 수 없는 중첩·폼 별칭 키는 무시하고 Spring의 기존 `limit[]` 별칭은 유지한다. 경로의 버전도 `@Positive Long`이며 기존 [starter-validation](../app-api/build.gradle.kts)의 Hibernate Validator를 사용한다.
 
-Advice는 `@ControllerAdvice(basePackages=["com.exchange.core.api.market.api"])`로 범위를 정하며 이 패키지의 향후 Controller도 포함한다. Advice는 Accept 검사와 HTTP 오류 응답을 담당한다. [최고 우선순위 선언](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L24)으로 이 범위의 입력·업무 오류를 정제된 응답으로 먼저 처리한다. `@Order(Ordered.HIGHEST_PRECEDENCE)`는 마켓 범위에서 이 처리 순서를 명시한다. 정상 결과는 [등록·상세·요약·페이지 Response](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationResponses.kt#L9)의 `from`에서 application 결과를 명시적으로 옮기고, 오류도 [FailureResponse.from](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationResponses.kt#L65)으로 변환한다. HTTP 응답 키는 기존 계약을 유지한다.
+Advice는 `@ControllerAdvice(basePackages=["com.exchange.core.api.market.api"])`로 범위를 정하며 이 패키지의 향후 Controller도 포함한다. Advice는 Accept 검사와 HTTP 오류 응답을 담당한다. [최고 우선순위 선언](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L24)으로 이 범위의 입력·업무 오류를 정제된 응답으로 먼저 처리한다. `@Order(Ordered.HIGHEST_PRECEDENCE)`는 마켓 범위에서 이 처리 순서를 명시한다. 정상 결과는 [등록·상세·요약·페이지 Response](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationRegistrationResponse.kt)의 `from`에서 application 결과를 명시적으로 옮기고, 오류도 [FailureResponse.from](../app-api/src/main/kotlin/com/exchange/core/api/market/api/MarketConfigurationFailureResponse.kt#L11)으로 변환한다. HTTP 응답 키는 기존 계약을 유지한다.
 
-**중복은 JSON 모양보다 설정 내용을 기준으로 판정한다.** 입력 배열과 기존 저장 배열을 기존 파서로 읽고 [marketId 순으로 정렬한 도메인 마켓 목록](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistry.kt#L59)을 [비교한다](../app-api/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L65). 공백·JSON 필드 순서·마켓 배열 순서는 비교에 영향을 주지 않는다. 수수료나 자산, 수량 정책 등 실제 필드가 바뀌면 409다. 예를 들어 BTC·SUI 두 설정을 SUI·BTC 순으로 다시 보내도 정책이 같으면 같은 버전의 최초 결과를 받는다. BTC 수수료를 바꾸면 새 버전이 필요하다.
+**중복은 JSON 모양보다 설정 내용을 기준으로 판정한다.** 입력 배열과 기존 저장 배열을 기존 파서로 읽고 [marketId 순으로 정렬한 도메인 마켓 목록](../domain-market/src/main/kotlin/com/exchange/core/market/MarketCatalog.kt#L22)을 [비교한다](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L72). 공백·JSON 필드 순서·마켓 배열 순서는 비교에 영향을 주지 않는다. 수수료나 자산, 수량 정책 등 실제 필드가 바뀌면 409다. 예를 들어 BTC·SUI 두 설정을 SUI·BTC 순으로 다시 보내도 정책이 같으면 같은 버전의 최초 결과를 받는다. BTC 수수료를 바꾸면 새 버전이 필요하다.
 
 내용 비교와 저장 지문은 역할이 다르다. 내용이 같으면 **최초 저장 문서·SHA-256·createdAt을 그대로 재사용**한다. 신규 CLI 등록은 최초 파일 배열의 원문을, 신규 API 등록은 DTO에서 직렬화한 배열을 보관한다. SHA-256은 이 실제 저장 문서에서 계산하므로 기존 노드의 버전·지문 지정 방식을 유지한다. 기존 행을 재직렬화하거나 수정하지 않으며 새 스키마도 필요 없다.
 
@@ -185,7 +193,7 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 
 자동 버전 증가·기존 행 삭제·다른 기본 설정으로 대체하는 복구는 없다. 실제 COMMIT 응답 유실이나 출력 전달 실패를 이번 자동 테스트에서 재현한 것은 아니다.
 
-근거: [저장 예외 분류·정리](../app-api/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L22), [오류 자료형](../app-api/src/main/kotlin/com/exchange/core/api/market/application/MarketConfigurationUseCase.kt#L63), [HTTP 오류 변환](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L37).
+근거: [저장 예외 분류·정리](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStore.kt#L23), [오류 자료형](../app-market/src/main/kotlin/com/exchange/core/api/market/application/model/MarketConfigurationError.kt), [HTTP 오류 변환](../app-api/src/main/kotlin/com/exchange/core/api/common/MarketConfigurationHttpExceptionHandler.kt#L37).
 
 </details>
 
@@ -214,7 +222,7 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 | [UTF-8·크기][db-264] | 최대 크기 배열과 초과/손상/BOM/NUL/빈 입력 | 정상 원문 전체 보존, 오류 INVALID_INPUT/document·0행·cause 없음 |
 | [접속 전 실패][db-290] | 닫힌 포트·별도 자격정보 → 등록 | REGISTRATION_FAILED/connection·cause/주소/계정/비밀번호/문서 비노출 |
 
-동시 등록의 승자는 고정하지 않는다. 저장된 후보 문서에 맞는 SHA를 테스트 쪽에서 계산하고 두 응답을 대조한다. [PK 대기 helper](../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L341)는 `pg_stat_activity`의 Lock 대기와 아직 끝나지 않은 작업을 확인하므로 단순 sleep을 경합 근거로 삼지 않는다.
+동시 등록의 승자는 고정하지 않는다. 저장된 후보 문서에 맞는 SHA를 테스트 쪽에서 계산하고 두 응답을 대조한다. [PK 대기 helper](../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L377)는 `pg_stat_activity`의 Lock 대기와 아직 끝나지 않은 작업을 확인하므로 단순 sleep을 경합 근거로 삼지 않는다.
 
 #### CLI 별도 JVM 5개
 
@@ -248,9 +256,9 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 | [쓰기 연결 단절][http-373] | INSERT 뒤 연결을 끊는 trigger → PUT·복구·재전송 | 503 RESULT_UNCONFIRMED/insert·정제 응답·실제0행, 복구 후200 |
 | [기본 비활성화][http-412] | 활성화/DB 환경 없는 서버 → 목록·PUT·상세 | 시작 성공·모두404·새 행 없음 |
 
-[입력 오류 helper](../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L437)는 상태·code·stage·DB 0행·비밀 비노출을 직접 비교한다. 숫자 path/query 사례는 오류 키 집합을 확인하지만 configVersion의 값과 DB 행 수를 별도로 비교하지 않는다. 허용 필드 경계 사례는 수수료 상한을 입력해 등록 성공을 확인하며 저장 수수료값 자체를 따로 assert하지 않는다.
+[입력 오류 helper](../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L443)는 상태·code·stage·DB 0행·비밀 비노출을 직접 비교한다. 숫자 path/query 사례는 오류 키 집합을 확인하지만 configVersion의 값과 DB 행 수를 별도로 비교하지 않는다. 허용 필드 경계 사례는 수수료 상한을 입력해 등록 성공을 확인하며 저장 수수료값 자체를 따로 assert하지 않는다.
 
-[소켓 helper](../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L520)는 5초 소켓 제한 안에 상태 줄의 400을 확인한다. 응답 JSON code/stage까지 검사하지는 않는다. API의 최대 본문 테스트는 요청 패딩 보존을 요구하지 않으며, 실제 저장 배열은 고정 DOCUMENT와 비교한다. 실제 COMMIT ACK 유실·commit 예외·CLI 출력 실패는 자동 재현하지 않았다.
+[소켓 helper](../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L526)는 5초 소켓 제한 안에 상태 줄의 400을 확인한다. 응답 JSON code/stage까지 검사하지는 않는다. API의 최대 본문 테스트는 요청 패딩 보존을 요구하지 않으며, 실제 저장 배열은 고정 DOCUMENT와 비교한다. 실제 COMMIT ACK 유실·commit 예외·CLI 출력 실패는 자동 재현하지 않았다.
 
 </details>
 
@@ -259,32 +267,32 @@ JSON 응답을 지원하는 요청의 입력·업무 오류에는 `code`, `stage
 
 새 market 코드를 기존 검사 대상에 포함시켜, HTTP가 저장소를 바로 호출하거나 UseCase가 JDBC에 묶이는 우회를 계속 감지하려는 변경이다. 검사 규칙을 완화하지 않았다.
 
-- [ProjectLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt#L34)는 `market/api`, `market/application`, `market/application/port`, `market/infrastructure/persistence`의 정확한 위치·역할을 등록한다. [NamingRules](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/NamingRules.kt#L220)는 이 영역의 Controller·UseCase·Store·HTTP 데이터 이름과 위치를 검사한다.
-- [ProductionBoundaryInputs](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionBoundaryInputs.kt#L28)는 Controller→UseCase와 공개 결과·오류 5개 타입을 연결한다. 공개 데이터도 application의 기술 의존 검사에 남겨, 결과 객체 안에 JDBC를 숨길 수 없게 한다. 일반 내부 업무 타입까지 HTTP 공개 데이터로 허용하지 않는다.
-- [ProductionScope](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt#L36)는 `MarketConfigurationStore`를 외부 포트로 등록한다. 핵심 타입이 사라지면 빈 검사 통과로 처리하지 않는다.
+- [ProjectLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt)는 `market/api`, `market/application`, `market/application/port`, `market/infrastructure/persistence`의 정확한 위치·역할을 등록한다. [NamingRules](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/NamingRules.kt#L228)는 이 영역의 Controller·UseCase·Store·HTTP 데이터 이름과 위치를 검사한다.
+- [ProductionBoundaryInputs](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionBoundaryInputs.kt#L32)는 Controller→UseCase와 공개 결과·오류 5개 타입을 연결한다. 공개 데이터도 application의 기술 의존 검사에 남겨, 결과 객체 안에 JDBC를 숨길 수 없게 한다. 일반 내부 업무 타입까지 HTTP 공개 데이터로 허용하지 않는다.
+- [ProductionScope](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt#L53)는 `MarketConfigurationStore`를 외부 포트로 등록한다. 핵심 타입이 사라지면 빈 검사 통과로 처리하지 않는다.
 - [NamingPlacementScopeTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementScopeTest.kt#L131)는 폴더 21개가 25개가 된 이유와 새 4개 경로·포트 구현 매핑을 검증한다. [NamingPlacementIntegrationTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementIntegrationTest.kt#L28)와 [NamingPlacementGradleScenario](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementGradleScenario.kt#L32)는 기존 검사기 예제의 준비 정책에도 새 UseCase 영역을 넣는다. 제품 동작 테스트를 추가한 변경은 아니다.
 
 본문 읽기는 전용 Converter로 옮겼고 Advice는 상위 `RequestBodyAdviceAdapter`를 사용하지 않는다. 따라서 그 상위 타입을 읽기 위해 추가했던 검사용 `spring-webmvc` 의존성도 제거했다. 제품의 validation 스타터는 기존 것을 사용하며 새 제품 의존성은 없다. Advice의 패키지 범위와 기존 경계 규칙은 유지한다.
 
 구조 검사 준비에서는 축소된 fixture의 market 폴더 정책과 허용 package 목록 기대값을 보완했다. [NamingPlacementGradleAutomaticTest의 AUTO-26](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementGradleAutomaticTest.kt#L97)는 허용 package 기대값에 market 영역을 포함한다. 검사 제외나 위반 허용으로 실패를 숨긴 변경이 아니다. snapshot `11bb1f7`의 구조 검사 381개와 필수 운영 검사 P01~P09를 통과했다.
 
-[ProductionBoundaryInputsTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L108)의 새 메서드 6개는 다음을 검사한다.
+[ProductionBoundaryInputsTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L120)의 새 메서드 6개는 다음을 검사한다.
 
 | 메서드별 목적·위치 | 실제 확인 |
 | --- | --- |
-| [정상 HTTP→UseCase→포트](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L108) | 실제 제품과 새 예제 타입을 검사 대상에 포함하며 HTTP/application/이름 규칙 위반 없음 |
-| [HTTP의 저장·내부 업무 우회](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L142) | Store·Postgres 구현·일반 내부 업무 타입을 직접 참조한 위반 대상 집합이 정확히 일치 |
-| [UseCase의 JDBC·구현 참조](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L170) | Connection·Postgres 구현 직접 참조를 정확히 검출 |
-| [공개 결과·오류도 검사 포함](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L193) | 공개 5개 타입이 HTTP 데이터와 application 기술 의존 검사 양쪽에 포함 |
-| [공개 결과 안의 숨은 JDBC](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L204) | 결과 타입을 JDBC 참조가 있는 실제 바이트코드로 바꿔 Connection 위반 검출 |
-| [Store 공개 계약](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L261) | 새 Store가 ARCH06 검사 대상이며 계약 위반 없음 |
+| [정상 HTTP→UseCase→포트](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L120) | 실제 제품과 새 예제 타입을 검사 대상에 포함하며 HTTP/application/이름 규칙 위반 없음 |
+| [HTTP의 저장·내부 업무 우회](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L163) | Store·Postgres 구현·일반 내부 업무 타입을 직접 참조한 위반 대상 집합이 정확히 일치 |
+| [UseCase의 JDBC·구현 참조](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L191) | Connection·Postgres 구현 직접 참조를 정확히 검출 |
+| [공개 결과·오류도 검사 포함](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L214) | 공개 5개 타입이 HTTP 데이터와 application 기술 의존 검사 양쪽에 포함 |
+| [공개 결과 안의 숨은 JDBC](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt) | 결과 타입을 JDBC 참조가 있는 실제 바이트코드로 바꿔 Connection 위반 검출 |
+| [Store 공개 계약](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L282) | 새 Store가 ARCH06 검사 대상이며 계약 위반 없음 |
 
-기존 [포트 누락 사례](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L663)에도 새 Store를 추가했다. 위반 예제가 검출되면 검사기 테스트가 통과하는 것이며, 이것만으로 DB·HTTP 동작까지 증명하지 않는다.
+기존 [포트 누락 사례](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L686)에도 새 Store를 추가했다. 위반 예제가 검출되면 검사기 테스트가 통과하는 것이며, 이것만으로 DB·HTTP 동작까지 증명하지 않는다.
 
 집중 테스트를 재실행하려면 Docker가 동작하는 환경에서 다음을 사용한다.
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 ./gradlew :app-api:test \
   --tests '*PostgresMarketConfigurationStoreTest' \
   --tests '*DevelopmentMarketRegistrationMainTest' \
@@ -300,7 +308,7 @@ snapshot `11bb1f7`의 집중 검사는 `typed-focused-verification.log`에서 **
 | ktlintCheck·app-api assemble·필수 운영 검사 P01~P09 | 통과 |
 
 ```sh
-cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
+cd "$(git rev-parse --show-toplevel)"
 ./gradlew ktlintCheck :app-api:assemble :app-api:test \
   --tests '*MarketConfigurationHttpTest' \
   --tests '*PostgresMarketConfigurationStoreTest' \
@@ -325,31 +333,31 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 
 [db-70]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L70
 
-[db-97]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L97
+[db-97]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L133
 
-[db-115]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L115
+[db-115]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L151
 
-[db-134]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L134
+[db-134]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L170
 
-[db-151]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L151
+[db-151]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L187
 
-[db-156]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L156
+[db-156]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L192
 
-[db-161]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L161
+[db-161]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L197
 
-[db-166]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L166
+[db-166]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L202
 
-[db-171]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L171
+[db-171]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L207
 
-[db-199]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L199
+[db-199]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L235
 
-[db-233]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L233
+[db-233]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L269
 
-[db-248]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L248
+[db-248]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L284
 
-[db-264]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L264
+[db-264]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L300
 
-[db-290]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L290
+[db-290]: ../app-api/src/test/kotlin/com/exchange/core/api/market/infrastructure/persistence/PostgresMarketConfigurationStoreTest.kt#L326
 
 [cli-35]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistrationMainTest.kt#L35
 
@@ -387,9 +395,21 @@ cd /Users/0chord/.codex/worktrees/issue118-market-registration/exchange-core
 
 [http-347]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L347
 
-[http-373]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L373
-
 [http-412]: ../app-api/src/test/kotlin/com/exchange/core/api/market/api/MarketConfigurationHttpTest.kt#L412
+
+## 최초 기동 구성
+
+분리형 엔진을 처음 구성할 때는 등록에 사용한 PostgreSQL 연결 정보와 등록 결과의 `FUNDING_MARKET_CONFIG_VERSION`, `FUNDING_MARKET_CONFIG_SHA256`을 설정한다. 도구는 이 버전의 원문과 지문이 일치할 때만 파일을 쓴다. 아래 예시에서 `41 42`는 자금 계보를 나타내는 두 정수이고 `spot`은 알고리즘 ID다. 실제 실행 환경의 계보와 ID를 지정한다.
+
+```sh
+cd "$(git rev-parse --show-toplevel)"
+./gradlew :app-api:runDevelopmentMarketActivationPlan \
+  --args='--initial /absolute/config/markets-v1.bin 41 42 spot'
+```
+
+관리 WAS는 고정 호가를 포함한 모든 마켓의 최초 정책을 같은 등록 버전에서 읽는다. 등록본이 없거나 엔진의 실행 구성과 다르면 초기화를 멈춘다. 호가표를 식별자만으로 대체한 문서나 기록은 지원하지 않는다.
+
+마지막에 마켓 수와 자산 수 한도를 함께 지정할 수 있다. 같은 위치에 같은 내용으로 다시 실행해도 결과가 같다. 내용이 다르면 파일을 덮어쓰지 않는다. 자금과 매칭 노드에서 같은 구성을 사용한다. 이후 [정책 발행](trading-policy-admin.md)으로 호가표와 한도를 변경한다. 재기동하거나 Archive를 복원할 때는 기존 구성 파일을 사용한다.
 
 ## 분리 엔진에서 마켓 추가
 

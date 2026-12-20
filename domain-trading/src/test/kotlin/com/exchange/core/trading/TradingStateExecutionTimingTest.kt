@@ -147,7 +147,7 @@ class TradingStateExecutionTimingTest {
             val before = actualValues(pending.state)
             val probe =
                 if (phase == TradingExecutionPhase.APPLY) {
-                    failAfterPut(admissionBook(pending.state), "balances", failure)
+                    failAfterPut(admissionLedger(admissionBook(pending.state)), "balances", failure)
                 } else {
                     failAfterPut(pending.state, "completions", failure)
                 }

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationFrame
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.ledger.transaction.LedgerPosting

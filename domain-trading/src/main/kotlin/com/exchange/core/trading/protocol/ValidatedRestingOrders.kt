@@ -2,8 +2,8 @@ package com.exchange.core.trading.protocol
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
-import com.exchange.core.trading.request.TradingOrderKey
 
 /** 한 매칭 소유자가 검사한 대기 주문이다. 복구 파일에도 마켓 간 등록 순서를 그대로 기록한다. */
 internal class ValidatedRestingOrders(

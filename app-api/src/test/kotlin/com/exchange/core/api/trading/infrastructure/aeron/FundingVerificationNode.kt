@@ -1,5 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingEventLog
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.ClusteredService
 import io.aeron.logbuffer.Header
@@ -115,7 +122,7 @@ internal fun fundingVerificationReadyFields(
     node: DevelopmentFundingNode,
     collector: FundingVerificationCollector,
 ): Map<String, Any?> {
-    val fields = fundingReadyFields(config, node)
+    val fields = FundingNodeFields.ready(config, node)
     val settings = fields.getValue("settings") as Map<*, *>
     return fields + ("settings" to (settings + ("observationCapacity" to collector.capacity)))
 }
@@ -123,7 +130,7 @@ internal fun fundingVerificationReadyFields(
 internal fun fundingVerificationAppliedFields(
     config: DevelopmentFundingSettings,
     observation: FundingObservation,
-): Map<String, Any?> = fundingAppliedFields(config, observation) + ("malformedMessages" to observation.malformedMessages)
+): Map<String, Any?> = FundingNodeFields.applied(config, observation) + ("malformedMessages" to observation.malformedMessages)
 
 /** Docker 검증용 실행이다. 일반 개발 노드의 실행 경로에는 수집 버퍼와 종료 배출 계약이 없다. */
 fun main(args: Array<String>) {
@@ -139,7 +146,7 @@ fun main(args: Array<String>) {
                     node.close()
                     val drained = observationsDrained.await(5_000, TimeUnit.MILLISECONDS) && drainSucceeded.get()
                     if (!drained) {
-                        fundingEvent(
+                        FundingEventLog.write(
                             mapOf(
                                 "kind" to "ERROR",
                                 "runId" to config.runId,
@@ -148,7 +155,7 @@ fun main(args: Array<String>) {
                             ),
                         )
                     }
-                    fundingEvent(
+                    FundingEventLog.write(
                         mapOf(
                             "kind" to "STOPPED",
                             "runId" to config.runId,
@@ -162,9 +169,9 @@ fun main(args: Array<String>) {
                 }, "funding-verification-shutdown")
             Runtime.getRuntime().addShutdownHook(shutdown)
             try {
-                fundingEvent(fundingVerificationReadyFields(config, node, collector))
+                FundingEventLog.write(fundingVerificationReadyFields(config, node, collector))
                 do {
-                    collector.drainFields(config).forEach(::fundingEvent)
+                    collector.drainFields(config).forEach(FundingEventLog::write)
                     collector.verificationFailure?.let { error(it) }
                 } while (!node.awaitClosed(100))
                 node.error?.let { throw IllegalStateException("개발 노드가 오류로 중단됐습니다", it) }
@@ -172,7 +179,7 @@ fun main(args: Array<String>) {
                 try {
                     node.close()
                     check(node.awaitClosed(5_000)) { "관찰 생산자의 종료를 확인하지 못했습니다" }
-                    collector.drainFields(config).forEach(::fundingEvent)
+                    collector.drainFields(config).forEach(FundingEventLog::write)
                     drainSucceeded.set(true)
                 } finally {
                     observationsDrained.countDown()
@@ -186,7 +193,7 @@ fun main(args: Array<String>) {
             collector.verificationFailure?.let { error(it) }
         }
     } catch (error: Throwable) {
-        fundingEvent(
+        FundingEventLog.write(
             mapOf(
                 "kind" to "ERROR",
                 "runId" to config.runId,

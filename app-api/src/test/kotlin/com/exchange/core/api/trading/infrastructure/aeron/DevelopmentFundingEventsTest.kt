@@ -1,8 +1,15 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -10,10 +17,10 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.trading.runtime.TradingState
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -27,30 +34,31 @@ import kotlin.test.assertTrue
 
 /** 실제 State의 불변 관찰을 펼친 출력이 원본·과거 후보·거절과 실제 전표를 구별하는지 확인한다. */
 class DevelopmentFundingEventsTest {
-    private val config = DevelopmentFundingSettings(Path.of("/tmp/event-projection"), runId = "projection")
+    private val config =
+        DevelopmentFundingSettings(Path.of("/tmp/event-projection"), markets = MarketFixtures.btcOnly, runId = "projection")
     private val openingTime = Instant.parse("2026-10-21T00:00:00.123456789Z")
     private val firstTime = Instant.parse("2026-10-21T00:00:01.123456789Z")
     private val secondTime = Instant.parse("2026-10-21T00:00:02.123456789Z")
 
     @Test
-    fun `기본 READY 목록은 BTC 전체 정의와 정책 하나를 담는다`() {
-        assertEquals(tree(listOf(expectedMarket() + ("feePolicy" to expectedPolicy()))), tree(fundingMarketFields(config.markets)))
+    fun `단일 마켓 READY는 주입한 BTC의 전체 정의와 정책을 담는다`() {
+        assertEquals(tree(listOf(expectedMarket() + ("feePolicy" to expectedPolicy()))), tree(TradingValueFields.markets(config.markets)))
     }
 
     @Test
     fun `READY 전체 목록은 입력 순서와 무관하게 정렬되고 등록 목록은 바꿀 수 없다`() {
-        val btc = DevelopmentMarketContext.BTC_USDT
+        val btc = MarketFixtures.btcUsdt
         val sui =
             btc.copy(
                 market = MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), AssetId("USDT"), 9),
                 feePolicySnapshot = btc.feePolicySnapshot.copy(scheduleVersion = 2),
             )
         val source = mutableListOf(sui, btc)
-        val markets = DevelopmentMarketRegistry(source)
+        val markets = MarketRegistry(source)
         source.clear()
 
         assertEquals(listOf(btc, sui), markets.all())
-        assertFailsWith<UnsupportedOperationException> { (markets.all() as MutableList<DevelopmentMarketContext>).clear() }
+        assertFailsWith<UnsupportedOperationException> { (markets.all() as MutableList<ConfiguredMarket>).clear() }
         val expectedSui =
             mapOf(
                 "marketId" to "SUI-USDT",
@@ -63,20 +71,20 @@ class DevelopmentFundingEventsTest {
             )
         assertEquals(
             tree(listOf(expectedMarket() + ("feePolicy" to expectedPolicy()), expectedSui)),
-            tree(fundingMarketFields(markets)),
+            tree(TradingValueFields.markets(markets)),
         )
-        assertEquals(fundingMarketFields(DevelopmentMarketRegistry(listOf(btc, sui))), fundingMarketFields(markets))
+        assertEquals(TradingValueFields.markets(MarketRegistry(listOf(btc, sui))), TradingValueFields.markets(markets))
     }
 
     @Test
     fun `시장별 단위는 READY와 접수 후보 및 원본 요청의 전체 관찰에 남는다`() {
-        val market = DevelopmentMarketContext.BTC_USDT.market.copy(priceTick = 100, quantityStep = 1_000_000)
-        val context = DevelopmentMarketContext.BTC_USDT.copy(market = market)
+        val market = MarketFixtures.btcUsdt.market.copy(priceTick = 100, quantityStep = 1_000_000)
+        val context = MarketFixtures.btcUsdt.copy(market = market)
         val expected = expectedMarket() + mapOf("priceTick" to 100L, "quantityStep" to 1_000_000L)
 
         assertEquals(
             tree(listOf(expected + ("feePolicy" to expectedPolicy()))),
-            tree(fundingMarketFields(DevelopmentMarketRegistry(listOf(context)))),
+            tree(TradingValueFields.markets(MarketRegistry(listOf(context)))),
         )
         val event = applyOrder(preparedState(), command().copy(market = market), 256)
 
@@ -87,7 +95,7 @@ class DevelopmentFundingEventsTest {
     @Test
     fun `검증 진입점만 잘못된 메시지 개수를 출력한다`() {
         val observation = FundingObservation(128, null, null, malformedMessages = 1, replyStatus = "MALFORMED_OR_UNSUPPORTED")
-        val development = fundingAppliedFields(config, observation)
+        val development = FundingNodeFields.applied(config, observation)
         val verification = fundingVerificationAppliedFields(config, observation)
 
         assertFalse(development.containsKey("malformedMessages"))
@@ -106,7 +114,7 @@ class DevelopmentFundingEventsTest {
             )
         val event =
             tree(
-                fundingAppliedFields(
+                FundingNodeFields.applied(
                     config,
                     FundingObservation(128, state.snapshot(), DevelopmentBalanceResultPayload.Prepared(prepared), appliedRole = "LEADER"),
                 ),
@@ -299,7 +307,7 @@ class DevelopmentFundingEventsTest {
         state.executePending(1, secondTime)
         val event =
             tree(
-                fundingAppliedFields(
+                FundingNodeFields.applied(
                     config,
                     FundingObservation(384, state.snapshot(), null, appliedRole = "LEADER", executionSequence = 1),
                 ),
@@ -358,7 +366,7 @@ class DevelopmentFundingEventsTest {
                 ),
             )
         return tree(
-            fundingAppliedFields(
+            FundingNodeFields.applied(
                 config,
                 FundingObservation(position, state.snapshot(), null, admissionResult = result, appliedRole = "LEADER"),
             ),

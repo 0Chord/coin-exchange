@@ -1,11 +1,23 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderCommand
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingResultFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.api.trading.infrastructure.codec.generated.AdmissionRejected
 import com.exchange.core.api.trading.infrastructure.codec.protobufFrame
@@ -23,6 +35,10 @@ import io.aeron.exceptions.AeronException
 import io.aeron.logbuffer.Header
 import org.agrona.DirectBuffer
 import org.agrona.concurrent.UnsafeBuffer
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.io.TempDir
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito.mock
@@ -50,16 +66,34 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * main과 올바른 결과는 실제 노드·클라이언트·코어를 사용한다.
+ * 주문 전송과 접수 결과는 실제 노드·클라이언트·코어를 사용한다.
  * 잘못된 응답만 수신 callback에 직접 주입하며, 희귀 전송 반환값·conductor 오류는 별도 전송 대역으로 통제한다.
  */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DevelopmentOrderClientTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
+    private lateinit var database: MarketConfigurationDatabase
+    private lateinit var marketEnvironment: Map<String, String>
     private val time = Instant.parse("2026-10-20T00:00:00.123456789Z")
     private val results = AdmissionResultCodec()
-    private val isolatedSettings = DevelopmentFundingSettings(Path.of("/unused-order-client-test"), resultTimeoutMs = 20)
+    private val isolatedSettings =
+        DevelopmentFundingSettings(Path.of("/unused-order-client-test"), markets = MarketFixtures.btcOnly, resultTimeoutMs = 20)
+
+    @BeforeAll
+    fun registerMarket() {
+        database = MarketConfigurationDatabase()
+        marketEnvironment = database.register(BTC_DOCUMENT)
+    }
+
+    @AfterAll
+    fun closeDatabase() {
+        if (::database.isInitialized) database.close()
+    }
 
     @Test
-    fun `실제 주문 main은 전송 수용 다음에 접수 결과를 표시하고 한 주문만 반영한다`() {
+    fun `로컬 주문 클라이언트는 전송 수용 다음에 접수 결과를 표시하고 한 주문만 반영한다`() {
         val config = config()
         DevelopmentFundingNode.start(config).use { node ->
             prepare(config, 1_000_000_000)
@@ -68,28 +102,8 @@ class DevelopmentOrderClientTest {
             val original = System.out
             try {
                 System.setOut(PrintStream(output, true, Charsets.UTF_8))
-                Class
-                    .forName("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentOrderClientKt")
-                    .getMethod("main", Array<String>::class.java)
-                    .invoke(
-                        null,
-                        arrayOf(
-                            config.runRoot.toString(),
-                            config.basePort.toString(),
-                            command.requestId,
-                            command.order.userId.value,
-                            command.order.orderId.value,
-                            command.order.side.name,
-                            requireNotNull(command.order.price)
-                                .value
-                                .toString(),
-                            requireNotNull(command.order.quantity)
-                                .value
-                                .toString(),
-                            command.ledgerTransactionId,
-                            command.occurredAt.toString(),
-                        ),
-                    )
+                val args = arrayOf(config.runRoot.toString(), config.basePort.toString()) + clusterArguments(command).drop(1)
+                DevelopmentOrderCommand.run(args, marketEnvironment)
             } finally {
                 System.setOut(original)
             }
@@ -143,7 +157,7 @@ class DevelopmentOrderClientTest {
                 val clientConfig = config()
                 val environment = clientEnvironment(clientConfig, nodeConfig.members)
 
-                val events = captureEvents { runDevelopmentOrderClient(clusterArguments(command), environment) }
+                val events = captureEvents { DevelopmentOrderCommand.run(clusterArguments(command), environment) }
 
                 assertEquals(listOf("TRANSPORT_ACCEPTED", "RESULT_RECEIVED"), events.map { it.path("kind").asString() })
                 events.forEach { event ->
@@ -166,7 +180,7 @@ class DevelopmentOrderClientTest {
                 // 생존 신호의 갱신 순간 대신, 남아 있는 노드 Driver로 다시 연결해 실제 응답을 확인한다.
                 DevelopmentOrderClient(nodeConfig).use { nextClient ->
                     val replay = assertIs<OrderRequestOutcome.Confirmed>(nextClient.request(command))
-                    val replayJson = jacksonObjectMapper().writeValueAsString(admissionResultFields(replay.result))
+                    val replayJson = jacksonObjectMapper().writeValueAsString(FundingResultFields.admission(replay.result))
                     assertEquals(
                         jacksonObjectMapper().readTree(expectedResult),
                         jacksonObjectMapper().readTree(replayJson),
@@ -224,7 +238,7 @@ class DevelopmentOrderClientTest {
 
                 val events =
                     captureEvents {
-                        runDevelopmentOrderClient(arguments, clientEnvironment(clientConfig, nodeConfig.members) + gateEnvironment)
+                        DevelopmentOrderCommand.run(arguments, clientEnvironment(clientConfig, nodeConfig.members) + gateEnvironment)
                     }
 
                 assertEquals(
@@ -325,8 +339,8 @@ class DevelopmentOrderClientTest {
             val nodeConfig =
                 defaults.copy(
                     markets =
-                        DevelopmentMarketRegistry(
-                            listOf(DevelopmentMarketContext(defaults.market, defaults.feePolicySnapshot.copy(scheduleVersion = 2))),
+                        MarketRegistry(
+                            listOf(ConfiguredMarket(defaults.market, defaults.feePolicySnapshot.copy(scheduleVersion = 2))),
                         ),
                 )
             DevelopmentFundingNode.start(nodeConfig).use { node ->
@@ -341,7 +355,7 @@ class DevelopmentOrderClientTest {
                     }
 
                 captureEvents {
-                    runDevelopmentOrderClient(arguments + "2", clientEnvironment(clientConfig, nodeConfig.members))
+                    DevelopmentOrderCommand.run(arguments + "2", clientEnvironment(clientConfig, nodeConfig.members))
                 }
 
                 val snapshot = snapshot(node)
@@ -390,7 +404,7 @@ class DevelopmentOrderClientTest {
 
                 val error =
                     assertFailsWith<IllegalArgumentException> {
-                        runDevelopmentOrderClient(arguments + invalidVersion, clientEnvironment(config))
+                        DevelopmentOrderCommand.run(arguments + invalidVersion, clientEnvironment(config))
                     }
 
                 assertTrue(error.message.orEmpty().contains("수수료 정책 버전"), error.message)
@@ -440,7 +454,7 @@ class DevelopmentOrderClientTest {
                     captureEvents {
                         val error =
                             assertFailsWith<IllegalStateException> {
-                                runDevelopmentOrderClient(clusterArguments(order()), environment)
+                                DevelopmentOrderCommand.run(clusterArguments(order()), environment)
                             }
                         assertTrue(error.message.orEmpty().contains("미접수로 단정하지 마세요"))
                     }
@@ -725,14 +739,15 @@ class DevelopmentOrderClientTest {
         config: DevelopmentFundingSettings,
         members: String = config.members,
     ): Map<String, String> =
-        mapOf(
-            "FUNDING_RUN_ID" to "order-client-test",
-            "FUNDING_RUN_ROOT" to config.runRoot.toString(),
-            "FUNDING_BASE_PORT" to config.basePort.toString(),
-            "FUNDING_MEMBERS" to members,
-            "FUNDING_HOST" to "127.0.0.1",
-            "FUNDING_BIND_HOST" to "0.0.0.0",
-        )
+        marketEnvironment +
+            mapOf(
+                "FUNDING_RUN_ID" to "order-client-test",
+                "FUNDING_RUN_ROOT" to config.runRoot.toString(),
+                "FUNDING_BASE_PORT" to config.basePort.toString(),
+                "FUNDING_MEMBERS" to members,
+                "FUNDING_HOST" to "127.0.0.1",
+                "FUNDING_BIND_HOST" to "0.0.0.0",
+            )
 
     private fun captureEvents(
         onEvent: (JsonNode) -> Unit = {},
@@ -769,7 +784,11 @@ class DevelopmentOrderClientTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory("admission98-client-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory(temporaryDirectory, "admission98-client-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 같은 포트 묶음을 다른 프로세스가 사용하면 테스트용 묶음만 다시 고른다.
             } finally {

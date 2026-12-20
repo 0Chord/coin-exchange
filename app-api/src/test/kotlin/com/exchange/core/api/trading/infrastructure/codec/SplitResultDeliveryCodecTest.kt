@@ -11,7 +11,12 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultR
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultStream
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitRole
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitTradeExecuted
-import com.exchange.core.api.trading.infrastructure.history.MatchingResultSnapshotCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.CompactGtcProofFixture
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.history.snapshot.result.MatchingResultSnapshotCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -24,6 +29,7 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.LimitFokTerminated
 import com.exchange.core.matching.event.LimitIocTerminated
 import com.exchange.core.matching.event.MarketOrderTerminated
@@ -32,13 +38,12 @@ import com.exchange.core.matching.event.OrderCancelRejected
 import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.matching.event.OrderEnteredBook
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.order.reservation.OrderReservationCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.matching.ReservedMatchingState
 import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
 import com.exchange.core.trading.protocol.MatchingIntakeStatus
@@ -121,7 +126,7 @@ class SplitResultDeliveryCodecTest {
                     ) to emptySet()
                 ),
             SplitMatchingEffect.getDescriptor() to
-                (setOf("origin", "disposition") to setOf("before_quantity", "after_quantity")),
+                (setOf("origin", "disposition") to setOf("before_quantity", "after_quantity", "input_origin")),
             SplitTradeExecuted.getDescriptor() to
                 (
                     setOf(
@@ -202,6 +207,16 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
+    fun `기존 압축 프레임에서 64건의 매칭 결과와 원본 예약을 복원한다`() {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/trading/delivery/compact-v2.bin")).use { it.readBytes() }
+        val results = compactResults(64)
+        val expected = SplitResultDeliveryCommand.ApplyBatch(results)
+        assertEquals(SplitResultDeliveryEnvelope(91, expected), cancellationCodec.decode(bytes))
+        val encoded = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, results, 2_700))
+        assertContentEquals(uncompressedCompactFrame(bytes), uncompressedCompactFrame(encoded))
+    }
+
+    @Test
     fun `동일 지정가 전량 체결 64건과 96건은 최초 예약과 maker 잔량을 그대로 복원한다`() {
         for (count in listOf(64, 96)) {
             val results = compactResults(count)
@@ -252,7 +267,8 @@ class SplitResultDeliveryCodecTest {
 
     @Test
     fun `GTC 압축의 공통 원본 검증을 한 번 해도 모든 크기와 순번을 복원한다`() {
-        val candidate = SplitResultDeliveryCodec(inputContractVersion = 2, fixtureCompactGtcResultProof = true)
+        val proof = CompactGtcProofFixture()
+        val candidate = proof.codec
         var proved = 0L
         for (count in listOf(32, 64, 96)) {
             for (side in Side.entries) {
@@ -276,8 +292,7 @@ class SplitResultDeliveryCodecTest {
         val ioc = compactResults(64, limitIoc = { it == 63 })
         val mixedFrame = assertNotNull(cancellationCodec.tryEncodeCompactBatch(91, ioc, 8_192))
         assertEquals(cancellationCodec.decode(mixedFrame), candidate.decode(mixedFrame))
-        assertEquals(proved, candidate.fixtureCompactGtcProofRows)
-        assertEquals(0L, cancellationCodec.fixtureCompactGtcProofRows)
+        assertEquals(proved, proof.provenRows)
     }
 
     @Test
@@ -316,15 +331,16 @@ class SplitResultDeliveryCodecTest {
         val duplicateOrigin = plain.copyOfRange(0, firstDelta) + byteArrayOf(0) + plain.copyOfRange(afterFirstDelta, plain.size)
         val truncatedLastRow = plain.copyOf(plain.size - 1)
         val trailingBytes = plain + byteArrayOf(0)
-        val candidate = SplitResultDeliveryCodec(inputContractVersion = 2, fixtureCompactGtcResultProof = true)
+        val proof = CompactGtcProofFixture()
+        val candidate = proof.codec
         for (invalid in listOf(wrongMarket, wrongEpoch, duplicateOrigin, truncatedLastRow, trailingBytes)) {
             ByteBuffer.wrap(invalid).order(ByteOrder.LITTLE_ENDIAN).putInt(8, invalid.size - headerBytes)
             assertFailsWith<AdmissionMessageException> { cancellationCodec.decode(invalid) }
             assertFailsWith<AdmissionMessageException> { candidate.decode(invalid) }
         }
-        assertEquals(0L, candidate.fixtureCompactGtcProofRows)
+        assertEquals(0L, proof.provenRows)
         assertEquals(cancellationCodec.decode(plain), candidate.decode(plain))
-        assertEquals(32L, candidate.fixtureCompactGtcProofRows)
+        assertEquals(32L, proof.provenRows)
     }
 
     @Test
@@ -1455,7 +1471,7 @@ class SplitResultDeliveryCodecTest {
     }
 
     @Test
-    fun `v1과 v2의 모든 typed 결과 노드에서 각 필수 필드 누락을 거절한다`() {
+    fun `정책 도입 전 v1과 v2의 모든 typed 결과 노드에서 각 필수 필드 누락을 거절한다`() {
         val nodePaths =
             mapOf(
                 SplitMatchingResult.getDescriptor() to listOf("SplitResultCommand.apply"),
@@ -1494,6 +1510,26 @@ class SplitResultDeliveryCodecTest {
                     }
                 val messageType = path.substringAfterLast('/').substringBefore('.')
                 assertEquals("missing result $messageType field", failure.cause?.message, "profile $version $path")
+            }
+        }
+    }
+
+    @Test
+    fun `정책 도입 전 결과는 주문 원문을 입력 참조로 바꿀 수 없다`() {
+        for ((version, decoder, value) in listOf(
+            Triple(1, codec, result(2)),
+            Triple(2, cancellationCodec, versionTwo(result(2))),
+        )) {
+            val wire = command(decoder.encode(1, SplitResultDeliveryCommand.Apply(value)))
+            for ((index, effect) in wire.apply.effectsList.withIndex()) {
+                assertTrue(effect.hasOrigin() && !effect.hasInputOrigin())
+                val reference = effect.toBuilder().setInputOrigin(true)
+                for (invalid in listOf(reference.build(), reference.clearOrigin().build())) {
+                    val changed = wire.toBuilder().setApply(wire.apply.toBuilder().setEffects(index, invalid)).build()
+                    assertFailsWith<AdmissionMessageException>("profile $version effect $index") {
+                        decoder.decode(frame(1, changed, version))
+                    }
+                }
             }
         }
     }

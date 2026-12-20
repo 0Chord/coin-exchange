@@ -15,6 +15,7 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.order.reservation.OrderReservation
@@ -27,6 +28,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class MarketOrderUnitContractTest {
+    @Test
+    fun `매수와 매도는 서로 반대 자산을 예약하고 체결 시 받는다`() {
+        val market = MarketDefinition(MarketId("B-Q"), AssetId("B"), AssetId("Q"), 0)
+        assertEquals(market.quoteAssetId, Side.BUY.reservationAsset(market))
+        assertEquals(market.baseAssetId, Side.BUY.settlementCreditAsset(market))
+        assertEquals(market.baseAssetId, Side.SELL.reservationAsset(market))
+        assertEquals(market.quoteAssetId, Side.SELL.settlementCreditAsset(market))
+    }
+
     private val feeReserve = TradingFeeReserveCalculator()
     private val reservationCalculator = OrderReservationCalculator(feeReserve)
     private val settlementCalculator = OrderFillSettlementCalculator(TradingFeeCalculator(), feeReserve)

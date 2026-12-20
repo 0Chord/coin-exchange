@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { assetAmountText } from "../format";
 import { marketLabel, type Market, type MarketCatalog } from "../market-catalog";
 import {
-  createTradingClient, type OrderReference, type TradeBalance, type TradeCommandResult,
+  createTradingClient, type OrderReference, type OrderTerms, type TradeBalance, type TradeCommandResult,
   type TradeOrder, type TradeReading, type TradingClient,
 } from "../trading-client";
 import "../trading.css";
@@ -19,6 +19,10 @@ const historicalOrdersPerPoll = 4;
 
 const commandErrorLabel: Record<string, string> = {
   INSUFFICIENT_BALANCE: "주문에 필요한 잔고가 부족합니다.",
+  ORDER_AMOUNT_OUT_OF_RANGE: "주문 금액이 마켓의 허용 범위를 벗어났습니다.",
+  UNREPRESENTABLE_RESERVATION: "호가 간격과 수량 단위, 주문 금액을 확인하세요.",
+  MARKET_PREPARING: "마켓 거래를 준비하고 있습니다. 거래가 시작되면 다시 주문해 주세요.",
+  POLICY_CHANGED: "주문 조건이 바뀌었습니다. 새 조건을 확인하고 다시 주문해 주세요.",
   EXECUTION_CONTEXT_MISMATCH: "마켓 설정이 바뀌었습니다. 다시 확인한 뒤 주문해 주세요.",
   INVALID_INPUT: "주문 입력값을 확인하세요.",
   INVALID_REQUEST: "주문 조건과 입력값을 확인하세요.",
@@ -51,8 +55,30 @@ type Props = {
   children: ReactNode;
 };
 
-export function TradingPanel({ userId, market, catalog, catalogReady, refreshCatalog, children }: Props) {
-  const client = useMemo(() => createTradingClient(userId), [userId]);
+export function TradingPanel(props: Props) {
+  const [token, setToken] = useState("");
+  const [challenged, setChallenged] = useState(false);
+  const requireAuthentication = useCallback(() => {
+    setChallenged(true);
+    setToken("");
+  }, []);
+  const authRequired = challenged || !!props.market?.rules;
+  const access = token ? "authenticated" : authRequired ? "locked" : props.catalog ? "legacy" : "waiting";
+  return <TradingSession key={access} {...props} token={token} setToken={setToken}
+    authRequired={authRequired} requireAuthentication={requireAuthentication} />;
+}
+
+function TradingSession({
+  userId, market, catalog, catalogReady, refreshCatalog, children, token, setToken, authRequired, requireAuthentication,
+}: Props & { token: string; setToken: (token: string) => void; authRequired: boolean; requireAuthentication: () => void }) {
+  const client = useMemo(() => createTradingClient(userId, token || undefined), [userId, token]);
+  const [quoted, setQuoted] = useState<OrderTerms>();
+  const marketId = market?.marketId;
+  const [pending, setPending] = useState(() => client.pending());
+  const managed = authRequired || Boolean(pending?.authenticated) || !!token;
+  const canQueryAccount = !!catalog && (!managed || !!token);
+  const terms = quoted && quoted.marketId === marketId && quoted.configurationVersion === catalog?.configurationVersion &&
+    quoted.marketRevision === market?.rules?.marketRevision ? quoted : undefined;
   const [latest, setLatest] = useState<TradeReading<OrderPage>>({ status: "waiting" });
   const [history, setHistory] = useState<OrderPage>();
   const [historyError, setHistoryError] = useState(false);
@@ -64,7 +90,6 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
     const pending = client.pending();
     return pending?.orderId ? { marketId: pending.marketId, orderId: pending.orderId } : client.lastOrder();
   });
-  const [pending, setPending] = useState(() => client.pending());
   const [command, setCommand] = useState<{ intent: Intent; orderId?: string; result?: TradeCommandResult }>();
   const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -78,10 +103,21 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
   const lastRefreshedOrderId = useRef<string | undefined>(undefined);
 
   useEffect(() => {
+    if (!marketId || !market?.rules || !token) return;
+    const controller = new AbortController();
+    void client.terms(marketId, controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
+      setQuoted(next);
+    });
+    return () => controller.abort();
+  }, [client, managed, marketId, token, catalog, refresh]);
+
+  useEffect(() => {
     historyRows.current = history?.orders ?? [];
   }, [history]);
 
   useEffect(() => {
+    if (!canQueryAccount) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -114,6 +150,10 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
         Promise.all(assets.map(async (asset) => ({ asset, reading: await client.balance(asset, signal) }))),
       ]);
       if (signal.aborted) return;
+      if (orders.authRequired || balanceResults.some(({ reading }) => reading.authRequired)) {
+        requireAuthentication();
+        return;
+      }
       setLatest((current) => keepPrevious(current, orders));
       if (balanceResults.length) {
         setBalances((current) => {
@@ -147,7 +187,7 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
       window.clearTimeout(timer);
       window.removeEventListener("storage", syncPending);
     };
-  }, [client, refresh, baseAssetId, quoteAssetId]);
+  }, [client, refresh, baseAssetId, quoteAssetId, canQueryAccount, requireAuthentication]);
 
   useEffect(() => () => historyRequest.current?.abort(), [client]);
 
@@ -187,7 +227,10 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
       const result = await execute();
       setPending(client.pending());
       setCommand({ intent, orderId, result });
-      if (result.code === "EXECUTION_CONTEXT_MISMATCH") refreshCatalog();
+      if (result.code === "EXECUTION_CONTEXT_MISMATCH" || result.code === "POLICY_CHANGED" || result.code === "MARKET_PREPARING") {
+        setQuoted(undefined);
+        refreshCatalog();
+      }
       if (result.status === "accepted" && result.orderId && result.marketId) {
         const { marketId, orderId } = result;
         setSelected((current) => ({
@@ -209,7 +252,44 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
   const canLoadMore = history ? history.nextCursor !== undefined : latest.data?.nextCursor !== undefined;
   const configurationVersion = catalogReady ? catalog?.configurationVersion : undefined;
   const selectedMarket = catalog?.markets.find(({ marketId }) => marketId === selected?.marketId);
-  const actionsDisabled = sending || pending !== undefined || configurationVersion === undefined;
+  const actionsDisabled = sending || pending !== undefined || !canQueryAccount;
+  const canOrder = canQueryAccount &&
+    (!market?.rules || (market.rules.status === "OPEN" && market.rules.assetsEnabled && !!terms));
+  const access = managed && (
+    <div className="trade-access">
+      {!token ? (
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const credential = new FormData(event.currentTarget).get("token")?.toString().trim();
+          if (credential) setToken(credential);
+        }}>
+          <label>거래 인증 토큰<input name="token" type="password" autoComplete="off" required /></label>
+          <button className="trade-secondary" type="submit">거래 조건 조회</button>
+        </form>
+      ) : (
+        <>
+          <div className="trade-access-actions">
+            <button className="trade-secondary" type="button" disabled={sending} onClick={refreshCatalog}>조건 갱신</button>
+            <button className="trade-secondary" type="button" disabled={sending} onClick={() => {
+              setToken("");
+              setQuoted(undefined);
+            }}>인증 해제</button>
+          </div>
+          {terms && (
+            <dl className="trade-policy">
+              <div><dt>적용 등급</dt><dd>{terms.tierId}</dd></div>
+              <div><dt>메이커 수수료</dt><dd>{terms.makerFeePpm} ppm</dd></div>
+              <div><dt>테이커 수수료</dt><dd>{terms.takerFeePpm} ppm</dd></div>
+            </dl>
+          )}
+        </>
+      )}
+      {!canOrder && <p className="trade-form-note" role="status">
+        {market?.rules && (market.rules.status !== "OPEN" || !market.rules.assetsEnabled)
+          ? "신규 주문이 중지된 마켓입니다." : token ? "인증과 최신 주문 조건을 확인해 주세요." : "거래 조건을 확인한 후 주문할 수 있습니다."}
+      </p>}
+    </div>
+  );
   const intent = pending?.kind ?? command?.intent;
   const targetOrder = pending ? pending.orderId : command?.orderId;
   const cancelInDetail = intent === "cancel" && targetOrder !== undefined && targetOrder === selected?.orderId;
@@ -219,7 +299,7 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
   else if (result && intent) statusText = commandText(result, intent);
   else if (pending) statusText = pending.kind === "cancel" ? "취소 접수 결과를 확인해야 합니다." : "주문 접수 결과를 확인해야 합니다.";
 
-  const commandStatus = (statusText || pending) && (
+  const commandStatus = (!managed || token) && (statusText || pending) && (
     <div className="trade-command">
       <p className="trade-command-status" role="status">{statusText}</p>
       {pending && (
@@ -240,17 +320,19 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
           key={market.marketId + ":" + catalog?.configurationVersion}
           market={market}
           balances={balances}
-          disabled={actionsDisabled}
+          access={access}
+          disabled={actionsDisabled || !configurationVersion || !canOrder}
           commandStatus={showStatusInEntry ? commandStatus : undefined}
           onOrder={(input) => {
-            if (configurationVersion) void send("order", () => client.submit(market.marketId, configurationVersion, input));
+            if (configurationVersion && canOrder) void send("order", () => client.submit(market.marketId, configurationVersion, input, terms));
           }}
         />
-      ) : showStatusInEntry && <div className="trade-entry">{commandStatus}</div>}
+      ) : <div className="trade-entry">{access}{commandStatus}</div>}
       <section className="trade-history" aria-labelledby="trade-history-heading">
         <h2 id="trade-history-heading" className="trade-heading">내 주문</h2>
         <div className="trade-history-content">
-          {latest.status !== "ready" &&
+          {!canQueryAccount && <p className="trade-note">인증 후 주문 내역을 확인할 수 있습니다.</p>}
+          {canQueryAccount && latest.status !== "ready" &&
             <p className="trade-note">{latest.status === "waiting" ? "주문 목록 반영 대기 중" : "주문 목록을 갱신할 수 없습니다."}</p>}
           {latest.status === "ready" && latest.lagging && <p className="trade-note">주문 목록 갱신 대기 중</p>}
           {latest.status === "ready" && rows.length === 0 && <p className="trade-note">주문 내역이 없습니다.</p>}
@@ -296,7 +378,7 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
               주문 더 보기
             </button>
           )}
-          {selected?.orderId && (
+          {canQueryAccount && selected?.orderId && (
             <TradingOrderDetail
               key={selected.marketId + ":" + selected.orderId}
               client={client}
@@ -307,7 +389,7 @@ export function TradingPanel({ userId, market, catalog, catalogReady, refreshCat
               cancellationRequested={requestedCancellations.has(selected.orderId)}
               cancellationStatus={cancelInDetail ? commandStatus : undefined}
               onCancel={(orderId) => {
-                if (configurationVersion) void send("cancel", () => client.cancel(selected, configurationVersion), orderId);
+                if (catalog) void send("cancel", () => client.cancel(selected, catalog.configurationVersion), orderId);
               }}
             />
           )}

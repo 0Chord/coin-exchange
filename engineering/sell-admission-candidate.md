@@ -29,7 +29,7 @@
 
 | 파일 | 종류 | 이번 책임 |
 | --- | --- | --- |
-| [계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L31) | 제품 실행 코드 | SELL 허용, 방향에 맞는 자산 확인. 기존 예약·잔고·원장 조합은 재사용 |
+| [계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L32) | 제품 실행 코드 | SELL 허용, 방향에 맞는 자산 확인. 기존 예약·잔고·원장 조합은 재사용 |
 | [후보](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCandidate.kt) | 제품 실행 코드 | 방향별 자산·계정, SELL 수량과 수수료 예약 불변식 |
 | [계산기 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L84) | 순수 도메인 테스트 | 신규 10개 테스트 정의, 기존 0 수량·MARKET/IOC 정의 2개 확장. BUY 검증 유지 |
 | [후보 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L89) | 순수 도메인 테스트 | 신규 7개 정의. 도메인 생성 규칙은 통과하지만 후보 조합은 잘못된 반례 |
@@ -84,7 +84,7 @@ SELL 예약액은 여전히 base 수량이고 수수료 선예약은 0이다. �
 
 ### 어느 잔고를 받을까
 
-[원본](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L31) · 50–61행 · SHA-256 `78ccedbbae68f164addc0694e48dc1cd37a5a3fc7579129117bb512e64cd4da3`
+[원본](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L32) · 50–61행 · SHA-256 `78ccedbbae68f164addc0694e48dc1cd37a5a3fc7579129117bb512e64cd4da3`
 
 ```kotlin
         require(order.marketId == market.marketId) { "주문과 마켓 정의가 다릅니다" }

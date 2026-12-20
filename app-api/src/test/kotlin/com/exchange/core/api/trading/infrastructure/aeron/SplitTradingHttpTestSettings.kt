@@ -1,12 +1,13 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.trading.request.topology.ClusterLineage
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingMarketContext
@@ -92,15 +93,24 @@ internal class SplitTradingHttpTestSettings(
                 maxMarkets = 1,
                 maxAssets = 2,
             ),
+            configuredAssetScales =
+                market
+                    ?.rules
+                    ?.initial
+                    ?.let { mapOf(market.quoteAssetId to it.scale) }
+                    .orEmpty(),
         )
 
-    fun availablePorts(extraOffsets: List<Int> = emptyList()): Int {
+    fun availablePorts(
+        extraOffsets: List<Int> = emptyList(),
+        gatewayOffsets: IntRange = 32..33,
+    ): Int {
         repeat(100) {
             // 노드 기동 뒤에 바인딩하는 WAS의 고정 포트를 OS 임시 UDP 응답 포트와 분리한다.
             val base = ThreadLocalRandom.current().nextInt(16_000, 30_000)
             val sockets = mutableListOf<DatagramSocket>()
             try {
-                for (offset in (0..8) + (16..24) + (32..33) + extraOffsets) sockets.add(DatagramSocket(base + offset))
+                for (offset in (0..8) + (16..24) + gatewayOffsets + extraOffsets) sockets.add(DatagramSocket(base + offset))
                 return base
             } catch (_: BindException) {
             } finally {

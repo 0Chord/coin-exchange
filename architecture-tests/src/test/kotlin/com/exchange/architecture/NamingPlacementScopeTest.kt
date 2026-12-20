@@ -133,9 +133,13 @@ class NamingPlacementScopeTest {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(66, p.folders.size)
+        assertEquals(139, p.folders.size)
+        assertEquals("com.exchange.core.marketdata.book", p.folders.single { it.id == "market-data-book" }.packageName)
+        assertEquals("com.exchange.core.marketdata.candle", p.folders.single { it.id == "market-data-candle" }.packageName)
+        assertEquals("com.exchange.core.market", p.folders.single { it.id == "domain-market" }.packageName)
         assertEquals("com.exchange.core.order.market", p.folders.single { it.id == "order-market" }.packageName)
         assertEquals("com.exchange.core.order.reservation", p.folders.single { it.id == "order-reservation" }.packageName)
+        assertEquals("com.exchange.core.settlement", p.folders.single { it.id == "domain-settlement" }.packageName)
         assertEquals("com.exchange.core.order.settlement", p.folders.single { it.id == "order-settlement" }.packageName)
         val matchingFolders = p.folders.filter { it.module == "domain-matching" }.associate { it.id to it.packageName }
         assertEquals(
@@ -180,6 +184,7 @@ class NamingPlacementScopeTest {
                 "matching",
                 "runtime",
                 "protocol",
+                "protocol.capacity",
                 "protocol.dispatch",
                 "protocol.result",
                 "funding",
@@ -187,6 +192,7 @@ class NamingPlacementScopeTest {
                 "funding.dispatch",
                 "funding.ledger",
                 "funding.recovery",
+                "policy",
                 "history",
                 "history.query",
                 "history.checkpoint",
@@ -208,9 +214,17 @@ class NamingPlacementScopeTest {
             p.folders.single { it.id == "market-persistence" }.packageName,
         )
         assertEquals("market-persistence", p.naming.storeTargets["market-ports"])
-        assertEquals("com.exchange.core.api.trading.infrastructure.kafka", p.folders.single { it.id == "trading-kafka" }.packageName)
-        assertEquals("com.exchange.core.api.trading.infrastructure.redis", p.folders.single { it.id == "trading-redis" }.packageName)
+        assertEquals("com.exchange.core.api.ledger.stream.infrastructure.kafka", p.folders.single { it.id == "trading-kafka" }.packageName)
+        assertEquals("com.exchange.core.api.marketdata.infrastructure.redis", p.folders.single { it.id == "trading-redis" }.packageName)
+        assertEquals("com.exchange.core.api.marketdata.application.port", p.folders.single { it.id == "marketdata-ports" }.packageName)
+        val marketDataQuery = p.folders.single { it.id == "marketdata-query" }
+        assertEquals("app-market-data", marketDataQuery.module)
+        assertEquals("com.exchange.core.api.marketdata.infrastructure.query", marketDataQuery.packageName)
         assertEquals("trading-persistence", p.naming.storeTargets["trading-ports"])
+        assertEquals("trading-persistence", p.naming.storeTargets["ledger-stream-ports"])
+        assertEquals("app-market-data", p.folders.single { it.id == "trading-redis" }.module)
+        assertEquals("app-ledger-stream", p.folders.single { it.id == "trading-kafka" }.module)
+        assertEquals("app-trading-projection", p.folders.single { it.id == "trading-persistence" }.module)
         assertEquals("trading-history", p.naming.storeTargets["domain-trading-history"])
         assertEquals("com.exchange.core.api.trading.infrastructure.history", p.folders.single { it.id == "trading-history" }.packageName)
         assertEquals("com.exchange.core.api.trading.infrastructure.recovery", p.folders.single { it.id == "trading-recovery" }.packageName)
@@ -218,11 +232,13 @@ class NamingPlacementScopeTest {
         assertEquals("com.exchange.core.api.trading.infrastructure.aeron", p.folders.single { it.id == "development-aeron" }.packageName)
         val generatedRoot = "build/generated/sources/proto/main/java"
         assertEquals(
-            listOf(AllowedSourceRoot("app-api", generatedRoot, ":app-api:generateProto")),
+            listOf(AllowedSourceRoot("app-trading-protocol", generatedRoot, ":app-trading-protocol:generateProto")),
             p.roots.filter { it.producer != null },
         )
         val generatedFolder = p.folders.single { it.id == "admission-generated-codec" }
-        assertEquals("app-api", generatedFolder.module)
+        assertEquals("app-trading-protocol", generatedFolder.module)
+        assertEquals("app-trading-protocol", p.folders.single { it.id == "admission-codec" }.module)
+        assertEquals("app-trading-history", p.folders.single { it.id == "trading-history" }.module)
         assertEquals(generatedRoot, generatedFolder.sourceRoot)
         assertEquals("com/exchange/core/api/trading/infrastructure/codec/generated", generatedFolder.folder)
         assertEquals("com.exchange.core.api.trading.infrastructure.codec", p.folders.single { it.id == "admission-codec" }.packageName)

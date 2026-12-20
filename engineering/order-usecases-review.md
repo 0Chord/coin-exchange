@@ -133,7 +133,7 @@ flowchart LR
 
 이 함수에서 예약을 즉시 호출하는 대신 콜백을 준비한다. 실제 호출은 마켓 worker에서 한다. TradeExecuted에 대해서만 체결 정산을 실행한다.
 
-[실제 파일](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) · 59~82행 · 파일 SHA256 `526d93de46b2` · 기준 2ccd425 위의 현재 원문
+[실제 파일](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) · 59~82행 · 파일 SHA256 `526d93de46b2` · 기준 2ccd425 위의 현재 원문
 
 <details markdown="1">
 <summary>판단에 쓰는 실제 코드 펼치기</summary>
@@ -171,7 +171,7 @@ flowchart LR
 
 publish가 예외를 던지면 다음 줄의 afterMatching을 실행하지 않는다. get이 받은 비동기 오류는 원인으로 풀어 호출자에게 전달한다. 여기에는 앞선 상태를 되돌리는 코드가 없다.
 
-[실제 파일](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) · 47~57행 · 파일 SHA256 `bd2a8ae25a69` · 기준 2ccd425 위의 현재 원문
+[실제 파일](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) · 47~57행 · 파일 SHA256 `bd2a8ae25a69` · 기준 2ccd425 위의 현재 원문
 
 <details markdown="1">
 <summary>판단에 쓰는 실제 코드 펼치기</summary>
@@ -253,21 +253,21 @@ publish가 예외를 던지면 다음 줄의 afterMatching을 실행하지 않�
 | 파일 | 역할과 바뀐 점 |
 | --- | --- |
 | [README.md](../README.md) | 문서. 현재 이름·흐름·운영 적용 상태 또는 실행 근거 |
-| [app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt) | 거래 Bean 조립. 이동한 타입·팩토리 연결 |
-| [app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 거래 Bean 조립. 이동한 타입·팩토리 연결 |
-| [app-api/src/main/kotlin/com/exchange/core/api/config/OrderApplicationConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/OrderApplicationConfig.kt) | 거래 Bean 조립. 이동한 타입·팩토리 연결 |
-| [app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/api/MatchingDtos.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/api/MatchingDtos.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt) | 거래 Bean 조립. 이동한 타입·팩토리 연결 |
+| [app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 거래 Bean 조립. 이동한 타입·팩토리 연결 |
+| [app-api/src/main/kotlin/com/exchange/core/api/config/OrderApplicationConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/OrderApplicationConfig.kt) | 거래 Bean 조립. 이동한 타입·팩토리 연결 |
+| [app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-api/src/main/kotlin/com/exchange/core/api/order/api/MatchingResponse.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/api/MatchingResponse.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
 | [app-api/src/main/kotlin/com/exchange/core/api/order/api/MatchingEventResponseMapper.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/api/MatchingEventResponseMapper.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
-| [app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt](../app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-order/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
+| [app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) | 거래 실행 코드. 역할에 따른 이름·폴더 이동 |
 | [app-api/src/test/kotlin/com/exchange/core/ExchangeCoreApplicationTests.kt](../app-api/src/test/kotlin/com/exchange/core/ExchangeCoreApplicationTests.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |
 | [app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |
-| [app-api/src/test/kotlin/com/exchange/core/api/matching/persistence/MatchingPersistenceIntegrationTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/matching/persistence/MatchingPersistenceIntegrationTest.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |
+| [app-api/src/test/kotlin/com/exchange/core/api/matching/persistence/MatchingPersistenceIntegrationTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingPersistenceIntegrationTest.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |
 | [app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderControllerTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderControllerTest.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |
 | [app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderFundingServiceTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderFundingServiceTest.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |
 | [app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt) | 실제 API·DB 회귀. 기존 본문·기대값 유지, 이름·참조 동기화 |

@@ -1,9 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
@@ -12,13 +14,13 @@ import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.request.execution.TradingLifecycle
 import com.exchange.core.trading.request.topology.TradingClusterManifest
 import com.exchange.core.trading.request.topology.TradingResourceLimits
 import com.exchange.core.trading.runtime.TradingState
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.Cluster
@@ -35,6 +37,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
 import org.mockito.Mockito.`when`
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -120,7 +123,26 @@ class BoundedFundingInputIsolationTest {
             assertSame(failure, thrown.cause)
             assertSame(failure, fixture.failures.single())
             assertFalse(fixture.service.started)
+            assertFalse(fixture.service.tradingReady)
+            assertTrue(fixture.service.captureRecoveryState().isCompletedExceptionally)
         }
+    }
+
+    @Test
+    fun `종료하면 대기 중이던 복구 요청과 종료 뒤 양쪽 스레드에서 보낸 요청을 모두 거절한다`() {
+        val service = fixture().service
+        assertTrue(service.tradingReady)
+
+        fun fromCaller() = CompletableFuture.supplyAsync(service::captureRecoveryState).get(5, TimeUnit.SECONDS)
+        val pending = fromCaller()
+        assertFalse(pending.isDone)
+        service.onTerminate(mock(Cluster::class.java))
+
+        assertFalse(service.tradingReady)
+        assertTrue(pending.isCompletedExceptionally)
+        assertTrue(fromCaller().isCompletedExceptionally)
+        assertTrue(service.captureRecoveryState().isCompletedExceptionally)
+        assertEquals(0, service.doBackgroundWork(1))
     }
 
     private fun fund(
@@ -176,7 +198,13 @@ class BoundedFundingInputIsolationTest {
             1L
         }.`when`(session).offer(any(DirectBuffer::class.java), anyInt(), anyInt())
         val service =
-            DevelopmentFundingAdapter(state, boundedManifest = manifest, trustedBoundedControl = trusted, onFatal = { failures.add(it) })
+            DevelopmentFundingAdapter(
+                state,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
+                trustedBoundedControl = trusted,
+                onFatal = { failures.add(it) },
+            )
         service.onStart(cluster, null)
         return Fixture(state, service, session, replies, failures)
     }

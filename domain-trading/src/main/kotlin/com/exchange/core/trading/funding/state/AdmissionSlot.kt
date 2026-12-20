@@ -1,10 +1,11 @@
 package com.exchange.core.trading.funding.state
 
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.reservation.OrderReservation
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.request.LiveOrderPhase
-import com.exchange.core.trading.request.TradingBalanceKey
+import com.exchange.core.trading.request.topology.TradingMarketContext
 
 internal class AdmissionSlot(
     val progress: BoundedMarketProgress,
@@ -18,5 +19,7 @@ internal class AdmissionSlot(
         input: OrderAdmissionInput,
         reservation: OrderReservation,
         activeDispatchBytes: Long,
-    ): BoundedLiveOrder = BoundedLiveOrder(sequence, marketSequence, input, reservation, LiveOrderPhase.PENDING, activeDispatchBytes)
+        appliedContext: TradingMarketContext? = null,
+    ): BoundedLiveOrder =
+        BoundedLiveOrder(sequence, marketSequence, input, reservation, LiveOrderPhase.PENDING, activeDispatchBytes, appliedContext)
 }

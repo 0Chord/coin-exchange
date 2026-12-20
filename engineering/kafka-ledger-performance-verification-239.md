@@ -51,5 +51,5 @@ M1 Pro 한 대의 Docker에서 자금·매칭 각각 3노드, 자금 1번과 매
 - [Archive 확정 구간과 경계 재검증](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt)
 - [Kafka 커밋 직전·직후 인계](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/KafkaFundsLedgerPublicationTest.kt)
 - [PostgreSQL 저장, 재전송과 리더 교체](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/KafkaFundsLedgerPostgresTest.kt)
-- [조회 묶음의 순번, 중복과 롤백](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt)
+- [조회 묶음의 순번, 중복과 롤백](../app-trading-projection/src/test/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryFeedStoreTest.kt)
 - [직접 입력 실행기와 Kafka 커밋 감사](../app-api/src/test/scripts/market-order-comparison.py)

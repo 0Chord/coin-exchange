@@ -1,42 +1,71 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
-import com.exchange.core.api.trading.application.Candle
-import com.exchange.core.api.trading.application.CandleInterval
-import com.exchange.core.api.trading.application.CandleQueryResult
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationFrame
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.port.FundsLedgerPublisher
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.marketdata.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.api.trading.application.CandleQueryUseCase
-import com.exchange.core.api.trading.application.CandleQueryWindow
-import com.exchange.core.api.trading.application.OrderQueryCode
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.application.OrderQueryRecoveryFailure
-import com.exchange.core.api.trading.application.OrderQueryRecoveryStatus
-import com.exchange.core.api.trading.application.OrderQueryRecoveryVerdict
-import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
-import com.exchange.core.api.trading.application.port.FundsLedgerPublisher
-import com.exchange.core.api.trading.application.port.LedgerPublicationFrame
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
-import com.exchange.core.api.trading.application.port.OrderQueryFeedProgress
+import com.exchange.core.api.trading.application.model.OrderQueryCode
+import com.exchange.core.api.trading.application.model.feed.ArchiveWritePosition
+import com.exchange.core.api.trading.application.model.feed.OrderQueryFeedProgress
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryFailure
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryStatus
+import com.exchange.core.api.trading.application.model.feed.OrderQueryRecoveryVerdict
+import com.exchange.core.api.trading.application.model.feed.OrderQuerySourceBounds
+import com.exchange.core.api.trading.application.model.market.Candle
+import com.exchange.core.api.trading.application.model.market.CandleQueryResult
+import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
+import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.application.port.OrderQueryFeedStore
-import com.exchange.core.api.trading.application.port.OrderQuerySourceBounds
 import com.exchange.core.api.trading.application.port.OrderQueryUnavailableException
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecovery
-import com.exchange.core.api.trading.infrastructure.codec.OrderQueryRecoveryOrder
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCodec
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCommand
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.archive.AeronSplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.archive.ArchiveReplayReuseMetrics
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveMember
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.feed.OrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.OrderQuerySourceClient
+import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.SplitFundsGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.TradingDrainOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.DevelopmentSplitResultDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecovery
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQueryRecoveryOrder
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCodec
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresBalanceProjection
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
-import com.exchange.core.api.trading.infrastructure.redis.RedisMarketDataCache
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -58,15 +87,17 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.marketdata.candle.CandleInterval
 import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
 import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
 import com.exchange.core.trading.protocol.result.SettlementFact
 import com.exchange.core.trading.request.AdmissionCode
@@ -153,6 +184,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -308,7 +340,7 @@ class SplitFundsTradingHttpTest {
                     "--exchange.order-query.consumer-id=public-must-not-consume",
                     "--TRADING_GATEWAY_RUN_ROOT=${directory.resolve("public-market-a")}",
                     "--TRADING_GATEWAY_INGRESS_ENDPOINTS=${harness.fundsSettings.fundsIngressEndpoints}",
-                    "--TRADING_GATEWAY_EGRESS_ENDPOINT=127.0.0.1:${harness.basePort + 34}",
+                    "--TRADING_GATEWAY_EGRESS_ENDPOINT=${harness.nextGatewayEndpoint()}",
                 )
         try {
             harness.database.whileStopped {
@@ -445,6 +477,47 @@ class SplitFundsTradingHttpTest {
                 "--exchange.order-query.supported-markets=BTC-USDT",
                 *extraArgs,
             )
+
+    @Test
+    fun `공개 WAS는 잘못된 Redis 가격을 HTTP와 구독에 노출하지 않고 다음 정상 호가로 복구한다`() {
+        MarketDataRedis().use { redis ->
+            redis.start()
+            val redisUrl = "redis://${redis.host}:${redis.getMappedPort(6379)}/0"
+            val jdbcAttempts = AtomicInteger()
+            val key = "exchange:market-data:v1:${lineage.high}:${lineage.low}:BTC-USDT"
+
+            fun publish(
+                channel: String,
+                value: String,
+            ) {
+                val reply = redis.execInContainer("redis-cli", "SET", "$key:$channel", value)
+                assertEquals("OK", reply.stdout.trim(), reply.stderr)
+            }
+
+            val book = """"code":"ORDER_BOOK_FOUND","marketId":"BTC-USDT","asOfMatchingResultSequence":42"""
+            val ticker = """"code":"LATEST_SETTLED_TRADE","marketId":"BTC-USDT","asOfSettlementResultSequence":42"""
+            publish("book", """{$book,"bids":[{"price":-1,"quantity":"1"}],"asks":[]}""")
+            publish("ticker", """{$ticker,"trade":{"price":-1,"quantity":1,"settledAt":"2026-10-01T00:00:00Z"}}""")
+            publicMarketDataWas(redisUrl, jdbcAttempts).use { context ->
+                val url = wasUrl(context)
+                HttpClient.newHttpClient().use { http ->
+                    val request = HttpRequest.newBuilder(URI.create("$url/api/trading/v3/markets/BTC-USDT/order-book")).GET().build()
+                    val orders = http.send(request, HttpResponse.BodyHandlers.ofString())
+                    for (response in listOf(orders, getLatestSettledTrade(http, url))) {
+                        assertEquals(503, response.statusCode(), response.body())
+                        assertEquals("QUERY_INCONSISTENT", json.readTree(response.body()).path("code").asString())
+                    }
+                    MarketDataSocketProbe(http, url, json).use { socket ->
+                        socket.subscribe("s1")
+                        assertMarketDataStatus(socket, "s1", "orderBook", "inconsistent")
+                        publish("book", """{$book,"bids":[],"asks":[{"price":100,"quantity":"2"}]}""")
+                        assertWebSocketBook(http, url, socket, through = 42, askQuantity = 2)
+                    }
+                }
+            }
+            assertEquals(0, jdbcAttempts.get())
+        }
+    }
 
     @Test
     fun `Redis 시세는 만료된 지연 쓰기와 손상된 값에서 복구한다`() {
@@ -2262,7 +2335,9 @@ class SplitFundsTradingHttpTest {
         levels: List<Pair<Long, Long>>,
         buyerOpeningAmount: Long = 1_000,
     ): List<String> {
-        awaitBalance(http, url, "USDT", sequence = 2, available = buyerOpeningAmount, reserved = 0)
+        awaitBalance(http, url, "USDT", sequence = 2, available = buyerOpeningAmount, reserved = 0) {
+            projectionDiagnostics(harness)
+        }
         for (user in listOf("buyer", "seller")) {
             val epoch = post(http, url, "/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""")
             assertEquals(200, epoch.statusCode(), epoch.body())
@@ -2320,9 +2395,10 @@ class SplitFundsTradingHttpTest {
         side: String,
         quantity: Long? = null,
         quoteBudget: Long? = null,
+        sequence: Long = 1,
     ): String {
         val amount = if (side == "BUY") "\"quoteBudget\":${requireNotNull(quoteBudget)}" else "\"quantity\":${requireNotNull(quantity)}"
-        return """{"userId":"$user","channel":0,"epoch":1,"sequence":1,"expectedConfigurationVersion":1,""" +
+        return """{"userId":"$user","channel":0,"epoch":1,"sequence":$sequence,"expectedConfigurationVersion":1,""" +
             """"side":"$side","orderType":"MARKET","timeInForce":"IOC",$amount}"""
     }
 
@@ -2332,12 +2408,13 @@ class SplitFundsTradingHttpTest {
         orderId: String,
         financialStatus: String,
         filled: Long,
+        marketId: String = "BTC-USDT",
     ): JsonNode {
         var last: HttpResponse<String>? = null
         await("시장가 $orderId 체결 $filled·정산 $financialStatus", { "마지막 응답 ${last?.statusCode()}: ${last?.body()}" }) {
-            val response = getQuery(http, url, orderId)
+            val response = getQuery(http, url, orderId, marketId = marketId)
             last = response
-            val body = response.orderIfReady(orderId) ?: return@await false
+            val body = response.orderIfReady(orderId, marketId) ?: return@await false
             body.path("orderType").asString() == "MARKET" &&
                 body.path("state").asString() == "TERMINATED" && body.path("filledQuantity").longValue() == filled &&
                 body.path("financialStatus").asString() == financialStatus
@@ -2524,6 +2601,142 @@ class SplitFundsTradingHttpTest {
                         ),
                         transactions.map { it.transactionType },
                     )
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "BTC-KRW,  10000000000000000,     5000, 100033300, 499833500000, 499833500000, true",
+        "PEPE-KRW,              6000, 83333334,      6003, 499833495999, 499833503999, true",
+        "BTC-KRW,  10000000000000000,     5000, 100033300, 499833500000, 499833500000, false",
+        "PEPE-KRW,              6000, 83333334,      6003, 499833495999, 499833503999, false",
+    )
+    fun `KRW 주문은 한도 미달을 거절하고 매칭 뒤 남은 최소 수량은 복원 후 한 번만 반환한다`(
+        marketId: String,
+        price: Long,
+        filled: Long,
+        hold: Long,
+        buyerAfterCancel: Long,
+        sellerProceeds: Long,
+        snapshot: Boolean,
+    ) {
+        val markets = MarketConfigurationDatabase().use { db -> MarketSettingsLoader.load(db.register(MarketFixtures.krwRulesDocument)) }
+        val entry = requireNotNull(markets[MarketId(marketId)])
+        val asset = entry.market.baseAssetId.value
+        val path = "/markets/$marketId/orders"
+        val buy = orderBody("buyer", "BUY", quantity = filled + 1, price = price, sequence = 4)
+        val sell = marketOrderBody("seller", "SELL", quantity = 1, sequence = 2)
+        val belowMinimum = orderBody("buyer", "BUY", quantity = filled - 1, price = price)
+        withTradingNodes(
+            archiveQuery = true,
+            sourceRestart = true,
+            market = entry.market,
+            feeRate = entry.feePolicySnapshot.feeRates.makerFeeRate,
+            takerFeeRate = entry.feePolicySnapshot.feeRates.takerFeeRate,
+            buyerOpeningAmount = 1_000_000_000_000,
+            sellerOpeningAmount = filled + 1,
+        ) { harness ->
+            HttpClient.newHttpClient().use { http ->
+                fun accept(
+                    url: String,
+                    request: String,
+                ): String {
+                    val reply = post(http, url, path, request)
+                    assertEquals(202, reply.statusCode(), reply.body())
+                    return json.readTree(reply.body()).path("orderId").asString()
+                }
+
+                fun reject(
+                    url: String,
+                    request: String,
+                    reason: String,
+                ) {
+                    val response = post(http, url, path, request)
+                    assertEquals(422, response.statusCode(), response.body())
+                    assertEquals(reason, json.readTree(response.body()).path("reason").asString())
+                }
+
+                val (buyId, sellId) =
+                    archiveBalanceWas(harness, run = 0).use { was ->
+                        val url = wasUrl(was)
+                        awaitBalance(http, url, "KRW", sequence = 2, available = 1_000_000_000_000, reserved = 0)
+                        for (user in listOf("buyer", "seller")) {
+                            val epoch = post(http, url, "/channels/0/epoch", """{"userId":"$user","expectedEpoch":0}""")
+                            assertEquals(200, epoch.statusCode(), epoch.body())
+                        }
+                        reject(url, belowMinimum, "ORDER_AMOUNT_OUT_OF_RANGE")
+                        reject(url, orderBody("buyer", "BUY", filled, price = price + 1, sequence = 2), "UNREPRESENTABLE_RESERVATION")
+                        val tooLarge = marketOrderBody("buyer", "BUY", quoteBudget = 100_000_000_000_000_001, sequence = 3)
+                        reject(url, tooLarge, "ORDER_AMOUNT_OUT_OF_RANGE")
+                        assertEquals(2, storedLedgerRows(harness).size)
+
+                        val id = accept(url, buy)
+                        awaitQuery(harness, http, url, id, "RESTING", 0, filled + 1, 0)
+                        accept(url, orderBody("seller", "SELL", filled, price = price))
+                        awaitQuery(harness, http, url, id, "PARTIALLY_FILLED", filled, 1, 0)
+                        awaitBalance(http, url, "KRW", 5, buyerAfterCancel - hold, hold)
+                        val terminatedId = accept(url, sell)
+                        val ended = awaitMarketOrder(http, url, terminatedId, "APPLIED", 0, marketId)
+                        assertEquals("ORDER_AMOUNT_OUT_OF_RANGE", ended.path("terminationReason").asString())
+                        assertEquals(price, ended.path("referencePrice").longValue())
+                        assertEquals(1L, ended.path("releasedAmount").longValue())
+                        awaitBalance(http, url, asset, 7, 1, 0, "seller")
+                        awaitBalance(http, url, "KRW", 7, sellerProceeds, 0, "seller")
+                        if (snapshot) {
+                            takeSnapshot(harness.fundsNode, harness.funds)
+                            takeSnapshot(harness.matchingNode, harness.funds)
+                        }
+                        id to terminatedId
+                    }
+
+                val before = storedLedgerRows(harness)
+                harness.funds.close()
+                harness.fundsNode.close()
+                harness.matchingNode.close()
+                withRestartedTradingNodes(harness, expectedResultThrough = 3, expectSnapshot = snapshot) {
+                    archiveBalanceWas(harness, run = 1).use { was ->
+                        val url = wasUrl(was)
+                        awaitBalance(http, url, "KRW", 7, buyerAfterCancel - hold, hold)
+                        awaitQuery(harness, http, url, buyId, "PARTIALLY_FILLED", filled, 1, 0)
+                        reject(url, belowMinimum, "ORDER_AMOUNT_OUT_OF_RANGE")
+                        assertEquals(buyId, accept(url, buy))
+                        assertEquals(sellId, accept(url, sell))
+                        assertEquals(before, storedLedgerRows(harness))
+                        val cancel = """{"userId":"buyer","channel":0,"epoch":1,"sequence":5,"expectedConfigurationVersion":1}"""
+                        val cancelIds =
+                            List(2) {
+                                val response = post(http, url, "$path/$buyId/cancel", cancel)
+                                assertEquals(202, response.statusCode(), response.body())
+                                json.readTree(response.body()).path("cancelId").asString()
+                            }
+                        assertEquals(cancelIds.first(), cancelIds.last())
+                        awaitQuery(harness, http, url, buyId, "CANCELLED", filled, 0, 1)
+                        awaitBalance(http, url, "KRW", 8, buyerAfterCancel, 0)
+                        awaitBalance(http, url, asset, 8, filled, 0)
+                        val storedPolicy =
+                            harness.database.jdbc().queryForObject(
+                                "select configuration_payload -> 'contexts' -> cast(? as text) -> 'market' ->> 'initialOrderRules' " +
+                                    "from order_query.feed_consumer",
+                                String::class.java,
+                                marketId,
+                            )
+                        assertEquals(entry.market.rules, PolicyCodec.decodeInitialRules(requireNotNull(storedPolicy).hexToByteArray()))
+                        val rows = storedLedgerRows(harness)
+                        assertEquals((1L..8L).toList(), rows.map { it.getValue("sequence") })
+                        val ledger = rows.flatMap { readRecoveryTransactions(it.getValue("transactions") as String) }
+                        assertEquals(1, ledger.count { it.transactionType == LedgerTransactionType.SETTLEMENT })
+                        assertEquals(1, ledger.count { it.sourceEventId.startsWith("MARKET_ORDER_TERMINATED:") })
+                        assertEquals(
+                            hold,
+                            ledger
+                                .last()
+                                .postings
+                                .single { it.accountId == "USER:buyer:KRW:AVAILABLE" }
+                                .amount.value,
+                        )
+                    }
                 }
             }
         }
@@ -3035,7 +3248,7 @@ class SplitFundsTradingHttpTest {
                 file
             }
         val args =
-            wasArguments(harness, gatewayRoot = "balance-gateway-$run", egressOffset = 32 + run) +
+            wasArguments(harness, gatewayRoot = "balance-gateway-$run") +
                 arrayOf(
                     "--exchange.order-query.source=archive",
                     "--exchange.order-query.consumer-id=balance-test",
@@ -3189,8 +3402,8 @@ class SplitFundsTradingHttpTest {
         val deliveryGate = ArchiveOrderDeliveryGate()
         val (funds, matching) =
             ArchiveReplayCluster.startBoth(
-                splitTradingSettings(fundsEnvironment),
-                splitTradingSettings(matchingEnvironment),
+                SplitClusterSettings(fundsEnvironment).node(),
+                SplitClusterSettings(matchingEnvironment).node(),
                 deliveryGate,
             )
         funds.use {
@@ -3855,7 +4068,13 @@ class SplitFundsTradingHttpTest {
                 actualStore.set(store)
                 object : OrderQueryFeedStore by store {
                     // 이 시험은 한 정산 결과의 커밋 전후를 직접 관측한다.
-                    override fun applySettlementPage(facts: List<SettlementFact>): Long = facts.map(::applySettlement).last()
+                    override fun applySettlementPage(
+                        facts: List<SettlementFact>,
+                        expected: ArchiveWritePosition?,
+                    ): Long {
+                        check(expected == null)
+                        return facts.map(::applySettlement).last()
+                    }
 
                     override fun applySettlement(fact: SettlementFact): Long {
                         val through = store.applySettlement(fact)
@@ -4131,7 +4350,13 @@ class SplitFundsTradingHttpTest {
             queryWas(harness, decorate = { store ->
                 object : OrderQueryFeedStore by store {
                     // 이 시험은 한 정산 결과의 커밋 전후를 직접 관측한다.
-                    override fun applySettlementPage(facts: List<SettlementFact>): Long = facts.map(::applySettlement).last()
+                    override fun applySettlementPage(
+                        facts: List<SettlementFact>,
+                        expected: ArchiveWritePosition?,
+                    ): Long {
+                        check(expected == null)
+                        return facts.map(::applySettlement).last()
+                    }
 
                     override fun applySettlement(fact: SettlementFact): Long {
                         // 매칭 및 자금 반영 뒤, 실제 PostgreSQL 트랜잭션 시작 전에 정산 저장만 기다린다.
@@ -4769,7 +4994,7 @@ class SplitFundsTradingHttpTest {
             val original = checkNotNull(lostReceipt.get()) { "자금 엔진의 성공 응답이 유실돼야 한다" }
             val originalOrderId = checkNotNull(original.orderId).value
             // 새 클라이언트 세션이 이전 WAS의 Aeron 응답 채널을 재사용하지 않도록 분리한다.
-            val restartedArguments = wasArguments(harness, queryEnabled = true, gatewayRoot = "gateway-restart", egressOffset = 33)
+            val restartedArguments = wasArguments(harness, queryEnabled = true, gatewayRoot = "gateway-restart")
             OrderRecoveryWas.start(restartedArguments, directory.resolve("restarted-was.log")).use { was ->
                 assertTrue(was.pid != initialPid, "새 JVM에서 같은 요청을 다시 보내야 한다")
                 HttpClient.newHttpClient().use { http ->
@@ -4854,7 +5079,7 @@ class SplitFundsTradingHttpTest {
                 AeronGatewaySettings(
                     runRoot = directory.resolve("gateway"),
                     ingressEndpoints = harness.fundsSettings.fundsIngressEndpoints,
-                    egressEndpoint = "127.0.0.1:${harness.basePort + 32}",
+                    egressEndpoint = harness.nextGatewayEndpoint(),
                     resultTimeoutMs = 1_500,
                 )
             val application = SpringApplicationBuilder(ExchangeCoreApplication::class.java)
@@ -4876,7 +5101,7 @@ class SplitFundsTradingHttpTest {
                         }
                 }
             })
-            application.run(*wasArguments(harness, queryEnabled = true)).use { context ->
+            application.run(*wasArguments(harness, queryEnabled = true, egressEndpoint = settings.egressEndpoint)).use { context ->
                 val url = wasUrl(context)
                 val path = "/markets/BTC-USDT/orders"
                 val request = orderBody("buyer", "BUY", 1)
@@ -5610,6 +5835,7 @@ class SplitFundsTradingHttpTest {
         withTradingNodes("query-test", persistSettlements = true) { harness ->
             val gate = CallbackGate()
             val jdbc = harness.database.jdbc()
+            val firstEgress: String
 
             fun storedSequences() =
                 jdbc.queryForList("select sequence from order_query.funds_ledger_batch order by sequence", Long::class.java)
@@ -5623,7 +5849,8 @@ class SplitFundsTradingHttpTest {
                             return committed
                         }
                     }
-                }).use {
+                }).use { context ->
+                    firstEgress = context.environment.getRequiredProperty("TRADING_GATEWAY_EGRESS_ENDPOINT")
                     assertTrue(gate.reached.await(10, TimeUnit.SECONDS), "두 지급 기록이 커밋된 뒤 ACK 전에서 멈춰야 한다")
                     assertEquals(listOf(1L, 2L), storedSequences())
                     OrderQuerySourceClient(harness.fundsEndpoint, 10_000).use { funds ->
@@ -5639,6 +5866,7 @@ class SplitFundsTradingHttpTest {
             assertEquals(1, jdbc.update("delete from order_query.funds_ledger_batch where sequence = 1"))
             assertEquals(listOf(2L), storedSequences())
             queryWas(harness, gatewayRoot = "ledger-ack-gap").use { context ->
+                assertNotEquals(firstEgress, context.environment.getRequiredProperty("TRADING_GATEWAY_EGRESS_ENDPOINT"))
                 val blocked = awaitRecoveryVerdict(context, OrderQueryRecoveryStatus.BLOCKED)
                 assertEquals(OrderQueryRecoveryFailure.LEDGER_INCOMPLETE, blocked.reason)
                 assertEquals(listOf(2L), storedSequences())
@@ -5878,6 +6106,32 @@ class SplitFundsTradingHttpTest {
     }
 
     @Test
+    fun `빈 생성을 지연해도 실시간 복구 대사가 끝나면 HTTP 주문을 받는다`() {
+        withTradingNodes("query-test", persistSettlements = true) { harness ->
+            val rotate = SplitOrderDeliveryCommand.Control(BoundedTradingCommand.Rotate(UserId("seller"), 0, 0))
+            assertEquals("ISSUED", harness.funds.request(rotate).code)
+            val arguments = wasArguments(harness, queryEnabled = true, requireRecoveryReady = true)
+            SpringApplicationBuilder(ExchangeCoreApplication::class.java)
+                .run(*arguments, "--spring.main.lazy-initialization=true")
+                .use { context ->
+                    HttpClient.newHttpClient().use { http ->
+                        val url = wasUrl(context)
+                        var response = postRecoverySell(http, url)
+                        await("실시간 대사 뒤 주문 접수", { response.body() }) {
+                            if (response.statusCode() == 503) {
+                                assertEquals("RECOVERY_IN_PROGRESS", json.readTree(response.body()).path("reason").asString())
+                                response = postRecoverySell(http, url)
+                            }
+                            response.statusCode() != 503
+                        }
+                        assertEquals(202, response.statusCode(), response.body())
+                        assertEquals(1L, json.readTree(response.body()).path("admissionSequence").longValue())
+                    }
+                }
+        }
+    }
+
+    @Test
     fun `복구 보호에는 수집기가 필요하고 원본이 복구를 지원하지 않으면 HTTP 주문을 막는다`() {
         withTradingNodes("query-test") { harness ->
             val failure =
@@ -6024,6 +6278,7 @@ class SplitFundsTradingHttpTest {
     private fun withRestartedTradingNodes(
         harness: TradingHarness,
         expectedResultThrough: Long = 3L,
+        expectSnapshot: Boolean = true,
         verify: () -> Unit,
     ) {
         harness.fundsSnapshot.set(null)
@@ -6056,8 +6311,8 @@ class SplitFundsTradingHttpTest {
                     fundsNode.tradingReady && matchingNode.tradingReady &&
                         streams?.single()?.resultThrough == expectedResultThrough
                 }
-                assertTrue(fundsRestored.get(), "자금 역할은 기존 스냅샷에서 시작해야 한다")
-                assertTrue(matchingRestored.get(), "매칭 역할은 기존 스냅샷에서 시작해야 한다")
+                assertEquals(expectSnapshot, fundsRestored.get(), "자금 역할의 복원 경로")
+                assertEquals(expectSnapshot, matchingRestored.get(), "매칭 역할의 복원 경로")
                 verify()
                 assertNull(fundsNode.error)
                 assertNull(matchingNode.error)
@@ -6153,9 +6408,10 @@ class SplitFundsTradingHttpTest {
                         matching: Map<String, OrderQuerySourceBounds>,
                         financial: Map<String, Long>,
                         expectedBeforeRead: OrderQueryFeedProgress?,
+                        expected: ArchiveWritePosition?,
                     ): OrderQueryFeedProgress {
                         sourcesVerified.set(true)
-                        return actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                        return actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                     }
 
                     override fun block(reason: String) {
@@ -6211,9 +6467,10 @@ class SplitFundsTradingHttpTest {
                         matching: Map<String, OrderQuerySourceBounds>,
                         financial: Map<String, Long>,
                         expectedBeforeRead: OrderQueryFeedProgress?,
+                        expected: ArchiveWritePosition?,
                     ): OrderQueryFeedProgress {
                         sourcesVerified.set(true)
-                        return actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                        return actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                     }
 
                     override fun block(reason: String) {
@@ -6426,8 +6683,9 @@ class SplitFundsTradingHttpTest {
                             matching: Map<String, OrderQuerySourceBounds>,
                             financial: Map<String, Long>,
                             expectedBeforeRead: OrderQueryFeedProgress?,
+                            expected: ArchiveWritePosition?,
                         ): OrderQueryFeedProgress {
-                            val checked = actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                            val checked = actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                             if (admission.issued == 1L && checked.admissionThrough == 0L) armed.set(true)
                             return checked
                         }
@@ -6456,7 +6714,7 @@ class SplitFundsTradingHttpTest {
                         val accepted = submitSeller(http, firstUrl)
                         val orderId = json.readTree(accepted.body()).path("orderId").asString()
                         assertTrue(pause.reached.await(10, TimeUnit.SECONDS), "WAS A는 소스 head 1을 확인한 뒤 DB cursor 0을 보유해야 한다")
-                        queryWas(harness, gatewayRoot = "gateway-b", egressOffset = 33).use { second ->
+                        queryWas(harness, gatewayRoot = "gateway-b").use { second ->
                             val secondUrl = wasUrl(second)
                             awaitQuery(harness, http, secondUrl, orderId, "RESTING", 0, 3, 0)
                             await("WAS B가 저장한 원본 1의 확정 ACK") {
@@ -6804,7 +7062,7 @@ class SplitFundsTradingHttpTest {
         return commands
     }
 
-    private data class TradingHarness(
+    private class TradingHarness(
         val database: OrderQueryTestDatabase,
         val basePort: Int,
         val fundsSettings: SplitTradingNodeSettings,
@@ -6818,7 +7076,24 @@ class SplitFundsTradingHttpTest {
         val settlementGate: SettlementGate,
         val sourceReplies: SourceReplyGate,
         val openingInputs: List<AppliedFundsInput>,
-    )
+    ) {
+        val marketId =
+            fundsSettings.configuration.topology.fundsManifest.markets
+                .single()
+                .market.marketId.value
+
+        private val gatewayOffsets = GATEWAY_OFFSETS.iterator()
+
+        /** 직전에 종료한 WAS의 Aeron 응답 채널을 새 세션이 재사용하지 않도록 한다. */
+        fun nextGatewayEndpoint(): String {
+            check(gatewayOffsets.hasNext()) { "이 시험에서 확인한 WAS 응답 포트를 모두 사용했습니다" }
+            return "127.0.0.1:${basePort + gatewayOffsets.nextInt()}"
+        }
+
+        companion object {
+            val GATEWAY_OFFSETS = 32..47
+        }
+    }
 
     private fun withTradingNodes(
         consumerId: String? = null,
@@ -6835,7 +7110,7 @@ class SplitFundsTradingHttpTest {
         decorateFunds: (ClusteredService) -> ClusteredService = { it },
         verify: (TradingHarness) -> Unit,
     ) {
-        val basePort = testSettings.availablePorts()
+        val basePort = testSettings.availablePorts(gatewayOffsets = TradingHarness.GATEWAY_OFFSETS)
         val feeRates = MakerTakerFeeRates(makerFeeRate = feeRate, takerFeeRate = takerFeeRate)
         val manifest = testSettings.manifest(feeRates, maxFundingAccounts, market)
         val manifestFile = directory.resolve("manifest.bin").also { Files.write(it, BoundedTradingStateCodec().encodeManifest(manifest)) }
@@ -6897,10 +7172,11 @@ class SplitFundsTradingHttpTest {
                                                 )
                                             }
                                         }
+                                        val definition = manifest.markets.single().market
                                         val openingInputs =
                                             listOf(
-                                                Triple("buyer", "USDT", buyerOpeningAmount),
-                                                Triple("seller", "BTC", sellerOpeningAmount),
+                                                Triple("buyer", definition.quoteAssetId.value, buyerOpeningAmount),
+                                                Triple("seller", definition.baseAssetId.value, sellerOpeningAmount),
                                             ).map { (user, asset, amount) ->
                                                 val opening =
                                                     OpeningBalance("http-opening-$user", UserId(user), AssetId(asset), Amount(amount))
@@ -6947,7 +7223,6 @@ class SplitFundsTradingHttpTest {
     private fun queryWas(
         harness: TradingHarness,
         gatewayRoot: String = "gateway",
-        egressOffset: Int = 32,
         requireRecoveryReady: Boolean = false,
         decorate: (OrderQueryFeedStore) -> OrderQueryFeedStore = { it },
     ): ConfigurableApplicationContext =
@@ -6964,7 +7239,10 @@ class SplitFundsTradingHttpTest {
                     )
                 }
             })
-            .run(*wasArguments(harness, true, gatewayRoot, egressOffset, requireRecoveryReady))
+            .run(
+                *wasArguments(harness, true, gatewayRoot, requireRecoveryReady = requireRecoveryReady),
+                "--logging.level.${OrderQueryFeedWorker::class.java.name}=WARN",
+            )
 
     private fun wasUrl(context: ConfigurableApplicationContext): String =
         "http://127.0.0.1:${(context as ServletWebServerApplicationContext).webServer!!.port}"
@@ -7007,9 +7285,10 @@ class SplitFundsTradingHttpTest {
                         matching: Map<String, OrderQuerySourceBounds>,
                         financial: Map<String, Long>,
                         expectedBeforeRead: OrderQueryFeedProgress?,
+                        expected: ArchiveWritePosition?,
                     ): OrderQueryFeedProgress {
                         if (pauseOnce.compareAndSet(true, false)) beforeSourceRead.pause()
-                        return actual.verifySources(admission, matching, financial, expectedBeforeRead)
+                        return actual.verifySources(admission, matching, financial, expectedBeforeRead, expected)
                     }
                 }
             }).use { context ->
@@ -7109,17 +7388,21 @@ class SplitFundsTradingHttpTest {
         url: String,
         orderId: String,
         minimum: Long = 0,
+        marketId: String = "BTC-USDT",
     ): HttpResponse<String> =
         http.send(
             HttpRequest
-                .newBuilder(URI.create("$url/api/trading/v3/markets/BTC-USDT/orders/$orderId?minAdmissionSequence=$minimum"))
+                .newBuilder(URI.create("$url/api/trading/v3/markets/$marketId/orders/$orderId?minAdmissionSequence=$minimum"))
                 .timeout(Duration.ofSeconds(3))
                 .GET()
                 .build(),
             HttpResponse.BodyHandlers.ofString(),
         )
 
-    private fun HttpResponse<String>.orderIfReady(expectedOrderId: String): JsonNode? {
+    private fun HttpResponse<String>.orderIfReady(
+        expectedOrderId: String,
+        marketId: String = "BTC-USDT",
+    ): JsonNode? {
         val status = statusCode()
         val payload = body()
         val contentType = headers().firstValue("Content-Type").orElse("").substringBefore(';')
@@ -7130,7 +7413,7 @@ class SplitFundsTradingHttpTest {
         val code = order.path("code").asString()
         if (status == 200) {
             assertEquals("ORDER_FOUND", code, payload)
-            assertEquals("BTC-USDT", order.path("marketId").asString(), payload)
+            assertEquals(marketId, order.path("marketId").asString(), payload)
             assertEquals(expectedOrderId, order.path("orderId").asString(), payload)
             return order
         }
@@ -7153,32 +7436,57 @@ class SplitFundsTradingHttpTest {
         code: String,
     ) {
         var last: HttpResponse<String>? = null
-        await("주문 조회 $status $code", { "마지막 응답 ${last?.statusCode()}: ${last?.body()}" }) {
+        await(
+            "주문 조회 $status $code",
+            {
+                "마지막 응답 ${last?.statusCode()}: ${last?.body()} ${projectionDiagnostics(harness)}"
+            },
+        ) {
             harness.funds.poll()
-            last = getQuery(http, url, orderId)
-            last!!.statusCode() == status && json.readTree(last!!.body()).path("code").asString() == code
+            val response = getQuery(http, url, orderId)
+            last = response
+            response.statusCode() == status && json.readTree(response.body()).path("code").asString() == code
         }
+    }
+
+    private fun projectionDiagnostics(harness: TradingHarness): String {
+        val source = harness.sourceReplies
+        val workers =
+            Thread
+                .getAllStackTraces()
+                .filterKeys { it.name == "order-query-archive" || it.name == "order-query-feed" }
+                .entries
+                .joinToString { (thread, frames) -> "${thread.name} ${thread.state} ${frames.take(12)}" }
+        val progress =
+            runCatching {
+                val jdbc = harness.database.jdbc()
+                jdbc.queryTimeout = 1
+                jdbc.queryForList("select lifecycle, applied_revision, observed_revision from order_query.query_progress").toString()
+            }.getOrElse { it.javaClass.simpleName }
+        return "조회 원본 설명=${source.descriptions.get()}, ACK=${source.acknowledgements.get()}, " +
+            "자금 오류=${harness.fundsNode.error}, 매칭 오류=${harness.matchingNode.error}, " +
+            "조회 반영=$progress, 작업 스레드=$workers"
     }
 
     private fun wasArguments(
         harness: TradingHarness,
         queryEnabled: Boolean = false,
         gatewayRoot: String = "gateway",
-        egressOffset: Int = 32,
+        egressEndpoint: String = harness.nextGatewayEndpoint(),
         requireRecoveryReady: Boolean = false,
     ): Array<String> {
         val properties =
             harness.database.properties +
                 mapOf(
-                    "exchange.order-query.supported-markets" to "BTC-USDT",
+                    "exchange.order-query.supported-markets" to harness.marketId,
                     "TRADING_GATEWAY_RUN_ROOT" to directory.resolve(gatewayRoot).toString(),
                     "TRADING_GATEWAY_INGRESS_ENDPOINTS" to harness.fundsSettings.fundsIngressEndpoints,
-                    "TRADING_GATEWAY_EGRESS_ENDPOINT" to "127.0.0.1:${harness.basePort + egressOffset}",
+                    "TRADING_GATEWAY_EGRESS_ENDPOINT" to egressEndpoint,
                 ) +
                 if (queryEnabled) {
                     mapOf(
                         "exchange.order-query.consumer-id" to "query-test",
-                        "exchange.order-query.matching-ingress" to "BTC-USDT@0=127.0.0.1:${harness.basePort + 16}",
+                        "exchange.order-query.matching-ingress" to "${harness.marketId}@0=127.0.0.1:${harness.basePort + 16}",
                     )
                 } else {
                     emptyMap()
@@ -7227,10 +7535,10 @@ class SplitFundsTradingHttpTest {
             "주문 $orderId 조회 $state",
             { "마지막 응답 ${last?.statusCode()}: ${last?.body()}, ${describeFunds(harness.fundsSnapshot.get())}" },
         ) {
-            harness.funds.poll()
-            val response = getQuery(http, url, orderId, minimum)
+            if (!harness.fundsNode.isClosed) harness.funds.poll()
+            val response = getQuery(http, url, orderId, minimum, harness.marketId)
             last = response
-            val body = response.orderIfReady(orderId) ?: return@await false
+            val body = response.orderIfReady(orderId, harness.marketId) ?: return@await false
             body.path("state").asString() == state &&
                 body.path("filledQuantity").longValue(-1) == filled && body.path("remainingQuantity").longValue(-1) == remaining &&
                 body.path("cancelledQuantity").longValue(-1) == cancelled && body.path("financialStatus").asString() == financialStatus &&
@@ -7327,12 +7635,11 @@ class SplitFundsTradingHttpTest {
         restored: AtomicBoolean? = null,
         replayPosition: Long? = null,
         onCaptured: (Long, FundsRoleRecoveryState) -> Unit,
-    ): ClusteredService {
-        val field = service.javaClass.getDeclaredField("funds").also { it.isAccessible = true }
-        return object : ClusteredService by service {
+    ): ClusteredService =
+        object : ClusteredService by service {
             private fun capture() {
                 if (service.lifecycle == TradingLifecycle.RUNNING) {
-                    onCaptured(service.appliedLogPosition, (field.get(service) as BoundedFundingState).fundsRecoveryState())
+                    onCaptured(service.appliedLogPosition, checkNotNull(SplitServiceInspection.funds(service)).fundsRecoveryState())
                 }
             }
 
@@ -7359,7 +7666,6 @@ class SplitFundsTradingHttpTest {
 
             override fun doBackgroundWork(nowNs: Long): Int = service.doBackgroundWork(nowNs)
         }
-    }
 
     private fun post(
         client: HttpClient,
@@ -7385,7 +7691,7 @@ class SplitFundsTradingHttpTest {
         persistSettlements: Boolean = false,
         archiveQuery: Boolean = false,
     ): SplitTradingNodeSettings =
-        splitTradingSettings(testSettings.settingsEnvironment(manifest, role, base, consumerId, persistSettlements, archiveQuery))
+        SplitClusterSettings(testSettings.settingsEnvironment(manifest, role, base, consumerId, persistSettlements, archiveQuery)).node()
 }
 
 internal fun SpringApplicationBuilder.guardMarketDataJdbc(

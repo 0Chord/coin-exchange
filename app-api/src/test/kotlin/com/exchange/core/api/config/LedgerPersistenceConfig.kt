@@ -1,7 +1,7 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCase
-import com.exchange.core.api.ledger.application.ReconcileLedgerUseCase
+import com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCaseImpl
+import com.exchange.core.api.ledger.application.ReconcileLedgerUseCaseImpl
 import com.exchange.core.api.ledger.application.port.BalanceStore
 import com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore
 import com.exchange.core.api.ledger.application.port.LedgerReconciliationStore
@@ -19,7 +19,7 @@ import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -153,7 +153,7 @@ class LedgerPersistenceConfig {
 
     @Bean
     fun prepareDevelopmentBalanceUseCase(developmentBalanceStore: DevelopmentBalanceStore) =
-        PrepareDevelopmentBalanceUseCase(developmentBalanceStore)
+        PrepareDevelopmentBalanceUseCaseImpl(developmentBalanceStore)
 
     /** 거래 쓰기 경로와 분리된 읽기 전용 대조 저장소를 조립한다. */
     @Bean
@@ -163,5 +163,5 @@ class LedgerPersistenceConfig {
     ): LedgerReconciliationStore = PostgresLedgerReconciliationStore(jdbcTemplate, transactionManager)
 
     @Bean
-    fun reconcileLedgerUseCase(ledgerReconciliationStore: LedgerReconciliationStore) = ReconcileLedgerUseCase(ledgerReconciliationStore)
+    fun reconcileLedgerUseCase(ledgerReconciliationStore: LedgerReconciliationStore) = ReconcileLedgerUseCaseImpl(ledgerReconciliationStore)
 }

@@ -1,5 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingEventLog
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.ClusteredService
 import io.aeron.logbuffer.Header
@@ -198,9 +205,9 @@ internal fun haTradingProbeSettings(environment: Map<String, String> = System.ge
         recoverExisting = environment["FUNDING_RECOVER_EXISTING"]?.toBooleanStrict() ?: false,
         driverRoot = environment["FUNDING_DRIVER_ROOT"]?.let(Path::of),
         markets =
-            DevelopmentMarketRegistry(
+            MarketRegistry(
                 TradingEngineProbeWorkload.markets.map {
-                    DevelopmentMarketContext(it, TradingEngineProbeWorkload.policy)
+                    ConfiguredMarket(it, TradingEngineProbeWorkload.policy)
                 },
             ),
     )
@@ -220,7 +227,7 @@ internal fun runHaTradingProbeNode(
             val shutdown = Thread { node.close() }
             Runtime.getRuntime().addShutdownHook(shutdown)
             try {
-                fundingEvent(
+                FundingEventLog.write(
                     mapOf(
                         "kind" to "HA_READY",
                         "member" to config.memberId,
@@ -241,7 +248,7 @@ internal fun runHaTradingProbeNode(
                     require(label.matches(Regex("[a-zA-Z0-9-]{1,64}")))
                     when (action) {
                         "SNAPSHOT" -> {
-                            fundingEvent(
+                            FundingEventLog.write(
                                 mapOf(
                                     "kind" to "HA_SNAPSHOT_REQUEST",
                                     "member" to config.memberId,
@@ -288,7 +295,7 @@ internal fun runHaTradingProbeNode(
                                 control.resolve("state-${config.memberId}-$label.json"),
                                 java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                             )
-                            fundingEvent(fields)
+                            FundingEventLog.write(fields)
                         }
 
                         "STOP" -> {

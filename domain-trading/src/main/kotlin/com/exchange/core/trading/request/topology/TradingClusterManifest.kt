@@ -2,6 +2,7 @@ package com.exchange.core.trading.request.topology
 
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
+import com.exchange.core.market.MarketCatalog
 import java.util.Collections
 
 /** 고정한 실행 입력이다. 로컬 주소나 디렉터리는 포함하지 않는다. */
@@ -57,7 +58,31 @@ class TradingClusterManifest(
             require(asset in marketAssets && scale in 0..18) { "invalid configured asset scale" }
             addScale(asset, scale)
         }
+        for (context in markets) {
+            val market = context.market
+            market.rules.initial?.let { require(it.scale == this.configuredAssetScales[market.quoteAssetId]) }
+        }
         assetScales = Collections.unmodifiableMap(scales)
+    }
+
+    fun requireAppendOnlySuccessor(next: TradingClusterManifest) {
+        require(lineage == next.lineage && algorithmId == next.algorithmId)
+        require(executionArtifactSha256 == next.executionArtifactSha256 && schemaSha256 == next.schemaSha256)
+        require(next.configurationVersion > configurationVersion && next.markets.size > markets.size)
+        require(next.markets.take(markets.size) == markets) { "기존 마켓 설정·순서를 변경할 수 없습니다" }
+        require(
+            next.configurationMarkets.entries
+                .toList()
+                .dropLast(1)
+                .associate { it.toPair() } == configurationMarkets,
+        ) {
+            "선행 거래 구성 이력이 다릅니다"
+        }
+        require(MarketCatalog.hasUniquePairs(next.markets.map { it.market })) { "중복 거래쌍을 활성화할 수 없습니다" }
+        require(assetScales.all { (asset, scale) -> next.assetScales[asset] == scale })
+        require(next.markets.all { it.market.quoteAssetId in next.assetScales }) { "거래 자산의 소수 자릿수가 필요합니다" }
+        require(limits.copy(maxMarkets = next.limits.maxMarkets, maxAssets = next.limits.maxAssets) == next.limits)
+        require(next.limits.maxMarkets >= limits.maxMarkets && next.limits.maxAssets >= limits.maxAssets)
     }
 
     fun marketStreamVersion(marketId: MarketId): Long = streamVersions.getValue(marketId)

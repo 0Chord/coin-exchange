@@ -1,8 +1,9 @@
 package com.exchange.core.trading.protocol.dispatch
 
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
-import com.exchange.core.trading.admission.OrderAdmissionInput
+import com.exchange.core.trading.policy.PolicyCodec
 import com.exchange.core.trading.request.topology.TradingMarketContext
 import com.exchange.core.trading.request.tradingTextBytes
 
@@ -36,7 +37,9 @@ internal class DispatchAdmission(
         val reservationBytes = 81L + orderIdentifiers + reserveAssetBytes
         val contextBytes =
             56L + contextMarketBytes + baseBytes + quoteBytes +
-                if (market.marketOrderProtectionBps == null) 0L else 8L
+                (if (market.marketOrderProtectionBps == null) 0L else 8L) +
+                (if (market.rules.isConfigured) Int.SIZE_BYTES + PolicyCodec.initialRuleSize(market.rules) else 0) +
+                (if (context.stamp == null) 0L else PolicyCodec.contextSize(context) + text(context.stamp.tierId))
         activeBytes = 24L + orderBytes + reservationBytes + contextBytes
         dispatchBytes = activeBytes + (80L - 24L) + orderKeyBytes
     }

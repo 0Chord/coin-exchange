@@ -1,6 +1,7 @@
 package com.exchange.core.trading.settlement
 
 import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.settlement.SettlementExecution
 import java.time.Instant
 
 internal fun settlementExecution(

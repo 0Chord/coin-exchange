@@ -1,5 +1,6 @@
 package com.exchange.core.trading.funding
 
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
 import com.exchange.core.trading.funding.state.FundingSession
 import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
@@ -9,7 +10,6 @@ import com.exchange.core.trading.request.CancelReceipt
 import com.exchange.core.trading.request.CancelReply
 import com.exchange.core.trading.request.RequestToken
 import com.exchange.core.trading.request.TradingIdentifiers
-import com.exchange.core.trading.request.TradingOrderKey
 import com.exchange.core.trading.request.inbox.CancelInboxLookup
 
 internal class FundsCancellation(
@@ -29,7 +29,15 @@ internal class FundsCancellation(
             CancelInboxLookup.Ready -> Unit
         }
         val context = current.contexts[intent.marketId]
-        if (context == null || intent.expectedConfigurationVersion != current.manifest.configurationVersion) {
+        if (context == null ||
+            (
+                intent.expectedConfigurationVersion != current.manifest.configurationVersion &&
+                    (
+                        current.policies?.active == null ||
+                            !current.manifest.supportsCommandVersion(intent.marketId, intent.expectedConfigurationVersion)
+                    )
+            )
+        ) {
             return CancelReply.Refused("EXECUTION_CONTEXT_MISMATCH")
         }
         val key = TradingOrderKey(intent.marketId, intent.targetOrderId)

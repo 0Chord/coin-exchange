@@ -1,15 +1,15 @@
 package com.exchange.core.trading.runtime
 
 import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.order.TradingOrderKey
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
 import com.exchange.core.trading.history.AdmissionRequestRecord
-import com.exchange.core.trading.request.TradingOrderKey
 import java.time.Instant
 
 internal class AdmissionSubmission(
@@ -113,7 +113,7 @@ internal class AdmissionSubmission(
 
         if (order.orderType == OrderType.MARKET) return AdmissionDecision.Rejected(OrderAdmissionResult.Reason.UNSUPPORTED_ORDER_CONDITION)
 
-        val assetId = market.reservationAsset(order.side)
+        val assetId = order.side.reservationAsset(market)
         val currentBalance = book.currentBalance(order.userId, assetId)
         val calculation = calculator.calculate(order, market, feePolicySnapshot, currentBalance, ledgerTransactionId, occurredAt)
         if (calculation is OrderAdmissionResult.Rejected) {

@@ -15,12 +15,14 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.funding.BoundedFundingState
@@ -46,8 +48,6 @@ import com.exchange.core.trading.request.topology.TradingRoleDeclaration
 import com.exchange.core.trading.request.topology.TradingRoleTopology
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import com.exchange.core.trading.runtime.TradingRoleAssembly
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

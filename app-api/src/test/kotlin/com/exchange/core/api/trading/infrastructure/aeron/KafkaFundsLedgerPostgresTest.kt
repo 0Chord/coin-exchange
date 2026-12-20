@@ -6,7 +6,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
 import com.exchange.core.ExchangeCoreApplication
 import com.exchange.core.api.config.OrderQueryArchiveNodes
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.LEDGER_TOPIC
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.TradingNodes
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.admit
@@ -27,12 +28,18 @@ import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFi
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.timeout
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.withTradingNodes
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.writeNodeSettings
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveRead
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.api.trading.infrastructure.persistence.ProjectionInspection
 import com.exchange.core.common.OrderId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
@@ -127,8 +134,8 @@ class KafkaFundsLedgerPostgresTest {
         val matchingEnvironment = testSettings.settingsEnvironment(manifest, TradingServiceRole.MATCHING, basePort, archiveQuery = true)
         val (funds, matching) =
             ArchiveReplayCluster.startBoth(
-                splitTradingSettings(fundsEnvironment),
-                splitTradingSettings(matchingEnvironment),
+                SplitClusterSettings(fundsEnvironment).node(),
+                SplitClusterSettings(matchingEnvironment).node(),
                 replicateMatching = false,
             )
         funds.use {
@@ -470,10 +477,7 @@ class KafkaFundsLedgerPostgresTest {
         val query = was.getBean(PostgresOrderQueryStore::class.java)
         val feed = was.getBean(PostgresOrderQueryFeedStore::class.java)
         val persisted =
-            query.withTransaction {
-                query.lockedProgress()
-                feed.readLedgerPage(0)
-            }
+            ProjectionInspection.ledgerPage(query, feed)
         val sequences = (1L..records.size.toLong()).toList()
         assertEquals(sequences, persisted.map { it.sequence })
         for ((record, batch) in records.zip(persisted)) {

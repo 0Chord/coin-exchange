@@ -5,9 +5,9 @@ import com.exchange.core.api.ledger.infrastructure.persistence.PostgresLedgerTra
 import com.exchange.core.api.matching.application.MatchingCoordinator
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.infrastructure.persistence.PostgresOrderReservationStore
-import com.exchange.core.api.trading.api.OrderQueryController
-import com.exchange.core.api.trading.application.OrderQueryCode
+import com.exchange.core.api.trading.api.query.OrderQueryController
 import com.exchange.core.api.trading.application.OrderQueryUseCase
+import com.exchange.core.api.trading.application.model.OrderQueryCode
 import com.exchange.core.api.trading.application.port.OrderQueryStore
 import com.exchange.core.support.OrderQueryTestDatabase
 import com.exchange.core.trading.request.TradingIdentifiers
@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OrderQueryConfigurationTest {
     private lateinit var database: OrderQueryTestDatabase
-    private val expectedMigrationVersions = (1..19).map(Int::toString) + listOf("21", "22", "23")
+    private val expectedMigrationVersions = (1..19).map(Int::toString) + listOf("21", "22", "23", "24", "25")
 
     @BeforeAll
     fun start() {
@@ -54,16 +54,7 @@ class OrderQueryConfigurationTest {
     @BeforeEach
     fun resetProjection() {
         if (database.jdbc().queryForObject("select to_regclass('order_query.query_progress') is not null", Boolean::class.java)!!) {
-            database.jdbc().execute(
-                """
-                truncate order_query.balance_projection, order_query.balance_progress,
-                    order_query.settlement_posting, order_query.settlement_transaction, order_query.source_receipt,
-                    order_query.kafka_funds_ledger_position,
-                    order_query.funds_ledger_batch, order_query.feed_stream, order_query.published_asset_scale,
-                    order_query.feed_consumer, order_query.applied_batch,
-                    order_query.order_record, order_query.query_progress
-                """.trimIndent(),
-            )
+            database.clearLegacyProjection()
         }
     }
 
@@ -104,6 +95,7 @@ class OrderQueryConfigurationTest {
                     "published_asset_scale",
                     "feed_stream",
                     "source_receipt",
+                    "order_policy_origin",
                     "settlement_transaction",
                     "settlement_posting",
                     "funds_ledger_batch",

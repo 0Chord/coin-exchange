@@ -21,9 +21,9 @@
 <details markdown="1">
 <summary>1. 어떤 코드가 실행되고, 어디서 돈이 바뀌는가</summary>
 
-1. [DevelopmentFundingClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClient.kt)의 개발용 `main`이 명시한 값으로 준비 요청을 만든다. `send`는 기존 #96 코덱으로 바이트를 만들고 `AeronCluster.offer`에 전달한다. 양수면 전송 수용이다.
-2. [DevelopmentFundingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt)의 개발용 `main`은 실제 Driver·Archive·Consensus·서비스와 **빈 OrderAdmissionState 하나**를 만든다. 기본 Spring HTTP 실행은 이 코드를 호출하지 않는다.
-3. [DevelopmentFundingAdapter.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt)의 `onSessionMessage`는 확정 callback의 정확한 바이트 구간을 복사하고 기존 코덱으로 읽는다. 손상되거나 미지원인 메시지는 여기서 제외한다. #98부터 정상 주문 종류는 같은 상태의 주문 접수로 연결한다.
+1. [DevelopmentFundingClient.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cli/DevelopmentFundingClient.kt)의 개발용 `main`이 명시한 값으로 준비 요청을 만든다. `send`는 기존 #96 코덱으로 바이트를 만들고 `AeronCluster.offer`에 전달한다. 양수면 전송 수용이다.
+2. [DevelopmentFundingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt)의 개발용 `main`은 실제 Driver·Archive·Consensus·서비스와 **빈 OrderAdmissionState 하나**를 만든다. 기본 Spring HTTP 실행은 이 코드를 호출하지 않는다.
+3. [DevelopmentFundingAdapter.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt)의 `onSessionMessage`는 확정 callback의 정확한 바이트 구간을 복사하고 기존 코덱으로 읽는다. 손상되거나 미지원인 메시지는 여기서 제외한다. #98부터 정상 주문 종류는 같은 상태의 주문 접수로 연결한다.
 4. `prepare`가 **같은** [OrderAdmissionState.prepareDevelopmentBalance](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/OrderAdmissionState.kt#L52)를 호출한다. 돈이 바뀌는 곳은 여기다. 첫 요청이면 잔고·준비 기록·OPENING을 반영하고, 같은 요청이면 이미 저장한 첫 결과만 반환한다.
 5. 어댑터는 결과를 바이트로 만들고, 같은 서비스 스레드에서 완성한 불변 관찰값과 적용 위치를 공개한다. 외부 관찰자가 가변 엔진을 직접 읽지 않는다. 이 관찰값은 디스크 Snapshot이 아니다.
 6. 리더·유효 세션일 때만 이미 만든 결과 바이트를 보낸다. 전달이 밀려도 돈을 다시 준비하지 않는다. 역할·세션이 없는 경우에도 확정된 업무 적용을 건너뛰지 않는다.
@@ -47,7 +47,7 @@
 <details markdown="1">
 <summary>2. 개발 노드와 클라이언트를 직접 실행하기</summary>
 
-Aeron 1.53.3·Java 25를 사용한다. JavaExec 두 작업과 테스트 JVM에 `jdk.internal.misc`·`java.util.zip`의 add-opens를 전달한다. Spring Boot의 기본 main은 기존 `ExchangeCoreApplicationKt`로 고정한다. DB/Kafka·Spring 컨텍스트를 시작하지 않는다.
+Java 25와 Aeron 1.53.3을 사용한다. 먼저 [PostgreSQL에 마켓을 등록](market-configuration-management.md)한 뒤 두 터미널에 [DB 접속 정보, 버전과 지문](multi-market-client-review.md)을 설정한다. 노드와 자금 클라이언트는 각각 시작할 때 마켓 설정을 한 번 읽는다.
 
 이 저장소의 Git checkout 안에서 두 터미널로 실행한다. 기존 실행 폴더는 재사용하지 않는다. 금액은 최소 단위 `Long`이고 이 예제의 USDT는 1 USDT = 1,000,000 최소 단위다.
 
@@ -94,7 +94,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 실제 통신으로 준비한 1000 USDT는 같은 요청을 다시 보내도 한 번만 지급된다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L33)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L40)
 
 - **Given:** 빈 개발 노드와 실제 클라이언트를 연결한다. P1·U1·USDT·1,000 USDT(최소 단위 1,000,000,000)·L1·고정 업무 시각을 준비한다.
 - **When:** P1의 첫 결과를 받은 뒤, 같은 원본을 새 원장 ID unused·Instant.MAX 시각으로 다시 보낸다.
@@ -104,7 +104,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 전송 후 실제 반영을 관찰해도 클라이언트가 읽기 전에는 완료가 아니다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L78)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L85)
 
 - **Given:** 실제 노드와 클라이언트를 연결하되, 요청을 보낸 후 결과 읽기를 아직 시작하지 않는다.
 - **When:** send가 전송을 수용하면 노드의 준비 이력 1건을 최대 5초 동안 기다린다. 노드 잔고를 확인한 다음에야 awaitResult로 응답을 읽는다.
@@ -114,7 +114,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 실제 응답만 버려 대기가 끝나도 같은 준비 ID로 최초 결과를 확인한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L105)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L112)
 
 - **Given:** 실제 노드·클라이언트를 연결하고 결과 대기를 100ms로 정한다. 클라이언트의 acceptResponse만 false로 두어 수신 결과를 받아들이지 않게 한다.
 - **When:** ① P1을 보내 결과 대기를 끝낸다. ② 응답 수용을 켜고 같은 P1·원본으로 다시 요청한다.
@@ -124,7 +124,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 두 정상 충돌과 손상 미지원 메시지 뒤에도 다른 사용자의 준비를 처리한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L144)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L151)
 
 - **Given:** 실제 노드에서 P1·U1의 첫 준비를 완료한다.
 - **When:** 같은 P1의 금액을 2,000,000,000으로 바꾸고, P2로 같은 U1 계정을 다시 준비한다. 이어 7바이트 메시지·빈 명령 본문·명령이 아닌 접수 응답 종류 2의 세 입력을 직접 전송한 뒤 P3·U2·L3을 보낸다.
@@ -134,7 +134,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 반영 전 코어 오류도 실제 노드를 닫고 성공을 응답하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L179)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L186)
 
 - **Given:** 실제 노드·클라이언트를 연결하고 결과 대기를 100ms로 정한다. 신규 P1의 원장 ID를 빈 문자열로 만든다.
 - **When:** 요청한 뒤 실제 노드의 종료 신호를 최대 5초 기다린다.
@@ -144,7 +144,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 기본 대기의 별도 클라이언트도 노드 종료 뒤 미확인과 재확인 안내를 남긴다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L196)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L203)
 
 - **Given:** 실제 UDP 개발 노드를 시작한다. 별도 JVM에서 실제 클라이언트 main을 실행하며 기본 결과 대기 5초를 사용한다. P1·A·USDT·최소 단위 1,000,000,000·고정 시각을 보내되 신규 원장 ID는 빈 문자열로 둔다.
 - **When:** 별도 클라이언트가 요청을 전송하고 실제 코어의 원장 ID 오류로 노드가 종료되게 한다. 자식 프로세스가 최대 15초 안에 끝나는지 기다린 뒤 모아 둔 출력을 읽는다.
@@ -154,7 +154,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 반영 도중 쓰기가 실패해도 실제 노드가 차단된 상태를 공개하지 않고 닫힌다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L238)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L245)
 
 - **Given:** 실제 노드 내부 코어의 준비 이력 Map 쓰기 한 곳만 '준비 쓰기 중단' 오류를 던지도록 바꾼다. 나머지 런타임·클라이언트·코어 경로는 실제다.
 - **When:** P1을 실제 통신으로 요청하고 노드 종료를 최대 5초 기다린다. 이어 내부 코어의 정상 조회와 같은 P1의 직접 준비 호출도 시도한다.
@@ -164,7 +164,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 기동 준비 기한을 넘기면 새 노드도 READY로 남지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L275)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L282)
 
 - **Given:** 새 실행 루트와 격리 포트를 마련하고 실제 노드의 시작 준비 기한을 1ms로 줄인다.
 - **When:** 노드 시작을 시도한 뒤, 남은 실행 루트로 다시 시작을 시도한다.
@@ -174,7 +174,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 실제 Snapshot 요청은 빈 성공 대신 노드 종료로 끝난다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L283)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L290)
 
 - **Given:** 실제 노드를 시작하고 그 Driver에 별도 Aeron 연결을 연다.
 - **When:** 클러스터 제어 카운터를 찾아 실제 SNAPSHOT 요청을 넣고 노드 종료를 최대 5초 기다린다.
@@ -184,7 +184,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 종료 뒤에도 기록을 보존하고 기존 디렉터리의 재실행을 거절한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L297)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L304)
 
 - **Given:** 실제 노드에서 P1 요청의 확인 응답을 받은 뒤 노드와 클라이언트를 정상 종료한다.
 - **When:** 실행 폴더의 경로 목록을 보관하고, 같은 설정·같은 폴더로 노드를 다시 시작한다.
@@ -194,7 +194,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 사용 중 포트와 잘못된 저장 설정은 조용히 대체하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L310)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNodeTest.kt#L317)
 
 - **Given:** 노드의 기준 포트를 실제 UDP 소켓으로 점유한다. 별도로 data sync=2·catalog sync=1인 Archive Context와 잘못된 실행 설정을 준비한다.
 - **When:** 점유한 포트로 노드를 시작한다. 이어 잘못된 Archive Context를 conclude하고, 상대 실행 경로와 시작 기한 0인 설정을 각각 만든다.
@@ -209,7 +209,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 비영점 구간만 복원하고 업무 시각과 불변 관찰을 보존한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L58)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L60)
 
 - **Given:** 실제 빈 코어와 코덱을 사용하고 Cluster·세션은 Mockito로 대신한다. P1 바이트를 공유 배열의 11번째 위치에 넣으며 callback 시각은 Long.MAX_VALUE, 적용 위치의 대역 값은 256이다.
 - **When:** 그 구간만 callback에 전달한 뒤 입력 배열을 0으로 덮는다. 첫 관찰값을 보관한 채 P2·U2·L2도 처리한다.
@@ -219,7 +219,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 같은 원본의 재전송은 새 문맥을 사용하지 않고 최초 결과를 보낸다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L97)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L99)
 
 - **Given:** 실제 빈 코어에서 P1·L1·고정 시각의 첫 준비를 처리한다. 전송은 Mockito 세션이 수용한다.
 - **When:** 같은 준비 원본을 빈 원장 ID와 Instant.MAX 시각으로 다시 callback에 전달한다.
@@ -229,7 +229,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 두 typed 충돌만 정상 응답이고 다른 계정은 계속 준비한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L112)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L114)
 
 - **Given:** 실제 코어에 P1·U1의 첫 준비를 처리하고, Mockito 세션으로 결과 바이트를 수집한다.
 - **When:** P1의 금액을 2,000,000,000으로 변경하고, P2로 U1 계정을 다시 준비한 뒤 P3·U2·L3을 처리한다.
@@ -239,7 +239,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 잘림 누락 미지원과 구간 오류는 코어에 들어가지 않고 다음 요청을 허용한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L145)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L147)
 
 - **Given:** 실제 코어를 호출 여부 관찰용 spy로 감싼다. 헤더 잘림·본문 잘림·빈 명령 본문·주문 명령·4097바이트의 다섯 입력과 음수·Int 최대 offset 두 입력을 준비한다.
 - **When:** 일곱 입력을 차례로 callback에 전달한 다음 정상 P1을 보낸다.
@@ -249,7 +249,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### null 세션과 follower도 같은 업무 상태를 반영하고 응답은 보내지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L173)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L175)
 
 - **Given:** 두 조합을 각각 새 실제 코어로 준비한다. 첫 조합은 리더·세션 없음, 둘째는 follower·세션 있음이며 역할은 Mockito 값이다.
 - **When:** 각 조합에 정상 P1 callback을 전달한다.
@@ -259,7 +259,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 역압력과 admin action은 같은 바이트만 재시도하고 업무를 다시 호출하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L195)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L197)
 
 - **Given:** 실제 코어·코덱을 두고 세션 offer가 BACK_PRESSURED, ADMIN_ACTION, 양수 99를 순서대로 반환하도록 Mockito로 통제한다.
 - **When:** 정상 P1을 한 번 callback에 전달한다.
@@ -269,7 +269,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 역압력 대기 중 follower가 되면 추가 offer 없이 이미 적용한 자금과 원장을 보존한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L211)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L213)
 
 - **Given:** 첫 offer는 BACK_PRESSURED이고 다음에는 성공할 수 있도록 둔다. Mockito idle이 한 번 실행될 때 역할을 리더에서 follower로 바꾼다.
 - **When:** P1을 처리하고 첫 전송 실패 뒤 idle을 거친다.
@@ -279,7 +279,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 역압력 대기 중 세션이 닫히면 추가 offer 없이 이미 적용한 자금과 원장을 보존한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L228)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L230)
 
 - **Given:** 첫 offer는 BACK_PRESSURED이고 다음에는 성공할 수 있도록 둔다. Mockito idle이 실행될 때 세션을 종료 중 상태로 바꾼다.
 - **When:** P1을 처리하고 첫 전송 실패 뒤 idle을 거친다.
@@ -289,7 +289,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 재시도 기한이 지나면 남은 횟수와 전송 가능 여부에 관계없이 추가 offer를 멈춘다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L245)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L247)
 
 - **Given:** 시도 상한은 100회지만 기한은 10ms다. 첫 offer는 BACK_PRESSURED, 다음 offer는 성공하도록 두고 Mockito idle에서 실제 단조 시각으로 10ms 이상 기다린다.
 - **When:** P1을 처리한 뒤 첫 전송 실패의 대기 중 기한을 소모한다.
@@ -299,7 +299,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 전송 상한과 종단 반환값은 적용을 되돌리거나 무한 재시도하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L266)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L268)
 
 - **Given:** 네 경우를 각각 새 실제 코어로 실행한다. offer의 반복 반환값을 BACK_PRESSURED·NOT_CONNECTED·CLOSED·MAX_POSITION_EXCEEDED로 통제하고 시도 상한은 3회로 둔다.
 - **When:** 각 경우 정상 P1을 한 번 처리한다.
@@ -309,7 +309,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 닫는 세션은 전송하지 않고 background 작업도 전송하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L294)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L296)
 
 - **Given:** Mockito 세션을 callback 시작 전부터 종료 중으로 둔다. 업무 상태는 실제 빈 코어다.
 - **When:** 정상 P1을 처리한 뒤 background callback을 시각 인자 0·1·2로 세 번 호출한다.
@@ -319,7 +319,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 반영 전 코어 오류도 소유자에게 알리고 후속 callback을 중단한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L312)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L314)
 
 - **Given:** 실제 빈 코어에 신규 P1을 보내되 원장 ID만 빈 문자열로 만든다. 소유자에게 보낼 fatal 알림은 목록에 수집한다.
 - **When:** 잘못된 신규 요청을 처리하고, 이어 정상 P1 callback도 다시 호출한다.
@@ -329,7 +329,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 반영 중 Exception과 Error는 blocked 상태의 정상 snapshot을 읽지 않고 중단한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L335)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L337)
 
 - **Given:** 두 경우를 각각 준비한다. 실제 코어의 준비 이력 Map 쓰기 한 지점이 IllegalStateException 또는 AssertionError를 던지도록 바꾼다.
 - **When:** P1 처리 중 해당 쓰기를 실패시키고, 이어 P2·U2·L2의 callback과 정상 상태 조회를 시도한다.
@@ -339,7 +339,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 통제된 코어 반환의 결합 오류와 인코딩 오류도 정상 거절로 숨기지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L355)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L357)
 
 - **Given:** Mockito가 코어 반환만 두 값으로 바꾼다. 하나는 다른 준비 ID OTHER의 결과이고, 다른 하나는 원본은 같지만 원장 ID가 257자인 반복 결과다.
 - **When:** 각 반환값에 대해 정상 P1 callback을 호출해 응답 결합과 인코딩 경로로 보낸다.
@@ -349,7 +349,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 복구 image와 snapshot 요청은 성공 callback으로 반환하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L373)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L375)
 
 - **Given:** ① 아직 시작하지 않은 어댑터와 대역 복구 Image를 준비한다. ② 별도의 어댑터에서는 실제 코어로 P1을 준비하고 응답 수를 보관한다.
 - **When:** ① non-null Image로 onStart를 호출한다. ② 대역 publication으로 Snapshot 저장 callback을 호출하고 뒤에 P2 요청도 보낸다.
@@ -359,7 +359,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 종료 알림 자체의 오류는 원래 fatal 원인을 가리지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L394)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapterTest.kt#L396)
 
 - **Given:** 실제 빈 코어의 어댑터를 시작하되, 소유자 알림 함수가 별도의 IllegalStateException을 던지도록 준비한다. Cluster와 Snapshot publication은 대역이다.
 - **When:** 미지원 Snapshot 저장 callback을 호출해 원래 오류와 알림 오류가 연달아 발생하게 한다.
@@ -376,7 +376,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ### 연결 문제와 publication 종단은 원인을 구분하고 반복 전송하지 않는다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClientTest.kt#L46)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClientTest.kt#L49)
 
 - **Given:** 세 경우마다 Mockito 연결을 새로 만든다. 실제 연결 생성은 대역을 반환하게 하고, offer는 `NOT_CONNECTED`·`CLOSED`·`MAX_POSITION_EXCEEDED` 중 하나를 반환하게 한다.
 - **When:** 각 경우 P1·A·USDT·최소 단위 1,000,000,000·L1·고정 시각으로 클라이언트 `request`를 호출한다.
@@ -384,15 +384,15 @@ cd "$(git rev-parse --show-toplevel)"
 
 검증 범위: 클라이언트의 실제 판단 코드를 사용하지만 연결 생성과 전송 반환값은 Mockito로 통제한다. 실제 소켓 연결 실패나 채널 한도 소진을 재현하지 않는다. 이 결과로 자금이 미지급됐다고 판단하지도 않는다.
 
-### 실제 main은 전송 수용과 결과 대기를 먼저 표시한 뒤 수신 결과를 표시한다
+### 자금 클라이언트는 전송 수용과 결과 대기를 먼저 표시한 뒤 수신 결과를 표시한다
 
-[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClientTest.kt#L70)
+[실제 검증문과 준비 코드](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingClientTest.kt#L73)
 
-- **Given:** 실제 CLI `main`과 클라이언트·코덱을 사용한다. 연결 생성은 Mockito 대역으로 바꾸고 전송은 양수 123을 반환하게 한다. 표준 출력을 모으며, 첫 결과 읽기에서 P1의 성공 응답 바이트를 전달하도록 준비한다.
-- **When:** P1·A·USDT·금액·L1·고정 시각을 인자로 실제 `main`을 호출한다. 첫 `pollEgress`에 들어가면 응답 전달 전 출력을 검사한 뒤, 실제 코덱으로 만든 바이트를 등록된 수신 listener에 넣는다.
-- **Then:** 응답 전달 전에는 `TRANSPORT_ACCEPTED`와 ‘결과 대기’가 있고 `RESULT_RECEIVED`는 없다. 응답 전달 후 전체 출력에서는 `TRANSPORT_ACCEPTED`가 `RESULT_RECEIVED`보다 먼저 나온다. 결과 읽기는 1회이고 `main`은 연결을 닫는다.
+- **Given:** 마켓을 주입한 실행 설정과 실제 클라이언트 및 코덱을 사용한다. 연결 생성은 Mockito 대역으로 바꾸고 전송은 양수 123을 반환하게 한다. 표준 출력을 모으며, 첫 결과 읽기에서 P1의 성공 응답 바이트를 전달하도록 준비한다.
+- **When:** 준비한 명령으로 `runFundingClient`를 호출한다. 첫 `pollEgress`에 들어가면 응답 전달 전 출력을 검사한 뒤, 실제 코덱으로 만든 바이트를 등록된 수신 listener에 넣는다.
+- **Then:** 응답 전달 전에는 `TRANSPORT_ACCEPTED`와 ‘결과 대기’가 있고 `RESULT_RECEIVED`는 없다. 응답 전달 후 전체 출력에서는 `TRANSPORT_ACCEPTED`가 `RESULT_RECEIVED`보다 먼저 나온다. 결과 읽기는 1회이고 클라이언트는 연결을 닫는다.
 
-검증 범위: CLI 진입점과 출력 시점은 실제로 실행하지만 `connect`·`offer`·`poll`은 Mockito로 통제한다. 성공 응답도 테스트가 만든 바이트이므로 실제 소켓 왕복이나 노드의 지급 성공을 증명하지 않는다. 전송 수용을 지급 완료로 표시하지 않는 순서를 확인한다.
+이 테스트에서는 Mockito로 전송과 응답 시점을 제어한다. 실제 CLI 진입점과 소켓 왕복은 `DevelopmentMarketMainTest`에서 검증한다.
 
 </details>
 

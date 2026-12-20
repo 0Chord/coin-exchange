@@ -1,5 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.OrderId
@@ -258,6 +262,7 @@ class AdmissionProtocolFlowTest {
                 AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER to 7,
                 AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT to 8,
                 AdmissionResultPayload.Reason.EXECUTION_CONTEXT_MISMATCH to 9,
+                AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE to 10,
             )
         assertEquals(AdmissionResultPayload.Reason.entries.toSet(), expectedCodes.keys)
         expectedCodes.forEach { (reason, code) ->

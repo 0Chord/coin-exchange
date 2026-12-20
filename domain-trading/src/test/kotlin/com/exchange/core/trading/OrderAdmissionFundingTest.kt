@@ -22,13 +22,13 @@ import com.exchange.core.ledger.transaction.LedgerPosting
 import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.admission.OrderAdmissionResult
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.history.AdmissionRecord
@@ -180,7 +180,7 @@ class OrderAdmissionFundingTest {
             if (history == "opening") fund(state)
             if (history == "reserve") admit(state)
             @Suppress("UNCHECKED_CAST")
-            val balances = admissionField("balances").get(admissionBook(state)) as MutableMap<Any, Balance>
+            val balances = admissionLedgerField("balances").get(admissionLedger(admissionBook(state))) as MutableMap<Any, Balance>
             val key = balances.entries.single().key
             balances[key] = balance(0)
             val before = state.snapshot()
@@ -213,7 +213,7 @@ class OrderAdmissionFundingTest {
         assertEquals(shortage, admit(state, "R0"))
         assertEquals(listOf(balance(700_000_000, 300_000_000)), state.snapshot().balances)
         assertEquals(listOf("R0", "R1"), state.snapshot().requests.map { it.requestId })
-        assertEquals(setOf("opening-ledger", "reserve-ledger"), usedIds(state, "transactionIds"))
+        assertEquals(setOf("opening-ledger", "reserve-ledger"), usedAdmissionIds(state, "transactionIds"))
     }
 
     @Test
@@ -232,8 +232,8 @@ class OrderAdmissionFundingTest {
         assertEquals(before, state.snapshot())
         assertFalse(state.isBlocked)
         state.prepareDevelopmentBalance(other, "other-ledger", time)
-        assertEquals(setOf("opening-ledger", "reserve-ledger", "other-ledger"), usedIds(state, "transactionIds"))
-        assertEquals(3, usedIds(state, "sourceEventIds").size)
+        assertEquals(setOf("opening-ledger", "reserve-ledger", "other-ledger"), usedAdmissionIds(state, "transactionIds"))
+        assertEquals(3, usedAdmissionIds(state, "sourceEventIds").size)
     }
 
     @Test
@@ -241,14 +241,14 @@ class OrderAdmissionFundingTest {
         val state = state()
 
         @Suppress("UNCHECKED_CAST")
-        val ids = admissionField("sourceEventIds").get(admissionBook(state)) as MutableSet<String>
+        val ids = admissionLedgerField("sourceEventIds").get(admissionLedger(admissionBook(state))) as MutableSet<String>
         ids.add("OPENING:P1")
         val before = state.snapshot()
 
         assertFailsWith<IllegalStateException> { fund(state) }
 
         assertEquals(before, state.snapshot())
-        assertEquals(emptySet(), usedIds(state, "transactionIds"))
+        assertEquals(emptySet(), usedAdmissionIds(state, "transactionIds"))
         assertFalse(state.isBlocked)
         ids.remove("OPENING:P1")
         fund(state)
@@ -267,7 +267,7 @@ class OrderAdmissionFundingTest {
         }
         val other = opening("P2").copy(assetId = btc)
         state.prepareDevelopmentBalance(other, "available-for-next", time)
-        assertEquals(setOf("opening-ledger", "reserve-ledger", "available-for-next"), usedIds(state, "transactionIds"))
+        assertEquals(setOf("opening-ledger", "reserve-ledger", "available-for-next"), usedAdmissionIds(state, "transactionIds"))
     }
 
     @Test
@@ -281,8 +281,8 @@ class OrderAdmissionFundingTest {
             assertFailsWith<IllegalArgumentException> { state.prepareDevelopmentBalance(opening(), invalid, time) }
             assertEquals(before, state.snapshot())
             assertFalse(state.isBlocked)
-            assertEquals(emptySet(), usedIds(state, "transactionIds"))
-            assertEquals(emptySet(), usedIds(state, "sourceEventIds"))
+            assertEquals(emptySet(), usedAdmissionIds(state, "transactionIds"))
+            assertEquals(emptySet(), usedAdmissionIds(state, "sourceEventIds"))
         }
         val validId = "😀".repeat(64)
         val result = state.prepareDevelopmentBalance(opening(), validId, time)
@@ -348,7 +348,7 @@ class OrderAdmissionFundingTest {
                     admit(state)
                     val before = state.snapshot()
                     val failure = if (error) AssertionError("$target Error") else IllegalStateException("$target 실패")
-                    failOnWrite(state, target, afterWrite, failure)
+                    failOnAdmissionWrite(state, target, afterWrite, failure)
                     val other = opening("P2").copy(userId = UserId("other"))
 
                     assertSame(failure, assertFailsWith<Throwable> { state.prepareDevelopmentBalance(other, "other-ledger", time) })
@@ -370,7 +370,7 @@ class OrderAdmissionFundingTest {
         val state = state()
         fund(state)
         val failure = AssertionError("주문 쓰기 실패")
-        failOnWrite(state, "records", true, failure)
+        failOnAdmissionWrite(state, "records", true, failure)
         assertSame(failure, assertFailsWith<Throwable> { admit(state) })
         assertBlocked(state)
     }
@@ -403,12 +403,12 @@ class OrderAdmissionFundingTest {
                 assertEquals(1, snapshot.preparations.size)
                 assertEquals(listOf("R0", "R1", "R2"), snapshot.requests.map { it.requestId })
                 assertEquals(listOf(rejected, accepted, shortage), snapshot.requests.map { it.result })
-                assertEquals(setOf("opening-ledger", "reserve-ledger"), usedIds(state, "transactionIds"))
-                assertEquals(2, usedIds(state, "sourceEventIds").size)
+                assertEquals(setOf("opening-ledger", "reserve-ledger"), usedAdmissionIds(state, "transactionIds"))
+                assertEquals(2, usedAdmissionIds(state, "sourceEventIds").size)
                 snapshot
             }
         assertEquals(snapshotValues(observations[0]), snapshotValues(observations[1]))
-        assertEquals(usedIds(first, "sourceEventIds"), usedIds(second, "sourceEventIds"))
+        assertEquals(usedAdmissionIds(first, "sourceEventIds"), usedAdmissionIds(second, "sourceEventIds"))
     }
 
     private fun snapshotValues(snapshot: AdmissionSnapshot): List<Any> =
@@ -475,50 +475,6 @@ class OrderAdmissionFundingTest {
     private fun assertBlockedOperation(operation: () -> Unit) {
         val error = assertFailsWith<IllegalStateException> { operation() }
         assertEquals("반영 중 오류로 접수 상태가 차단됐습니다", error.message)
-    }
-
-    private fun failOnWrite(
-        state: OrderAdmissionState,
-        target: String,
-        afterWrite: Boolean,
-        failure: Throwable,
-    ) {
-        if (target == "transactionIds" || target == "sourceEventIds") {
-            @Suppress("UNCHECKED_CAST")
-            val original = admissionField(target).get(admissionBook(state)) as MutableSet<String>
-            admissionField(target).set(
-                admissionBook(state),
-                object : MutableSet<String> by original {
-                    override fun add(element: String): Boolean {
-                        if (afterWrite) original.add(element)
-                        throw failure
-                    }
-                },
-            )
-        } else {
-            @Suppress("UNCHECKED_CAST")
-            val original = admissionField(target).get(admissionBook(state)) as MutableMap<Any, Any>
-            admissionField(target).set(
-                admissionBook(state),
-                object : MutableMap<Any, Any> by original {
-                    override fun put(
-                        key: Any,
-                        value: Any,
-                    ): Any? {
-                        if (afterWrite) original[key] = value
-                        throw failure
-                    }
-                },
-            )
-        }
-    }
-
-    private fun usedIds(
-        state: OrderAdmissionState,
-        name: String,
-    ): Set<String> {
-        @Suppress("UNCHECKED_CAST")
-        return (admissionField(name).get(admissionBook(state)) as Set<String>).toSet()
     }
 
     private fun assertOpening(

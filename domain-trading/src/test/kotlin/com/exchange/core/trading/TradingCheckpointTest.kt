@@ -9,6 +9,7 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
 import com.exchange.core.ledger.opening.OpeningBalanceConflictException
 import com.exchange.core.ledger.reconciliation.LedgerReconciliation
 import com.exchange.core.ledger.transaction.LedgerTransaction
@@ -39,7 +40,6 @@ import com.exchange.core.trading.history.TradingHistoryStore
 import com.exchange.core.trading.history.TradingHistoryValues
 import com.exchange.core.trading.history.TradingHistoryWatermarks
 import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
-import com.exchange.core.trading.request.TradingBalanceKey
 import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals

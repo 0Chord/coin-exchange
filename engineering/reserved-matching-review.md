@@ -18,7 +18,7 @@
 | domain-trading · [ReservedMatchingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt) | 입력 검사, 중복·순서, 전체 결과·활성 원본·진행·용량의 단일 소유자. private MatchingEngine 하나를 동기 호출 |
 | domain-trading · [설정과 불변 값](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/MatchingIntakeConfiguration.kt), [입력·결과 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/MatchingInputValidation.kt) | 전체 배치·정책·한도 고정, 최초 예약 재계산 대조. 잔고·DB를 조회하지 않음 |
 | domain-matching · [제한 매칭 후보](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt#L163) | 가격·FIFO로 제한 후보 계산, 유효 후보의 실제 주문장 반영 |
-| app-api/history · [MatchingRoleSnapshotCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodec.kt#L36) | 매칭 전용 v1 복구 bytes의 쓰기·읽기와 관계 검사. 매 주문 처리의 자동 저장 호출이 아님 |
+| app-api/history · [MatchingRoleSnapshotCodec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/matching/MatchingRoleSnapshotCodec.kt#L40) | 매칭 전용 v1 복구 bytes의 쓰기·읽기와 관계 검사. 매 주문 처리의 자동 저장 호출이 아님 |
 
 ```mermaid
 flowchart TD
@@ -126,7 +126,7 @@ private inline fun mutate(block: () -> Unit) {
 | [BoundedSubmitPreparationTest](../domain-matching/src/test/kotlin/com/exchange/core/matching/engine/BoundedSubmitPreparationTest.kt#L16) | 7 | 후보 무변경·정확한 한도·부분 체결 방지·기존 후보 보존·MAX/뒤쪽 소진 |
 | [ReservedMatchingStateTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/ReservedMatchingStateTest.kt#L49) | 22 | 정상/중복/충돌/GAP/초기 예약·여러 체결·용량·조회·누적 ACK·자료 수명·UTF-8 charge·반복 정리·MAX |
 | [ReservedMatchingRecoveryTest](../domain-trading/src/test/kotlin/com/exchange/core/trading/ReservedMatchingRecoveryTest.kt#L21) | 9 | 부분 잔량·관계/원문/FIFO/효과 손상·같은 후속열·중간 쓰기 차단·초기 frontier·동시 소진 |
-| [MatchingRoleSnapshotCodecTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodecTest.kt#L55) | 9 | 실제 bytes·ACK 전후·engine0·설정·형식/길이/집계·체크섬 재계산 손상 |
+| [MatchingRoleSnapshotCodecTest](../app-trading-history/src/test/kotlin/com/exchange/core/api/trading/infrastructure/history/MatchingRoleSnapshotCodecTest.kt#L57) | 9 | 실제 bytes·ACK 전후·engine0·설정·형식/길이/집계·체크섬 재계산 손상 |
 
 M1~M33의 상세 기대값은 [이슈 #166](https://github.com/0Chord/coin-exchange/issues/166)에 있다. 새 테스트와 기존 통합 회귀를 대조했다. source format/direction은 현재 타입의 고정 값이며 미래 wire decoder 시험이 아니다.
 

@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -14,13 +15,13 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
-import com.exchange.core.trading.admission.OrderAdmissionInput
 import com.exchange.core.trading.history.AdmissionDecision
 import com.exchange.core.trading.runtime.OrderAdmissionState
 import java.nio.ByteBuffer
@@ -32,28 +33,6 @@ import com.exchange.core.api.trading.infrastructure.codec.generated.OrderType as
 import com.exchange.core.api.trading.infrastructure.codec.generated.ProductType as WireProductType
 import com.exchange.core.api.trading.infrastructure.codec.generated.Side as WireSide
 import com.exchange.core.api.trading.infrastructure.codec.generated.TimeInForce as WireTimeInForce
-
-internal fun admissionCommand(
-    requestId: String = "R1",
-    orderId: String = "O1",
-): AdmissionCommandPayload =
-    AdmissionCommandPayload(
-        requestId,
-        OrderAdmissionInput(
-            MarketId("BTC-USDT"),
-            OrderId(orderId),
-            UserId("user-1"),
-            Side.BUY,
-            OrderType.LIMIT,
-            TimeInForce.GTC,
-            Price(100_000_000),
-            Quantity(300_000_000),
-        ),
-        MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 8),
-        TradingFeePolicySnapshot(FeeProductType.SPOT, FeeTier.NORMAL, 1, MakerTakerFeeRates(FeeRate.ZERO, FeeRate.ZERO)),
-        "ledger-$orderId",
-        Instant.parse("2026-10-16T00:00:00.123456789Z"),
-    )
 
 internal fun admissionState(available: Long = 1_000_000_000): OrderAdmissionState =
     OrderAdmissionState(

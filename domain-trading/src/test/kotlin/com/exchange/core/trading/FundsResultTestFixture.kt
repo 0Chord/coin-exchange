@@ -15,13 +15,15 @@ import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
 import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.event.MatchingEvent
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.order.market.MarketDefinition
 import com.exchange.core.order.reservation.OrderReservationCalculator
 import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import com.exchange.core.trading.funding.BoundedFundingState
 import com.exchange.core.trading.funding.FundsResultReply
@@ -56,8 +58,6 @@ import com.exchange.core.trading.request.topology.TradingRoleDeclaration
 import com.exchange.core.trading.request.topology.TradingRoleTopology
 import com.exchange.core.trading.request.topology.TradingServiceRole
 import com.exchange.core.trading.runtime.TradingRoleAssembly
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
-import com.exchange.core.trading.settlement.SettlementLedgerTransactions
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -72,12 +72,15 @@ internal class FundsResultTestFixture(
     marketProtectionBps: Int? = null,
     private val inputContractVersion: Int = 1,
     firstMarketVersion: Long = 7,
+    firstMarket: MarketDefinition? = null,
+    secondMarket: MarketDefinition? = null,
+    quoteAssetScale: Int? = null,
 ) {
     val buyer = UserId("buyer")
     val seller = UserId("seller")
-    val quote = AssetId("QUOTE")
+    val quote = firstMarket?.quoteAssetId ?: AssetId("QUOTE")
     val a =
-        MarketDefinition(
+        firstMarket ?: MarketDefinition(
             MarketId("A-QUOTE"),
             AssetId("A"),
             quote,
@@ -85,7 +88,7 @@ internal class FundsResultTestFixture(
             marketOrderProtectionBps = marketProtectionBps,
         )
     val b =
-        MarketDefinition(
+        secondMarket ?: MarketDefinition(
             MarketId("B-QUOTE"),
             AssetId("B"),
             quote,
@@ -115,6 +118,7 @@ internal class FundsResultTestFixture(
                     if (firstMarketVersion < 7) put(firstMarketVersion, setOf(a.marketId))
                     put(7L, setOf(a.marketId, b.marketId))
                 },
+            configuredAssetScales = (quoteAssetScale ?: a.rules.initial?.scale)?.let { mapOf(quote to it) }.orEmpty(),
         )
     val topology =
         TradingRoleTopology(manifest, contexts.map { TradingMarketAssignment(it.market.marketId, ClusterLineage(3, 4), 1) })

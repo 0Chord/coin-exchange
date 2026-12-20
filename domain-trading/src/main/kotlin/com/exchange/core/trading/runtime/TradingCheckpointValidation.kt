@@ -2,9 +2,11 @@ package com.exchange.core.trading.runtime
 
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
+import com.exchange.core.ledger.balance.TradingBalanceKey
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.matching.engine.MatchingCheckpoint
 import com.exchange.core.order.Side
-import com.exchange.core.order.market.MarketDefinition
+import com.exchange.core.settlement.OrderSettlementCalculator
 import com.exchange.core.trading.history.TradingCompletion
 import com.exchange.core.trading.history.TradingHistoryValues
 import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
@@ -12,8 +14,6 @@ import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
 import com.exchange.core.trading.history.checkpoint.requireSameAdmission
 import com.exchange.core.trading.history.checkpoint.requireSameCompletion
 import com.exchange.core.trading.request.LiveOrderPhase
-import com.exchange.core.trading.request.TradingBalanceKey
-import com.exchange.core.trading.settlement.OrderSettlementCalculator
 
 internal class TradingCheckpointValidation(
     private val settlementCalculator: OrderSettlementCalculator,

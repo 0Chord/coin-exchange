@@ -1,5 +1,7 @@
 # 개발·주문 흐름과 검증 범위
 
+> Phase 6의 거래 WAS와 자금·매칭 노드 경로는 [주문 한 건으로 읽는 애플리케이션 모듈](application-modules.md)에서 시작한다. 아래 HTTP와 DB 기반 초기 단계의 실행 기록은 각 단계의 구현을 설명한다.
+
 > **#127 정산 후보 — 2026-10-25:** 한 주문의 여러 체결을 앞서 계산한 잔고·예약·수수료 나머지에서 이어 계산한다. 전부 성공해야 불변 후보를 반환하고, 실제 엔진 상태는 바꾸지 않는다. 기존 DB 정산과는 원장 생성 책임만 공유한다. [순차 계산·실패 후 상태와 테스트 읽기](settlement-plan-review.md)에 실제 코드와 실행 근거를 연결했다. 실제 공동 반영은 #128, Aeron 자동 실행은 #129에서 이어간다.
 
 > **#126 매칭 후보 — 2026-10-23:** 새 주문은 실제 주문장을 바꾸지 않고 후보를 계산한 뒤, 현재 기준을 검증하고 명시적으로 적용할 수 있다. 기존 제출도 같은 계산 경로를 사용하며 취소의 정상 동작은 유지한다. [후보 생성·적용과 테스트 읽기](matching-plan-review.md)에 실제 코드·검증 범위·실패 후 상태를 연결했다. 새 Aeron 경로의 매칭·정산 자동 실행은 후속 #128·#129이며, 아래 기존 HTTP/DB 흐름과 구분한다.
@@ -44,12 +46,12 @@ flowchart LR
 
 | 현재 코드 | 맡은 역할 | 확인할 판단 |
 | --- | --- | --- |
-| [OrderController](../app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 요청을 값·명령으로 바꾸고 응답으로 변환 | 입력 오류와 업무 거절·시스템 실패의 구분 |
-| [SubmitOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [CancelOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt) | 제출·취소 조율 | 예약·정산·해제 콜백을 언제 넘기는지 |
-| [MatchingCoordinator.process](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 실행기에 명령을 넘기고 발행·후속 작업과 응답 대기를 연결 | 발행 성공 전에는 후속 작업을 실행하지 않음 |
+| [OrderController](../app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 요청을 값·명령으로 바꾸고 응답으로 변환 | 입력 오류와 업무 거절·시스템 실패의 구분 |
+| [SubmitOrderUseCase](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [CancelOrderUseCase](../app-order/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt) | 제출·취소 조율 | 예약·정산·해제 콜백을 언제 넘기는지 |
+| [MatchingCoordinator.process](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 실행기에 명령을 넘기고 발행·후속 작업과 응답 대기를 연결 | 발행 성공 전에는 후속 작업을 실행하지 않음 |
 | [MarketWorker.submit](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketWorker.kt) | 같은 마켓의 큐·스레드·작업 순서와 실패 전달 | 사전 작업 실패와 엔진/후속 실패의 다른 처리 |
 | [MatchingEngine](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt) | 가격·수량·상대·취소 가능 여부와 메모리 주문장 판단 | 수수료·DB 저장은 직접 수행하지 않음 |
-| [자금 예약](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt), [정산](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt), [예약 해제](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 도메인 계산과 포트 호출·트랜잭션을 연결 | 트랜잭션 안에서 함께 변경하는 DB 상태 |
+| [자금 예약](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt), [정산](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt), [예약 해제](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt) | 도메인 계산과 포트 호출·트랜잭션을 연결 | 트랜잭션 안에서 함께 변경하는 DB 상태 |
 
 HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증으로 설명하지 않는다. 실행 호출 화살표가 모든 계층의 자유로운 의존을 허용한다는 뜻도 아니다.
 
@@ -57,10 +59,10 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 1. API가 요청을 도메인 값과 명령으로 변환한다. SubmitOrderUseCase가 설정된 마켓과 LIMIT/GTC 지원 조건을 확인한다. 현재 엔진도 LIMIT/GTC만 지원하며 MARKET/IOC를 상태 변경 전에 거절한다.
 2. SubmitOrderUseCase는 자금 예약을 **사전 콜백**, 체결 정산을 **후속 콜백**으로 넘긴다. 실행기는 둘을 같은 마켓 작업 스레드에서 처리한다.
-3. **예약 트랜잭션:** [OrderFundingService.reserve](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt)가 예약 요구량을 계산하고 주문별 예약을 저장한 뒤 `available → hold`를 갱신한다. BUY는 거래 대금과 최대 수수료, SELL은 base 자산 수량을 예약한다. 예약 실패면 엔진을 실행하지 않는다.
+3. **예약 트랜잭션:** [OrderFundingService.reserve](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderFundingService.kt)가 예약 요구량을 계산하고 주문별 예약을 저장한 뒤 `available → hold`를 갱신한다. BUY는 거래 대금과 최대 수수료, SELL은 base 자산 수량을 예약한다. 예약 실패면 엔진을 실행하지 않는다.
 4. **메모리 변경:** 엔진이 체결 상대·가격·수량을 결정하고 주문장을 변경해 이벤트 목록을 반환한다. 미체결이면 주문은 주문장에 남고 체결별 정산은 없다.
-5. **이벤트 저장 트랜잭션:** 영속화 설정이 활성화되면 [PersistentMatchingEventPublisher](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/PersistentMatchingEventPublisher.kt)가 [JpaMatchingEventStore](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt)에 목록을 저장한다. NoOp 설정은 저장하지 않는다. 두 설정에 같은 영속성 보장을 부여하지 않는다.
-6. **체결 한 건의 정산 트랜잭션:** 각 `TradeExecuted`마다 maker/taker 예약을 잠금 조회하고 정산 계획을 계산한다. [TradeSettlementService.settle](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt)이 자산별 균형을 확인하는 원장을 기록하고 양쪽 예약·잔고를 변경한다. 한 건은 함께 롤백하지만 한 명령의 여러 체결 전체가 같은 트랜잭션은 아니다.
+5. **이벤트 저장 트랜잭션:** 영속화 설정이 활성화되면 [PersistentMatchingEventPublisher](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/PersistentMatchingEventPublisher.kt)가 [JpaMatchingEventStore](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt)에 목록을 저장한다. NoOp 설정은 저장하지 않는다. 두 설정에 같은 영속성 보장을 부여하지 않는다.
+6. **체결 한 건의 정산 트랜잭션:** 각 `TradeExecuted`마다 maker/taker 예약을 잠금 조회하고 정산 계획을 계산한다. [TradeSettlementService.settle](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt)이 자산별 균형을 확인하는 원장을 기록하고 양쪽 예약·잔고를 변경한다. 한 건은 함께 롤백하지만 한 명령의 여러 체결 전체가 같은 트랜잭션은 아니다.
 7. 발행·후속 정산까지 성공해야 Future가 완료되고 API 응답으로 변환된다. 부분 체결의 미사용 예약과 수수료 나머지는 이후 체결·취소 계약으로 이어진다.
 
 예약·이벤트 저장·각 체결 정산은 서로 다른 트랜잭션이다. 같은 스레드에서 순서대로 실행한다는 것만으로 요청 전체가 원자적이 되는 것은 아니다.
@@ -70,7 +72,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 <details markdown="1">
 <summary>예약 감소·hold 소비·반환·지급을 구분해서 읽기</summary>
 
-[OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt)는 입력 예약을 변경하지 않고 한 주문의 정산 계획을 반환한다. DB 조회·저장·잔고 반영은 호출부의 책임이다. [MarketDefinition.quoteAmount](../domain-order/src/main/kotlin/com/exchange/core/order/market/MarketDefinition.kt)는 `가격 × 최소 단위 수량 ÷ 10^baseAssetScale`로 대금을 구한다. 중간 연산을 `Long`으로 표현하기 어려우면 `BigInteger`를 사용하며, 최종 대금이 최소 단위로 정확히 표현되지 않거나 `Long` 범위를 넘으면 거절한다.
+[OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt)는 입력 예약을 변경하지 않고 한 주문의 정산 계획을 반환한다. DB 조회·저장·잔고 반영은 호출부의 책임이다. [MarketDefinition.quoteAmount](../domain-market/src/main/kotlin/com/exchange/core/market/MarketDefinition.kt)는 `가격 × 최소 단위 수량 ÷ 10^baseAssetScale`로 대금을 구한다. 중간 연산을 `Long`으로 표현하기 어려우면 `BigInteger`를 사용하며, 최종 대금이 최소 단위로 정확히 표현되지 않거나 `Long` 범위를 넘으면 거절한다.
 
 | 계산 | BUY | SELL |
 | --- | --- | --- |
@@ -93,7 +95,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 <details markdown="1">
 <summary>한 체결의 트랜잭션과 차변·대변을 읽기</summary>
 
-[TradeSettlementService.settle](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt)은 maker/taker 예약을 잠금 조회하고, 체결과 소유자·방향이 맞는지 검사한 뒤 두 정산 계획을 만든다. `TradeExecuted.side`는 taker 방향이며 maker는 반대 방향이어야 한다. 양쪽 분개를 하나의 원장 거래로 저장하고 maker → taker 순서로 예약·잔고를 반영한다. Spring Bean을 통해 호출할 때 이 DB 작업들은 한 체결의 트랜잭션에 참여한다.
+[TradeSettlementService.settle](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt)은 maker/taker 예약을 잠금 조회하고, 체결과 소유자·방향이 맞는지 검사한 뒤 두 정산 계획을 만든다. `TradeExecuted.side`는 taker 방향이며 maker는 반대 방향이어야 한다. 양쪽 분개를 하나의 원장 거래로 저장하고 maker → taker 순서로 예약·잔고를 반영한다. Spring Bean을 통해 호출할 때 이 DB 작업들은 한 체결의 트랜잭션에 참여한다.
 
 거래소 관점에서 사용자 잔고는 부채다. hold 소비·반환은 사용자 HOLD 계정의 DEBIT, 반환금·체결 자산 지급은 AVAILABLE 계정의 CREDIT으로 기록한다. 실제 수수료는 `SYSTEM:{자산}:FEE_REVENUE`의 CREDIT이다. 분개 생성은 계획을 기록으로 변환할 뿐 잔고를 추가 변경하지 않으며, 금액이 0인 분개는 제외한다.
 
@@ -109,7 +111,7 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 2. 주문이 없거나 소유자가 다르면 취소 거절 이벤트를 반환한다. `OrderCancelled`가 아니므로 예약 해제를 호출하지 않는다.
 3. 취소 가능하면 엔진이 주문을 메모리 주문장에서 제거하고 취소 이벤트를 반환한다.
 4. 설정된 publisher가 성공한 뒤에 후속 콜백이 예약 해제를 호출한다. NoOp이면 이벤트 저장은 생략된다.
-5. **해제 트랜잭션:** [OrderReservationReleaseService.release](../app-api/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt)가 예약을 잠금 조회한다. 이미 RELEASED이면 추가 잔고 반환 없이 종료한다. 그렇지 않으면 도메인 전이로 새 예약 객체를 만들고 예약 저장·`hold → available`을 함께 처리한다. 잔고 반환 실패면 이 트랜잭션의 예약 갱신도 롤백한다.
+5. **해제 트랜잭션:** [OrderReservationReleaseService.release](../app-order/src/main/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseService.kt)가 예약을 잠금 조회한다. 이미 RELEASED이면 추가 잔고 반환 없이 종료한다. 그렇지 않으면 도메인 전이로 새 예약 객체를 만들고 예약 저장·`hold → available`을 함께 처리한다. 잔고 반환 실패면 이 트랜잭션의 예약 갱신도 롤백한다.
 6. 후속 처리까지 성공하면 API가 이벤트 결과를 반환한다. 부분 체결 뒤 취소는 이미 정산한 체결·수수료를 되돌리지 않고 남은 예약만 해제한다.
 
 해제 서비스의 중복 반환 방지와 HTTP 취소의 동일 응답 재생은 다르다. 두 번째 HTTP 취소는 주문장에 주문이 없어 거절될 수 있다.
@@ -144,15 +146,15 @@ HTTP가 받는 `userId`와 주문 소유자 비교를 완전한 사용자 인증
 
 [Balance](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt)와 [OrderReservation](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt)의 도메인 전이는 불변식을 확인하고 새 상태를 반환한다. 도메인 객체의 불변성과 DB에서의 동시 갱신은 같은 검증이 아니다.
 
-[PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt)는 잔고 조건을 만족한 행만 변경하고 PostgreSQL `RETURNING`으로 변경 후 값을 받는다. [PostgresOrderReservationStore](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt)는 예약 잠금·생성·갱신을 수행한다. 이 저장 계약은 #21~22에서 보존·검증한다.
+[PostgresBalanceStore](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt)는 잔고 조건을 만족한 행만 변경하고 PostgreSQL `RETURNING`으로 변경 후 값을 받는다. [PostgresOrderReservationStore](../app-order/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt)는 예약 잠금·생성·갱신을 수행한다. 이 저장 계약은 #21~22에서 보존·검증한다.
 
-[MatchingPersistenceConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingPersistenceConfig.kt)는 영속 발행 설정을 조립한다. `@Bean`·`@Transactional` 선언 검사와 실제 Spring 프록시·DB 트랜잭션 실행은 구분한다.
+[MatchingPersistenceConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingPersistenceConfig.kt)는 영속 발행 설정을 조립한다. `@Bean`·`@Transactional` 선언 검사와 실제 Spring 프록시·DB 트랜잭션 실행은 구분한다.
 
 ### 영속화 설정과 후속 처리
 
 | `exchange.matching.persistence.enabled` | config가 선택하는 Bean | publisher 결과 → 후속 작업 |
 | --- | --- | --- |
-| `false` 또는 미지정 | [MatchingConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt)의 NoOpMatchingEventPublisher | 저장·전송 없이 성공 → 체결 정산 또는 예약 해제 진행 |
+| `false` 또는 미지정 | [MatchingConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt)의 NoOpMatchingEventPublisher | 저장·전송 없이 성공 → 체결 정산 또는 예약 해제 진행 |
 | `true` | MatchingPersistenceConfig의 PersistentMatchingEventPublisher | 저장 성공 → 후속 작업. 저장 실패 → 오류 전달·후속 작업 생략·같은 마켓 후속 요청 거절 |
 
 NoOp는 저장 장애 시 선택하는 fallback이 아니다. ledger 활성화는 별도 설정이며, 이 표는 matching 이벤트 영속화와 후속 콜백의 관계를 설명한다. [설정 테스트](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingPublisherConfigurationTest.kt)는 세 설정의 Bean 선택과 콜백을 확인하고, [실제 저장 실패 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt)는 DB 실패 경계를 확인한다.
@@ -207,7 +209,7 @@ asks: 102 → order-d
 | #22·23에서 보강한 사례 | 근거와 확인 수준 |
 | --- | --- |
 | BUY 3개 중 1개 체결 뒤 2개 취소 | [OrderLifecycleE2ETest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt): 실제 HTTP·DB에서 남은 예약 202,000만 반환, 구매자 현금 909,100/hold 0·BTC 1 및 기존 원장 보존 |
-| timeout 뒤 작업 계속·interrupt·close | [MatchingCoordinatorContractTest](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt), MarketCommandProcessorTest: 실제 메모리 worker와 조율자 수준. HTTP·DB timeout 전체 검증은 아님 |
+| timeout 뒤 작업 계속·interrupt·close | [MatchingCoordinatorContractTest](../app-matching/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt), MarketCommandProcessorTest: 실제 메모리 worker와 조율자 수준. HTTP·DB timeout 전체 검증은 아님 |
 | 앞선 정산 성공 뒤 다음 정산 실패 | [TradeSettlementServiceTest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/TradeSettlementServiceTest.kt)의 `분할 정산 실패는 나머지와 수수료 원장도 롤백하고 재시도에서 한 번만 청구한다`: 실제 DB에서 첫 정산 상태 보존·다음 정산 롤백·재시도 확인. 한 HTTP 명령이 여러 체결을 만들고 후반에 실패하는 전체 경로를 실행한 것은 아님 |
 
 이 사례의 기존 실행 기록은 [#22](immutable-db-contracts-review.md)와 [#23](state-access-boundaries-review.md)에 있다. 소스에서 확인한 범위와 각 기록의 실제 실행 시점을 구분하며, #24에서 거래 테스트를 다시 실행했다고 표시하지 않는다.
@@ -323,7 +325,7 @@ GitHub 이슈 종료와 Projects 변경은 별개의 작업이다. 작업은 완
 | --- | --- |
 | 컨트롤러가 저장 구현을 직접 참조 | [운영 검사 P06](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt)과 [HttpEntryBoundaryContractTest](../architecture-tests/src/test/kotlin/com/exchange/architecture/HttpEntryBoundaryContractTest.kt). 허용 UseCase 진입과 직접 저장 참조를 구분한다. 일반 클래스 업무 이름의 적절성·실제 금액은 이 구조 규칙으로 증명하지 않는다 |
 | BUY 3개 중 1개 체결 후 2개 취소 | [OrderLifecycleE2ETest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt). 이 예제는 구매자 초기 1,000,000원, 지정가 100,000원, 체결가 90,000원, 구매 수수료 900원이다. 남은 예약 202,000원만 반환해 최종 현금 909,100원·hold 0·BTC 1이 된다. 기존 체결·원장은 유지한다. MockMvc와 실제 PostgreSQL이며 외부 TCP 부하 검사는 아니다 |
-| 응답을 3초 기다렸는데 끝나지 않음 | [MatchingCoordinator](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt)의 대기와 [MatchingCoordinatorContractTest](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt)의 worker 계속 실행 사례. 호출자의 대기 종료는 작업 취소·롤백이 아니다. 그 순간 결과는 미확정이며 무조건 재시도가 안전하다고 결론 내리지 않는다 |
+| 응답을 3초 기다렸는데 끝나지 않음 | [MatchingCoordinator](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt)의 대기와 [MatchingCoordinatorContractTest](../app-matching/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt)의 worker 계속 실행 사례. 호출자의 대기 종료는 작업 취소·롤백이 아니다. 그 순간 결과는 미확정이며 무조건 재시도가 안전하다고 결론 내리지 않는다 |
 
 기록은 질문 / 실제 사용자 답변 또는 답변 요약 / 혼동을 풀어 준 설명 / 남은 질문 / 연결 근거만 남긴다. AI가 작성한 정답을 사용자 발언처럼 채우거나 이해도를 점수화하지 않는다. 남은 질문이 기존 보장의 오해라면 설명 후 실제 응답을 확인하고, 이번 범위 밖 기능이면 제외 이유·재검토 조건을 기록한다.
 
