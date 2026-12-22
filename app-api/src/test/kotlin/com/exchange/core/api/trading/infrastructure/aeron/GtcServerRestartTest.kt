@@ -1,15 +1,16 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedMarketProgress
-import com.exchange.core.api.trading.infrastructure.recovery.ArchiveRecoveryProof
-import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryPromotion
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryFiles
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryProgress
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedMarketProgress
+import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.gate.SplitRemoteRecoveryProgress
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.RemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.SplitRemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.proof.ArchiveRecoveryProof
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import com.exchange.core.order.Side
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -490,6 +491,20 @@ class GtcServerRestartTest {
                 assertEquals(returned.ledger, latestRows.ledger.dropLast(1))
 
                 val beforeBlocked = readProgress(cluster)
+                holdProjectionVerification(jdbc) {
+                    resumed.awaitAdmissionUnavailable(buy.body)
+                    val response = resumed.postCancellationAsync(later.id, user = "later-buyer", sequence = 2).get(15, TimeUnit.SECONDS)
+                    cluster.recordHttp(response)
+                    assertEquals(503, response.statusCode(), response.body())
+                    assertEquals("NOT_SUBMITTED", json.readTree(response.body()).path("status").asString())
+                    assertEquals(beforeBlocked, readProgress(cluster))
+                    assertEquals(latestRows, readDatabase(jdbc))
+                }
+                resumed.awaitOrder(later, "RESTING", filled = 0, remaining = 1, resultSequence = 4)
+                resumed.awaitAdmissionReady(buy.body)
+                assertEquals(beforeBlocked, readProgress(cluster))
+                assertEquals(latestRows, readDatabase(jdbc))
+
                 external.withExternalCapacityPressure {
                     resumed.awaitAdmissionUnavailable(buy.body)
                     val limited =
@@ -565,7 +580,7 @@ class GtcServerRestartTest {
                     assertFails {
                         val rejected = Files.createDirectory(directory.resolve("rejected-archive"))
                         RemoteRecoveryPromotion.prepareArchive(matchingCopy, rejected, cut.matching, logHashStart = 0) { archive ->
-                            ArchiveRecoveryProof(archive, matchingSettings)
+                            ArchiveRecoveryProof(archive, matchingSettings.role, matchingSettings.configuration)
                         }
                     }
                 assertTrue(failure.message.orEmpty().contains("증명된 위치"), failure.stackTraceToString())
@@ -579,9 +594,38 @@ class GtcServerRestartTest {
         // 데이터 검증만 다시 실행한다. 별도 복제본을 거래 노드로 승격하지 않는다.
         val verified = Files.createDirectory(directory.resolve("verified-archive"))
         RemoteRecoveryPromotion.prepareArchive(matchingCopy, verified, cut.matching, logHashStart = 0) { archive ->
-            ArchiveRecoveryProof(archive, matchingSettings)
+            ArchiveRecoveryProof(archive, matchingSettings.role, matchingSettings.configuration)
         }
         assertTrue(Files.isRegularFile(verified.resolve("cluster/recording.log")))
+    }
+
+    private fun holdProjectionVerification(
+        jdbc: JdbcTemplate,
+        checkBlocked: () -> Unit,
+    ) {
+        jdbc.execute(
+            """
+            create function order_query.hold_verification() returns trigger language plpgsql as '
+            begin
+                raise exception ''projection verification is paused'' using errcode = ''57014'';
+            end';
+            """.trimIndent(),
+        )
+        try {
+            jdbc.execute(
+                """
+                create trigger hold_verification before update of lifecycle on order_query.query_progress
+                for each row when (old.lifecycle = 'INITIALIZING' and new.lifecycle = 'READY')
+                execute function order_query.hold_verification()
+                """.trimIndent(),
+            )
+            val sql = "update order_query.query_progress set lifecycle = 'INITIALIZING' where namespace = ? and lifecycle = 'READY'"
+            assertEquals(1, jdbc.update(sql, NAMESPACE))
+            checkBlocked()
+        } finally {
+            jdbc.execute("drop trigger if exists hold_verification on order_query.query_progress")
+            jdbc.execute("drop function order_query.hold_verification()")
+        }
     }
 
     private fun awaitDatabaseAheadBlock(jdbc: JdbcTemplate) {
@@ -1479,6 +1523,8 @@ class GtcServerRestartTest {
         }
 
         fun awaitAdmissionUnavailable(duplicateBody: String) = awaitDuplicateStatus(duplicateBody, expected = 503)
+
+        fun awaitAdmissionReady(duplicateBody: String) = awaitDuplicateStatus(duplicateBody, expected = 202)
 
         private fun awaitDuplicateStatus(
             body: String,

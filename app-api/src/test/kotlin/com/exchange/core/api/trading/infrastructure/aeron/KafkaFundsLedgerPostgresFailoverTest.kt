@@ -5,8 +5,9 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
 import com.exchange.core.api.config.KafkaLedgerIngestionConfig
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.LEDGER_TOPIC
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.TradingNodes
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.admit
@@ -25,14 +26,15 @@ import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFi
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.sourceKey
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.timeout
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.withTradingNodes
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.api.trading.infrastructure.persistence.ProjectionInspection
 import com.exchange.core.order.Side
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.RequestToken
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -171,10 +173,7 @@ class KafkaFundsLedgerPostgresFailoverTest {
         records: List<ConsumerRecord<String, ByteArray>>,
     ) {
         val persisted =
-            query.withTransaction {
-                query.lockedProgress()
-                feed.readLedgerPage(0)
-            }
+            ProjectionInspection.ledgerPage(query, feed)
         val expectedSequences = (1L..7L).toList()
         assertEquals(expectedSequences, records.map { FundsLedgerBatchCodec.decode(it.value()).sequence })
         assertEquals(expectedSequences, persisted.map { it.sequence })

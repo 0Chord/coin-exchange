@@ -355,6 +355,12 @@ export function connectMarketData(render: (state: MarketState) => void, refreshC
 
   function handleMessage(raw: RecordValue) {
     if (raw.type === "heartbeat") return true;
+    if (raw.type === "marketRevision") {
+      if (raw.marketId === marketId && typeof raw.marketRevision === "string" && /^[1-9][0-9]{0,18}$/.test(raw.marketRevision)) {
+        refreshCatalog();
+      }
+      return true;
+    }
     if (raw.type === "subscribed") {
       if (pending && raw.subscriptionId === pending.id) {
         active = pending;

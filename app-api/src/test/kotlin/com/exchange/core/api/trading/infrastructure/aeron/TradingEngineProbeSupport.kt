@@ -13,14 +13,13 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
-import com.exchange.core.trading.OrderAdmissionCalculator
-import com.exchange.core.trading.OrderSettlementCalculator
-import com.exchange.core.trading.SettlementLedgerTransactions
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
 import java.lang.management.ManagementFactory
 import java.time.Instant
 import kotlin.math.ceil
@@ -66,7 +65,7 @@ internal object TradingEngineProbeWorkload {
 
     fun calculators(): Pair<OrderAdmissionCalculator, OrderSettlementCalculator> {
         val fees = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reservation = OrderReservationCalculator(fees)
         return OrderAdmissionCalculator(reservation) to
             OrderSettlementCalculator(
                 OrderFillSettlementCalculator(TradingFeeCalculator(), fees),

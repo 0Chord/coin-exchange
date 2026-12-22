@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.Instant
@@ -304,7 +305,7 @@ private class AutomaticTradingFixture {
                 "ledgerTransactionId" to ledger,
                 "result" to mapOf("outcome" to "ACCEPTED", "record" to record),
             ) +
-                instantFields(instant),
+                TradingValueFields.instant(instant),
         )
         currentPending = record
         return OrderReplicationStep(
@@ -446,9 +447,9 @@ private class AutomaticTradingFixture {
         time: String?,
     ): Map<String, Any?> =
         mapOf("transactionId" to id, "sourceEventId" to source, "kind" to kind, "postings" to postings) +
-            if (time == null) emptyMap() else instantFields(time)
+            if (time == null) emptyMap() else TradingValueFields.instant(time)
 
-    private fun instantFields(time: String): Map<String, Any?> =
+    private fun TradingValueFields.instant(time: String): Map<String, Any?> =
         Instant.parse(time).let {
             mapOf(
                 "occurredAt" to time,

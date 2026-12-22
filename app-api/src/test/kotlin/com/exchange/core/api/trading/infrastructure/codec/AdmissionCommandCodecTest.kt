@@ -1,5 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
@@ -11,11 +13,11 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionInput
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.concurrent.Callable
@@ -217,6 +219,9 @@ class AdmissionCommandCodecTest {
         val explicit = codec.decode(codec.encode(legacy))
         assertEquals(100_000_000L, legacy.market.quantityStep)
         assertSame(legacy.market, explicit.market)
+        val reverse = AdmissionCommandCodec()
+        val first = reverse.decode(reverse.encode(explicit))
+        assertSame(first.market, reverse.decode(protobufFrame(1, wire.toByteArray())).market)
         val altered = legacy.copy(market = legacy.market.copy(priceTick = 100, quantityStep = 1_000_000))
         val decoded = codec.decode(codec.encode(altered))
         assertNotSame(legacy.market, decoded.market)

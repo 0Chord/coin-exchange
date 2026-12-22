@@ -5,15 +5,16 @@ import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide.CREDIT
-import com.exchange.core.ledger.LedgerPostingSide.DEBIT
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT
+import com.exchange.core.ledger.transaction.LedgerPostingSide.DEBIT
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingStateFixtures.admit
@@ -28,6 +29,9 @@ import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -285,8 +289,8 @@ class TradingStateTest {
         val withoutRequest = state.admit(example.input, market, zeroPolicy, "unused-two", time)
         val after = state.snapshot()
 
-        assertEquals(OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), newRequest)
-        assertEquals(OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), withoutRequest)
+        assertEquals(AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), newRequest)
+        assertEquals(AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), withoutRequest)
         assertEquals(before.copy(requests = after.requests), after)
         assertEquals(before.requests.size + 1, after.requests.size)
         assertEquals(before.requests, after.requests.dropLast(1))
@@ -467,13 +471,13 @@ class TradingStateTest {
 
         val rejected = state.admit(order("large", buyer, Side.BUY, 100, 2), market, zeroPolicy, "unused-ledger", time)
 
-        assertIs<OrderAdmissionState.Result.Rejected>(rejected)
+        assertIs<AdmissionDecision.Rejected>(rejected)
         assertEquals(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE, rejected.reason)
         assertEquals(0L, state.snapshot().lastAdmissionSequence)
         assertEquals(emptyList(), state.snapshot().pendingOrders)
         assertFailsWith<IllegalArgumentException> { state.executePending(1, time) }
         val accepted =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 state.admit(order("small", buyer, Side.BUY, 100, 1), market, zeroPolicy, "reserve-small", time),
             )
         assertEquals(1L, accepted.record.sequence)
@@ -546,10 +550,10 @@ class TradingStateTest {
 
     private data class TwoMakerExample(
         val state: TradingState,
-        val sell1: OrderAdmissionState.Result.Accepted,
-        val sell2: OrderAdmissionState.Result.Accepted,
+        val sell1: AdmissionDecision.Accepted,
+        val sell2: AdmissionDecision.Accepted,
         val input: OrderAdmissionInput,
-        val buy: OrderAdmissionState.Result.Accepted,
+        val buy: AdmissionDecision.Accepted,
     )
 
     private fun twoMakerExample(): TwoMakerExample {

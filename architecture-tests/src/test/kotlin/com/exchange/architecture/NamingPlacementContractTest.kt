@@ -32,7 +32,12 @@ internal fun namingPolicy(vararg positions: Pair<String, String>): LayoutPolicy 
         p.copy(
             folders =
                 p.folders.map { f ->
-                    overrides[f.id]?.let { f.copy(folder = it.replace('.', '/')) }
+                    overrides[f.id]?.let { fixturePackage ->
+                        f.copy(
+                            module = if (f.module.startsWith("app-")) "app-api" else f.module,
+                            folder = fixturePackage.replace('.', '/'),
+                        )
+                    }
                         ?: f
                 },
         )

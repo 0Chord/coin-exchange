@@ -1,13 +1,27 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.DevelopmentSplitResultDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryUnconfirmedException
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -15,28 +29,28 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.LimitOrderTerminated
-import com.exchange.core.matching.MarketOrderTerminated
-import com.exchange.core.matching.OrderCancelRejected
-import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.matching.event.LimitOrderTerminated
+import com.exchange.core.matching.event.MarketOrderTerminated
+import com.exchange.core.matching.event.OrderCancelRejected
+import com.exchange.core.matching.event.OrderCancelled
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionReceipt
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.CancelReceipt
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.ReservedMatchingState
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.CancelReceipt
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.Publication
@@ -244,10 +258,6 @@ private class MultiMatchingService(
     private var leadershipTermId: Long? = null
     private var leaderMemberId: Int? = null
     private var probe: Map<String, Any?>? = null
-    private val field =
-        delegate.javaClass
-            .getDeclaredField(if (settings.role == TradingServiceRole.FUNDS) "funds" else "matching")
-            .also { it.isAccessible = true }
 
     override fun onStart(
         cluster: Cluster,
@@ -309,7 +319,7 @@ private class MultiMatchingService(
                                     ?.name == "ACCEPTED"
                             ) {
                                 val balance =
-                                    (field.get(delegate) as BoundedFundingState)
+                                    checkNotNull(SplitServiceInspection.funds(delegate))
                                         .fundsRecoveryState()
                                         .financial.balances
                                         .single { it.userId == multiBuyer && it.assetId.value == "USDT" }
@@ -417,7 +427,7 @@ private class MultiMatchingService(
             if (token.userId == multiBuyer && token.sequence == 1L && token.channel in 0..1 &&
                 admitted.intent.marketId.value !in raceRows
             ) {
-                val state = (field.get(delegate) as BoundedFundingState).fundsRecoveryState()
+                val state = checkNotNull(SplitServiceInspection.funds(delegate)).fundsRecoveryState()
                 val receipt =
                     state.financial.inbox.channels
                         .single {
@@ -441,7 +451,7 @@ private class MultiMatchingService(
         if (settings.role == TradingServiceRole.MATCHING && result is SplitResultDeliveryCommand.RecordAck &&
             cluster.role() == Cluster.Role.LEADER && delegate.lifecycle == TradingLifecycle.RUNNING
         ) {
-            val owner = field.get(delegate) as ReservedMatchingState
+            val owner = checkNotNull(SplitServiceInspection.matching(delegate))
             val state = owner.recoveryState()
             if (state.streams.any {
                     owner.configuration.resultStream(it.stream.marketId) == result.ack.stream &&
@@ -521,7 +531,7 @@ private class MultiMatchingService(
     }
 
     private fun funds(): Map<String, Any?> {
-        val saved = (field.get(delegate) as BoundedFundingState).fundsRecoveryState()
+        val saved = checkNotNull(SplitServiceInspection.funds(delegate)).fundsRecoveryState()
         val results = checkNotNull(saved.results)
         val requestTokens =
             saved.financial.inbox.channels
@@ -635,7 +645,7 @@ private class MultiMatchingService(
     }
 
     private fun matching(): Map<String, Any?> {
-        val saved = (field.get(delegate) as ReservedMatchingState).recoveryState()
+        val saved = checkNotNull(SplitServiceInspection.matching(delegate)).recoveryState()
         for (stream in saved.streams) {
             for (result in stream.outstanding) {
                 val previous = retained.putIfAbsent(result.resultId, result)
@@ -728,7 +738,7 @@ private fun multiIdentity(
 }
 
 private fun multiNode() {
-    val settings = splitTradingSettings()
+    val settings = SplitClusterSettings().node()
     val service = requireNotNull(System.getenv("SPLIT_MULTI_SERVICE"))
     val boot = UUID.randomUUID().toString()
     val control = MultiMatchingFailureControl(checkNotNull(settings.transport.runId), boot, service, multiControl)
@@ -814,7 +824,7 @@ private fun freezeMultiManifest() {
 private fun multiCommand(args: Array<String>) {
     val env = System.getenv()
     val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(Path.of(requireNotNull(env["SPLIT_MANIFEST"]))))
-    val configuration = splitTradingConfiguration(manifest, env)
+    val configuration = SplitClusterSettings(env).configuration(manifest)
     MediaDriver
         .launch(
             MediaDriver

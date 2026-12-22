@@ -1,5 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderCommand
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingResultFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
 import io.aeron.exceptions.AeronException
 import java.nio.file.Path
 
@@ -12,7 +16,7 @@ internal fun runConcurrentOrderClient(
     args: Array<String>,
     environment: Map<String, String> = System.getenv(),
 ) {
-    val (config, command, structured) = parseDevelopmentOrderInvocation(args, environment)
+    val (config, command, structured) = DevelopmentOrderCommand.parse(args, environment)
     require(structured) { "공통 출발 신호는 --cluster-env 개발 실행에서만 사용합니다" }
     val gate =
         DevelopmentOrderStartGate(
@@ -20,12 +24,12 @@ internal fun runConcurrentOrderClient(
             requireNotNull(config.runId),
             requireNotNull(environment["ORDER_CLIENT_ID"]) { "ORDER_CLIENT_ID가 필요합니다" },
         )
-    launchDevelopmentOrderDriver(config).use {
+    DevelopmentOrderCommand.launchDriver(config).use {
         val client =
             try {
                 DevelopmentOrderClient(config)
             } catch (error: AeronException) {
-                orderClientEvent(
+                DevelopmentOrderCommand.writeEvent(
                     config,
                     command,
                     "SETUP_FAILED",
@@ -49,11 +53,11 @@ internal fun runConcurrentOrderClient(
             try {
                 gate.await(
                     pollConnection = it::pollConnection,
-                    onReady = { orderClientEvent(config, command, "READY", identity) },
-                    onGo = { orderClientEvent(config, command, "GO_OBSERVED", identity) },
+                    onReady = { DevelopmentOrderCommand.writeEvent(config, command, "READY", identity) },
+                    onGo = { DevelopmentOrderCommand.writeEvent(config, command, "GO_OBSERVED", identity) },
                 )
             } catch (error: Exception) {
-                orderClientEvent(
+                DevelopmentOrderCommand.writeEvent(
                     config,
                     command,
                     "SETUP_FAILED",
@@ -61,19 +65,24 @@ internal fun runConcurrentOrderClient(
                 )
                 throw IllegalStateException("공통 출발 전 준비가 실패해 주문을 보내지 않았습니다", error)
             }
-            orderClientEvent(config, command, "SEND_STARTED", identity)
-            when (val outcome = it.request(command) { orderClientEvent(config, command, "TRANSPORT_ACCEPTED", identity) }) {
+            DevelopmentOrderCommand.writeEvent(config, command, "SEND_STARTED", identity)
+            when (
+                val outcome =
+                    it.request(
+                        command,
+                    ) { DevelopmentOrderCommand.writeEvent(config, command, "TRANSPORT_ACCEPTED", identity) }
+            ) {
                 is OrderRequestOutcome.Confirmed -> {
-                    orderClientEvent(
+                    DevelopmentOrderCommand.writeEvent(
                         config,
                         command,
                         "RESULT_RECEIVED",
-                        identity + mapOf("result" to admissionResultFields(outcome.result)),
+                        identity + mapOf("result" to FundingResultFields.admission(outcome.result)),
                     )
                 }
 
                 is OrderRequestOutcome.Unconfirmed -> {
-                    orderClientEvent(
+                    DevelopmentOrderCommand.writeEvent(
                         config,
                         command,
                         "UNCONFIRMED",

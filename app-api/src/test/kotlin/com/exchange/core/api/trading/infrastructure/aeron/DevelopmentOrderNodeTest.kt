@@ -1,10 +1,19 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -17,12 +26,13 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.TradingSnapshot
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import org.agrona.concurrent.UnsafeBuffer
@@ -155,7 +165,7 @@ class DevelopmentOrderNodeTest {
             val current = snapshot(node)
             assertBalance(current, available = 700_000_000, hold = 300_000_000)
             assertEquals(listOf("R2", "R3"), current.requests.map { it.requestId })
-            val recorded = assertIs<OrderAdmissionState.Result.Rejected>(current.requests.first().result)
+            val recorded = assertIs<AdmissionDecision.Rejected>(current.requests.first().result)
             assertEquals(shortage, recorded.insufficientBalance)
             assertEquals(command.market, current.requests.first().market)
             assertEquals(command.feePolicySnapshot, current.requests.first().feePolicySnapshot)
@@ -246,8 +256,8 @@ class DevelopmentOrderNodeTest {
             assertEquals(1, current.completions.size)
             assertEquals(listOf("R1", "R4"), current.requests.map { it.requestId })
             assertEquals(
-                com.exchange.core.trading.OrderAdmissionResult.Reason.DUPLICATE_ORDER,
-                assertIs<OrderAdmissionState.Result.Rejected>(current.requests.last().result).reason,
+                com.exchange.core.trading.admission.OrderAdmissionResult.Reason.DUPLICATE_ORDER,
+                assertIs<AdmissionDecision.Rejected>(current.requests.last().result).reason,
             )
             val afterDuplicate = snapshotValues(current)
             assertEquals(duplicateRejection, request(config, mismatched))
@@ -671,7 +681,7 @@ class DevelopmentOrderNodeTest {
                 ),
         )
 
-    private fun snapshot(node: DevelopmentFundingNode): TradingState.Snapshot {
+    private fun snapshot(node: DevelopmentFundingNode): TradingSnapshot {
         eventually {
             assertNull(node.error, "자동 실행 중 노드가 실패했습니다")
             node.captureObservation()?.snapshot?.let {
@@ -687,7 +697,7 @@ class DevelopmentOrderNodeTest {
     }
 
     private fun recordedResult(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         command: AdmissionCommandPayload,
     ): AdmissionResultPayload =
         AdmissionResultPayload.from(
@@ -700,7 +710,7 @@ class DevelopmentOrderNodeTest {
         )
 
     private fun assertBalance(
-        snapshot: TradingState.Snapshot,
+        snapshot: TradingSnapshot,
         available: Long,
         hold: Long,
         user: String = "U1",
@@ -711,7 +721,7 @@ class DevelopmentOrderNodeTest {
         assertEquals(Amount(hold), balance.hold)
     }
 
-    private fun snapshotValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun snapshotValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
             snapshot.balances,
             snapshot.lastAdmissionSequence,
@@ -736,7 +746,7 @@ class DevelopmentOrderNodeTest {
             },
         )
 
-    private fun recordValues(record: OrderAdmissionState.Record): List<Any?> =
+    private fun recordValues(record: AdmissionRecord): List<Any?> =
         record.candidate.let {
             listOf(
                 record.sequence,
@@ -750,10 +760,10 @@ class DevelopmentOrderNodeTest {
             )
         }
 
-    private fun resultValues(result: OrderAdmissionState.Result): List<Any?> =
+    private fun resultValues(result: AdmissionDecision): List<Any?> =
         when (result) {
-            is OrderAdmissionState.Result.Accepted -> listOf("승인", recordValues(result.record))
-            is OrderAdmissionState.Result.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
+            is AdmissionDecision.Accepted -> listOf("승인", recordValues(result.record))
+            is AdmissionDecision.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
         }
 
     private fun transactionValues(transaction: LedgerTransaction): List<Any?> =
@@ -769,9 +779,9 @@ class DevelopmentOrderNodeTest {
         val config = config()
         return config.copy(
             markets =
-                DevelopmentMarketRegistry(
+                MarketRegistry(
                     listOf(
-                        DevelopmentMarketContext(
+                        ConfiguredMarket(
                             config.market,
                             config.feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(1_000), FeeRate(2_000))),
                         ),
@@ -835,7 +845,11 @@ class DevelopmentOrderNodeTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory(temporaryDirectory, "admission98-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory(temporaryDirectory, "admission98-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 다른 실행과 포트가 겹치면 테스트용 묶음만 다시 선택한다.
             } finally {

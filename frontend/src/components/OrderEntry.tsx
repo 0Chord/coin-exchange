@@ -1,18 +1,20 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { priceText, quantityText } from "../format";
-import type { Market } from "../market-catalog";
+import { priceText, quantityText, unitText } from "../format";
+import { maxLong, type Market, type OrderRules } from "../market-catalog";
+import { limitPreview } from "../order-policy";
 import { parseTradingAmount, type OrderInput, type TradeBalance, type TradeReading } from "../trading-client";
 import { PriceText } from "./PriceText";
 
 type Props = {
   market: Market;
+  access?: ReactNode;
   balances: ReadonlyMap<string, TradeReading<TradeBalance>>;
   disabled: boolean;
   commandStatus: ReactNode;
   onOrder: (input: OrderInput) => void;
 };
 
-export function OrderEntry({ market, balances, disabled, commandStatus, onOrder }: Props) {
+export function OrderEntry({ market, access, balances, disabled, commandStatus, onOrder }: Props) {
   const [side, setSide] = useState<OrderInput["side"]>("BUY");
   const [orderType, setOrderType] = useState<OrderInput["orderType"]>("LIMIT");
   const [timeInForce, setTimeInForce] = useState<OrderInput["timeInForce"]>("GTC");
@@ -25,37 +27,68 @@ export function OrderEntry({ market, balances, disabled, commandStatus, onOrder 
   const marketBuy = orderType === "MARKET" && side === "BUY";
   const limit = orderType === "LIMIT";
   const goodTillDate = limit && timeInForce === "GTD";
+  const { rules, baseAssetScale, quoteAssetScale } = market;
+  const entryStep = rules?.entryStep ?? market.quantityStep;
+  const selected = rules?.limits.find((item) => item.orderType === orderType && item.side === side);
+  const allowed = !rules || selected?.allowed.includes(limit ? timeInForce : "IOC");
+  const orderRules: OrderRules | undefined = rules ? {
+    priceBands: rules.priceBands,
+    minimumAmount: selected?.minimumAmount ?? 1n, maximumAmount: selected?.maximumAmount ?? maxLong,
+  } : market.orderRules;
+  const quote = (value: bigint) => unitText(value, quoteAssetScale) + " " + market.quoteAssetId;
+  const base = (value: bigint | string) => unitText(value, baseAssetScale) + " " + market.baseAssetId;
+  const priceAtoms = limit ? parseTradingAmount(price, quoteAssetScale) : undefined;
+  const quantityAtoms = marketBuy ? undefined : parseTradingAmount(quantity, baseAssetScale);
+  const budgetAtoms = marketBuy ? parseTradingAmount(budget, quoteAssetScale) : undefined;
+  const priceValue = BigInt(priceAtoms ?? 0);
+  const preview = limit ? limitPreview({ ...market, quantityStep: entryStep, orderRules }, priceValue, BigInt(quantityAtoms ?? 0)) : undefined;
+  const amounts = preview?.amounts;
+  const amount = budgetAtoms ? BigInt(budgetAtoms) : amounts?.total;
+  const amountLabel = marketBuy ? "주문 예산" : "주문 금액";
+  const amountError = orderRules && amount !== undefined && (
+    amount < orderRules.minimumAmount ? amountLabel + "은 " + quote(orderRules.minimumAmount) + " 이상이어야 합니다." :
+    amount > orderRules.maximumAmount ? amountLabel + "은 " + quote(orderRules.maximumAmount) + " 이하여야 합니다." : undefined
+  );
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (disabled || !allowed) return;
     const input: OrderInput = { side, orderType, timeInForce: limit ? timeInForce : "IOC" };
     if (limit) {
-      input.price = parseTradingAmount(price, market.quoteAssetScale);
+      input.price = priceAtoms;
       if (!input.price) {
         setError("가격은 소수점 " + market.quoteAssetScale + "자리 이내의 양수여야 합니다.");
         return;
       }
-      if (BigInt(input.price) % BigInt(market.priceTick) !== 0n) {
-        setError("마켓의 호가 간격에 맞춰 가격을 입력하세요.");
+      if (preview && priceValue < preview.minimum) {
+        setError("주문 가격은 " + quote(preview.minimum) + " 이상이어야 합니다.");
+        return;
+      }
+      if (priceValue % (preview?.tick ?? BigInt(market.priceTick)) !== 0n) {
+        setError(preview ? "이 가격대의 호가 간격은 " + quote(preview.tick) + "입니다." : "마켓의 호가 간격에 맞춰 가격을 입력하세요.");
         return;
       }
     }
     if (marketBuy) {
-      input.quoteBudget = parseTradingAmount(budget, market.quoteAssetScale);
+      input.quoteBudget = budgetAtoms;
       if (!input.quoteBudget) {
         setError("예산은 소수점 " + market.quoteAssetScale + "자리 이내의 양수여야 합니다.");
         return;
       }
     } else {
-      input.quantity = parseTradingAmount(quantity, market.baseAssetScale);
+      input.quantity = quantityAtoms;
       if (!input.quantity) {
-        setError("수량은 소수점 " + market.baseAssetScale + "자리 이내의 양수여야 합니다.");
+        setError(baseAssetScale === 0 ? "수량은 양의 정수여야 합니다." : "수량은 소수점 " + baseAssetScale + "자리 이내의 양수여야 합니다.");
         return;
       }
-      if (BigInt(input.quantity) % BigInt(market.quantityStep) !== 0n) {
+      if (BigInt(input.quantity) % BigInt(entryStep) !== 0n) {
         setError("마켓의 수량 간격에 맞춰 입력하세요.");
         return;
       }
+    }
+    if (amountError) {
+      setError(amountError);
+      return;
     }
     if (goodTillDate) {
       const expiresAt = new Date(expiry);
@@ -74,16 +107,22 @@ export function OrderEntry({ market, balances, disabled, commandStatus, onOrder 
     change();
   }
 
+  function movePrice(next?: bigint) {
+    if (next !== undefined) update(() => setPrice(unitText(next, quoteAssetScale).replaceAll(",", "")));
+  }
+
   return (
     <section className="trade-entry" aria-labelledby="trade-entry-heading">
       <h2 id="trade-entry-heading" className="trade-heading">주문 입력</h2>
+      {access}
       <div className="trade-balances" aria-label="자산 잔고">
         {[
           { asset: market.baseAssetId, scale: market.baseAssetScale },
           { asset: market.quoteAssetId, scale: market.quoteAssetScale },
         ].map(({ asset, scale }) => {
           const reading = balances.get(asset) ?? { status: "waiting" };
-          const format = (value: string) => asset === market.baseAssetId ? quantityText(value, scale) : priceText(value, scale);
+          const format = (value: string) => orderRules ? unitText(value, scale)
+            : asset === market.baseAssetId ? quantityText(value, scale) : priceText(value, scale);
           return (
             <div className="trade-balance" key={asset} role="group" aria-label={asset + " 잔고"}>
               <strong>{asset}</strong>
@@ -126,9 +165,22 @@ export function OrderEntry({ market, balances, disabled, commandStatus, onOrder 
               <div className="trade-field">
                 <label htmlFor="trade-price">주문 가격</label>
                 <div className="trade-number">
-                  <input id="trade-price" type="text" inputMode="decimal" value={price} onChange={(event) => update(() => setPrice(event.target.value))} />
+                  <input id="trade-price" type="text" inputMode="decimal" value={price}
+                    aria-describedby={preview ? "trade-price-guide" : undefined}
+                    onChange={(event) => update(() => setPrice(event.target.value))} />
                   <span aria-hidden="true">{market.quoteAssetId}</span>
                 </div>
+              </div>
+            )}
+            {preview && (
+              <div className="trade-steps">
+                <span id="trade-price-guide">
+                  {priceValue < preview.minimum ? "최저 가격 " + quote(preview.minimum) : "호가 간격 " + quote(preview.tick)}
+                </span>
+                <button type="button" aria-label="한 호가 내리기" disabled={preview.lower === undefined}
+                  onClick={() => movePrice(preview.lower)}>−</button>
+                <button type="button" aria-label="한 호가 올리기" disabled={preview.higher === undefined || (!priceAtoms && price.trim() !== "")}
+                  onClick={() => movePrice(preview.higher)}>+</button>
               </div>
             )}
             {marketBuy ? (
@@ -155,9 +207,37 @@ export function OrderEntry({ market, balances, disabled, commandStatus, onOrder 
               </label>
             )}
           </div>
+          {!allowed && <p className="trade-form-note">현재 허용되지 않는 주문 조건입니다.</p>}
+          {orderRules && allowed && (
+            <dl className="trade-policy">
+              {!marketBuy && <div><dt>수량 단위</dt><dd>{base(entryStep)}</dd></div>}
+              {amounts && (amounts.minimum <= amounts.maximum ? (
+                <>
+                  <div><dt>최소 수량</dt><dd>{base(amounts.minimum)}</dd></div>
+                  <div><dt>최대 수량</dt><dd>{base(amounts.maximum)}</dd></div>
+                </>
+              ) : <div><dt>주문 가능 수량</dt><dd>없음</dd></div>)}
+              <div>
+                <dt>주문 한도</dt>
+                <dd>{rules && !selected?.minimumAmount ? "무제한" :
+                  unitText(orderRules.minimumAmount, quoteAssetScale) + " ~ " + quote(orderRules.maximumAmount)}</dd>
+              </div>
+              {limit && (
+                <div className="trade-total" data-out-of-range={Boolean(amountError)}>
+                  <dt>주문 금액 <small>(수수료 제외)</small></dt>
+                  <dd>{amount === undefined ? "—" : quote(amount)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+          {!limit && rules?.marketOrderProtectionBps !== undefined &&
+            <p className="trade-form-note">최우선 호가 기준 보호 폭 {rules.marketOrderProtectionBps}bp</p>}
           {marketBuy && <p className="trade-form-note">예산은 수수료를 포함한 최대 사용 금액입니다.</p>}
+          {orderRules && !limit && !marketBuy && (
+            <p className="trade-form-note">매칭 시작 시 최우선 매수 호가와 주문 수량으로 금액을 확인합니다. 한도를 벗어나면 체결 없이 수량 전부를 반환합니다.</p>
+          )}
           {error && <p className="trade-form-error" role="alert">{error}</p>}
-          <button className={side === "BUY" ? "trade-submit trade-buy" : "trade-submit trade-sell"} type="submit">
+          <button disabled={!allowed} className={side === "BUY" ? "trade-submit trade-buy" : "trade-submit trade-sell"} type="submit">
             {side === "BUY" ? "매수 주문" : "매도 주문"}
           </button>
         </fieldset>

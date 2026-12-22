@@ -52,9 +52,9 @@ SUI 400 승인: 사용 가능   0 · 예약 1,000
 <details>
 <summary>핵심 코드와 변경 파일의 역할</summary>
 
-- [DevelopmentMarketRegistry.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketRegistry.kt): 개발 설정 값과 등록 목록. 기존 식별자·현물 정책 검증을 옮겨 재사용한다. Map을 외부로 내주지 않으며 `get(marketId)`는 해당 문맥만 반환한다.
-- [DevelopmentFundingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt): Settings가 등록 목록을 보관하고 Node가 기존 상태 객체 하나와 함께 어댑터에 전달한다. Driver·Archive·합의 설정은 바꾸지 않았다.
-- [DevelopmentFundingAdapter.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt): `hasRequest` 이후 신규 요청에만 마켓 조회를 추가했다. `state.admit()`와 응답 전송은 기존 경로다.
+- [MarketRegistry.kt](../app-market/src/main/kotlin/com/exchange/core/api/market/application/model/MarketRegistry.kt)는 마켓 ID로 개발 설정을 조회한다. [ConfiguredMarket.kt](../app-market/src/main/kotlin/com/exchange/core/api/market/application/model/ConfiguredMarket.kt)에서 식별자와 현물 수수료 정책을 검사하고, [MarketCatalog.kt](../domain-market/src/main/kotlin/com/exchange/core/market/MarketCatalog.kt)에서 거래쌍 중복과 자산별 소수 자릿수 충돌을 검사한다.
+- [DevelopmentFundingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt): Settings가 등록 목록을 보관하고 Node가 기존 상태 객체 하나와 함께 어댑터에 전달한다. Driver·Archive·합의 설정은 바꾸지 않았다.
+- [DevelopmentFundingAdapter.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt): `hasRequest` 이후 신규 요청에만 마켓 조회를 추가했다. `state.admit()`와 응답 전송은 기존 경로다.
 - [DevelopmentFundingSettingsTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingSettingsTest.kt): 등록 목록의 고정·중복·호환·검증 사례.
 - [DevelopmentMultiMarketOrderNodeTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMultiMarketOrderNodeTest.kt): 실제 단일 노드의 두 마켓 흐름과 거절·실패 사례. 포트 준비·관찰 대기는 test 안에만 있다.
 - 기존 `DevelopmentOrderNodeTest`, `DevelopmentOrderClientTest`, `AeronRecordedInputTest`: 비영점 정책·버전 2·한글 단일 마켓을 만드는 설정을 새 등록 타입으로 이행했다. 기존 기대값은 유지했다.

@@ -59,10 +59,12 @@ test("refreshes the catalog and keeps one socket with the selected market across
   await page.goto("/");
   await expect(page.getByText("마켓 목록을 준비하고 있습니다.")).toBeVisible();
   await expect(selector(page)).toHaveCount(0);
+  await expect(page).toHaveTitle("업이더");
 
   await catalog(request);
   await page.getByRole("button", { name: "다시 불러오기" }).click();
   await expect(selector(page).locator("option")).toHaveText(["BTC/USDT", "SUI/BTC", "SUI/KRW", "SUI/USDT", "ZETA/USDT"]);
+  await expect(page).toHaveTitle("BTC/USDT | 업이더");
   await expect(page.locator("#best-bid")).toHaveText("67,248.40");
 
   let finishOldRequest = () => {};
@@ -86,6 +88,7 @@ test("refreshes the catalog and keeps one socket with the selected market across
   expect(firstMarket).toMatchObject({ marketId: "BTC-USDT" });
   try {
     await selector(page).selectOption("SUI-BTC");
+    await expect(page).toHaveTitle("SUI/BTC | 업이더");
     await expect(page.locator("#best-bid")).toHaveText("0.0125");
     await expect(page.locator("#last-price")).toHaveText("0.0125");
     await expect(page.locator("#chart-readout")).toContainText("0.0125");

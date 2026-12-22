@@ -1,9 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.market.application.MarketConfigurationRelease
-import com.exchange.core.api.market.application.MarketConfigurationStage
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.market.application.model.MarketConfigurationRelease
+import com.exchange.core.api.market.application.model.MarketConfigurationStage
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.FundsOrderDeliveryLimits
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.market.AeronMarketConfigurationActivation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
@@ -11,16 +16,16 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.MatchingIntakeLimits
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketAssignment
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingRoleDeclaration
-import com.exchange.core.trading.TradingRoleTopology
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -127,7 +132,7 @@ class SplitMultiMatchingSettingsTest {
 
     @Test
     fun `마켓 적용 검증이 중단되면 같은 등록 버전은 준비 중으로 돌아가지 않는다`() {
-        val settings = splitTradingSettings(settingsEnvironment())
+        val settings = SplitClusterSettings(settingsEnvironment()).node()
         val document =
             listOf("BTC", "SUI").joinToString(prefix = "[", postfix = "]") { asset ->
                 """{"marketId":"$asset-USDT","baseAssetId":"$asset","quoteAssetId":"USDT","baseQuantityScale":0,"feePolicy":""" +
@@ -153,18 +158,20 @@ class SplitMultiMatchingSettingsTest {
     @Test
     fun `실제 환경 파서는 전체 배치를 보존하고 자기 담당을 명시적으로 고른다`() {
         val manifest = manifest()
-        val fundsConfiguration = splitTradingConfiguration(manifest, environment())
-        val matchingConfiguration = splitTradingConfiguration(manifest, environment(TradingServiceRole.MATCHING))
+        val fundsConfiguration = SplitClusterSettings(environment()).configuration(manifest)
+        val matchingConfiguration = SplitClusterSettings(environment(TradingServiceRole.MATCHING)).configuration(manifest)
         assertEquals(btc, fundsConfiguration.matchingLineage)
         assertEquals(sui, matchingConfiguration.matchingLineage)
         assertEquals(fundsConfiguration.topologySha256, matchingConfiguration.topologySha256)
         assertEquals(fundsConfiguration.resultTopologySha256, matchingConfiguration.resultTopologySha256)
         assertEquals(listOf(1), matchingConfiguration.matchingConfiguration.markets.map { it.ordinal })
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, environment(TradingServiceRole.MATCHING) - "SPLIT_SELF_MATCHING_LINEAGE_HIGH")
+            SplitClusterSettings(environment(TradingServiceRole.MATCHING) - "SPLIT_SELF_MATCHING_LINEAGE_HIGH").configuration(manifest)
         }
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, environment(TradingServiceRole.MATCHING) + ("SPLIT_SELF_MATCHING_LINEAGE_LOW" to "999"))
+            SplitClusterSettings(
+                environment(TradingServiceRole.MATCHING) + ("SPLIT_SELF_MATCHING_LINEAGE_LOW" to "999"),
+            ).configuration(manifest)
         }
     }
 
@@ -179,8 +186,8 @@ class SplitMultiMatchingSettingsTest {
         val explicit =
             environment().filterKeys { !it.startsWith("SPLIT_MATCHING_1_") } +
                 mapOf("SPLIT_MATCHING_OWNER_COUNT" to "1", "SPLIT_MATCHING_0_MARKETS" to "SUI-USDT,BTC-USDT")
-        val original = splitTradingConfiguration(manifest(), legacy)
-        val configured = splitTradingConfiguration(manifest(), explicit)
+        val original = SplitClusterSettings(legacy).configuration(manifest())
+        val configured = SplitClusterSettings(explicit).configuration(manifest())
         assertEquals(listOf(btcId, suiId), configured.matchingConfiguration.markets.map { it.market.marketId })
         assertEquals(original.topologySha256, configured.topologySha256)
         assertEquals(original.resultTopologySha256, configured.resultTopologySha256)
@@ -209,7 +216,9 @@ class SplitMultiMatchingSettingsTest {
                         (it to "1")
                 }
         for (environment in invalid) {
-            assertFailsWith<IllegalArgumentException>(environment.toString()) { splitTradingConfiguration(manifest(), environment) }
+            assertFailsWith<IllegalArgumentException>(
+                environment.toString(),
+            ) { SplitClusterSettings(environment).configuration(manifest()) }
         }
     }
 
@@ -252,12 +261,12 @@ class SplitMultiMatchingSettingsTest {
     @Test
     fun `환경 settings 진입점은 두 실제 목적지를 Node 설정으로 전달하고 기록을 만들지 않는다`() {
         val base = settingsEnvironment()
-        val fundsSettings = splitTradingSettings(base)
+        val fundsSettings = SplitClusterSettings(base).node()
         val matchingSettings =
-            splitTradingSettings(
+            SplitClusterSettings(
                 base + environment(TradingServiceRole.MATCHING) +
                     mapOf("FUNDING_BASE_PORT" to "21700", "FUNDING_MEMBERS" to members(21700)),
-            )
+            ).node()
         assertEquals(listOf(btc, sui), fundsSettings.matchingTargets.map { it.lineage })
         assertEquals(listOf(199, 200), fundsSettings.matchingTargets.map { it.clusterId })
         assertEquals("0=127.0.0.1:21700", matchingSettings.matchingIngressEndpoints)
@@ -277,16 +286,16 @@ class SplitMultiMatchingSettingsTest {
                 base + ("SPLIT_MATCHING_1_INGRESS" to "0=127.0.0.1:19709"),
                 base + ("SPLIT_MATCHING_0_INGRESS" to "0=127.0.0.1:19700"),
             )
-        for (environment in invalid) assertFailsWith<IllegalArgumentException> { splitTradingSettings(environment) }
+        for (environment in invalid) assertFailsWith<IllegalArgumentException> { SplitClusterSettings(environment).node() }
         assertFalse(Files.exists(directory.resolve("run")))
     }
 
     @Test
     fun `같은 그룹의 다른 멤버와 응답 포트가 겹쳐도 기록 생성 전에 거절한다`() {
-        val normal = splitTradingSettings(withMembers(listOf(19700, 19720, 19740)))
+        val normal = SplitClusterSettings(withMembers(listOf(19700, 19720, 19740))).node()
         assertEquals("127.0.0.1:19709", normal.endpoint(false, sui).egressEndpoint)
         for (peerPort in listOf(19709, 19710, 19695)) {
-            assertFailsWith<IllegalArgumentException> { splitTradingSettings(withMembers(listOf(19700, peerPort, 19740))) }
+            assertFailsWith<IllegalArgumentException> { SplitClusterSettings(withMembers(listOf(19700, peerPort, 19740))).node() }
         }
         assertFalse(Files.exists(directory.resolve("run")))
     }
@@ -294,10 +303,10 @@ class SplitMultiMatchingSettingsTest {
     @Test
     fun `자기 멤버 ingress는 실제 노드의 기본 포트와 같아야 한다`() {
         for (selfPort in listOf(19701, 19709)) {
-            assertFailsWith<IllegalArgumentException> { splitTradingSettings(withMembers(listOf(selfPort, 19720, 19740))) }
+            assertFailsWith<IllegalArgumentException> { SplitClusterSettings(withMembers(listOf(selfPort, 19720, 19740))).node() }
         }
         // 광고 주소의 기존 별칭은 허용하되 실제 바인딩 포트의 불일치는 허용하지 않는다.
-        splitTradingSettings(withMembers(listOf(19700, 19720, 19740), "localhost"))
+        SplitClusterSettings(withMembers(listOf(19700, 19720, 19740), "localhost")).node()
         assertFalse(Files.exists(directory.resolve("run")))
     }
 

@@ -1,10 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
+import java.util.zip.CheckedOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /** 시작과 기다림을 분리하되, 프로세스·출력 이름은 테스트 조정 스레드 하나가 소유한다. */
 internal class VerificationCommands(
@@ -31,6 +39,36 @@ internal class VerificationCommands(
         processes.add(command) // 기동 실패도 고유 출력 경로와 정리 대상에 남긴다.
         command.start(directory, environment)
         return command
+    }
+
+    fun archiveOutputs() {
+        check(processes.none { it.isAlive })
+        val files =
+            processes.flatMap { listOf(it.stdoutPath, it.stderrPath) }.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+        if (files.isEmpty()) return
+        val archive = reportDirectory.resolve("commands.zip")
+        ZipOutputStream(Files.newOutputStream(archive, CREATE_NEW).buffered()).use { zip ->
+            for (file in files) {
+                zip.putNextEntry(ZipEntry(file.fileName.toString()))
+                Files.copy(file, zip)
+                zip.closeEntry()
+            }
+        }
+        ZipFile(archive.toFile()).use { zip ->
+            for (file in files) {
+                val entry = checkNotNull(zip.getEntry(file.fileName.toString()))
+                val crc = CRC32()
+                val size = zip.getInputStream(entry).use { it.transferTo(CheckedOutputStream(OutputStream.nullOutputStream(), crc)) }
+                check(size == Files.size(file) && crc.value == entry.crc) { "명령 출력 압축 검증 실패: $file" }
+            }
+        }
+        files.forEach(Files::delete)
+    }
+
+    fun verifyNoRecordVolumes(runId: String) {
+        val checkVolumes = start(listOf("docker", "volume", "ls", "-q", "--filter", "label=com.docker.compose.project=$runId")).await(5_000)
+        check(checkVolumes.succeeded) { checkVolumes.failure() }
+        check(checkVolumes.stdout.isBlank()) { "기록 볼륨이 남았습니다: ${checkVolumes.stdout}" }
     }
 
     fun closeRunning(): List<FundingVerificationIssue> = processes.flatMap { it.stop() }
@@ -61,8 +99,7 @@ internal class RunningVerificationCommand(
             if (outputLimitBytes == null) {
                 builder.redirectOutput(stdoutPath.toFile()).redirectError(stderrPath.toFile())
             }
-            // 기본 마켓 검증에 호출자의 무관한 마켓 설정을 물려주지 않는다.
-            DEVELOPMENT_MARKET_ENVIRONMENT_KEYS.forEach { builder.environment().remove(it) }
+            MarketSettingsLoader.environmentKeys.forEach { builder.environment().remove(it) }
             builder.environment().putAll(environment)
             val running = builder.start()
             process = running

@@ -3,14 +3,44 @@ package com.exchange.core.api.trading.infrastructure.aeron
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class VerificationCommandsTest {
     @TempDir lateinit var directory: Path
+
+    @Test
+    fun `명령 출력은 원래 이름으로 압축하고 다른 보고서는 남긴다`() {
+        val commands = VerificationCommands(directory, directory, emptyMap())
+        val result = commands.start(listOf("sh", "-c", "printf out; printf err >&2"))
+        assertTrue(result.await(5_000).succeeded)
+        val report = Files.writeString(directory.resolve("result.json"), "{}")
+        commands.archiveOutputs()
+        ZipFile(directory.resolve("commands.zip").toFile()).use { zip ->
+            for ((file, expected) in listOf(result.stdoutPath to "out", result.stderrPath to "err")) {
+                val entry = zip.getEntry(file.fileName.toString())
+                assertEquals(expected, zip.getInputStream(entry).bufferedReader().use { it.readText() })
+                assertFalse(Files.exists(file))
+            }
+        }
+        assertEquals("{}", Files.readString(report))
+    }
+
+    @Test
+    fun `압축에 실패해도 기존 기록과 원본 출력을 지우지 않는다`() {
+        val commands = VerificationCommands(directory, directory, emptyMap())
+        val result = commands.start(listOf("sh", "-c", "printf original"))
+        assertTrue(result.await(5_000).succeeded)
+        val archive = Files.writeString(directory.resolve("commands.zip"), "existing")
+        assertFailsWith<java.nio.file.FileAlreadyExistsException> { commands.archiveOutputs() }
+        assertEquals("existing", Files.readString(archive))
+        assertEquals("original", Files.readString(result.stdoutPath))
+    }
 
     @Test
     fun `두 프로세스를 먼저 시작해도 각 출력이 다른 파일에 보존된다`() {

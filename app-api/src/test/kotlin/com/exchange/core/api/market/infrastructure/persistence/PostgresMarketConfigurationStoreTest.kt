@@ -1,10 +1,10 @@
 package com.exchange.core.api.market.infrastructure.persistence
 
-import com.exchange.core.api.market.application.MarketConfigurationError
-import com.exchange.core.api.market.application.MarketConfigurationException
-import com.exchange.core.api.market.application.MarketConfigurationRegistration
+import com.exchange.core.api.market.application.model.MarketConfigurationError
+import com.exchange.core.api.market.application.model.MarketConfigurationException
+import com.exchange.core.api.market.application.model.MarketConfigurationRegistration
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.MarketConfigurationDatabase
-import com.exchange.core.api.trading.infrastructure.aeron.readDevelopmentMarkets
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.BeforeAll
@@ -62,7 +62,7 @@ class PostgresMarketConfigurationStoreTest {
 
         val registration = store.register(version, document.toByteArray())
         val release = store.find(version)!!
-        val market = readDevelopmentMarkets(database.environment(version, document)).single().market
+        val market = MarketSettingsLoader.load(database.environment(version, document)).single().market
 
         assertEquals(document, release.document)
         assertEquals(sha256(document), registration.sha256)
@@ -74,6 +74,42 @@ class PostgresMarketConfigurationStoreTest {
         assertEquals(MarketConfigurationError.CONTENT_CONFLICT, error.code)
         assertEquals(release, store.find(version))
         assertEquals(1, rowCount(version))
+    }
+
+    @Test
+    fun `조회 목록에서 달라지는 ID는 새로 등록하지 않고 기존 버전의 원문은 보존한다`() {
+        val store = store()
+        for (id in listOf("BTC,USDT", " BTC-USDT", "BTC-USDT ", "BTC\\tUSDT")) {
+            val version = versions.incrementAndGet()
+            val document = DOCUMENT.replace("BTC-USDT", id)
+            val error = assertFailsWith<MarketConfigurationException> { store.register(version, document.toByteArray()) }
+            assertEquals(MarketConfigurationError.INVALID_INPUT, error.code)
+            assertEquals("document", error.stage)
+            assertEquals(0, rowCount(version))
+        }
+        val legacy = DOCUMENT.replace("BTC-USDT", "BTC,USDT")
+        val version = versions.incrementAndGet()
+        database.connection().use { insert(it, version, legacy) }
+        val release = checkNotNull(store.find(version))
+        assertEquals(legacy, release.document)
+        assertEquals(sha256(legacy), release.sha256)
+        assertEquals(release.sha256, store.register(version, " $legacy".toByteArray()).sha256)
+        val changed = legacy.replace("BTC,USDT", "BTC,USDC")
+        val conflict = assertFailsWith<MarketConfigurationException> { store.register(version, changed.toByteArray()) }
+        assertEquals(MarketConfigurationError.CONTENT_CONFLICT, conflict.code)
+        assertEquals(1, rowCount(version))
+    }
+
+    @Test
+    fun `공개 마켓에서 사용할 수 없는 자산 ID는 신규 등록에서 막는다`() {
+        val store = store()
+        val version = versions.incrementAndGet()
+        for (asset in listOf("BTC", "USDT")) {
+            val invalid = DOCUMENT.replace("\"$asset\"", "\"$asset\\t\"")
+            val error = assertFailsWith<MarketConfigurationException> { store.register(version, invalid.toByteArray()) }
+            assertEquals(MarketConfigurationError.INVALID_INPUT, error.code)
+            assertEquals(0, rowCount(version))
+        }
     }
 
     @Test
@@ -117,7 +153,7 @@ class PostgresMarketConfigurationStoreTest {
         assertEquals(first, repeated)
         assertEquals(DOCUMENT, created.document)
         assertEquals(created, store.find(7))
-        val loaded = readDevelopmentMarkets(database.environment(7, DOCUMENT) + ("FUNDING_MARKET_CONFIG_SHA256" to first.sha256))
+        val loaded = MarketSettingsLoader.load(database.environment(7, DOCUMENT) + ("FUNDING_MARKET_CONFIG_SHA256" to first.sha256))
         assertEquals(first.configVersion, loaded.configurationVersion)
         assertEquals(first.sha256, loaded.contentSha256)
         database.connection().use { connection ->
@@ -151,7 +187,7 @@ class PostgresMarketConfigurationStoreTest {
         assertEquals(sha256(MULTI_MARKET_DOCUMENT), first.sha256)
         assertEquals(1, rowCount(version))
         val loaded =
-            readDevelopmentMarkets(
+            MarketSettingsLoader.load(
                 database.environment(version, MULTI_MARKET_DOCUMENT) + ("FUNDING_MARKET_CONFIG_SHA256" to first.sha256),
             )
         assertEquals(listOf("BTC-USDT", "SUI-USDT"), loaded.all().map { it.market.marketId.value })

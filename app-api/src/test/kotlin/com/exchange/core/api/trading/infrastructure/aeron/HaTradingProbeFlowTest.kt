@@ -1,6 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
 import com.exchange.core.order.Side
 import org.agrona.concurrent.NanoClock
 import org.junit.jupiter.api.Test

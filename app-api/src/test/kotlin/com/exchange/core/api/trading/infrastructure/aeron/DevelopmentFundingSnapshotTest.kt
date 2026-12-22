@@ -1,13 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.snapshot.TradingStateSnapshotPersistence
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
 import com.exchange.core.api.trading.infrastructure.history.RocksDbTradingHistoryStore
 import com.exchange.core.api.trading.infrastructure.history.TradingHistoryFixture
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import io.aeron.ExclusivePublication
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
@@ -42,6 +46,7 @@ class DevelopmentFundingSnapshotTest {
             val service =
                 DevelopmentFundingAdapter(
                     fixture.state,
+                    markets = MarketFixtures.btcOnly,
                     snapshots = TradingStateSnapshotPersistence(history, "a".repeat(64)),
                     onFatal = failures::add,
                 )

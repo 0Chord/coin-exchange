@@ -29,10 +29,10 @@
 
 | 파일 | 종류 | 이번 책임 |
 | --- | --- | --- |
-| [계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCalculator.kt#L43) | 제품 실행 코드 | SELL 허용, 방향에 맞는 자산 확인. 기존 예약·잔고·원장 조합은 재사용 |
-| [후보](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCandidate.kt#L29) | 제품 실행 코드 | 방향별 자산·계정, SELL 수량과 수수료 예약 불변식 |
-| [계산기 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L80) | 순수 도메인 테스트 | 신규 10개 테스트 정의, 기존 0 수량·MARKET/IOC 정의 2개 확장. BUY 검증 유지 |
-| [후보 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L82) | 순수 도메인 테스트 | 신규 7개 정의. 도메인 생성 규칙은 통과하지만 후보 조합은 잘못된 반례 |
+| [계산기](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L32) | 제품 실행 코드 | SELL 허용, 방향에 맞는 자산 확인. 기존 예약·잔고·원장 조합은 재사용 |
+| [후보](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCandidate.kt) | 제품 실행 코드 | 방향별 자산·계정, SELL 수량과 수수료 예약 불변식 |
+| [계산기 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L84) | 순수 도메인 테스트 | 신규 10개 테스트 정의, 기존 0 수량·MARKET/IOC 정의 2개 확장. BUY 검증 유지 |
+| [후보 테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L89) | 순수 도메인 테스트 | 신규 7개 정의. 도메인 생성 규칙은 통과하지만 후보 조합은 잘못된 반례 |
 | 이 문서 | 구현·학습 기록 | 전체 흐름, 실제 테스트 의도, 실행·리뷰 근거 |
 
 모듈·의존·Bean·SQL·마이그레이션·HTTP 변경은 없다. 기존 모듈을 재사용하므로 테스트를 위해 외부 도구나 저장소 대역을 추가하지 않았다.
@@ -47,18 +47,18 @@
 
 | 코드 근거 | 준비(Given) | 실행(When) | 실제 확인(Then) |
 | --- | --- | --- | --- |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L80) | BTC 3/0, SELL 2 | 후보 계산 | 새 1/2·예약 2·BTC 원장 정확한 두 항목, 주문·정책·기록 ID/시각. 원본 3/0 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L97) | BTC 1/0, SELL 2 | 후보 계산 | 부족 자산 BTC, 현재/필요/부족 1/2/1의 정확한 거절과 원본 보존 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L112) | BTC 3/0, SELL 2, VIP·버전 7, maker/taker 1000/2000 또는 2000/1000 ppm | 각 정책으로 계산 | 새 1/2, 예약 2, 수수료 예약·나머지 0, 정책 전체 동일, 원본 유지 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L141) | BTC 2/0 또는 3/0.5, SELL 2 | 각 초기 잔고로 계산 | 각각 새 0/2, 1/2.5. 주문별 예약은 이번 2개만, 원본 유지 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L156) | 유효한 SELL에 USDT 또는 타 사용자 BTC | 각 잔고로 계산 | IllegalArgumentException, 해당 원본 잔고 유지 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L167) | SELL, 다른 마켓/비현물 정책/잘못된 기록·자산 ID를 각각 준비 | 각 잘못된 문맥으로 계산 | IllegalArgumentException, 원본 BTC 3/0 유지. 길이 65·NUL·잘못된 high/low surrogate 및 기록 ID 빈값/공백, 자산 ID 콜론 포함 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L192) | SELL의 market/order/user ID를 길이 65·NUL·high/low surrogate로 각각 설정, 사용자 콜론도 별도 | 각 입력으로 계산 | INVALID_ORDER_IDENTIFIER, 전달 잔고 유지 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L220) | 가격 1·수량 1 / 가격 MAX·수량 2 BTC / 가격 MAX·수량 MAX, 각 충분한 BTC | 각 입력으로 계산 | 최신 코드는 단위 위반 또는 quote 대금 초과를 정상 거절하고 원본을 유지. 호환되는 최소 수량 설정에서 대금 범위 안의 MAX 수량 정상 대조도 확인 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L254) | BTC 내부 1/MAX, 다음은 MAX/1, 수량 1 | 첫 계산에서 오류 확인 후 별개 잔고로 정상 계산 | 첫 번째 hold 합산만 ArithmeticException·원본 유지. 두 번째 MAX−1/2 후보와 원본 유지 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L275) | 동일 SELL·원본 잔고·명시 ID/시각 | 두 번 계산 후 다른 기록 ID·60초 뒤 시각으로 세 번째 계산 | 첫 두 후보 전체 값, 세 번째 ID/시각 변경과 같은 사건 ID·예약·분개·새 잔고. 이전 후보와 입력 유지 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L391) | BUY와 SELL 각각 수량 0 | 각 입력으로 계산 | INVALID_QUANTITY, 입력 수량 0 유지. 값 타입이 막는 음수/0 가격 검증으로 확대하지 않음 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L401) | BUY/SELL 각각 MARKET 또는 IOC, 총 네 조합 | 각 입력으로 계산 | 모두 UNSUPPORTED_ORDER_CONDITION. SELL LIMIT+GTC는 정상 테스트에서 허용 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L84) | BTC 3/0, SELL 2 | 후보 계산 | 새 1/2·예약 2·BTC 원장 정확한 두 항목, 주문·정책·기록 ID/시각. 원본 3/0 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L101) | BTC 1/0, SELL 2 | 후보 계산 | 부족 자산 BTC, 현재/필요/부족 1/2/1의 정확한 거절과 원본 보존 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L116) | BTC 3/0, SELL 2, VIP·버전 7, maker/taker 1000/2000 또는 2000/1000 ppm | 각 정책으로 계산 | 새 1/2, 예약 2, 수수료 예약·나머지 0, 정책 전체 동일, 원본 유지 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L145) | BTC 2/0 또는 3/0.5, SELL 2 | 각 초기 잔고로 계산 | 각각 새 0/2, 1/2.5. 주문별 예약은 이번 2개만, 원본 유지 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L160) | 유효한 SELL에 USDT 또는 타 사용자 BTC | 각 잔고로 계산 | IllegalArgumentException, 해당 원본 잔고 유지 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L171) | SELL, 다른 마켓/비현물 정책/잘못된 기록·자산 ID를 각각 준비 | 각 잘못된 문맥으로 계산 | IllegalArgumentException, 원본 BTC 3/0 유지. 길이 65·NUL·잘못된 high/low surrogate 및 기록 ID 빈값/공백, 자산 ID 콜론 포함 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L196) | SELL의 market/order/user ID를 길이 65·NUL·high/low surrogate로 각각 설정, 사용자 콜론도 별도 | 각 입력으로 계산 | INVALID_ORDER_IDENTIFIER, 전달 잔고 유지 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L224) | 가격 1·수량 1 / 가격 MAX·수량 2 BTC / 가격 MAX·수량 MAX, 각 충분한 BTC | 각 입력으로 계산 | 최신 코드는 단위 위반 또는 quote 대금 초과를 정상 거절하고 원본을 유지. 호환되는 최소 수량 설정에서 대금 범위 안의 MAX 수량 정상 대조도 확인 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L261) | BTC 내부 1/MAX, 다음은 MAX/1, 수량 1 | 첫 계산에서 오류 확인 후 별개 잔고로 정상 계산 | 첫 번째 hold 합산만 ArithmeticException·원본 유지. 두 번째 MAX−1/2 후보와 원본 유지 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L284) | 동일 SELL·원본 잔고·명시 ID/시각 | 두 번 계산 후 다른 기록 ID·60초 뒤 시각으로 세 번째 계산 | 첫 두 후보 전체 값, 세 번째 ID/시각 변경과 같은 사건 ID·예약·분개·새 잔고. 이전 후보와 입력 유지 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L400) | BUY와 SELL 각각 수량 0 | 각 입력으로 계산 | INVALID_QUANTITY, 입력 수량 0 유지. 값 타입이 막는 음수/0 가격 검증으로 확대하지 않음 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCalculatorTest.kt#L410) | BUY/SELL 각각 MARKET 또는 IOC, 총 네 조합 | 각 입력으로 계산 | 모두 UNSUPPORTED_ORDER_CONDITION. SELL LIMIT+GTC는 정상 테스트에서 허용 |
 
 SELL 예약액은 여전히 base 수량이고 수수료 선예약은 0이다. 다만 #128 리뷰 수정부터는 가격·수량 단위 및 전체 quote 대금 범위도 예약 전에 검사한다. 예전의 ‘quote 표현과 무관하게 예약’ 기대는 승인된 부분 체결 안전성 규칙에 맞춰 거절로 바뀌었다. hold 합산 overflow 검사는 최소 수량을 허용하는 호환 설정을 명시해 기존 경계를 계속 실행한다.
 
@@ -68,13 +68,13 @@ SELL 예약액은 여전히 base 수량이고 수수료 선예약은 0이다. �
 
 | 코드 근거 | 준비(Given) | 실행(When) | 실제 확인(Then) |
 | --- | --- | --- | --- |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L82) | 같은 SELL을 설명하는 정상 주문·마켓·정책·잔고·예약·기록 | 후보 직접 생성 | 모든 입력 필드 보존. 항상 예외를 내는 후보 구현은 통과하지 못함 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L96) | 이전/새 잔고·예약·원장 자산을 모두 USDT로 일관되게 변경 | SELL 후보 생성 | IllegalArgumentException. 자산끼리 같아도 팔 자산 BTC와 다르면 거절 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L113) | 예약·새 잔고 이동·균형 원장을 모두 1.5 BTC로 변경하되 주문은 2 | 후보 생성 | IllegalArgumentException. SELL 예약 수량 대응을 검증 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L124) | 예약 총액 2 BTC는 유지하고 그중 1단위를 수수료 예약으로 표기 | 후보 생성 | IllegalArgumentException. 총액·균형만 맞는 수수료 선예약을 막음 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L131) | 예약의 마켓/주문/사용자/방향/가격/최초 수량/남은 수량·금액/정책/수수료/나머지, RELEASED·SETTLED를 각각 변경; MARKET·IOC 주문도 별도 | 각 조합으로 후보 생성 | 각 IllegalArgumentException. 13개 예약 반례와 두 미지원 주문을 대조 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L158) | 이전 잔고의 사용자·자산, 새 잔고의 사용자·자산·available·hold 또는 마켓을 각각 변경 | 각 조합으로 후보 생성 | 각 IllegalArgumentException. 합계만 보지 않고 각 칸·소유·마켓 대조 |
-| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L177) | 균형 원장의 사용자/quote 자산+계정/계정만/반대 분개/다른 금액/순서/중복 항목 또는 SETTLEMENT 타입 | 각 원장으로 후보 생성 | 각 IllegalArgumentException. 원장 균형만으로 허용하지 않음 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L89) | 같은 SELL을 설명하는 정상 주문·마켓·정책·잔고·예약·기록 | 후보 직접 생성 | 모든 입력 필드 보존. 항상 예외를 내는 후보 구현은 통과하지 못함 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L122) | 이전/새 잔고·예약·원장 자산을 모두 USDT로 일관되게 변경 | SELL 후보 생성 | IllegalArgumentException. 자산끼리 같아도 팔 자산 BTC와 다르면 거절 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L139) | 예약·새 잔고 이동·균형 원장을 모두 1.5 BTC로 변경하되 주문은 2 | 후보 생성 | IllegalArgumentException. SELL 예약 수량 대응을 검증 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L150) | 예약 총액 2 BTC는 유지하고 그중 1단위를 수수료 예약으로 표기 | 후보 생성 | IllegalArgumentException. 총액·균형만 맞는 수수료 선예약을 막음 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L157) | 예약의 마켓/주문/사용자/방향/가격/최초 수량/남은 수량·금액/정책/수수료/나머지, RELEASED·SETTLED를 각각 변경; MARKET·IOC 주문도 별도 | 각 조합으로 후보 생성 | 각 IllegalArgumentException. 13개 예약 반례와 두 미지원 주문을 대조 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L196) | 이전 잔고의 사용자·자산, 새 잔고의 사용자·자산·available·hold 또는 마켓을 각각 변경 | 각 조합으로 후보 생성 | 각 IllegalArgumentException. 합계만 보지 않고 각 칸·소유·마켓 대조 |
+| [테스트](../domain-trading/src/test/kotlin/com/exchange/core/trading/OrderAdmissionCandidateTest.kt#L215) | 균형 원장의 사용자/quote 자산+계정/계정만/반대 분개/다른 금액/순서/중복 항목 또는 SETTLEMENT 타입 | 각 원장으로 후보 생성 | 각 IllegalArgumentException. 원장 균형만으로 허용하지 않음 |
 
 이 19개 행은 새 테스트 정의 17개와 기존 정의 수정 2개를 전부 설명한다. 나머지 기존 BUY 정의 24개는 변경하지 않았고 trading 전체 실행에 포함한다. 검증 helper는 주문·정책·이전/새 잔고·예약 전체, ID·시각·사건 ID, 원장 두 항목과 BigInteger 총액 보존을 확인한다. 기대 자산은 테스트에서 명시하며 실제 후보의 자산에서 정답을 얻지 않는다.
 
@@ -84,7 +84,7 @@ SELL 예약액은 여전히 base 수량이고 수수료 선예약은 0이다. �
 
 ### 어느 잔고를 받을까
 
-[원본](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCalculator.kt#L50) · 50–61행 · SHA-256 `78ccedbbae68f164addc0694e48dc1cd37a5a3fc7579129117bb512e64cd4da3`
+[원본](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCalculator.kt#L32) · 50–61행 · SHA-256 `78ccedbbae68f164addc0694e48dc1cd37a5a3fc7579129117bb512e64cd4da3`
 
 ```kotlin
         require(order.marketId == market.marketId) { "주문과 마켓 정의가 다릅니다" }
@@ -103,7 +103,7 @@ SELL 예약액은 여전히 base 수량이고 수수료 선예약은 0이다. �
 
 ### SELL 후보가 보장할 것
 
-[원본](../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionCandidate.kt#L35) · 35–64행 · SHA-256 `6721225a28922c7f9ec3693e0e46af1f972728382c268ac3838cac3bd845b515`
+[원본](../domain-trading/src/main/kotlin/com/exchange/core/trading/admission/OrderAdmissionCandidate.kt) · 35–64행 · SHA-256 `6721225a28922c7f9ec3693e0e46af1f972728382c268ac3838cac3bd845b515`
 
 ```kotlin
         require(order.marketId == market.marketId && reservation.marketId == order.marketId)

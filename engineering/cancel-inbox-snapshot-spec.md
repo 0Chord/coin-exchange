@@ -129,12 +129,12 @@ flowchart TD
 
 | 현재 사실 | 이번 변경·유지 책임 |
 | --- | --- |
-| [TradingRequestInbox](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRequestInbox.kt)는 취소 목록·세대·retiredThrough·processedThrough를 메모리 snapshot에 보존 | 기존 의미와 복원 검증을 재사용. 같은 메모리 테스트만 추가하고 새 저장 근거라고 세지 않음 |
-| [BoundedTradingValues](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedTradingValues.kt)의 공통 복사가 취소 목록을 거절 | TradingRecoveryState·BoundedFundingRecoveryState 양쪽에서 주문/취소 목록을 각각 불변 복사. 거절만 없애고 cancelEntries를 빈 목록으로 대입하는 조용한 누락 금지 |
-| [BoundedTradingStateCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/BoundedTradingStateCodec.kt)는 v2만 읽고 쓰며 주문 entries만 저장 | v2/v3 이행과 취소 항목 직렬화의 주 변경점 |
-| [FundsRoleSnapshotCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/FundsRoleSnapshotCodec.kt)는 bounded 금융 blob을 포함하고 빈 자금 소유자로 관계를 검증 | 내부 blob 재사용. outer 형식·정산/전달 검증을 넓히거나 제거하지 않음 |
-| [BoundedFundingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt)·TradingState는 금융 후보를 검증한 뒤 게시 | 계정·잔고·예약·총량·신규 승인 관계 검증 유지. 취소 응답을 실제 취소 의무로 추론하는 검사를 새로 발명하지 않음 |
-| [SplitTradingClusterAdapter](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt)의 onStart/onTakeSnapshot이 기존 자금 codec을 사용 | 현재 callback 경로로 새 자료가 통과하는지 검증. 취소 ingress·새 source 조회 API를 추가하지 않음 |
+| [TradingRequestInbox](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingRequestInbox.kt)는 취소 목록·세대·retiredThrough·processedThrough를 메모리 snapshot에 보존 | 기존 의미와 복원 검증을 재사용. 같은 메모리 테스트만 추가하고 새 저장 근거라고 세지 않음 |
+| [TradingInboxSnapshot](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/inbox/TradingInboxSnapshot.kt)의 공통 복사가 취소 목록을 거절 | TradingRecoveryState·BoundedFundingRecoveryState 양쪽에서 주문/취소 목록을 각각 불변 복사. 거절만 없애고 cancelEntries를 빈 목록으로 대입하는 조용한 누락 금지 |
+| [BoundedTradingStateCodec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/BoundedTradingStateCodec.kt)는 v2만 읽고 쓰며 주문 entries만 저장 | v2/v3 이행과 취소 항목 직렬화의 주 변경점 |
+| [FundsRoleSnapshotCodec](../app-trading-history/src/main/kotlin/com/exchange/core/api/trading/infrastructure/history/snapshot/funds/FundsRoleSnapshotCodec.kt)는 bounded 금융 blob을 포함하고 빈 자금 소유자로 관계를 검증 | 내부 blob 재사용. outer 형식·정산/전달 검증을 넓히거나 제거하지 않음 |
+| [BoundedFundingState](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)·TradingState는 금융 후보를 검증한 뒤 게시 | 계정·잔고·예약·총량·신규 승인 관계 검증 유지. 취소 응답을 실제 취소 의무로 추론하는 검사를 새로 발명하지 않음 |
+| [SplitTradingClusterAdapter](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cluster/SplitTradingClusterAdapter.kt)의 onStart/onTakeSnapshot이 기존 자금 codec을 사용 | 현재 callback 경로로 새 자료가 통과하는지 검증. 취소 ingress·새 source 조회 API를 추가하지 않음 |
 
 제품 변경의 중심은 위 복구 값과 bounded codec 두 곳이다. 자금 wrapper·서비스 callback은 현재 분석상 바이트 경로를 재사용할 수 있다. 새 복구 프레임워크·공통 범용 codec 리팩터링·매칭 결과의 취소 이벤트 지원은 이번 PR에 묶지 않는다.
 
@@ -146,7 +146,7 @@ flowchart TD
 - 기록 순서는 기존 snapshot의 정렬 계약을 따른다. 읽은 항목을 정렬·중복 제거해 정상화하지 않는다. 종류별 순번의 비정렬·중복과 주문/취소 간 같은 순번은 기존 후보 복원 검증으로 거절한다. 기존 reader/restore가 허용하는 채널 목록 순서에 새 거절 정책을 추가하지 않는다.
 - 주문·취소 건수는 **전 채널을 합쳐** 같은 inbox 예산을 사용한다. 선언 건수·문자열/배열 길이를 할당 전에 제한하고, 종류별로 한도를 각각 적용해 두 배로 허용하지 않는다. 기존 requestWindow·maxIdentifierBytes·maxInboxEntries·maxInboxBytes를 유지한다.
 - 논리 canonicalBytes와 실제 파일 길이는 다른 값이다. 복원 시 기존 inbox의 charge 계산으로 합산 한도를 검증한다. 기존 128MiB 입력 상한과 자금 wrapper의 구성별 상한 안에서 v3의 채널별 건수 필드·최대 취소 행이 들어가는지도 대조한다. 초과를 감추려고 고정 상한을 무작정 올리지 않는다.
-- [TradingCancelRequest](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingCancelRequest.kt)의 기존 구조 조건을 그대로 적용한다. 예: ACCEPTED의 C2 접두사 ASCII 40자리 ID·대상·양수 inputSequence·reason 없음, REJECTED의 사유·금지 필드 조건. 현재 입력의 UTF-8·세부 문자열 상한도 유지한다.
+- [CancelIntent](../domain-trading/src/main/kotlin/com/exchange/core/trading/request/CancelIntent.kt)의 기존 구조 조건을 그대로 적용한다. 예: ACCEPTED의 C2 접두사 ASCII 40자리 ID·대상·양수 inputSequence·reason 없음, REJECTED의 사유·금지 필드 조건. 현재 입력의 UTF-8·세부 문자열 상한도 유지한다.
 - 취소 receipt는 최초 응답 캐시다. 대상 주문의 현재 생존 여부, 전달 의무의 존재, 실제 취소·반환 완료를 입증하지 않는다. 이미 끝난 대상 주문을 복원하거나 ACCEPTED만 보고 새 cancel counter·전달 순번·예약 변경을 만들지 않는다. 실제 취소 업무와의 교차 검증은 그 상태가 도입될 후속 단위에서 정한다.
 
 ## 6. 저장·복원·실패의 경계

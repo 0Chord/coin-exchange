@@ -15,6 +15,7 @@
 .trading-workspace > .workspace {
   min-width: 0;
   grid-area: 1 / 1;
+  align-self: stretch;
   grid-template-columns: minmax(0, 1.65fr) minmax(216px, 1fr);
 }
 
@@ -83,6 +84,8 @@
   justify-content: space-between;
   gap: 8px;
 }
+.trade-balance-values > div { flex-wrap: wrap; row-gap: 0; }
+.trade-balance-values dd { margin-inline-start: auto; }
 .trade-balance-values dt,
 .trade-order-values dt {
   flex-shrink: 0;
@@ -189,6 +192,45 @@
   color: var(--muted);
   font-size: 11px;
 }
+
+.trade-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px 40px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.trade-steps button {
+  min-height: 34px;
+  border: 1px solid var(--rule);
+  color: var(--accent);
+  font-size: 18px;
+}
+.trade-steps button + button { border-left: 0; }
+.trade-steps button:hover:not(:disabled) { background: var(--accent-wash); }
+
+.trade-policy {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.trade-policy > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.trade-policy dt { flex-shrink: 0; color: var(--muted); }
+.trade-policy dd { overflow-wrap: anywhere; text-align: right; }
+.trade-total {
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+.trade-total dd { font-weight: 700; }
+.trade-total[data-out-of-range="true"] dd { color: var(--buy); }
 
 .trade-form-note,
 .trade-form-error { margin-top: 8px; }
@@ -341,5 +383,37 @@
   .trade-entry { border-bottom: 1px solid var(--rule); }
   .trade-heading, .trade-balances, .trade-history-content { padding-inline: 12px; }
   .trade-form, .trade-entry > .trade-command { margin-inline: 12px; }
+  .trade-order-list button { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .trade-order-amount {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    justify-content: space-between;
+  }
+  .trade-order-amount > :last-child { margin-inline-start: auto; }
   .trade-order-values { grid-template-columns: minmax(0, 1fr); }
+}
+
+.trade-access {
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+
+.trade-access form, .trade-access label {
+  display: grid;
+  gap: 8px;
+}
+
+.trade-access input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+}
+
+.trade-access-actions {
+  display: flex;
+  justify-content: space-between;
 }

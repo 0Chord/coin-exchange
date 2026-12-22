@@ -33,7 +33,7 @@ config의 `@Bean` 함수가 객체를 연결한다. Controller/Advice와 Spring 
 <details markdown="1">
 <summary>설정 없음도 NoOp를 선택하는 실제 조건 보기</summary>
 
-실제 [MatchingConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt) 37–43행 · 파일 SHA256 `cc207fa7a674`. 전체 원문은 링크에서 이어서 읽을 수 있다.
+실제 [MatchingConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt) 37–43행 · 파일 SHA256 `cc207fa7a674`. 전체 원문은 링크에서 이어서 읽을 수 있다.
 
 ```kotlin
     @Bean
@@ -68,7 +68,7 @@ config의 `@Bean` 함수가 객체를 연결한다. Controller/Advice와 Spring 
 <details markdown="1">
 <summary>발행 성공 뒤에만 후속 작업을 실행하는 실제 코드 보기</summary>
 
-실제 [MatchingCoordinator.kt](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) 47–57행 · 파일 SHA256 `498183477b19`. 전체 원문은 링크에서 이어서 읽을 수 있다.
+실제 [MatchingCoordinator.kt](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) 47–57행 · 파일 SHA256 `498183477b19`. 전체 원문은 링크에서 이어서 읽을 수 있다.
 
 ```kotlin
             processor
@@ -92,15 +92,15 @@ config의 `@Bean` 함수가 객체를 연결한다. Controller/Advice와 Spring 
 
 | 제품 파일 | 현재 위치·읽을 계약 |
 | --- | --- |
-| [MatchingEventStore](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventStore.kt), [MatchingEventPublisher](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventPublisher.kt) | matching.application.port · 순수 이벤트 계약 |
-| [PersistentMatchingEventPublisher](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/PersistentMatchingEventPublisher.kt) | matching.infrastructure.persistence · 목록을 Store에 그대로 전달, 오류 전파 |
-| [NoOpMatchingEventPublisher](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/publish/NoOpMatchingEventPublisher.kt) | matching.infrastructure.publish · 설정에 따라 미저장 정상 완료 |
-| [JpaMatchingEventStore](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt) | matching.infrastructure.persistence · 빈 목록 반환, 순서대로 변환·한 목록 트랜잭션 |
-| [MatchingEventRepository](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventRepository.kt), [MatchingEventEntity](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventEntity.kt) | matching.infrastructure.persistence · Spring Data 접근, 기존 테이블/컬럼/고유 제약 |
-| [MatchingEventPayload](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventPayload.kt), [MatchingEventType](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventType.kt) | matching.infrastructure.persistence · 기존 네 이벤트 JSON 값과 enum |
-| [PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt) | ledger.infrastructure.persistence · 조건부 UPDATE RETURNING, 부족/부재 구분 |
-| [PostgresLedgerTransactionStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt) | ledger.infrastructure.persistence · 거래/항목을 기존 단위로 저장 |
-| [PostgresOrderReservationStore](../app-api/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt) | order.infrastructure.persistence · 최초 snapshot 저장, FOR UPDATE 잠금, 나머지 수수료 보존 |
+| [MatchingEventStore](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventStore.kt), [MatchingEventPublisher](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/port/MatchingEventPublisher.kt) | matching.application.port · 순수 이벤트 계약 |
+| [PersistentMatchingEventPublisher](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/PersistentMatchingEventPublisher.kt) | matching.infrastructure.persistence · 목록을 Store에 그대로 전달, 오류 전파 |
+| [NoOpMatchingEventPublisher](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/publish/NoOpMatchingEventPublisher.kt) | matching.infrastructure.publish · 설정에 따라 미저장 정상 완료 |
+| [JpaMatchingEventStore](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt) | matching.infrastructure.persistence · 빈 목록 반환, 순서대로 변환·한 목록 트랜잭션 |
+| [MatchingEventRepository](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventRepository.kt), [MatchingEventEntity](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventEntity.kt) | matching.infrastructure.persistence · Spring Data 접근, 기존 테이블/컬럼/고유 제약 |
+| [MatchingEventPayload](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventPayload.kt), [MatchingEventType](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/MatchingEventType.kt) | matching.infrastructure.persistence · 기존 네 이벤트 JSON 값과 enum |
+| [PostgresBalanceStore](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt) | ledger.infrastructure.persistence · 조건부 UPDATE RETURNING, 부족/부재 구분 |
+| [PostgresLedgerTransactionStore](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresLedgerTransactionStore.kt) | ledger.infrastructure.persistence · 거래/항목을 기존 단위로 저장 |
+| [PostgresOrderReservationStore](../app-order/src/main/kotlin/com/exchange/core/api/order/infrastructure/persistence/PostgresOrderReservationStore.kt) | order.infrastructure.persistence · 최초 snapshot 저장, FOR UPDATE 잠금, 나머지 수수료 보존 |
 
 12개 파일의 기준 원문과 이동 후 원문을 대조했다. 11개는 package/import를 제외한 본문이 동일하다. NoOp도 실행 동작은 같고, “첫 API 임시 구현”이라는 낡은 설명을 “영속화가 꺼진 설정의 미저장 경로”로 고쳤다. 기존 SQL·migration·DB 제약·API URL/JSON·금액/수수료 기대값은 바꾸지 않았다.
 
@@ -109,7 +109,7 @@ config의 `@Bean` 함수가 객체를 연결한다. Controller/Advice와 Spring 
 <details markdown="1">
 <summary>한 이벤트 목록을 저장하는 실제 코드 보기</summary>
 
-실제 [JpaMatchingEventStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt) 30–47행 · 파일 SHA256 `43a18101c24a`. 전체 원문은 링크에서 이어서 읽을 수 있다.
+실제 [JpaMatchingEventStore.kt](../app-matching/src/main/kotlin/com/exchange/core/api/matching/infrastructure/persistence/JpaMatchingEventStore.kt) 30–47행 · 파일 SHA256 `43a18101c24a`. 전체 원문은 링크에서 이어서 읽을 수 있다.
 
 ```kotlin
     @Transactional

@@ -1,6 +1,8 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.RequestToken
+import io.aeron.archive.status.RecordingPos
+import org.agrona.concurrent.status.CountersReader
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
 import java.nio.file.Path
@@ -143,6 +145,20 @@ internal fun fundsQuorumPendingLabel(token: RequestToken): String? =
         else -> null
     }
 
+/** 다른 카운터가 슬롯을 재사용한 뒤 해제해도 마지막 등록 번호와 종류가 남는다. */
+internal fun originalRecorderLeftSlot(
+    originalRegistration: Long,
+    currentRegistration: Long,
+    currentState: Int,
+    currentType: Int,
+): Boolean {
+    if (originalRegistration <= 0 || currentRegistration <= 0 || currentType < 0) return false
+    if (currentRegistration == originalRegistration) {
+        return currentState == CountersReader.RECORD_RECLAIMED && currentType == RecordingPos.RECORDING_POSITION_TYPE_ID
+    }
+    return currentState == CountersReader.RECORD_ALLOCATED || currentState == CountersReader.RECORD_RECLAIMED
+}
+
 /** active recorder와 선거 준비로 해제된 recorder를 구분한다. 미식별·변화 중 관찰은 통과시키지 않는다. */
 internal fun fundsQuorumNodeObservationViolations(node: tools.jackson.databind.JsonNode): List<String> {
     val violations = mutableListOf<String>()
@@ -200,13 +216,13 @@ internal fun fundsQuorumNodeObservationViolations(node: tools.jackson.databind.J
                     (election == "CANDIDATE_BALLOT" && role == "CANDIDATE")
             val evidence = node.path("inactiveAppendEvidence")
             val previous = evidence.path("previousActiveCounter")
-            val originalRegistration = previous.path("registrationId").asLong(-1)
-            val currentRegistration = evidence.path("currentRegistrationId").asLong(-1)
-            val released =
-                evidence.path("currentRecordState").asInt() == -1 && currentRegistration == originalRegistration &&
-                    evidence.path("currentTypeId").asInt(-1) == 100
-            val reused =
-                evidence.path("currentRecordState").asInt() == 1 && currentRegistration > 0 && currentRegistration != originalRegistration
+            val slotReleased =
+                originalRecorderLeftSlot(
+                    previous.path("registrationId").asLong(-1),
+                    evidence.path("currentRegistrationId").asLong(-1),
+                    evidence.path("currentRecordState").asInt(0),
+                    evidence.path("currentTypeId").asInt(-1),
+                )
             requireObserved(
                 electionAllowsInactive && position.isNull && append.isArray && append.isEmpty,
                 "현재 선거 단계가 recorder 비활성 상태와 맞지 않습니다",
@@ -226,7 +242,7 @@ internal fun fundsQuorumNodeObservationViolations(node: tools.jackson.databind.J
             )
             requireObserved(
                 evidence.path("activeRecordingCounterId").isIntegralNumber && evidence.path("activeRecordingCounterId").asInt() == -1 &&
-                    (released || reused),
+                    slotReleased,
                 "원 recording이 해제됐다는 실제 counter 근거가 없습니다",
             )
         }

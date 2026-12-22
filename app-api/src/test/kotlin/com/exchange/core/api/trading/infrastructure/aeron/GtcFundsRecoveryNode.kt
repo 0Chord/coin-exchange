@@ -1,15 +1,26 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingEventLog
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitClusterIds
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.MatchingResultReadStatus
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.protocol.result.MatchingResultReadStatus
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Publication
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.ClusteredService
@@ -25,7 +36,7 @@ import java.util.concurrent.TimeUnit
 /** 기존 자금·매칭 노드에 시험용 결과 전송 제어와 요청 시 상태 관찰을 연결한다. */
 fun main(args: Array<String>) {
     val control = GtcFundsResultControl(Path.of(args.single()))
-    val settings = splitTradingSettings()
+    val settings = SplitClusterSettings().node()
     require(!settings.configuration.transferBatchEnabled)
     val matching = settings.role == TradingServiceRole.MATCHING
     val inputVersion = settings.configuration.inputContractVersion
@@ -42,7 +53,7 @@ fun main(args: Array<String>) {
             },
         ).use { node ->
             Runtime.getRuntime().addShutdownHook(Thread(node::close, "test-gtc-recovery-shutdown"))
-            fundingEvent(
+            FundingEventLog.write(
                 mapOf(
                     "kind" to "SPLIT_RUNTIME_READY",
                     "role" to settings.role.name,
@@ -114,8 +125,6 @@ internal class GtcFundsResultControl(
         inputContractVersion: Int,
     ): ClusteredService {
         val codec = SplitOrderDeliveryCodec(inputContractVersion)
-        val funds = service.javaClass.getDeclaredField("funds")
-        funds.isAccessible = true
         val pid = ProcessHandle.current().pid()
         return object : ClusteredService by service {
             override fun onSessionMessage(
@@ -139,7 +148,7 @@ internal class GtcFundsResultControl(
                 val control = codec.decode(bytes).command as? SplitOrderDeliveryCommand.Control
                 if (control?.command != BoundedTradingCommand.Progress) return
 
-                val owner = funds.get(service) as BoundedFundingState
+                val owner = checkNotNull(SplitServiceInspection.funds(service))
                 val state = checkNotNull(owner.recoveryAccounts(offset = 0, maxRows = 64))
                 check(state.nextOffset == null) { "자금 복구 시험의 최대 잔고·예약 행을 넘었습니다" }
                 val balances =
@@ -181,7 +190,7 @@ internal class GtcFundsResultControl(
         val codec = SplitResultDeliveryCodec(inputContractVersion)
         return SplitResultDeliveryConnectionFactory { endpoint, timeout, onReply ->
             val factory = AeronSplitResultDeliveryConnectionFactory
-            if (endpoint.clusterId != SplitTradingNodeSettings.FUNDS_CLUSTER_ID) {
+            if (endpoint.clusterId != SplitClusterIds.FUNDS) {
                 factory.begin(endpoint, timeout, onReply)
             } else {
                 val attempt =

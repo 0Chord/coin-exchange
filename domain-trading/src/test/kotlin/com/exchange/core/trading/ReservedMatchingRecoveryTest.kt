@@ -1,9 +1,17 @@
 package com.exchange.core.trading
 
 import com.exchange.core.common.Quantity
-import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.matching.MatchingEngine
+import com.exchange.core.matching.engine.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingEngine
 import com.exchange.core.order.Side
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
+import com.exchange.core.trading.protocol.MatchingStreamRecovery
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.execution.TradingLifecycle
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -200,7 +208,6 @@ class ReservedMatchingRecoveryTest {
         assertEquals("injected result write failure", failure.message)
         assertTrue(owner.isBlocked)
         assertEquals(TradingLifecycle.QUARANTINED, owner.lifecycle)
-        // 실패 전 엔진 쓰기는 이미 끝났다. 자동 롤백했다고 오인하지 않는다.
         val engine = field(data, "engine") as MatchingEngine
         assertEquals(1L, engine.lastEngineSequence(fixture.a.marketId))
         assertEquals(1, engine.restingOrders(fixture.a.marketId).size)

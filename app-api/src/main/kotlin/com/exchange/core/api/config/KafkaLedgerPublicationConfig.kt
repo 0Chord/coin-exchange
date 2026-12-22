@@ -1,9 +1,10 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.infrastructure.aeron.ArchiveReplayReuseMetrics
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerProducerFactory
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaLedgerProducerFactory
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaLedgerPublicationProducerFactory
+import com.exchange.core.api.trading.infrastructure.aeron.archive.ArchiveReplayReuseMetrics
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveLedgerPublicationSource
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
@@ -29,8 +30,11 @@ class KafkaLedgerPublicationConfig {
             bootstrapServers = environment.getRequiredProperty(prefix + "bootstrap-servers"),
             ledgerTopic = environment.getRequiredProperty(prefix + "ledger-topic"),
             positionTopic = environment.getRequiredProperty(prefix + "position-topic"),
-            configuration = archiveNodes.funds.first().configuration,
-            openSource = { archiveNodes.openFundsSource(replayReuse = ArchiveReplayReuseMetrics()) },
+            source =
+                ArchiveLedgerPublicationSource(
+                    configuration = archiveNodes.funds.first().configuration,
+                    openSource = { archiveNodes.openFundsSource(replayReuse = ArchiveReplayReuseMetrics()) },
+                ),
             newTopics = environment.getProperty(prefix + "new-topics", Boolean::class.java, false),
             producerFactory = producerFactories.ifAvailable ?: KafkaLedgerPublicationProducerFactory,
         )

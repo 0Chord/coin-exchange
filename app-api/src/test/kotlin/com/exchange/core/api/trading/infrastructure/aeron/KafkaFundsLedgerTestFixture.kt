@@ -1,11 +1,21 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublisher
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaLedgerFrameEncoder
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerPublisher
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaLedgerFrameEncoder
+import com.exchange.core.api.trading.infrastructure.aeron.archive.AeronSplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveMember
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveProjection
+import com.exchange.core.api.trading.infrastructure.aeron.archive.SplitArchiveSource
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveFundsLedgerPublication
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -15,18 +25,18 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
@@ -94,8 +104,8 @@ internal object KafkaFundsLedgerTestFixture {
         val basePort = testSettings.availablePorts()
         val fundsEnvironment = testSettings.settingsEnvironment(manifestPath, TradingServiceRole.FUNDS, basePort, archiveQuery = true)
         val matchingEnvironment = testSettings.settingsEnvironment(manifestPath, TradingServiceRole.MATCHING, basePort, archiveQuery = true)
-        val fundsSettings = splitTradingSettings(fundsEnvironment)
-        val matchingSettings = splitTradingSettings(matchingEnvironment)
+        val fundsSettings = SplitClusterSettings(fundsEnvironment).node()
+        val matchingSettings = SplitClusterSettings(matchingEnvironment).node()
 
         val nodeFiles =
             listOf(

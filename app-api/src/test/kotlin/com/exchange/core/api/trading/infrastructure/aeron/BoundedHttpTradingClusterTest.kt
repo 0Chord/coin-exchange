@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import tools.jackson.databind.JsonNode
@@ -489,7 +490,7 @@ private class BoundedHttpTradingVerification : AutoCloseable {
             )
         commandRecords.add(record)
         val builder = ProcessBuilder(arguments).directory(project.toFile()).redirectOutput(out.toFile()).redirectError(err.toFile())
-        DEVELOPMENT_MARKET_ENVIRONMENT_KEYS.forEach { builder.environment().remove(it) }
+        MarketSettingsLoader.environmentKeys.forEach { builder.environment().remove(it) }
         builder.environment().putAll(environment)
         val budget = remaining(timeoutMs)
         val started = System.nanoTime()

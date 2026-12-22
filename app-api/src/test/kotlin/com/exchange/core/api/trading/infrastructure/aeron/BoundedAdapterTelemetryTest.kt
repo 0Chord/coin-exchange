@@ -1,18 +1,24 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeCallbackKind
+import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeCallbackTelemetry
+import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodePhase
+import com.exchange.core.api.trading.infrastructure.aeron.telemetry.TradingNodeTelemetry
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
 import com.exchange.core.common.Amount
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.ExecuteAdmission
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.service.ClientSession
@@ -285,7 +291,8 @@ class BoundedAdapterTelemetryTest {
     ): Fixture {
         val calculators = workload.calculators()
         val state = TradingState(calculators.first, calculators.second, boundedMode = true)
-        state.initialize(haBoundedProbeManifest())
+        val manifest = haBoundedProbeManifest()
+        state.initialize(manifest)
         state.prepareDevelopmentBalance(
             OpeningBalance("buyer", workload.buyer, workload.quote, Amount(1_000_000)),
             "opening-buyer",
@@ -331,11 +338,12 @@ class BoundedAdapterTelemetryTest {
         val service =
             DevelopmentFundingAdapter(
                 state,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
                 maxReplyAttempts = 3,
                 maxExecutionOfferAttempts = 3,
                 telemetry = TradingNodeTelemetry { samples.add(it) },
                 telemetryNanoTime = NanoClock { clock.getAndAdd(10) },
-                boundedManifest = haBoundedProbeManifest(),
+                boundedManifest = manifest,
                 trustedBoundedControl = true,
                 onFatal = { failures.add(it) },
             )

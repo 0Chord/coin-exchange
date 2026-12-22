@@ -1,7 +1,7 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.api.MarketDataWebSocketHandler
-import com.exchange.core.api.trading.application.PublicMarketDataUseCase
+import com.exchange.core.api.marketdata.api.websocket.MarketDataWebSocketHandler
+import com.exchange.core.api.marketdata.application.PublicMarketDataUseCase
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -13,11 +13,11 @@ import tools.jackson.databind.json.JsonMapper
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @EnableWebSocket
 internal class MarketDataWebSocketConfig {
-    @Bean(destroyMethod = "close")
+    @Bean(initMethod = "start", destroyMethod = "close")
     fun marketDataWebSocketHandler(
         marketData: PublicMarketDataUseCase,
         json: JsonMapper,
-    ): MarketDataWebSocketHandler = MarketDataWebSocketHandler(marketData::access, marketData::orderBook, marketData::candles, json)
+    ): MarketDataWebSocketHandler = MarketDataWebSocketHandler(marketData, json)
 
     @Bean
     fun marketDataWebSocket(handler: MarketDataWebSocketHandler): WebSocketConfigurer =

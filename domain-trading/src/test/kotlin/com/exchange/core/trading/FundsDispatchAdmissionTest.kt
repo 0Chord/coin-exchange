@@ -13,15 +13,41 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.runtime.TradingRoleAssembly
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -303,14 +329,12 @@ class FundsDispatchAdmissionTest {
             assertFalse(owner.isBlocked)
             assertSame(before, owner.fundsRecoveryState())
         }
-        // 미래 ACK를 기억해 두었다가 나중에 발급한 주문을 자동 회수하면 안 된다.
         admit(owner, 2, a, 100)
         assertEquals(2, owner.fundsRecoveryState().dispatch.dispatchEntries)
     }
 
     @Test
     fun `독립 byte 한도의 한 byte 부족도 예약과 요청 순번을 소비하지 않는다`() {
-        // buyer/A-QUOTE/QUOTE와 34바이트 주문 ID의 charge-v1 수기값은 활성339·전달444다.
         for ((dispatchBytes, activeBytes) in listOf(444L to 339L, 443L to 339L, 444L to 338L)) {
             val local = MarketFundsDispatchLimits(maxDispatchBytes = dispatchBytes, maxActiveBytes = activeBytes)
             val limits =
@@ -351,7 +375,6 @@ class FundsDispatchAdmissionTest {
 
         val user = UserId("가😀")
         val unicode = original.copy(order = original.order.copy(userId = user), reservation = original.reservation.copy(userId = user))
-        // 기존 buyer 5바이트가 7바이트로 바뀌며 두 사용자 슬롯에서 2바이트씩 늘어난다.
         repeat(2) { assertEquals(448L, unicode.dispatchCanonicalBytes) }
         val cancellation = unicode.copy(cancel = FundsCancelDispatch("cancel", RequestToken(user, 0, 1, 2), 1, 1), inputContractVersion = 2)
         repeat(2) { assertEquals(551L, cancellation.dispatchCanonicalBytes) }
@@ -436,12 +459,11 @@ class FundsDispatchAdmissionTest {
             at,
         )
 
-    private fun admission() =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+    private fun admission() = OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     private fun settlement(): OrderSettlementCalculator {
         val fees = TradingFeeReserveCalculator()
-        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees))
+        val reserve = OrderReservationCalculator(fees)
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
             reserve,

@@ -1,7 +1,7 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRemoteRecoveryWriter
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.api.trading.infrastructure.recovery.backup.SplitRemoteRecoveryWriter
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path

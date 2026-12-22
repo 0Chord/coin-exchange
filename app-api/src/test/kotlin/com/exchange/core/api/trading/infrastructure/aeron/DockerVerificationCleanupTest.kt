@@ -18,6 +18,25 @@ class DockerVerificationCleanupTest {
     lateinit var directory: Path
 
     @Test
+    fun `기록 사본은 요약 후 지우고 실패해도 원본 보고서를 보존한다`() {
+        val existing = Files.writeString(directory.resolve("summary.txt"), "기존 결과")
+        collectRecordSummary(directory, 0) { target ->
+            Files.writeString(Files.createDirectory(target.resolve("archive")).resolve("log"), "abc")
+        }
+        assertFailsWith<IllegalStateException> {
+            collectRecordSummary(directory, 1) { target ->
+                Files.writeString(target.resolve("partial"), "일부")
+                error("기록 복사 실패")
+            }
+        }
+
+        val summary = directory.resolve("node0-records.tsv")
+        assertEquals(setOf(existing, summary), Files.list(directory).use { it.toList().toSet() })
+        assertEquals("기존 결과", Files.readString(existing))
+        assertEquals("archive/log\t3\tba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Files.readAllLines(summary).last())
+    }
+
+    @Test
     fun `A 최종 출력 파일을 쓸 수 없어도 B 수집과 노드 종료 정리 보고서 작성을 이어간다`() {
         val runner = verification()
         val runId = field<String>(runner, "runId")
@@ -51,6 +70,8 @@ class DockerVerificationCleanupTest {
         assertTrue(aLogs >= 0 && bLogs > aLogs, "A 실패 뒤 B logs 시도가 없습니다: $commands")
         assertTrue(nodeStop > bLogs, "B 수집 뒤 노드 stop 시도가 없습니다: $commands")
         assertTrue(composeDown > nodeStop, "노드 stop 뒤 compose down 시도가 없습니다: $commands")
+        assertTrue("--volumes" in commands[composeDown])
+        assertTrue(commands.drop(composeDown + 1).any { "volume" in it && "ls" in it && "label=com.docker.compose.project=$runId" in it })
         assertTrue(commands.none { "up" in it || "run" in it || "build" in it || "pull" in it })
 
         val report = jacksonObjectMapper().readTree(Files.readString(directory.resolve("result.json")))

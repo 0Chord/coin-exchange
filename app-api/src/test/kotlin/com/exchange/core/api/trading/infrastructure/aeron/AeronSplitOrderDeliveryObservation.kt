@@ -1,6 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
 import io.aeron.ChannelUri
 import io.aeron.FragmentAssembler
 import io.aeron.cluster.codecs.MessageHeaderDecoder

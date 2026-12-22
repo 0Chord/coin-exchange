@@ -1,5 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.isSplitNodeFatalError
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.FundsOrderDeliveryLimits
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.MatchingResultDeliveryLimits
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.fee.FeeProductType
@@ -7,20 +16,20 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsDispatchConfiguration
-import com.exchange.core.trading.FundsDispatchLimits
-import com.exchange.core.trading.FundsLedgerRecovery
-import com.exchange.core.trading.FundsResultLimits
-import com.exchange.core.trading.MatchingIntakeLimits
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketAssignment
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingRoleDeclaration
-import com.exchange.core.trading.TradingRoleTopology
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.trading.funding.ledger.FundsLedgerRecovery
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.archive.client.ArchiveException
 import io.aeron.driver.exceptions.InvalidChannelException
 import org.junit.jupiter.api.Test
@@ -48,8 +57,8 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
                 "SPLIT_OWNERSHIP_EPOCH" to "1",
             )
-        val legacy = splitTradingConfiguration(manifest, environment)
-        val explicitLegacy = splitTradingConfiguration(manifest, environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to "64"))
+        val legacy = SplitClusterSettings(environment).configuration(manifest)
+        val explicitLegacy = SplitClusterSettings(environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to "64")).configuration(manifest)
         assertEquals(FundsOrderDeliveryLimits(), legacy.deliveryLimits)
         assertEquals(64, legacy.deliveryLimits.maxInFlightEntries)
         assertEquals(legacy.topologySha256, explicitLegacy.topologySha256)
@@ -60,7 +69,10 @@ class SplitTradingRoleStartupTest {
         assertContentEquals(originalRun.identityBytes(), explicitRun.identityBytes())
 
         for (entries in listOf(129, 512, 1_024)) {
-            val expanded = splitTradingConfiguration(manifest, environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to entries.toString()))
+            val expanded =
+                SplitClusterSettings(
+                    environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to entries.toString()),
+                ).configuration(manifest)
             assertEquals(legacy.deliveryLimits.copy(maxInFlightEntries = entries), expanded.deliveryLimits)
             assertEquals(expanded.deliveryLimits, expanded.forMatching(matchingLineage).orderDeliveryLimits())
             assertNotEquals(legacy.topologySha256, expanded.topologySha256)
@@ -70,7 +82,7 @@ class SplitTradingRoleStartupTest {
         }
         for (invalid in listOf("0", "1025", "64.0", "")) {
             assertFailsWith<IllegalArgumentException> {
-                splitTradingConfiguration(manifest, environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to invalid))
+                SplitClusterSettings(environment + ("SPLIT_ORDER_MAX_IN_FLIGHT_ENTRIES" to invalid)).configuration(manifest)
             }
         }
         assertFalse(Files.exists(root))
@@ -88,8 +100,8 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
                 "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
             )
-        val legacy = splitTradingConfiguration(manifest, environment)
-        val disabled = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to "false"))
+        val legacy = SplitClusterSettings(environment).configuration(manifest)
+        val disabled = SplitClusterSettings(environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to "false")).configuration(manifest)
         assertFalse(legacy.resultBatchCompressionEnabled)
         assertEquals(legacy.topologySha256, disabled.topologySha256)
         assertEquals(legacy.resultTopologySha256, disabled.resultTopologySha256)
@@ -98,7 +110,7 @@ class SplitTradingRoleStartupTest {
         val disabledRun = settings(root, disabled, mode = "RESULT_SETTLEMENT_DEV")
         assertContentEquals(originalRun.identityBytes(), disabledRun.identityBytes())
 
-        val enabled = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to "true"))
+        val enabled = SplitClusterSettings(environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to "true")).configuration(manifest)
         assertTrue(enabled.resultBatchCompressionEnabled)
         assertTrue(enabled.forMatching(matchingLineage).resultBatchCompressionEnabled)
         assertEquals(legacy.topologySha256, enabled.topologySha256)
@@ -108,14 +120,13 @@ class SplitTradingRoleStartupTest {
         assertFalse(originalRun.identityBytes().contentEquals(enabledRun.identityBytes()))
         for (invalid in listOf("TRUE", "1", "")) {
             assertFailsWith<IllegalArgumentException> {
-                splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to invalid))
+                SplitClusterSettings(environment + ("SPLIT_RESULT_BATCH_COMPRESSION" to invalid)).configuration(manifest)
             }
         }
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_INPUT_CONTRACT_VERSION" to "1", "SPLIT_RESULT_BATCH_COMPRESSION" to "true"),
-            )
+            ).configuration(manifest)
         }
         assertFalse(Files.exists(root))
     }
@@ -133,64 +144,59 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
                 "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
             )
-        val legacy = splitTradingConfiguration(manifest, environment)
-        val compact = splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_RESULT_BATCH" to "true"))
+        val legacy = SplitClusterSettings(environment).configuration(manifest)
+        val compact = SplitClusterSettings(environment + ("SPLIT_COMPACT_RESULT_BATCH" to "true")).configuration(manifest)
         assertNotEquals(legacy.topologySha256, compact.topologySha256)
         assertNotEquals(legacy.resultTopologySha256, compact.resultTopologySha256)
         assertTrue(compact.forMatching(matchingLineage).compactResultBatchEnabled)
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_MAX_READ_ENTRIES" to "96"))
+            SplitClusterSettings(environment + ("SPLIT_RESULT_MAX_READ_ENTRIES" to "96")).configuration(manifest)
         }
         val expanded =
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_RESULT_MAX_READ_ENTRIES" to "96"),
-            )
+            ).configuration(manifest)
         assertEquals(96, expanded.resultDeliveryLimits.maxReadEntries)
         assertFalse(expanded.compactGtcResult32Enabled)
         val small =
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment +
                     mapOf(
                         "SPLIT_COMPACT_RESULT_BATCH" to "true",
                         "SPLIT_RESULT_MAX_READ_ENTRIES" to "96",
                         "SPLIT_COMPACT_GTC_RESULT_32" to "true",
                     ),
-            )
+            ).configuration(manifest)
         assertEquals(expanded.resultDeliveryLimits, small.resultDeliveryLimits)
         assertEquals(expanded.topologySha256, small.topologySha256)
         assertNotEquals(expanded.resultTopologySha256, small.resultTopologySha256)
         assertTrue(small.forMatching(matchingLineage).compactGtcResult32Enabled)
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_GTC_RESULT_32" to "true"))
+            SplitClusterSettings(environment + ("SPLIT_COMPACT_GTC_RESULT_32" to "true")).configuration(manifest)
         }
         val marketCompact =
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_COMPACT_MARKET_BATCHES" to "true"),
-            )
+            ).configuration(manifest)
         assertNotEquals(compact.topologySha256, marketCompact.topologySha256)
         assertNotEquals(compact.resultTopologySha256, marketCompact.resultTopologySha256)
         assertTrue(marketCompact.forMatching(matchingLineage).compactMarketBatchesEnabled)
-        val limitDispatch = splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_LIMIT_DISPATCH" to "true"))
+        val limitDispatch = SplitClusterSettings(environment + ("SPLIT_COMPACT_LIMIT_DISPATCH" to "true")).configuration(manifest)
         assertNotEquals(legacy.topologySha256, limitDispatch.topologySha256)
         assertNotEquals(legacy.resultTopologySha256, limitDispatch.resultTopologySha256)
         assertTrue(limitDispatch.forMatching(matchingLineage).compactLimitDispatchEnabled)
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, environment + ("SPLIT_COMPACT_MARKET_BATCHES" to "true"))
+            SplitClusterSettings(environment + ("SPLIT_COMPACT_MARKET_BATCHES" to "true")).configuration(manifest)
         }
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_COMPACT_RESULT_BATCH" to "true", "SPLIT_TRANSFER_BATCH_ENABLED" to "false"),
-            )
+            ).configuration(manifest)
         }
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_COMPACT_LIMIT_DISPATCH" to "true", "SPLIT_TRANSFER_BATCH_ENABLED" to "false"),
-            )
+            ).configuration(manifest)
         }
     }
 
@@ -203,12 +209,11 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
                 "SPLIT_OWNERSHIP_EPOCH" to "1",
             )
-        val legacy = splitTradingConfiguration(manifest, environment)
+        val legacy = SplitClusterSettings(environment).configuration(manifest)
         val explicitLegacy =
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_RESULT_MAX_READ_ENTRIES" to "8", "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "8"),
-            )
+            ).configuration(manifest)
         val legacyLimits = MatchingResultDeliveryLimits(maxReadEntries = 8, maxInFlightEntries = 8)
         assertEquals(legacyLimits, MatchingResultDeliveryLimits())
         assertEquals(legacyLimits, legacy.resultDeliveryLimits)
@@ -220,19 +225,18 @@ class SplitTradingRoleStartupTest {
         assertContentEquals(originalRun.identityBytes(), explicitRun.identityBytes())
 
         val expanded =
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 environment + mapOf("SPLIT_RESULT_MAX_READ_ENTRIES" to "64", "SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "128"),
-            )
+            ).configuration(manifest)
         assertEquals(legacyLimits.copy(maxReadEntries = 64, maxInFlightEntries = 128), expanded.resultDeliveryLimits)
         assertEquals(legacy.topologySha256, expanded.topologySha256)
         assertNotEquals(legacy.resultTopologySha256, expanded.resultTopologySha256)
         val expandedRun = settings(root, expanded, mode = "RESULT_SETTLEMENT_DEV")
         assertFalse(originalRun.identityBytes().contentEquals(expandedRun.identityBytes()))
-        val maximumWindow = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "1024"))
+        val maximumWindow = SplitClusterSettings(environment + ("SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "1024")).configuration(manifest)
         assertEquals(1_024, maximumWindow.resultDeliveryLimits.maxInFlightEntries)
         assertEquals(legacyLimits.copy(maxInFlightEntries = 1_024), maximumWindow.resultDeliveryLimits)
-        val intermediateWindow = splitTradingConfiguration(manifest, environment + ("SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "129"))
+        val intermediateWindow = SplitClusterSettings(environment + ("SPLIT_RESULT_MAX_IN_FLIGHT_ENTRIES" to "129")).configuration(manifest)
         assertEquals(129, intermediateWindow.resultDeliveryLimits.maxInFlightEntries)
         assertFalse(Files.exists(root))
     }
@@ -257,7 +261,7 @@ class SplitTradingRoleStartupTest {
             )
         for ((name, value) in invalid) {
             assertFailsWith<IllegalArgumentException>("$name=$value") {
-                splitTradingConfiguration(manifest, environment + (name to value))
+                SplitClusterSettings(environment + (name to value)).configuration(manifest)
             }
         }
     }
@@ -271,12 +275,12 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
                 "SPLIT_OWNERSHIP_EPOCH" to "1",
             )
-        val legacy = splitTradingConfiguration(manifest, base)
+        val legacy = SplitClusterSettings(base).configuration(manifest)
         assertEquals(1, legacy.inputContractVersion)
         val baseSnapshot = FundsResultLimits().snapshotByteUpperBound(legacy.dispatchConfiguration)
         val room = (FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES - baseSnapshot) / 4L
         val environment = base + ("EXCHANGE_ORDER_QUERY_CONSUMER_ID" to "default-budget-was")
-        val enabled = splitTradingConfiguration(manifest, environment)
+        val enabled = SplitClusterSettings(environment).configuration(manifest)
         val retained = assertNotNull(enabled.queryRetention)
         assertEquals(minOf(4L * 1_024 * 1_024, room), retained.maxBytes)
         assertTrue(retained.maxBytes < 4L * 1_024 * 1_024, "기존 기본 자금·receipt 예산에는 고정 4MiB를 추가할 수 없다")
@@ -292,7 +296,7 @@ class SplitTradingRoleStartupTest {
         assertEquals(0L, assertNotNull(funds.queryAdmissionsProgress()).issued)
         assertEquals(0L, assertNotNull(matching.queryResultsProgress(enabled.matchingConfiguration.resultStream(market.marketId))).issued)
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, environment + ("EXCHANGE_ORDER_QUERY_MAX_BYTES" to "4194304"))
+            SplitClusterSettings(environment + ("EXCHANGE_ORDER_QUERY_MAX_BYTES" to "4194304")).configuration(manifest)
         }
     }
 
@@ -309,23 +313,23 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
                 "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
             )
-        val small = splitTradingConfiguration(manifest, environment)
+        val small = SplitClusterSettings(environment).configuration(manifest)
         val snapshotBytes = FundsResultLimits().snapshotByteUpperBound(small.dispatchConfiguration)
         val availableBytes = FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES - snapshotBytes
         // 입력 계약 2의 스냅샷 상한은 전달 원문 1byte마다 6byte를 예산으로 잡는다.
         val tightDispatchBytes = small.dispatchLimits.maxDispatchBytes + (availableBytes - 20 * oneMiB) / 6L
         val tight = environment + ("SPLIT_MAX_FUNDS_DISPATCH_BYTES" to tightDispatchBytes.toString())
-        val base = splitTradingConfiguration(manifest, tight)
+        val base = SplitClusterSettings(tight).configuration(manifest)
         val baseSnapshot = FundsResultLimits().snapshotByteUpperBound(base.dispatchConfiguration)
         val room = FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES - baseSnapshot
         val settlement = tight + mapOf("EXCHANGE_ORDER_QUERY_CONSUMER_ID" to "ledger", "EXCHANGE_ORDER_QUERY_PERSIST_SETTLEMENTS" to "true")
-        val configured = splitTradingConfiguration(manifest, settlement)
+        val configured = SplitClusterSettings(settlement).configuration(manifest)
         assertTrue(configured.recoveryLedgerConfigured)
         assertEquals((room - FundsLedgerRecovery.SNAPSHOT_BYTES) / 8L, assertNotNull(configured.queryRetention).maxBytes)
         val fullSnapshot = FundsResultLimits().snapshotByteUpperBound(configured.dispatchConfiguration)
         assertTrue(fullSnapshot + FundsLedgerRecovery.SNAPSHOT_BYTES <= FundsDispatchConfiguration.MAX_SNAPSHOT_BYTES)
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(manifest, settlement + ("EXCHANGE_ORDER_QUERY_MAX_BYTES" to (room / 8L).toString()))
+            SplitClusterSettings(settlement + ("EXCHANGE_ORDER_QUERY_MAX_BYTES" to (room / 8L).toString())).configuration(manifest)
         }
     }
 
@@ -340,10 +344,10 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
                 "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
             )
-        val legacy = splitTradingConfiguration(manifest, base)
+        val legacy = SplitClusterSettings(base).configuration(manifest)
         assertNull(legacy.queryRetention)
         val environment = base + ("EXCHANGE_ORDER_QUERY_CONSUMER_ID" to "same-was")
-        val enabled = splitTradingConfiguration(manifest, environment)
+        val enabled = SplitClusterSettings(environment).configuration(manifest)
         val retained = assertNotNull(enabled.queryRetention)
         assertEquals("same-was", retained.consumerId)
         assertEquals(4_096, retained.maxEntries)
@@ -362,7 +366,7 @@ class SplitTradingRoleStartupTest {
                 environment + ("EXCHANGE_ORDER_QUERY_MAX_MARKET_BYTES" to "2097151"),
             )
         for (variant in variants) {
-            val different = splitTradingConfiguration(manifest, variant)
+            val different = SplitClusterSettings(variant).configuration(manifest)
             assertNotEquals(enabled.topologySha256, different.topologySha256)
             assertNotEquals(enabled.resultTopologySha256, different.resultTopologySha256)
         }
@@ -371,7 +375,7 @@ class SplitTradingRoleStartupTest {
             environment + ("EXCHANGE_ORDER_QUERY_MAX_ENTRIES" to "0"),
             environment + ("EXCHANGE_ORDER_QUERY_MAX_MARKET_BYTES" to "1"),
         )) {
-            assertFailsWith<IllegalArgumentException> { splitTradingConfiguration(manifest, invalid) }
+            assertFailsWith<IllegalArgumentException> { SplitClusterSettings(invalid).configuration(manifest) }
         }
     }
 
@@ -422,7 +426,7 @@ class SplitTradingRoleStartupTest {
                 "SPLIT_MATCHING_LINEAGE_LOW" to matchingLineage.low.toString(),
                 "SPLIT_OWNERSHIP_EPOCH" to "1",
             )
-        assertEquals(1, splitTradingConfiguration(manifest, environment).inputContractVersion)
+        assertEquals(1, SplitClusterSettings(environment).configuration(manifest).inputContractVersion)
         val explicit =
             environment +
                 mapOf(
@@ -430,24 +434,22 @@ class SplitTradingRoleStartupTest {
                     "SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "65536",
                     "SPLIT_MAX_FUNDS_ACTIVE_BYTES" to "65536",
                 )
-        val mixed = splitTradingConfiguration(manifest, explicit)
+        val mixed = SplitClusterSettings(explicit).configuration(manifest)
         assertEquals(2, mixed.inputContractVersion)
         assertEquals(65_536L, mixed.dispatchLimits.maxDispatchBytes)
         assertEquals(65_536L, mixed.dispatchLimits.maxActiveBytes)
         val settlementSettings = mapOf("EXCHANGE_ORDER_QUERY_PERSIST_SETTLEMENTS" to "true", "EXCHANGE_ORDER_QUERY_CONSUMER_ID" to "ledger")
-        assertFailsWith<IllegalArgumentException> { splitTradingConfiguration(manifest, environment + settlementSettings) }
-        assertEquals(2, splitTradingConfiguration(manifest, explicit + settlementSettings).queryRetention?.capabilityVersion)
+        assertFailsWith<IllegalArgumentException> { SplitClusterSettings(environment + settlementSettings).configuration(manifest) }
+        assertEquals(2, SplitClusterSettings(explicit + settlementSettings).configuration(manifest).queryRetention?.capabilityVersion)
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 explicit + ("SPLIT_INPUT_CONTRACT_VERSION" to "3"),
-            )
+            ).configuration(manifest)
         }
         assertFailsWith<IllegalArgumentException> {
-            splitTradingConfiguration(
-                manifest,
+            SplitClusterSettings(
                 explicit + ("SPLIT_MAX_FUNDS_DISPATCH_BYTES" to "0"),
-            )
+            ).configuration(manifest)
         }
     }
 
@@ -807,6 +809,7 @@ class SplitTradingRoleStartupTest {
         role: TradingServiceRole = TradingServiceRole.FUNDS,
     ) = DevelopmentFundingSettings(
         root,
+        markets = DevelopmentFundingSettings.marketsFrom(configuration.topology.fundsManifest),
         basePort =
             if (role ==
                 TradingServiceRole.MATCHING

@@ -77,14 +77,14 @@ A가 설정 객체만 만드는 PR이 되지 않도록 노드의 실제 전송 �
 
 | 현재 코드 | 확인한 사실 | A의 변경 책임 |
 | --- | --- | --- |
-| [TradingRoleAssembly.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRoleAssembly.kt) | `TradingRoleTopology`는 마켓별 lineage/epoch, matching 선언은 자기 마켓만 검증 | 기존 도메인 배치·상태 소유 재사용. 새 자금 엔진을 만들지 않음 |
+| [TradingRoleAssembly.kt](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt) | `TradingRoleTopology`는 마켓별 lineage/epoch, matching 선언은 자기 마켓만 검증 | 기존 도메인 배치·상태 소유 재사용. 새 자금 엔진을 만들지 않음 |
 | [FundsDispatchAdmissionTest.kt](../domain-trading/src/test/kotlin/com/exchange/core/trading/FundsDispatchAdmissionTest.kt) | 138줄 부근에 공유1,000/예약600·500의 두 순서가 이미 있음 | 단순 도메인 사례만 다시 실행해 복수 실제 연결을 검증했다고 하지 않음 |
-| [SplitTradingConfiguration.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingConfiguration.kt) | 98~103줄은 한 matching lineage만 허용. 115줄 이후 지문은 단일 matching 구성 포함 | 전체 담당 구성과 노드 자기 담당을 분리. 전체 구성을 공통 지문으로 결속 |
+| [SplitTradingConfiguration.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/configuration/SplitTradingConfiguration.kt) | 98~103줄은 한 matching lineage만 허용. 115줄 이후 지문은 단일 matching 구성 포함 | 전체 담당 구성과 노드 자기 담당을 분리. 전체 구성을 공통 지문으로 결속 |
 | [DevelopmentSplitTradingMain.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt) | 22~39줄은 모든 마켓을 한 담당에 배치 | 명시적 고정 배치·연결 설정을 읽고 자기 선언 선택 |
-| [DevelopmentSplitTradingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt) | 38~116줄은 두 ingress, 고정 cluster ID, boolean 상대 선택·두 응답 포트 | 담당→endpoint/cluster ID와 자기 owner를 명시. 충돌 검사·run identity·자원 정리 연결 |
-| [FundsOrderDeliveryAgent.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt) | 140줄 부근은 모든 stream을 한 matching peer로 송신. reconnect는 모든 stream 초기화 | 담당별 stream/연결/재시도 격리. 기존 송신·ACK 알고리즘을 복제해 별도 엔진으로 만들지 않음 |
-| [MatchingResultDeliveryAgent.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt) | 189줄 부근에 자기 matching 구성의 결과 stream을 사용 | 자기 담당의 결과만 공통 자금에 반환하고 자기 클러스터에 ACK 기록 |
-| [SplitTradingClusterAdapter.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt) | 역할별 상태 소유·committed callback·지문/lineage 응답·제한 조회 있음 | funds는 한 상태 유지, matching만 자기 담당 조립. 서비스 스레드 소유 유지 |
+| [DevelopmentSplitTradingNode.kt](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentSplitTradingNode.kt) | 38~116줄은 두 ingress, 고정 cluster ID, boolean 상대 선택·두 응답 포트 | 담당→endpoint/cluster ID와 자기 owner를 명시. 충돌 검사·run identity·자원 정리 연결 |
+| [FundsOrderDeliveryAgent.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/delivery/orders/FundsOrderDeliveryAgent.kt) | 140줄 부근은 모든 stream을 한 matching peer로 송신. reconnect는 모든 stream 초기화 | 담당별 stream/연결/재시도 격리. 기존 송신·ACK 알고리즘을 복제해 별도 엔진으로 만들지 않음 |
+| [MatchingResultDeliveryAgent.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/delivery/results/MatchingResultDeliveryAgent.kt) | 189줄 부근에 자기 matching 구성의 결과 stream을 사용 | 자기 담당의 결과만 공통 자금에 반환하고 자기 클러스터에 ACK 기록 |
+| [SplitTradingClusterAdapter.kt](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cluster/SplitTradingClusterAdapter.kt) | 역할별 상태 소유·committed callback·지문/lineage 응답·제한 조회 있음 | funds는 한 상태 유지, matching만 자기 담당 조립. 서비스 스레드 소유 유지 |
 | [SplitTradingRoleStartupTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingRoleStartupTest.kt) | 251줄 부근에 고정 입력의 기존 두 구성 지문 golden 있음 | 단일 담당 바이트 보존과 복수 담당 지문 일치/변조 거절을 각각 검사 |
 
 [기존 주문 전달 명세](funds-order-delivery-spec.md)·[결과 전달 명세](matching-result-delivery-spec.md)·[취소 명세](split-order-cancellation-spec.md)·[#134 검증 기록](split-delivery-failure-verification-spec.md)을 재사용한다. 문서의 이전 ‘아직 구현 전’ 표시는 당시 기록이며 현재 코드 사실은 위 커밋에서 대조했다.
@@ -226,7 +226,7 @@ A01~A12와 관련 회귀의 대응표, 대상 commit/source hash·고정 구성�
 <details>
 <summary>구현·테스트 근거와 실행 설정</summary>
 
-구현 입구는 [실행 설정](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt), [공통 구성/지문](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingConfiguration.kt), [Node와 공용 작업 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt), [담당별 주문 전송](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt)이다.
+구현 입구는 [실행 설정](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt), [공통 구성/지문](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/configuration/SplitTradingConfiguration.kt), [Node와 공용 작업 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentSplitTradingNode.kt), [담당별 주문 전송](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/delivery/orders/FundsOrderDeliveryAgent.kt)이다.
 
 새 실행 배치는 환경 설정 `SPLIT_MATCHING_OWNER_COUNT=1|2`와 각 인덱스 `SPLIT_MATCHING_0_*`/`SPLIT_MATCHING_1_*`의 `LINEAGE_HIGH`, `LINEAGE_LOW`, `OWNERSHIP_EPOCH`, `MARKETS`, `CLUSTER_ID`, `INGRESS`로 공급한다. `MARKETS`는 등록된 ID의 쉼표 목록이다. MATCHING 역할은 `SPLIT_SELF_MATCHING_LINEAGE_HIGH/LOW`로 자기 담당을 지정한다. FUNDS는 정렬된 첫 담당을 설정 뷰로 사용하지만 자금 소유자와 전체 배치는 하나다. 기존 단일 담당 환경과 혼용하면 거절한다. 이는 마켓 정책을 저장하는 새 JSON 파일이 아니라 고정 실행 배치 입력이다.
 
@@ -399,11 +399,11 @@ Docker 내부 공간은9노드 전의 유한 준비 client/probe에서 실제 �
 
 | 기준 코드·확인한 사실 | B에서 필요한 차이 |
 | --- | --- |
-| [A 실행 main](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt)·[Node 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt): 이미 두 담당·고정 배치·같은 자금 source 지원 |제품 실행 코드 재구현 없이 환경변수 두 담당 배치를 실제 실행에 공급 |
+| [A 실행 main](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt)·[Node 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentSplitTradingNode.kt): 이미 두 담당·고정 배치·같은 자금 source 지원 |제품 실행 코드 재구현 없이 환경변수 두 담당 배치를 실제 실행에 공급 |
 | [기존 Compose](../app-api/src/test/docker/aeron-order-delivery/compose.yml): 자금3+매칭3, node/client cap 공통. [결과 모드](../app-api/src/test/docker/aeron-result-settlement/compose.yml) |B 전용9node 구성·서로 다른3 cluster ID·9개 records volume·공유 control의 충돌 없는 경로. 기존6node 기본값 보존 |
 | [기존 실행기](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsOrderDeliveryTest.kt):6서비스 고정·회복 사례에만 엄격한 boot 연결 적용 |서비스/담당별 실행 식별·한도 검사를 B에 적용. 모든9개 현재 runtime/boot 교차 대조. 기존6node 검사 전체를 범용화하지 않음 |
 | [결과 관찰 wrapper](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultVerificationTool.kt): 단일 마켓 `.single()`·X/USDT·단일 matching 파일명 |시험 전용 관찰을 담당/market map으로 표현하고9개 state/runtime와 owner별 결과·ACK 파일을 분리. 제품 상태/API 추가 금지 |
-| [기존 DB helper](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MarketConfigurationDatabase.kt)·[제품 RDB 조회](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketSettings.kt) |B의 유한 DB 설정·출처 기록·준비 후 종료. 재사용 시 기존 무제한 helper를 전역 변경하지 않고 B의 명시적 한도만 주입 |
+| [기존 DB helper](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MarketConfigurationDatabase.kt)·[제품 RDB 조회](../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketSettingsLoader.kt#L24) |B의 유한 DB 설정·출처 기록·준비 후 종료. 재사용 시 기존 무제한 helper를 전역 변경하지 않고 B의 명시적 한도만 주입 |
 | [기존 동시 입력](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt) |ready/GO 원칙만 재사용. B는 한 client의 독립2연결·token 채널0/1, 현재 split 프로토콜로 실행 |
 
 명세 작성 당시 파일명 제안은 `DockerMultiMatchingReplicationTest`(native2개), `MultiMatchingConvergenceTest`(경량 판정 반례), `src/test/docker/aeron-multi-matching/compose.yml`이다. 구현 전 제안이며, 실제 구현·검사 결과는14절에서 구분한다. 구현자는 같은 책임 안에서 분할할 수 있다. 공통 명령 실행/이미지/관찰 helper는 필요한 부분만 재사용하고, 기존 약1,000줄 실행기를 통째 복사하거나 새 범용 실행 프레임워크로 확장하지 않는다. 기존 fixture 변경이 커지면 공통 명령/수명주기만 공유한 B 전용 작은 실행기로 둔다. 새로운 제품 결함을 발견하면 실패 근거와 필요한 수정 범위를 다시 확인하며, 검증을 통과시키려고 제품 검증을 완화하지 않는다.

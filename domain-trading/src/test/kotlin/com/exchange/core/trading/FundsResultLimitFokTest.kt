@@ -2,11 +2,25 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
-import com.exchange.core.matching.LimitFokTerminated
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.LimitFokTerminated
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals

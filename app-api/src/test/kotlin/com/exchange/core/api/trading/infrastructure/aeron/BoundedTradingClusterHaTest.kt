@@ -1,17 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -255,6 +256,7 @@ class BoundedTradingClusterHaTest {
             DevelopmentFundingSettings(
                 clientRoot,
                 base,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
                 startupTimeoutMs = 60_000,
                 resultTimeoutMs = 30_000,
                 advertisedHost = "127.0.0.1",
@@ -266,7 +268,7 @@ class BoundedTradingClusterHaTest {
         val buyToken = RequestToken(workload.buyer, 0, 1, 1)
         val buyIntent =
             OrderIntent(market.marketId, 1, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, workload.price, workload.quantity(market))
-        var firstReceipt: com.exchange.core.trading.AdmissionReceipt? = null
+        var firstReceipt: com.exchange.core.trading.request.AdmissionReceipt? = null
         try {
             repeat(3) { start(it, false) }
             waitReady(listOf(0, 1, 2))
@@ -349,7 +351,7 @@ class BoundedTradingClusterHaTest {
             val pendingLeader = joined.single { it.path("role").asString() == "LEADER" }.path("member").asInt()
             val admissionArms = (0..2).map { control.resolve("pause-before-execution-offer-$it") }
             admissionArms.forEach { Files.writeString(it, "${workload.buyer.value}:2") }
-            var secondReceipt: com.exchange.core.trading.AdmissionReceipt? = null
+            var secondReceipt: com.exchange.core.trading.request.AdmissionReceipt? = null
             val correlation = 90_001L
             var preOfferResponseReceived = false
             BoundedAeronClient(settings, onResponse = {
@@ -388,7 +390,7 @@ class BoundedTradingClusterHaTest {
                 }
                 val recorded = pendingEvidence.first().path("receipt")
                 secondReceipt =
-                    com.exchange.core.trading.AdmissionReceipt(
+                    com.exchange.core.trading.request.AdmissionReceipt(
                         AdmissionCode.valueOf(recorded.path("code").asString()),
                         OrderId(recorded.path("orderId").asString()),
                         recorded.path("admissionSequence").asLong(),
@@ -473,7 +475,7 @@ class BoundedTradingClusterHaTest {
             val replySignal = control.resolve("paused-before-admission-reply-$replyLeader.json")
             val replyCorrelation = 90_002L
             var thirdResponseReceived = false
-            var thirdReceipt: com.exchange.core.trading.AdmissionReceipt? = null
+            var thirdReceipt: com.exchange.core.trading.request.AdmissionReceipt? = null
             var completedBeforeReply = emptyList<JsonNode>()
             BoundedAeronClient(settings, onResponse = {
                 if (it.correlationId ==
@@ -497,7 +499,7 @@ class BoundedTradingClusterHaTest {
                 assertTrue(replyEvidence.path("executionOfferDelegations").asInt() > 0)
                 val recorded = replyEvidence.path("receipt")
                 thirdReceipt =
-                    com.exchange.core.trading.AdmissionReceipt(
+                    com.exchange.core.trading.request.AdmissionReceipt(
                         AdmissionCode.valueOf(recorded.path("code").asString()),
                         OrderId(recorded.path("orderId").asString()),
                         recorded.path("admissionSequence").asLong(),

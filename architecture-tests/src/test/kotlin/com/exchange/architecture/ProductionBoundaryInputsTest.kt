@@ -11,6 +11,7 @@ import com.exchange.architecture.support.MainSourceRoot
 import com.exchange.architecture.support.ProductionBoundaryInputs
 import com.exchange.architecture.support.ProductionScope
 import com.exchange.architecture.support.ProductionScopeImporter
+import com.exchange.architecture.support.RoleClassifier
 import com.exchange.architecture.support.ScopeImportResult
 import com.exchange.architecture.support.ScopeProblem
 import com.exchange.architecture.support.ScopeProblemCode
@@ -71,9 +72,21 @@ class ProductionBoundaryInputsTest {
                 ),
             )
         }
+        val fixtureRoots = mutableMapOf<String, Path>()
+        Files.walk(extra).use { files ->
+            files.filter(Files::isRegularFile).toList().forEach { file ->
+                val relative = extra.relativize(file)
+                val module = fixtureModule(relative.toString().replace(File.separatorChar, '.'))
+                val root = fixtureRoots.getOrPut(module) { directory.resolve("fixtures-$module") }
+                val destination = root.resolve(relative)
+                Files.createDirectories(destination.parent)
+                Files.move(file, destination)
+            }
+        }
         return ProductionScopeImporter().load(
             outputs.map {
-                if (it.module == "app-api") {
+                val fixtureRoot = fixtureRoots[it.module]
+                if (fixtureRoot != null) {
                     val roots =
                         if (replacedTypes.isEmpty()) {
                             it.roots
@@ -95,7 +108,7 @@ class ProductionBoundaryInputsTest {
                                 replacement
                             }
                         }
-                    it.copy(roots = roots + listOf(extra))
+                    it.copy(roots = roots + listOf(fixtureRoot))
                 } else {
                     it
                 }
@@ -105,6 +118,15 @@ class ProductionBoundaryInputsTest {
         )
     }
 
+    private fun fixtureModule(type: String): String =
+        when {
+            type.startsWith("$app.") -> "app-order"
+            type.startsWith("$marketApp.") -> "app-market"
+            type.startsWith("$tradingApp.") -> "app-trading-query"
+            type.startsWith("com.exchange.core.api.ledger.") -> "app-ledger"
+            else -> "app-api"
+        }
+
     private fun source(name: String) = directory.resolve("src/main/kotlin/${name.replace('.', '/')}.java")
 
     @Test fun `거래 HTTP는 유즈케이스와 공개 접수 원본 결과를 참조할 수 있다`() {
@@ -113,9 +135,9 @@ class ProductionBoundaryInputsTest {
                 "$tradingApp.InspectTradingUseCase" to
                     """
                     public class InspectTradingUseCase {
-                        private $tradingApp.TradingOrderGateway gateway;
-                        public java.util.concurrent.CompletableFuture<$tradingApp.TradingAdmissionResult> submit(
-                            $tradingApp.TradingOrderSubmission submission
+                        private $app.port.TradingOrderGateway gateway;
+                        public java.util.concurrent.CompletableFuture<$app.model.TradingAdmissionResult> submit(
+                            $app.model.TradingOrderSubmission submission
                         ) { return gateway.submit(submission); }
                     }
                     """.trimIndent(),
@@ -124,8 +146,8 @@ class ProductionBoundaryInputsTest {
                     @org.springframework.web.bind.annotation.RestController
                     public class InspectTradingController {
                         private $tradingApp.InspectTradingUseCase useCase;
-                        public java.util.concurrent.CompletableFuture<$tradingApp.TradingAdmissionResult> submit(
-                            $tradingApp.TradingOrderSubmission submission
+                        public java.util.concurrent.CompletableFuture<$app.model.TradingAdmissionResult> submit(
+                            $app.model.TradingOrderSubmission submission
                         ) { return useCase.submit(submission); }
                     }
                     """.trimIndent(),
@@ -142,19 +164,19 @@ class ProductionBoundaryInputsTest {
         assertEquals(emptyList(), names.violations)
         val contracts =
             setOf(
-                "$tradingApp.TradingOrderSubmission",
-                "$tradingApp.TradingAdmissionResult",
-                "$tradingApp.BoundedTradingOrderSubmission",
-                "$tradingApp.BoundedTradingCancellation",
-                "$tradingApp.BoundedTradingResult",
+                "$app.model.TradingOrderSubmission",
+                "$app.model.TradingAdmissionResult",
+                "$app.model.BoundedTradingOrderSubmission",
+                "$app.model.BoundedTradingCancellation",
+                "$app.model.BoundedTradingResult",
             )
         assertTrue(contracts.all { it in registration.types.getValue(HttpRole.DATA) })
         assertTrue(contracts.all { it in application.applicationTypes })
-        assertTrue("$tradingHttp.OrderQueryController" in httpResult.apiTypes)
+        assertTrue("$tradingHttp.query.OrderQueryController" in httpResult.apiTypes)
         assertTrue("$tradingHttp.BoundedTradingOrderController" in httpResult.apiTypes)
         assertTrue("$tradingHttp.InspectTradingController" in httpResult.apiTypes)
-        assertTrue("$tradingApp.SubmitTradingOrderUseCase" in application.applicationTypes)
-        assertTrue("$tradingApp.BoundedTradingOrderUseCase" in application.applicationTypes)
+        assertTrue("$app.SubmitTradingOrderUseCase" in application.applicationTypes)
+        assertTrue("$app.BoundedTradingOrderUseCase" in application.applicationTypes)
         assertTrue("$tradingApp.InspectTradingUseCase" in application.applicationTypes)
     }
 
@@ -163,8 +185,8 @@ class ProductionBoundaryInputsTest {
         val targets =
             setOf(
                 "java.sql.Connection",
-                "$tradingApp.TradingOrderGateway",
-                "$tradingInfrastructure.AeronOrderGateway",
+                "$app.port.TradingOrderGateway",
+                "$tradingInfrastructure.gateway.AeronOrderGateway",
                 "$tradingApp.InternalTradingWork",
             )
         val input =
@@ -175,8 +197,8 @@ class ProductionBoundaryInputsTest {
                     @org.springframework.web.bind.annotation.RestController
                     public class BypassTradingController {
                         private java.sql.Connection connection;
-                        private $tradingApp.TradingOrderGateway gateway;
-                        private $tradingInfrastructure.AeronOrderGateway implementation;
+                        private $app.port.TradingOrderGateway gateway;
+                        private $tradingInfrastructure.gateway.AeronOrderGateway implementation;
                         private $tradingApp.InternalTradingWork work;
                     }
                     """.trimIndent(),
@@ -200,7 +222,7 @@ class ProductionBoundaryInputsTest {
                     """
                     public class DirectTradingUseCase {
                         private java.sql.Connection connection;
-                        private $tradingInfrastructure.AeronOrderGateway implementation;
+                        private $tradingInfrastructure.gateway.AeronOrderGateway implementation;
                     }
                     """.trimIndent(),
             )
@@ -208,7 +230,36 @@ class ProductionBoundaryInputsTest {
         assertTrue(result.evaluated, result.problems.toString())
         assertTrue(origin in result.applicationTypes)
         assertEquals(
-            setOf("java.sql.Connection", "$tradingInfrastructure.AeronOrderGateway"),
+            setOf("java.sql.Connection", "$tradingInfrastructure.gateway.AeronOrderGateway"),
+            result.violations
+                .filter { it.originType == origin }
+                .map { it.targetType }
+                .toSet(),
+        )
+    }
+
+    @Test fun `거래 유즈케이스는 계산기를 참조할 수 있지만 실행 상태를 직접 소유할 수 없다`() {
+        val origin = "$tradingApp.DirectTradingStateUseCase"
+        val runtime = "com.exchange.core.trading.runtime"
+        val input =
+            scope(
+                origin to
+                    """
+                    public class DirectTradingStateUseCase {
+                        private $runtime.TradingState trading;
+                        private $runtime.OrderAdmissionState admission;
+                        private com.exchange.core.trading.admission.OrderAdmissionCalculator calculator;
+                    }
+                    """.trimIndent(),
+            )
+        val stateOwners = setOf("$runtime.TradingState", "$runtime.OrderAdmissionState")
+        val classified = RoleClassifier.classify(input.classesByModule, ProductionScope.roles)
+        assertTrue(classified.roles.pureDomain.containsAll(stateOwners))
+        val result = ApplicationImplementationIndependence.inspect(input, ProductionBoundaryInputs.application(input))
+        assertTrue(result.evaluated, result.problems.toString())
+        assertTrue(origin in result.applicationTypes)
+        assertEquals(
+            stateOwners,
             result.violations
                 .filter { it.originType == origin }
                 .map { it.targetType }
@@ -217,7 +268,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `HTTP 공개 거래 원본 안에 숨긴 JDBC 의존도 application 검사에서 거절한다`() {
-        val contract = "$tradingApp.TradingOrderSubmission"
+        val contract = "$app.model.TradingOrderSubmission"
         val input =
             scope(
                 contract to
@@ -225,7 +276,7 @@ class ProductionBoundaryInputsTest {
                     public class TradingOrderSubmission {
                         private java.sql.Connection connection;
                         public String getRequestId() { return "R1"; }
-                        public com.exchange.core.trading.OrderAdmissionInput getOrder() { return null; }
+                        public com.exchange.core.order.OrderAdmissionInput getOrder() { return null; }
                     }
                     """.trimIndent(),
                 replacedTypes = setOf(contract),
@@ -251,7 +302,7 @@ class ProductionBoundaryInputsTest {
                     """
                     public class InspectMarketUseCase {
                         private $marketStore store;
-                        public $marketApp.MarketConfigurationRelease find(long version) { return store.find(version); }
+                        public $marketApp.model.MarketConfigurationRelease find(long version) { return store.find(version); }
                     }
                     """.trimIndent(),
                 "$marketHttp.InspectMarketController" to
@@ -331,7 +382,7 @@ class ProductionBoundaryInputsTest {
 
     @Test fun `HTTP가 읽는 마켓 결과와 오류도 application 기술 의존 검사에서 빠지지 않는다`() {
         val contracts =
-            setOf("Registration", "Release", "Summary", "Error", "Exception").map { "$marketApp.MarketConfiguration$it" }.toSet()
+            setOf("Registration", "Release", "Summary", "Error", "Exception").map { "$marketApp.model.MarketConfiguration$it" }.toSet()
         val input = scope()
         val httpRegistration = ProductionBoundaryInputs.http(input)
         val application = ApplicationImplementationIndependence.inspect(input, ProductionBoundaryInputs.application(input))
@@ -341,7 +392,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `HTTP 공개 마켓 결과 안에 숨긴 JDBC 의존을 실제 바이트코드로 거절한다`() {
-        val contract = "$marketApp.MarketConfigurationRegistration"
+        val contract = "$marketApp.model.MarketConfigurationRegistration"
         val input =
             scope(
                 contract to
@@ -408,7 +459,7 @@ class ProductionBoundaryInputsTest {
                 ProductionScope.expectations().projectPackagePrefixes,
             )
         assertTrue(result.evaluated, result.problems.toString())
-        assertTrue("com.exchange.core.ledger.DevelopmentBalanceStore" in ProductionScope.roles.externalPorts)
+        assertTrue("com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore" in ProductionScope.roles.externalPorts)
         assertEquals(emptyList(), result.violations)
     }
 
@@ -416,11 +467,13 @@ class ProductionBoundaryInputsTest {
         val input =
             scope(
                 "$app.QueuedMatchingWorker" to
-                    "public class QueuedMatchingWorker { private com.exchange.core.matching.MarketCommandProcessor processor; }",
+                    "public class QueuedMatchingWorker { private com.exchange.core.matching.processor.MarketCommandProcessor processor; }",
                 "com.exchange.core.api.config.ExtraMatchingConfiguration" to
                     """
                     @org.springframework.context.annotation.Configuration
-                    public class ExtraMatchingConfiguration { private com.exchange.core.matching.InMemoryMarketCommandProcessor processor; }
+                    public class ExtraMatchingConfiguration {
+                        private com.exchange.core.matching.processor.InMemoryMarketCommandProcessor processor;
+                    }
                     """.trimIndent(),
             )
         val result = MatchingStateBoundary.inspect(input)
@@ -428,7 +481,9 @@ class ProductionBoundaryInputsTest {
         assertEquals(emptyList(), result.violations)
         assertEquals(
             input.classesByModule
-                .getValue("app-api")
+                .filterKeys { it.startsWith("app-") }
+                .values
+                .flatten()
                 .map { it.name }
                 .toSet(),
             result.checkedTypes,
@@ -438,8 +493,14 @@ class ProductionBoundaryInputsTest {
 
     @Test fun `매칭 접근은 새 업무의 엔진 내부 주문과 실행기 구현 직접 참조를 거절한다`() {
         val targets =
-            listOf("MatchingEngine", "BookOrder", "PriceLevel", "OrderBook", "InMemoryMarketCommandProcessor")
-                .map { "com.exchange.core.matching.$it" }
+            listOf(
+                "com.exchange.core.matching.engine.MatchingEngine",
+                "com.exchange.core.matching.engine.MarketState",
+                "com.exchange.core.matching.book.BookOrder",
+                "com.exchange.core.matching.book.PriceLevel",
+                "com.exchange.core.matching.book.OrderBook",
+                "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor",
+            )
         val fields = targets.mapIndexed { i, target -> "private $target value$i;" }.joinToString("\n")
         val origin = "$app.DirectMatchingWorker"
         val input = scope(origin to "public class DirectMatchingWorker {\n$fields\n}")
@@ -456,8 +517,8 @@ class ProductionBoundaryInputsTest {
                 origin to
                     """
                     public class DirectEngineCaller {
-                        public void run(com.exchange.core.matching.MatchingCommand command) {
-                            new com.exchange.core.matching.MatchingEngine().process(command);
+                        public void run(com.exchange.core.matching.command.MatchingCommand command) {
+                            new com.exchange.core.matching.engine.MatchingEngine().process(command);
                         }
                     }
                     """.trimIndent(),
@@ -466,7 +527,7 @@ class ProductionBoundaryInputsTest {
         assertTrue(result.evaluated, result.problems.toString())
         assertTrue(
             result.violations.any {
-                it.originType == origin && it.targetType == "com.exchange.core.matching.MatchingEngine" &&
+                it.originType == origin && it.targetType == "com.exchange.core.matching.engine.MatchingEngine" &&
                     it.description.contains("process(") && it.lineNumber != null && it.lineNumber > 0
             },
             result.violations.toString(),
@@ -481,15 +542,15 @@ class ProductionBoundaryInputsTest {
                     """
                     @org.springframework.context.annotation.Configuration
                     public class EngineConfiguration {
-                        private com.exchange.core.matching.MatchingEngine engine;
-                        private com.exchange.core.matching.OrderBook book;
+                        private com.exchange.core.matching.engine.MatchingEngine engine;
+                        private com.exchange.core.matching.book.OrderBook book;
                     }
                     """.trimIndent(),
             )
         val result = MatchingStateBoundary.inspect(input)
         assertTrue(result.evaluated, result.problems.toString())
         assertEquals(
-            setOf("com.exchange.core.matching.MatchingEngine", "com.exchange.core.matching.OrderBook"),
+            setOf("com.exchange.core.matching.engine.MatchingEngine", "com.exchange.core.matching.book.OrderBook"),
             result.violations
                 .map {
                     it.targetType
@@ -498,7 +559,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `매칭 접근의 구현 예외는 정확한 config 위치와 Configuration 선언을 모두 요구한다`() {
-        val target = "com.exchange.core.matching.InMemoryMarketCommandProcessor"
+        val target = "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor"
         val origins =
             listOf(
                 "$app.FakeConfiguration",
@@ -543,11 +604,11 @@ class ProductionBoundaryInputsTest {
 
     @Test fun `매칭 접근 금지는 이름과 무관하게 HTTP 보조 코드에도 적용한다`() {
         val origin = "$http.LocalMatchingMapper"
-        val input = scope(origin to "public class LocalMatchingMapper { private com.exchange.core.matching.MatchingEngine engine; }")
+        val input = scope(origin to "public class LocalMatchingMapper { private com.exchange.core.matching.engine.MatchingEngine engine; }")
         val result = MatchingStateBoundary.inspect(input)
         assertTrue(result.evaluated, result.problems.toString())
         assertEquals(
-            setOf(origin to "com.exchange.core.matching.MatchingEngine"),
+            setOf(origin to "com.exchange.core.matching.engine.MatchingEngine"),
             result.violations.map { it.originType to it.targetType }.toSet(),
         )
     }
@@ -560,9 +621,44 @@ class ProductionBoundaryInputsTest {
         assertTrue(application.evaluated, application.problems.toString())
         assertEquals(emptyList(), http.violations)
         assertEquals(emptyList(), application.violations)
-        assertTrue("com.exchange.core.api.order.api.MatchingEventResponseMapperKt" in http.apiTypes)
+        assertTrue("com.exchange.core.api.order.api.MatchingEventResponseMapper" in http.apiTypes)
         assertTrue("$app.OrderFundingService" in application.applicationTypes)
         assertTrue(application.configurationTypes.isNotEmpty())
+    }
+
+    @Test fun `시세 WebSocket과 HTTP는 같은 공개 조회만 호출하고 변환기에는 진입 권한이 없다`() {
+        val input = scope()
+        val roles = ProductionBoundaryInputs.http(input).types
+        val api = "com.exchange.core.api.marketdata.api"
+        val handler = "$api.websocket.MarketDataWebSocketHandler"
+        val controller = "$api.PublicMarketDataController"
+        val entries = roles.getValue(HttpRole.CONTROLLER).filter { it.startsWith("$api.") }
+        assertEquals(setOf(handler, controller), entries.toSet())
+        val classes = input.classesByModule.getValue("app-api")
+        val publicQueries = "com.exchange.core.api.marketdata.application.PublicMarketDataUseCase"
+        for (entry in entries) {
+            val owners = classes.filter { it.name == entry || it.name.startsWith("$entry$") }
+            val dependencies =
+                owners
+                    .flatMap { it.directDependenciesFromSelf }
+                    .map { it.targetClass.name }
+                    .intersect(roles.getValue(HttpRole.USE_CASE))
+            assertEquals(setOf(publicQueries), dependencies, entry)
+            val queries =
+                owners
+                    .flatMap { it.methodCallsFromSelf }
+                    .filter { it.target.owner.name == publicQueries }
+                    .map { it.target.name }
+                    .toSet()
+            val expected =
+                if (entry == handler) {
+                    setOf("access", "orderBook", "candles")
+                } else {
+                    setOf("catalog", "latestTrade", "orderBook", "candles")
+                }
+            assertTrue(queries.containsAll(expected), "$entry expected $expected, called $queries")
+        }
+        assertTrue(roles.getValue(HttpRole.CONVERSION).any { it.startsWith("$api.websocket.") })
     }
 
     @Test fun `새 Controller와 UseCase는 이름 등록 없이 포함한다`() {
@@ -630,7 +726,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `HTTP에서 순수 도메인 엔진을 데이터로 허용하지 않는다`() {
-        val target = "com.exchange.core.matching.MatchingEngine"
+        val target = "com.exchange.core.matching.engine.MatchingEngine"
         val input =
             scope(
                 "$http.EngineController" to
@@ -650,8 +746,8 @@ class ProductionBoundaryInputsTest {
                 "$app.ReserveOrderUseCase" to
                     """
                     public class ReserveOrderUseCase {
-                        private com.exchange.core.ledger.BalanceStore balance;
-                        private com.exchange.core.matching.MarketCommandProcessor processor;
+                        private com.exchange.core.api.ledger.application.port.BalanceStore balance;
+                        private com.exchange.core.matching.processor.MarketCommandProcessor processor;
                     }
                     """.trimIndent(),
             )
@@ -668,7 +764,7 @@ class ProductionBoundaryInputsTest {
             listOf(
                 "$app.OrderFundingService",
                 "com.exchange.core.api.matching.application.MatchingCoordinator",
-                "com.exchange.core.ledger.BalanceStore",
+                "com.exchange.core.api.ledger.application.port.BalanceStore",
                 "com.exchange.core.api.matching.application.port.MatchingEventStore",
                 "com.exchange.core.api.matching.application.port.MatchingEventPublisher",
                 "com.exchange.core.api.matching.infrastructure.persistence.JpaMatchingEventStore",
@@ -699,7 +795,7 @@ class ProductionBoundaryInputsTest {
                 "$http.InvalidMapper" to
                     """
                     public class InvalidMapper {
-                        public static com.exchange.core.ledger.BalanceStore map(com.exchange.core.ledger.BalanceStore store) { return store; }
+                        public static com.exchange.core.api.ledger.application.port.BalanceStore map(com.exchange.core.api.ledger.application.port.BalanceStore store) { return store; }
                     }
                     """.trimIndent(),
             )
@@ -708,7 +804,7 @@ class ProductionBoundaryInputsTest {
         assertTrue("$http.InvalidMapper" in r.apiTypes)
         assertTrue(
             r.violations.any {
-                it.originType == "$http.InvalidMapper" && it.targetType == "com.exchange.core.ledger.BalanceStore"
+                it.originType == "$http.InvalidMapper" && it.targetType == "com.exchange.core.api.ledger.application.port.BalanceStore"
             },
             r.toString(),
         )
@@ -733,7 +829,7 @@ class ProductionBoundaryInputsTest {
                 "com.exchange.core.api.matching.infrastructure.persistence.PersistentMatchingEventPublisher",
                 "com.exchange.core.api.matching.infrastructure.persistence.MatchingEventRepository",
                 "com.exchange.core.api.matching.infrastructure.persistence.MatchingEventEntity",
-                "com.exchange.core.matching.InMemoryMarketCommandProcessor",
+                "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor",
             )
         val fields = targets.mapIndexed { i, name -> "private $name value$i;" }.joinToString("\n")
         val input = scope("$app.OrderManager" to "public class OrderManager { $fields }")
@@ -754,7 +850,7 @@ class ProductionBoundaryInputsTest {
                 "$app.BadUseCase" to
                     """
                     public class BadUseCase implements com.exchange.core.api.matching.application.port.MatchingEventPublisher {
-                        public void publish(java.util.List<? extends com.exchange.core.matching.MatchingEvent> events) {}
+                        public void publish(java.util.List<? extends com.exchange.core.matching.event.MatchingEvent> events) {}
                     }
                     """.trimIndent(),
             )
@@ -786,7 +882,7 @@ class ProductionBoundaryInputsTest {
     }
 
     @Test fun `업무에서 참조한 내부 포트 정의 누락은 통과가 아닌 미평가다`() {
-        val missing = "com.exchange.core.ledger.BalanceStore"
+        val missing = "com.exchange.core.api.ledger.application.port.BalanceStore"
         val input =
             scope().let { s ->
                 s.copy(
@@ -841,7 +937,7 @@ class ProductionBoundaryInputsTest {
         val files =
             SourcePlacement
                 .inspect(
-                    listOf(MainSourceRoot("app-api", directory, "src/main/kotlin", setOf(source(type)))),
+                    listOf(MainSourceRoot("app-ledger", directory, "src/main/kotlin", setOf(source(type)))),
                     policy,
                     ProductionScope.requiredTypes.keys,
                 ).result
@@ -849,7 +945,13 @@ class ProductionBoundaryInputsTest {
         assertTrue(files.evaluated, files.problems.toString())
         assertEquals(emptyList(), files.violations)
         assertTrue(names.evaluated, names.problems.toString())
-        assertTrue(names.violations.any { it.subject == type && it.item == "package" }, names.toString())
+        assertEquals(
+            setOf("module", "package"),
+            names.violations
+                .filter { it.subject == type }
+                .map { it.item }
+                .toSet(),
+        )
     }
 
     @Test fun `원본과 package를 함께 네 옛 저장 폴더로 되돌려도 최종 정책은 거절한다`() {
@@ -867,8 +969,13 @@ class ProductionBoundaryInputsTest {
             name: String = "LegacyHelper",
         ) = "com.exchange.core.api.${folder.replace('/', '.')}.$name"
 
+        fun storageSource(name: String): Path {
+            val area = name.removePrefix("com.exchange.core.api.").substringBefore('.')
+            return directory.resolve("app-$area").resolve(directory.relativize(source(name)))
+        }
+
         fun write(name: String) =
-            source(name).also {
+            storageSource(name).also {
                 Files.createDirectories(it.parent)
                 Files.writeString(it, "package ${name.substringBeforeLast('.')}; class ${name.substringAfterLast('.')} {}")
             }
@@ -876,7 +983,9 @@ class ProductionBoundaryInputsTest {
         fun inspect(files: Set<Path>) =
             SourcePlacement
                 .inspect(
-                    listOf(MainSourceRoot("app-api", directory, "src/main/kotlin", files)),
+                    files
+                        .groupBy { file -> directory.relativize(file).first().toString() }
+                        .map { (module, sources) -> MainSourceRoot(module, directory.resolve(module), "src/main/kotlin", sources.toSet()) },
                     ProjectLayoutPolicy.target,
                     ProductionScope.requiredTypes.keys,
                 ).result
@@ -892,9 +1001,9 @@ class ProductionBoundaryInputsTest {
                 .zip(oldFolders)
                 .map { (from, to) ->
                     val name = helper(to)
-                    val destination = source(name)
+                    val destination = storageSource(name)
                     Files.createDirectories(destination.parent)
-                    Files.move(source(helper(from)), destination)
+                    Files.move(storageSource(helper(from)), destination)
                     Files.writeString(destination, "package ${name.substringBeforeLast('.')}; class LegacyHelper {}")
                     destination
                 }.toSet()

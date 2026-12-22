@@ -1,16 +1,29 @@
 import { isLosslessNumber, LosslessNumber, parse, stringify } from "lossless-json";
-import { marketPath } from "./market-catalog";
+import { marketPath, maxLong } from "./market-catalog";
 
 const api = "/api/trading/v3";
 const legacyMarketId = "BTC-USDT";
 const channel = 0;
 const channelPath = "/channels/" + channel;
-const maxLong = 9_223_372_036_854_775_807n;
 
 type JsonObject = Record<string, unknown>;
 type OptionalOrderAmount =
   "price" | "initialQuantity" | "remainingQuantity" | "notExecutedQuantity" | "quoteBudget" |
-  "executedQuoteAmount" | "unusedQuoteBudget" | "releasedAmount";
+  "executedQuoteAmount" | "unusedQuoteBudget" | "releasedAmount" | "referencePrice";
+
+export type OrderTerms = {
+  userId: string;
+  marketId: string;
+  tierId: string;
+  configurationVersion: string;
+  policyVersion: string;
+  marketRevision: string;
+  memberRevision: string;
+  scheduleVersion: string;
+  makerFeePpm: string;
+  takerFeePpm: string;
+  logPosition: string;
+};
 
 export type OrderInput = {
   side: "BUY" | "SELL";
@@ -45,7 +58,7 @@ export type TradeFill = {
   chargedFee?: TradeFee;
 };
 export type FillCursor = { resultSequence: string; engineSequence: string };
-export type TradeReading<T> = { status: "ready" | "waiting" | "unavailable" | "missing"; data?: T; lagging?: boolean };
+export type TradeReading<T> = { status: "ready" | "waiting" | "unavailable" | "missing"; data?: T; lagging?: boolean; authRequired?: boolean };
 
 export type OrderReference = { marketId: string; orderId: string };
 
@@ -57,7 +70,7 @@ export type TradeCommandResult = {
   marketId?: string;
 };
 
-type PendingCommand = { kind: "order" | "cancel"; marketId: string; orderId?: string; sequence: string; body: string };
+type PendingCommand = { authenticated?: boolean; kind: "order" | "cancel"; marketId: string; orderId?: string; sequence: string; body: string };
 type OrderReceipt = OrderReference & { admissionSequence?: string; cancelId?: string };
 type Session = {
   epoch: string;
@@ -119,6 +132,7 @@ function readOrder(value: unknown): TradeOrder {
     executedQuoteAmount: optional(raw.executedQuoteAmount, integer),
     unusedQuoteBudget: optional(raw.unusedQuoteBudget, integer),
     releasedAmount: optional(raw.releasedAmount, integer),
+    referencePrice: optional(raw.referencePrice, integer),
     terminationReason: optional(raw.terminationReason, string),
     expiresAt: optional(raw.expiresAt, string),
   };
@@ -163,7 +177,18 @@ function commandAmount(value: string): LosslessNumber {
   return new LosslessNumber(value);
 }
 
+function authHeaders(token?: string): Record<string, string> {
+  return token ? { Authorization: "Bearer " + token } : {};
+}
+
+function termInteger(value: unknown, min = 1n, max = maxLong) {
+  const text = integer(string(value));
+  if (text.length > 19 || BigInt(text) < min || BigInt(text) > max) throw new TypeError("주문 조건 값이 범위를 벗어났습니다.");
+  return text;
+}
+
 async function read<T>(
+  token: string | undefined,
   path: string,
   code: string,
   decode: (raw: JsonObject) => T,
@@ -172,9 +197,11 @@ async function read<T>(
   try {
     const deadline = AbortSignal.timeout(4_000);
     const response = await fetch(api + path, {
+      headers: authHeaders(token),
       cache: "no-store",
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
+    if (response.status === 401 || response.status === 403) return { status: "unavailable", authRequired: true };
     const raw = object(parse(await response.text()));
     if (response.status === 404 && (raw.code === "ORDER_NOT_FOUND_AS_OF" || raw.code === "BALANCE_NOT_FOUND")) {
       return { status: "missing" };
@@ -204,10 +231,14 @@ function jsonRequest(value: JsonObject): string {
   return body;
 }
 
-async function post(path: string, body: string) {
+async function post(token: string | undefined, path: string, body: string) {
   const response = await fetch(api + path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Accept: "application/vnd.exchange.trading-policy.v1+json, application/json;q=0.9" } : {}),
+      ...authHeaders(token),
+    },
     body,
     signal: AbortSignal.timeout(12_000),
   });
@@ -251,7 +282,7 @@ function orderPath({ marketId, orderId }: OrderReference) {
   return marketOrders(marketId) + "/" + encodeURIComponent(orderId);
 }
 
-export function createTradingClient(userId: string) {
+export function createTradingClient(userId: string, token?: string) {
   const key = "upether:trading:v2:" + userId + ":" + channel;
   const legacyKey = "upether:trading:v1:" + legacyMarketId + ":" + userId;
   const user = encodeURIComponent(userId);
@@ -276,12 +307,18 @@ export function createTradingClient(userId: string) {
       const body = string(command.body);
       const fields = object(parse(body));
       commandAmount(integer(fields.expectedConfigurationVersion));
+      if (fields.expectedMarketRevision !== undefined || fields.expectedMemberRevision !== undefined) {
+        if (kind !== "order") throw new TypeError("취소 요청에 주문 조건이 포함됐습니다.");
+        termInteger(fields.expectedMarketRevision);
+        termInteger(fields.expectedMemberRevision, 0n);
+      }
       if (sequence !== nextSequence || (kind === "cancel") !== Boolean(orderId) ||
           fields.userId !== userId || integer(fields.channel) !== String(channel) ||
           integer(fields.epoch) !== epoch || integer(fields.sequence) !== sequence) {
         throw new TypeError("저장한 요청을 확인할 수 없습니다.");
       }
-      return { kind, marketId, orderId, sequence, body };
+      const authenticated = command.authenticated === true || fields.expectedMemberRevision !== undefined;
+      return { kind, marketId, orderId, sequence, body, authenticated: authenticated || undefined };
     });
     const lastOrder = optional(raw.lastOrder, (value): OrderReceipt => {
       const receipt = object(value);
@@ -335,7 +372,7 @@ export function createTradingClient(userId: string) {
     const through = session.acknowledgement;
     if (through === undefined) return;
     try {
-      const { status, raw } = await post(channelPath + "/ack", jsonRequest({
+      const { status, raw } = await post(token, channelPath + "/ack", jsonRequest({
         userId,
         epoch: commandAmount(session.epoch),
         through: commandAmount(through),
@@ -356,21 +393,25 @@ export function createTradingClient(userId: string) {
     const path = orderId ? orderPath({ marketId, orderId }) + "/cancel" : marketOrders(marketId);
     let result;
     try {
-      result = await post(path, command.body);
+      result = await post(token, path, command.body);
     } catch {
       return pendingResult("OUTCOME_UNKNOWN", command);
     }
     const { status, raw } = result;
     const code = [raw.reason, raw.status, raw.code].find((value) => typeof value === "string" && value) as string | undefined;
     const reason = code ?? "OUTCOME_UNKNOWN";
-    const firstContextMismatch = firstAttempt && status === 409 && reason === "EXECUTION_CONTEXT_MISMATCH";
+    const firstContextMismatch = firstAttempt && status === 409 &&
+      (reason === "EXECUTION_CONTEXT_MISMATCH" || reason === "POLICY_CHANGED");
     if (status === 409 && !firstContextMismatch) return blocked(reason);
+    const preparing = firstAttempt && command.kind === "order" && status === 503 &&
+      raw.status === "NOT_SUBMITTED" && raw.reason === "MARKET_PREPARING";
     const firstInvalidRequest = firstAttempt && status === 400 &&
       ((raw.status === "NOT_SUBMITTED" && raw.reason === "INVALID_REQUEST") || raw.status === "INVALID_IDENTIFIER");
     if (status === 400 && !firstInvalidRequest) return blocked(reason);
     const accepted = status === 202 && raw.status === "ACCEPTED";
     const rejected = status === 422 && raw.status === "REJECTED";
-    if (!accepted && !rejected && !firstInvalidRequest && !firstContextMismatch) return pendingResult(reason, command);
+    const confirmedUnused = preparing || firstInvalidRequest || firstContextMismatch;
+    if (!accepted && !rejected && !confirmedUnused) return pendingResult(reason, command);
 
     let receipt: OrderReceipt | undefined;
     try {
@@ -379,7 +420,7 @@ export function createTradingClient(userId: string) {
           raw.marketId !== marketId) {
         return pendingResult("OUTCOME_UNKNOWN", command);
       }
-      if (firstInvalidRequest || firstContextMismatch) {
+      if (confirmedUnused) {
         // The first attempt never entered admission, so this sequence can be used again.
         save(session);
         return blocked(reason);
@@ -419,7 +460,7 @@ export function createTradingClient(userId: string) {
 
   async function begin(): Promise<Session | TradeCommandResult> {
     try {
-      const { status, raw } = await post(channelPath + "/epoch", jsonRequest({ userId, expectedEpoch: 0 }));
+      const { status, raw } = await post(token, channelPath + "/epoch", jsonRequest({ userId, expectedEpoch: 0 }));
       if (status === 200 && raw.status === "ISSUED" && raw.userId === userId &&
           integer(raw.channel) === String(channel) && integer(raw.epoch) === "1") {
         const issued = { epoch: "1", nextSequence: "1" };
@@ -449,6 +490,7 @@ export function createTradingClient(userId: string) {
       await acknowledge(session);
 
       const pending: PendingCommand = {
+        authenticated: token ? true : undefined,
         kind,
         marketId,
         orderId,
@@ -468,16 +510,51 @@ export function createTradingClient(userId: string) {
   }
 
   return {
-    pending(): Pick<PendingCommand, "kind" | "marketId" | "orderId"> | undefined {
+    pending(): Pick<PendingCommand, "kind" | "marketId" | "orderId" | "authenticated"> | undefined {
       const pending = visibleSession()?.pending;
-      if (pending) return { kind: pending.kind, marketId: pending.marketId, orderId: pending.orderId };
+      if (pending) return { kind: pending.kind, marketId: pending.marketId, orderId: pending.orderId, authenticated: pending.authenticated };
     },
     lastOrder(): OrderReceipt | undefined {
       return visibleSession()?.lastOrder;
     },
-    submit(marketId: string, configurationVersion: string, input: OrderInput): Promise<TradeCommandResult> {
+    async terms(marketId: string, signal?: AbortSignal): Promise<OrderTerms | undefined> {
+      if (!token) return;
+      const deadline = AbortSignal.timeout(4_000);
       try {
-        return command("order", marketId, configurationVersion, orderFields(input));
+        const response = await fetch(api + "/me" + marketPath(marketId) + "/terms", {
+          headers: authHeaders(token),
+          cache: "no-store",
+          signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+        });
+        if (response.status !== 200) return;
+        const value = object(await response.json());
+        if (value.marketId !== marketId || value.userId !== userId) return;
+        return {
+          userId, marketId, tierId: string(value.tierId),
+          configurationVersion: termInteger(value.configurationVersion),
+          policyVersion: termInteger(value.policyVersion),
+          marketRevision: termInteger(value.marketRevision),
+          memberRevision: termInteger(value.memberRevision, 0n),
+          scheduleVersion: termInteger(value.scheduleVersion),
+          makerFeePpm: termInteger(value.makerFeePpm, 0n, 1_000_000n),
+          takerFeePpm: termInteger(value.takerFeePpm, 0n, 1_000_000n),
+          logPosition: termInteger(value.logPosition, 0n),
+        };
+      } catch {
+        return;
+      }
+    },
+    submit(marketId: string, configurationVersion: string, input: OrderInput, terms?: OrderTerms): Promise<TradeCommandResult> {
+      try {
+        const fields = orderFields(input);
+        if (terms) {
+          if (!token || userId !== terms.userId || terms.marketId !== marketId || terms.configurationVersion !== configurationVersion) {
+            return Promise.resolve(blocked("POLICY_CHANGED"));
+          }
+          fields.expectedMarketRevision = termInteger(terms.marketRevision);
+          fields.expectedMemberRevision = termInteger(terms.memberRevision, 0n);
+        }
+        return command("order", marketId, configurationVersion, fields);
       } catch {
         return Promise.resolve(blocked("INVALID_INPUT"));
       }
@@ -489,22 +566,23 @@ export function createTradingClient(userId: string) {
     retry(): Promise<TradeCommandResult> {
       return withSession(async (session) => {
         if (!session?.pending) return blocked("NO_PENDING_COMMAND");
+        if (session.pending.authenticated && !token) return blocked("AUTH_REQUIRED");
         await acknowledge(session);
         return send(session, session.pending);
       });
     },
     orders(before?: string, signal?: AbortSignal) {
-      return read(query("/orders", { userId, limit: "20", beforeAdmissionSequence: before }), "ORDER_LIST_FOUND", (raw) => ({
+      return read(token, query("/orders", { userId, limit: "20", beforeAdmissionSequence: before }), "ORDER_LIST_FOUND", (raw) => ({
         orders: list(raw.orders, readOrder),
         nextCursor: optional(raw.nextBeforeAdmissionSequence, integer),
       }), signal);
     },
     order(target: OrderReference, minAdmissionSequence?: string, signal?: AbortSignal) {
-      return read(query(orderPath(target), { minAdmissionSequence }), "ORDER_FOUND", readOrder, signal);
+      return read(token, query(orderPath(target), { minAdmissionSequence }), "ORDER_FOUND", readOrder, signal);
     },
     fills(target: OrderReference, after?: FillCursor, signal?: AbortSignal, minAdmissionSequence?: string) {
       const path = orderPath(target) + "/fills";
-      return read(query(path, {
+      return read(token, query(path, {
         limit: "20",
         minAdmissionSequence,
         afterResultSequence: after?.resultSequence,
@@ -516,7 +594,7 @@ export function createTradingClient(userId: string) {
       }), signal);
     },
     balance(assetId: string, signal?: AbortSignal) {
-      return read("/users/" + user + "/balances/" + encodeURIComponent(assetId), "BALANCE_FOUND", (raw): TradeBalance => ({
+      return read(token, "/users/" + user + "/balances/" + encodeURIComponent(assetId), "BALANCE_FOUND", (raw): TradeBalance => ({
         available: integer(raw.available),
         reserved: integer(raw.reserved),
         asOfLedgerSequence: integer(raw.asOfLedgerSequence),

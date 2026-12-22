@@ -2,7 +2,7 @@
 
 Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거래를 지원합니다. 공통 자금 클러스터가 여러 마켓의 예약과 정산을 맡고, 매칭 클러스터는 마켓별 주문장의 체결 순서를 관리합니다.
 
-**기본 구현과 실행 안내는 `main` 기준입니다.** 주문·복구 검증, 시장가와 지정가 IOC·FOK·GTD 및 전송 성능 개선을 포함한 Phase 3를 [#234](https://github.com/0Chord/coin-exchange/pull/234)로 `main`에 통합했습니다. [#221 원래 로그 복원](https://github.com/0Chord/coin-exchange/pull/221)과 [#222 WAS 자동 재연결](https://github.com/0Chord/coin-exchange/pull/222)의 테스트·실행 기록은 [Phase 3 복구 검증 근거](#phase-3-복구-검증-근거)에서 바로 확인할 수 있습니다.
+주문 한 건을 따라가려면 [거래 흐름](#주문-한-건의-흐름)과 [모듈별 진입점](engineering/application-modules.md)을 보세요. [#221 원래 로그 복원](https://github.com/0Chord/coin-exchange/pull/221)과 [#222 WAS 자동 재연결](https://github.com/0Chord/coin-exchange/pull/222)의 실행 기록은 [복구 검증 근거](#phase-3-복구-검증-근거)에 모았습니다.
 
 | 5분 평균 정산 | 정산 p99 관측 상한 | 최종 전량 정산 |
 | :---: | :---: | :---: |
@@ -12,6 +12,8 @@ Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거
 
 [기술 스택](#기술-스택) · [Phase 3 검증](#phase-3-복구-검증-근거) · [전체 설계 (HLD)](#전체-설계-hld) · [주문 한 건의 흐름](#주문-한-건의-흐름) · [상세 설계 (LLD)](#상세-설계-lld) · [성능 기록](#공개-성능-기록) · [테스트 실행](#설정과-실행)
 
+[거래 정책 운영 가이드](engineering/trading-policy-admin.md)에서 호가, 주문 한도, 수수료와 회원 등급을 바꾸는 순서를 볼 수 있습니다. [정책 변경과 장애 복구 검증](engineering/trading-policy-evidence.md)에는 변경 전에 접수한 주문을 어떤 조건으로 체결하고 취소했는지 정리했습니다.
+
 ## 기술 스택
 
 | 역할 | 기술 |
@@ -19,12 +21,14 @@ Kotlin으로 구현한 가상자산 거래 백엔드입니다. 현재 현물 거
 | 애플리케이션 | **Kotlin** · **Java 25** · **Spring Boot** |
 | 거래 클러스터·메시지 | **Aeron Cluster** · **Protobuf** |
 | 조회 저장소·스키마 관리 | **PostgreSQL** · **Flyway** |
+| 원장 전달과 공개 시세 | **Kafka** · **Redis** · **WebSocket** |
 
 ## 구현 현황
 
+- **원화 주문** — [BTC-KRW와 PEPE-KRW 예시](engineering/examples/krw-markets.json)는 PostgreSQL에 [호가표와 주문 금액 한도](engineering/krw-order-policy.md)를 등록해 사용합니다. 이 예시의 주문 한도는 5,000원부터 10억 원까지입니다. 부분 체결 뒤 잔량은 최소 금액보다 작아도 유지합니다.
 - **주문·거래** — 시장가 매수·매도, 지정가 GTC·IOC·FOK·GTD, 가격·시간 우선 매칭, 부분·후속 체결, 잔량 취소·만료와 예약 반환.
 - **사용자 조회** — 주문 상세·목록, 체결별 수수료, 사용 가능·예약 잔고.
-- **공개 시장 조회** — 최근 정산 체결가, 8개 주기 차트, 매수·매도 상위 10호가.
+- **공개 시세** — 활성 마켓 목록, 최근 정산 체결가, 8개 주기 차트, 매수·매도 상위 10호가. WebSocket으로 호가와 선택한 주기의 봉을 구독합니다.
 
 ## Phase 3 복구 검증 근거
 
@@ -61,7 +65,12 @@ WAS는 주문·취소와 조회의 진입점입니다. 거래 상태는 자금·
 
 [![자금·매칭 Archive의 확정 입력이 조회 반영으로, 매칭 Archive가 별도로 호가 작업을 거쳐 WAS 메모리로 향한다](.github/assets/archive-query-flow.svg)](.github/assets/archive-query-flow.svg)
 
-Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회에 사용합니다. 공개 호가는 매칭 로그를 따로 따라가는 작업이 WAS 메모리에 공개합니다. 조회의 최신성은 각 작업의 반영 위치에 따라 달라집니다. 이 구성을 검증한 3+3노드 시험은 단일 마켓에서 실행했습니다. [Archive 모드 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L406) · [조회 반영의 상세 설계](engineering/exchange-architecture-lld.md#조회-반영과-응답)
+Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회에 사용합니다. 공개 호가는 매칭 로그를 따로 따라가는 작업이 WAS 메모리에 공개합니다. 조회의 최신성은 각 작업의 반영 위치에 따라 달라집니다. 이 구성을 검증한 3+3노드 시험은 단일 마켓에서 실행했습니다. [Archive 모드 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3247) · [조회 반영의 상세 설계](engineering/exchange-architecture-lld.md#조회-반영과-응답)
+
+원장 저장 경로와 공개 시세 제공 방식은 각각 설정할 수 있습니다.
+
+- **원장 저장**에 [Kafka](engineering/kafka-ledger-performance-verification-239.md)를 사용하면 자금 분개와 발행 위치를 한 번에 커밋합니다. PostgreSQL은 분개와 소비 위치를 함께 저장합니다. 원장 반영이 늦으면 조회에서 금융 완료 처리를 기다립니다.
+- **공개 시세**는 [거래 WAS가 Redis에 발행](engineering/application-modules.md#원장과-공개-시세)할 수 있습니다. [시세 전용 WAS 두 대](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L290)는 PostgreSQL이 중단된 상태에서도 기동해 Redis의 호가와 봉을 제공합니다.
 
 #### 클러스터 내부
 
@@ -90,7 +99,7 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 #### 주문 접수부터 정산 조회까지
 
-바로 체결될 수 있는 지정가 주문 한 건의 예입니다. 접수 응답 전달과 내부 주문 전달은 각각 진행됩니다. 연결한 HTTP 시험은 기본 조회 수집 모드에서 정산 반영 뒤의 주문 상태를 확인합니다. [실제 HTTP 후속 체결 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L1204)
+바로 체결될 수 있는 지정가 주문 한 건의 예입니다. 접수 응답 전달과 내부 주문 전달은 각각 진행됩니다. 연결한 HTTP 시험은 기본 조회 수집 모드에서 정산 반영 뒤의 주문 상태를 확인합니다. [실제 HTTP 후속 체결 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L4057)
 
 [![주문 접수, 매칭과 정산, PostgreSQL 반영과 HTTP 조회의 세 시퀀스](.github/assets/order-lifecycle.svg)](.github/assets/order-lifecycle.svg)
 
@@ -100,7 +109,7 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 #### 부분 체결 후 잔량 취소
 
-매도 3개를 접수하고, 1개가 체결된 뒤 남은 2개를 취소하는 실제 HTTP 시험입니다. 이 사례의 가격은 개당 100이고 수수료는 0입니다. [시험 코드](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L951)
+매도 3개를 접수하고, 1개가 체결된 뒤 남은 2개를 취소하는 실제 HTTP 시험입니다. 이 사례의 가격은 개당 100이고 수수료는 0입니다. [시험 코드](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3795)
 
 매도 자산의 **사용 가능 / 예약** 잔액은 다음과 같이 바뀝니다.
 
@@ -119,39 +128,90 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 
 #### 패키지 구조
 
-`app-api`는 Spring Boot WAS와 역할별 거래 노드의 실행 코드가 들어 있는 모듈입니다. 아래는 현물 거래 패키지와 별도 도메인 모듈의 배치입니다.
+HTTP 요청을 받는 곳은 [`app-api`](app-api/src/main/kotlin/com/exchange/core/api), **마켓의 준비 여부를 검사하는 곳**은 [`app-order`](app-order/src/main/kotlin/com/exchange/core/api/order/application)입니다. 매칭과 정산에 필요한 규칙은 `domain-*`에서 실행합니다.
 
-[![현물 거래 패키지 구조. app-api의 config와 trading은 같은 깊이에 있고, trading에는 api·application.port·infrastructure가 있습니다. 별도 도메인 모듈에는 trading·matching·order·fee·ledger·common 패키지가 있습니다.](.github/assets/trading-package-layout.svg)](.github/assets/trading-package-layout.svg)
+```text
+app-api
+  trading/api           주문과 취소 HTTP
+  marketdata/api        시세 HTTP와 WebSocket
+  config                계약과 구현 연결
+app-order
+  order/application     주문 처리
+    ├─ model            입력과 결과
+    └─ port             게이트웨이와 저장 계약
+app-trading-gateway
+  …/aeron/gateway       Aeron 송수신
+domain-trading
+  trading               주문 접수, 매칭 결과 대조, 자금 상태 반영
+domain-market
+  market                거래쌍, 가격과 수량 단위, 거래 대금
+domain-settlement
+  settlement            체결별 잔고와 예약 변경, 분개 계산
+domain-market-data
+  marketdata/book       공개 호가 집계
+  marketdata/candle     정산된 체결로 봉 집계
+```
 
-`config`에서 UseCase에 Gateway와 저장소 구현체를 연결합니다. `domain-trading`은 역할 설정에 따라 자금·매칭 상태를 조립합니다. [현물 거래 패키지](app-api/src/main/kotlin/com/exchange/core/api/trading) · [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config) · [거래 노드 진입점](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt) · [역할별 상태 조립](domain-trading/src/main/kotlin/com/exchange/core/trading/TradingRoleAssembly.kt#L98)
+[현물 거래 패키지](app-api/src/main/kotlin/com/exchange/core/api/trading) · [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config) · [거래 노드 진입점](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt) · [역할별 상태 조립](domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingRoleAssembly.kt#L22)
 
 #### 모듈 의존성
 
-화살표는 **사용하는 모듈 → Gradle에서 직접 가져오는 모듈** 방향입니다. `app-api`는 `implementation`으로, 하위 도메인 의존은 `api`로 선언합니다.
+화살표는 **사용하는 모듈 → Gradle에서 직접 가져오는 모듈**입니다. 주문과 조회 경로에서 일부를 골랐습니다. [전체 24개 운영 모듈의 의존성 표와 코드 읽는 순서](engineering/application-modules.md)
 
-[![운영 모듈 7개의 Gradle 직접 의존성. app-api의 5개 직접 의존과 도메인 모듈 사이의 11개 직접 의존을 모듈별로 표시합니다.](.github/assets/gradle-project-dependencies.svg)](.github/assets/gradle-project-dependencies.svg)
+**주문 접수와 거래 노드**
 
-`app-api`가 HTTP·Aeron·PostgreSQL을 연결하고, `domain-trading`은 주문·매칭·수수료·원장 규칙을 조합합니다. [app-api Gradle 선언](app-api/build.gradle.kts#L47) · [domain-trading Gradle 선언](domain-trading/build.gradle.kts#L18)
+```mermaid
+flowchart TB
+    App["app-api"] --> Gateway["app-trading-gateway"]
+    Gateway --> Order["app-order"]
+    Gateway --> Engine["app-trading-engine"]
+    Engine --> Protocol["app-trading-protocol"]
+    Engine --> Trading["domain-trading"]
+    Trading --> Matching["domain-matching"]
+    Trading --> Settlement["domain-settlement"]
+    Settlement --> Ledger["domain-ledger"]
+    Settlement --> DomainOrder["domain-order"]
+    Matching --> DomainOrder
+    DomainOrder --> Market["domain-market"]
+```
 
-`architecture-tests`는 Gradle의 직접 선언과 컴파일된 코드의 참조 방향을 검사합니다. `benchmark-jmh`는 거래 규칙의 성능을 측정합니다. [아키텍처 검사](architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt#L101) · [CI](.github/workflows/build-and-test.yml#L42) · [벤치마크](benchmark-jmh/README.md)
+`domain-market`이 마켓의 호가 단위와 주문 수량을 검증합니다. `domain-settlement`는 체결에 참여한 주문의 잔고 변화와 분개를 계산합니다. 자금 상태를 소유한 `domain-trading`이 접수 당시의 예약과 결과 순서를 대조하고 변경을 반영합니다.
+
+**조회와 원장 저장**
+
+```mermaid
+flowchart TB
+    Data["app-market-data"] --> Query["app-trading-query"]
+    Feed["app-trading-feed"] --> Query
+    Projection["app-trading-projection"] --> Query
+    Feed --> Stream["app-ledger-stream"]
+    Projection --> Stream
+    Feed --> Quote["domain-market-data"]
+    Projection --> Quote
+```
+
+`app-trading-query`가 조회와 반영에 필요한 계약을 정의합니다. `app-trading-feed`는 이 계약을 통해 결과를 전달하고 `app-trading-projection`은 PostgreSQL에 기록합니다. [조립 모듈](app-api/build.gradle.kts) · [거래 도메인](domain-trading/build.gradle.kts)
+
+`architecture-tests`는 Gradle의 직접 선언과 컴파일된 코드의 참조 방향을 검사합니다. `benchmark-jmh`는 거래 규칙의 성능을 측정합니다. [아키텍처 검사](architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionArchitectureTest.kt#L128) · [CI](.github/workflows/build-and-test.yml#L42) · [벤치마크](benchmark-jmh/README.md)
 
 #### 주문과 조회의 추상화
 
 **주문·취소 POST**
 
-1. [`BoundedTradingOrderController`](app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L21)가 HTTP 입력과 응답을 맡습니다. [`BoundedTradingOrderUseCase`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/BoundedTradingOrderUseCase.kt#L71)는 현재 `BoundedTradingOrderGateway`에 위임합니다.
-2. [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L54)이 Gateway 계약에 `BoundedAeronGateway`를 연결합니다. Gateway는 대기열과 미응답 요청 한도를 관리하고 응답을 원래 요청에 연결합니다. `SplitFundsGatewayTransport`가 Aeron 세션과 전송 형식을 맡습니다. [Gateway 구현](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/BoundedAeronGateway.kt#L104) · [Transport](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsGatewayTransport.kt#L200)
-3. 거래 노드의 [`SplitTradingClusterAdapter`](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapter.kt#L189)가 커밋된 명령을 역할별 상태에 전달합니다. 금액을 예약하거나 주문장을 변경하는 판단은 [`BoundedFundingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt#L140)와 [`ReservedMatchingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt#L74)가 맡습니다.
+1. [`BoundedTradingOrderController`](app-api/src/main/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderController.kt#L27)가 HTTP 입력과 응답을 맡습니다. [`BoundedTradingOrderUseCase`](app-order/src/main/kotlin/com/exchange/core/api/order/application/BoundedTradingOrderUseCaseImpl.kt#L14)의 구현은 준비 중인 마켓의 신규 주문을 거절하고, 접수 가능한 주문을 `BoundedTradingOrderGateway`에 넘깁니다.
+2. [Spring 설정](app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt#L62)이 Gateway 계약에 `BoundedAeronGateway`를 연결합니다. Gateway는 대기열과 미응답 요청 한도를 관리하고 응답을 원래 요청에 연결합니다. `SplitFundsGatewayTransport`가 Aeron 세션과 전송 형식을 맡습니다. [Gateway 구현](app-trading-gateway/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/gateway/bounded/BoundedAeronGateway.kt#L87) · [Transport](app-trading-gateway/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/gateway/SplitFundsGatewayTransport.kt#L140)
+3. 거래 노드의 [`SplitTradingClusterAdapter`](app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cluster/SplitTradingClusterAdapter.kt#L93)가 커밋된 명령을 역할별 상태에 전달합니다. 금액을 예약하거나 주문장을 변경하는 판단은 [`BoundedFundingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)와 [`ReservedMatchingState`](domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt#L76)가 맡습니다.
 
 **주문·체결 GET과 조회 반영**
 
-- [`OrderQueryUseCase`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L40)는 [`OrderQueryStore`](app-api/src/main/kotlin/com/exchange/core/api/trading/application/port/OrderQueryStore.kt#L13)를 통해 주문을 읽고 조회 준비 상태와 반영 순번을 판정합니다. [`PostgresOrderQueryStore`](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryStore.kt#L34)가 SQL을 맡습니다. 체결 목록의 조회 상태·체결·정산 반영은 UseCase의 읽기 전용 `REPEATABLE_READ` 트랜잭션에서 함께 읽습니다. [트랜잭션 선언](app-api/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCase.kt#L93)
-- Archive 모드의 WAS는 재생 전용 상태를 만들어 거래 노드와 **같은 명령 적용 코드**로 접수·체결·정산 정보를 다시 계산합니다. 조회 반영 작업은 그 결과를 PostgreSQL에 저장하고, 공개 호가 작업은 별도로 WAS 메모리를 갱신합니다. [Archive 명령 재생](app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitArchiveProjection.kt#L57) · [조회 반영과 DB 복구](engineering/exchange-architecture-lld.md#조회-반영과-응답)
+- [`OrderQueryUseCase`](app-trading-query/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCaseImpl.kt)는 [`OrderQueryStore`](app-trading-query/src/main/kotlin/com/exchange/core/api/trading/application/port/OrderQueryStore.kt#L13)를 통해 주문을 읽고 조회 준비 상태와 반영 순번을 판정합니다. [`PostgresOrderQueryStore`](app-trading-projection/src/main/kotlin/com/exchange/core/api/trading/infrastructure/persistence/PostgresOrderQueryStore.kt#L22)가 SQL을 맡습니다. 체결 목록의 조회 상태·체결·정산 반영은 UseCase의 읽기 전용 `REPEATABLE_READ` 트랜잭션에서 함께 읽습니다. [트랜잭션 선언](app-trading-query/src/main/kotlin/com/exchange/core/api/trading/application/OrderQueryUseCaseImpl.kt#L75)
+- Archive 모드의 WAS는 재생 전용 상태를 만들어 거래 노드와 **같은 명령 적용 코드**로 접수·체결·정산 정보를 다시 계산합니다. 조회 반영 작업은 그 결과를 PostgreSQL에 저장하고, 공개 호가 작업은 거래 WAS의 호가를 갱신합니다. [Archive 명령 재생](app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/archive/SplitArchiveProjection.kt#L124) · [조회 반영과 DB 복구](engineering/exchange-architecture-lld.md#조회-반영과-응답)
+- [`MarketDataQueryConfig`](app-api/src/main/kotlin/com/exchange/core/api/config/MarketDataQueryConfig.kt)는 공개 시세 읽기 경로를 선택합니다. Redis를 사용하는 공개 시세 전용 WAS는 거래용 DB 연결 없이 HTTP와 WebSocket으로 시세를 제공합니다. Kafka를 거치는 원장 발행과 DB 반영은 [조회 반영 경로](engineering/application-modules.md#원장과-공개-시세)에서 따로 설명합니다.
 
 #### 상태와 재시도
 
 - **접수** — 사용자·채널·세대·순번이 요청의 식별자입니다. 같은 토큰과 내용이면 보관 중인 최초 결과를 돌려주고, 이미 정리한 순번이나 이전 세대의 토큰은 다시 실행하지 않습니다. [요청 토큰 규칙](engineering/exchange-architecture-lld.md#주문-접수와-요청-토큰)
-- **매칭** — `OrderBook`은 매수 고가순·매도 저가순으로 가격대를 탐색하고, 같은 가격대는 삽입 순서로 체결합니다. [가격 선택](domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt#L15) · [같은 가격의 주문 순서](domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt#L29)
+- **매칭** — `OrderBook`은 매수 고가순·매도 저가순으로 가격대를 탐색하고, 같은 가격대는 삽입 순서로 체결합니다. [가격 선택](domain-matching/src/main/kotlin/com/exchange/core/matching/book/OrderBook.kt#L17) · [같은 가격의 주문 순서](domain-matching/src/main/kotlin/com/exchange/core/matching/book/PriceLevel.kt#L10)
 - **전달** — 마켓별 주문 전달 순번과 결과 순번이 각각 어디까지 적용됐는지 나타냅니다. 적용한 연속 순번까지만 확인하며, 확인을 잃거나 리더가 바뀌면 미확인 구간부터 이어서 보냅니다. [정산·전달 순번과 리더 교체](engineering/exchange-architecture-lld.md#마켓별-매칭과-정산)
 
 [상세 설계 문서](engineering/exchange-architecture-lld.md)에서 각 단계의 코드 위치, 복제·복구 파일 구조와 검증 사례를 더 볼 수 있습니다.
@@ -162,8 +222,8 @@ Archive 모드의 PostgreSQL은 주문·체결·분개·잔고·차트의 조회
 | --- | --- |
 | 두 마켓에서 같은 잔고를 동시에 사용 | 가용액 1,000에 대해 600과 500을 동시에 예약 요청했을 때 한 건만 승인됐습니다. 자금 3노드와 매칭 클러스터 두 개를 각각 3노드로 구성했습니다. [공유 자금 검증](https://github.com/0Chord/coin-exchange/pull/185) |
 | 매칭·자금 리더 교체와 자금 과반 상실 | 한 매칭 리더가 중단돼도 공통 자금이 정상인 동안 다른 마켓은 거래를 이어갔습니다. 자금 리더 교체 후 같은 요청에 최초 접수 결과를 반환했고, 자금 과반을 잃은 구간에는 새 예약 확정이 차단됐습니다. [매칭 리더](https://github.com/0Chord/coin-exchange/pull/186) · [자금 리더](https://github.com/0Chord/coin-exchange/pull/187) · [과반 상실](https://github.com/0Chord/coin-exchange/pull/188) |
-| WAS 기동 후 PostgreSQL 중단 | 자금 3노드·매칭 3노드와 `sync=2`에서 DB가 멈춘 동안에도 HTTP 접수·정산과 공개 호가 갱신을 확인했습니다. 매칭 리더 교체와 DB 복구 뒤 고유 정산 ID 9개, 연속 원장 24묶음을 대조했고, 두 클러스터와 WAS를 재시작한 뒤에도 DB 반영 결과가 같았습니다. [복구 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L583) |
-| 자금·매칭 재시작 | 양쪽 역할의 스냅샷을 남기고 이후 명령까지 처리한 뒤, 같은 기록으로 재시작해 상태와 처리 위치를 대조했습니다. [스냅샷 복원 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L2095) |
+| WAS 기동 후 PostgreSQL 중단 | 자금 3노드·매칭 3노드와 `sync=2`에서 DB가 멈춘 동안에도 HTTP 접수·정산과 공개 호가 갱신을 확인했습니다. 매칭 리더 교체와 DB 복구 뒤 고유 정산 ID 9개, 연속 원장 24묶음을 대조했고, 두 클러스터와 WAS를 재시작한 뒤에도 DB 반영 결과가 같았습니다. [복구 통합 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L3247) |
+| 자금·매칭 재시작 | 양쪽 역할의 스냅샷을 남기고 이후 명령까지 처리한 뒤, 같은 기록으로 재시작해 상태와 처리 위치를 대조했습니다. [스냅샷 복원 시험](app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L5151) |
 
 [DB 중단부터 조회 재개까지 시퀀스](engineering/exchange-architecture-lld.md#장애에서-이어가는-흐름)
 
@@ -198,6 +258,8 @@ API 경로의 공통 접두사는 `/api/trading/v3`입니다.
 | 자산 잔고 | `GET /users/{userId}/balances/{assetId}` | Archive 조회 모드에서 PostgreSQL에 반영한 사용 가능액과 예약액. [잔고 조회](https://github.com/0Chord/coin-exchange/pull/206) |
 | 최근 체결가·차트 | `GET /markets/{marketId}/trades/latest`<br>`GET /markets/{marketId}/candles` | 최근 정산 체결가와 1분·5분·15분·1시간·일·주·월·연봉. 차트는 정산 적용 시각 기준입니다. [체결가](https://github.com/0Chord/coin-exchange/pull/208) · [차트](engineering/settled-candle-query-spec-209.md) |
 | 공개 주문장 | `GET /markets/{marketId}/order-book` | 매수·매도 상위 10호가와 가격별 미체결 잔량. [공개 주문장](engineering/public-order-book-archive-spec.md) |
+| 공개 마켓 목록 | `GET /markets` | 시세가 준비된 활성 마켓을 반환합니다. 목록 원본이 준비되지 않았으면 `503`을 반환합니다. |
+| 실시간 시세 | `WS /market-data/ws` | [호가와 차트 구독](engineering/public-market-data-websocket-verification.md). 마켓이나 주기를 바꾸면 `replaceSubscription`으로 구독을 교체합니다. |
 | 사용자 주문 목록 | `GET /orders` | 사용자별 최신순 조회, 접수 순번 커서 페이지네이션. [주문 목록](engineering/user-order-list-query-spec-213.md) |
 
 주문·취소 POST의 `202 ACCEPTED`는 자금 엔진의 접수 확인입니다. 응답이 끊기면 같은 요청 토큰과 내용으로 재시도합니다. 첫 요청이 이미 접수됐고 결과가 보관 중이면 기존 주문·취소 ID를 받습니다. 첫 요청이 도착하지 않았다면 재시도가 최초 접수가 될 수 있습니다. [응답 유실과 재시도](engineering/order-timeout-recovery-spec.md)
@@ -222,8 +284,6 @@ PR의 Checks에서 실패한 작업 이름과 로그를 확인합니다. 구조 
 
 ## 남은 범위
 
-`main`에 통합한 Phase 3 이후 남은 범위입니다.
-
 - 선물 거래 지원을 후속 기능으로 계획하고 있습니다.
-- 사용자별 주문·잔고 조회는 개발용입니다. 인증·인가와 공개 호가 WebSocket·다중 WAS 배포는 후속 범위입니다.
+- 사용자별 주문과 잔고 조회는 개발용입니다. 사용자 인증과 권한 검사, 여러 호스트에 걸친 배포 검증이 남아 있습니다.
 - Archive 조회와 공개 호가 복구는 전체 로그가 남아 있는 동일 호스트의 단일 마켓 구성에서 검증했습니다. 외부 보존·거래 볼륨 전체 유실 복구는 같은 Mac의 별도 VM 전용 디스크까지 확인했으며, 별도 물리 장비 검증은 남아 있습니다. [남은 외부 복구 검증 #141](https://github.com/0Chord/coin-exchange/issues/141)

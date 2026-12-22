@@ -1,9 +1,16 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.Price
@@ -15,25 +22,24 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsDispatchStream
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.MatchingOrderDisposition
-import com.exchange.core.trading.MatchingOrderEffect
-import com.exchange.core.trading.MatchingOutcome
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.TradingIdentifiers
-import com.exchange.core.trading.TradingMarketContext
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStream
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingOrderDisposition
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingMarketContext
 import io.aeron.Publication
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -201,10 +207,8 @@ class MultiMatchingFailureControlTest {
                 Price(100),
                 Quantity(quantity),
             )
-        val quote =
-            OrderReservationCalculator(
-                BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()),
-            ).calculate(context.market, order.side, order.price, order.quantity, policy)
+        val reservationCalculator = OrderReservationCalculator(TradingFeeReserveCalculator())
+        val quote = reservationCalculator.calculate(context.market, order.side, order.price, order.quantity, policy)
         val reservation =
             OrderReservation.create(
                 order.marketId,

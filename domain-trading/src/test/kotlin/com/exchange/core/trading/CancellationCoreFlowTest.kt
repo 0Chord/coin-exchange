@@ -6,17 +6,51 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.matching.OrderCancelRejected
-import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.matching.event.OrderCancelRejected
+import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.FundsResultReply
+import com.exchange.core.trading.funding.fundsResultReleaseTransaction
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MarketMatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.CancelCode
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.CancelReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.inbox.AckStatus
+import com.exchange.core.trading.request.inbox.EpochStatus
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +60,74 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CancellationCoreFlowTest {
+    @Test
+    fun `복원 후 취소로 반환된 공통 잔고는 다른 마켓의 새 요청만 한 번 예약한다`() {
+        val fixture = FundsResultTestFixture(inputContractVersion = 2)
+        val original = fixture.owner()
+        fixture.fund(original, fixture.buyer, fixture.quote, 300)
+        val buy = fixture.admit(original, 1, quantity = 3)
+        val secondMarket = OrderIntent(fixture.b.marketId, 7, Side.BUY, OrderType.LIMIT, TimeInForce.GTC, Price(100), Quantity(1))
+        val rejectedToken = RequestToken(fixture.buyer, 0, 1, 2)
+        val rejected = assertIs<AdmissionReply.Recorded>(original.admit(rejectedToken, secondMarket, fixture.at))
+        assertEquals(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE, rejected.receipt.reason)
+
+        val restored = fixture.owner(initialize = false)
+        restored.restoreFundsRecoveryState(original.fundsRecoveryState(), fixture.calculator)
+        val cancellation = CancelIntent(buy.stream.marketId, buy.order.orderId, 7)
+        val cancelToken = RequestToken(fixture.buyer, 0, 1, 3)
+        val accepted = assertIs<CancelReply.Recorded>(restored.admitCancel(cancelToken, cancellation))
+        assertEquals(CancelCode.ACCEPTED, accepted.receipt.code)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 0, 300)
+
+        val pending = restored.pendingDispatch(buy.stream, 1, 2, 1_048_576).entries
+        val matching = fixture.matching()
+        val results = pending.map { fixture.match(matching, it) }
+        val applied = restored.applyMatchingResultBatch(results, fixture.at, fixture.calculator, 1)
+        assertEquals(FundsResultStatus.APPLIED, applied.status)
+        assertEquals(2L, applied.ack?.through)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 300)
+
+        assertEquals(rejected.copy(newlyRecorded = false), restored.admit(rejectedToken, secondMarket, fixture.at))
+        val next = fixture.admit(restored, 4, market = fixture.b)
+        assertEquals(2L, next.admissionSequence)
+        assertEquals(1L, next.marketAdmissionSequence)
+        assertEquals(accepted.copy(newlyRecorded = false), restored.admitCancel(cancelToken, cancellation))
+        val repeated = restored.applyMatchingResultBatch(results, fixture.at, fixture.calculator, 2)
+        assertEquals(FundsResultStatus.DUPLICATE, repeated.status)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 200, 100)
+        fixture.assertConserved(restored)
+    }
+
+    @Test
+    fun `마켓 추가 후 기존 마켓에 접수한 주문과 미결 취소를 복원해 한 번만 반환한다`() {
+        val fixture = FundsResultTestFixture(inputContractVersion = 2, firstMarketVersion = 6)
+        val funds = fixture.owner()
+        fixture.fund(funds, fixture.buyer, fixture.quote, 300)
+        val order = fixture.admit(funds, 1, quantity = 2)
+        assertEquals(6L, order.stream.configurationVersion)
+        val token = RequestToken(fixture.buyer, 0, 1, 2)
+        val intent = CancelIntent(fixture.a.marketId, order.order.orderId, 7)
+        val accepted = assertIs<CancelReply.Recorded>(funds.admitCancel(token, intent))
+        assertEquals(CancelCode.ACCEPTED, accepted.receipt.code)
+
+        val restored = fixture.owner(initialize = false)
+        restored.restoreFundsRecoveryState(funds.fundsRecoveryState(), fixture.calculator)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 100, 200)
+        val retry = assertIs<CancelReply.Recorded>(restored.admitCancel(token, intent))
+        assertFalse(retry.newlyRecorded)
+        assertEquals(accepted.receipt, retry.receipt)
+
+        val matching = fixture.matching()
+        val pending = restored.pendingDispatch(order.stream, 1, 2, 1_048_576).entries
+        assertEquals(2, pending.size)
+        for (input in pending) {
+            assertEquals(FundsResultStatus.APPLIED, fixture.apply(restored, fixture.match(matching, input)).status)
+        }
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 300)
+        assertFalse(assertIs<CancelReply.Recorded>(restored.admitCancel(token, intent)).newlyRecorded)
+        fixture.assertBalance(restored, fixture.buyer, fixture.quote, 300)
+    }
+
     @Test
     fun `C01 부분 체결 뒤 취소 확정은 남은 예약 200만 한 번 반환한다`() {
         val f = CancellationFixture()
@@ -642,7 +744,7 @@ private class CancellationFixture(
     val matchingConfiguration = MatchingIntakeConfiguration(existing.topology, declaration, matchingLimits, inputContractVersion = 2)
     val funds =
         BoundedFundingState(
-            OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+            OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator())),
             expectedManifest = existing.manifest,
             dispatchConfiguration = configuration,
             resultLimits = resultLimits,

@@ -188,7 +188,7 @@ internal fun compareFundingReadiness(
     return issues
 }
 
-private fun expectedFundingMarkets(): List<Map<String, Any>> =
+internal fun expectedFundingMarkets(): List<Map<String, Any>> =
     listOf(
         mapOf(
             "marketId" to "BTC-USDT",

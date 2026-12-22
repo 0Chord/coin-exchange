@@ -33,7 +33,6 @@ class TradingHttpConfig {
             builder.disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             builder.enable(EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
             builder.withCoercionConfig(LogicalType.Textual) { coercion ->
-                // String 대상은 ALLOW_COERCION_OF_SCALARS의 보호 범위에 포함되지 않는다.
                 coercion.setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
                 coercion.setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
                 coercion.setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail)

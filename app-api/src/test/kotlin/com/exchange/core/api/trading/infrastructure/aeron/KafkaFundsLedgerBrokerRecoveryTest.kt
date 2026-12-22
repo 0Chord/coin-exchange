@@ -5,10 +5,12 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
 import com.exchange.core.api.config.KafkaLedgerIngestionConfig
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.application.port.LedgerIngestionPosition
-import com.exchange.core.api.trading.application.port.LedgerIngestionSource
-import com.exchange.core.api.trading.application.port.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.application.model.LedgerIngestionPosition
+import com.exchange.core.api.ledger.stream.application.model.LedgerIngestionSource
+import com.exchange.core.api.ledger.stream.application.model.LedgerPublicationPosition
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.LEDGER_TOPIC
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.POSITION_TOPIC
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.TradingNodes
@@ -29,20 +31,20 @@ import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFi
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.sourceKey
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.timeout
 import com.exchange.core.api.trading.infrastructure.aeron.KafkaFundsLedgerTestFixture.withTradingNodes
-import com.exchange.core.api.trading.infrastructure.codec.FundsLedgerBatchCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerPublicationWorker
+import com.exchange.core.api.trading.infrastructure.aeron.feed.ledger.ArchiveLedgerPublicationSource
+import com.exchange.core.api.trading.infrastructure.codec.ledger.FundsLedgerBatchCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresFundsLedgerIngestionStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.api.trading.infrastructure.persistence.ProjectionInspection
 import com.exchange.core.common.OrderId
-import com.exchange.core.ledger.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerPostingSide
 import com.exchange.core.order.Side
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.FundsLedgerBatch
-import com.exchange.core.trading.RequestToken
+import com.exchange.core.trading.funding.ledger.FundsLedgerBatch
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.RequestToken
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.OffsetSpec
@@ -115,8 +117,11 @@ class KafkaFundsLedgerBrokerRecoveryTest {
                     bootstrapServers = brokers,
                     ledgerTopic = LEDGER_TOPIC,
                     positionTopic = POSITION_TOPIC,
-                    configuration = nodes.settings.configuration,
-                    openSource = { archive(nodes.settings) },
+                    source =
+                        ArchiveLedgerPublicationSource(
+                            configuration = nodes.settings.configuration,
+                            openSource = { archive(nodes.settings) },
+                        ),
                     newTopics = true,
                 ).use { publication ->
                     ledger.ingestion(brokers).use { ingestion ->
@@ -189,8 +194,11 @@ class KafkaFundsLedgerBrokerRecoveryTest {
                             bootstrapServers = brokers,
                             ledgerTopic = LEDGER_TOPIC,
                             positionTopic = POSITION_TOPIC,
-                            configuration = nodes.settings.configuration,
-                            openSource = { archive(nodes.settings) },
+                            source =
+                                ArchiveLedgerPublicationSource(
+                                    configuration = nodes.settings.configuration,
+                                    openSource = { archive(nodes.settings) },
+                                ),
                             newTopics = true,
                         )
                     publication.use {
@@ -489,10 +497,7 @@ class KafkaFundsLedgerBrokerRecoveryTest {
         fun snapshot(): Snapshot {
             val position = store.readPosition()
             val batches =
-                query.withTransaction {
-                    query.lockedProgress()
-                    feed.readLedgerPage(0)
-                }
+                ProjectionInspection.ledgerPage(query, feed)
             return Snapshot(position, batches)
         }
 

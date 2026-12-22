@@ -1,7 +1,11 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCase
-import com.exchange.core.api.ledger.application.ReconcileLedgerUseCase
+import com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCaseImpl
+import com.exchange.core.api.ledger.application.ReconcileLedgerUseCaseImpl
+import com.exchange.core.api.ledger.application.port.BalanceStore
+import com.exchange.core.api.ledger.application.port.DevelopmentBalanceStore
+import com.exchange.core.api.ledger.application.port.LedgerReconciliationStore
+import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
 import com.exchange.core.api.ledger.infrastructure.persistence.PostgresBalanceStore
 import com.exchange.core.api.ledger.infrastructure.persistence.PostgresDevelopmentBalanceStore
 import com.exchange.core.api.ledger.infrastructure.persistence.PostgresLedgerReconciliationStore
@@ -9,18 +13,13 @@ import com.exchange.core.api.ledger.infrastructure.persistence.PostgresLedgerTra
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.application.OrderReservationReleaseService
 import com.exchange.core.api.order.application.TradeSettlementService
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.api.order.infrastructure.persistence.PostgresOrderReservationStore
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.BalanceStore
-import com.exchange.core.ledger.DevelopmentBalanceStore
-import com.exchange.core.ledger.LedgerReconciliationStore
-import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
-import com.exchange.core.order.OrderReservationStore
-import com.exchange.core.trading.SettlementLedgerTransactions
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -75,13 +74,7 @@ class LedgerPersistenceConfig {
         ledgerTransactionStore: LedgerTransactionStore,
     ): OrderFundingService =
         OrderFundingService(
-            calculator =
-                OrderReservationCalculator(
-                    buyOrderFundingQuoteCalculator =
-                        BuyOrderFundingQuoteCalculator(
-                            feeReserveCalculator = TradingFeeReserveCalculator(),
-                        ),
-                ),
+            calculator = OrderReservationCalculator(TradingFeeReserveCalculator()),
             balanceStore = balanceStore,
             reservationStore = orderReservationStore,
             ledgerTransactionStore = ledgerTransactionStore,
@@ -160,7 +153,7 @@ class LedgerPersistenceConfig {
 
     @Bean
     fun prepareDevelopmentBalanceUseCase(developmentBalanceStore: DevelopmentBalanceStore) =
-        PrepareDevelopmentBalanceUseCase(developmentBalanceStore)
+        PrepareDevelopmentBalanceUseCaseImpl(developmentBalanceStore)
 
     /** 거래 쓰기 경로와 분리된 읽기 전용 대조 저장소를 조립한다. */
     @Bean
@@ -170,5 +163,5 @@ class LedgerPersistenceConfig {
     ): LedgerReconciliationStore = PostgresLedgerReconciliationStore(jdbcTemplate, transactionManager)
 
     @Bean
-    fun reconcileLedgerUseCase(ledgerReconciliationStore: LedgerReconciliationStore) = ReconcileLedgerUseCase(ledgerReconciliationStore)
+    fun reconcileLedgerUseCase(ledgerReconciliationStore: LedgerReconciliationStore) = ReconcileLedgerUseCaseImpl(ledgerReconciliationStore)
 }

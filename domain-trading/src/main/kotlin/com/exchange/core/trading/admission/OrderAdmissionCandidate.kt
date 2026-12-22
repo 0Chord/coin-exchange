@@ -1,0 +1,86 @@
+package com.exchange.core.trading.admission
+
+import com.exchange.core.common.Amount
+import com.exchange.core.common.AssetId
+import com.exchange.core.fee.TradingFeePolicySnapshot
+import com.exchange.core.ledger.account.LedgerAccounts
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
+import com.exchange.core.order.reservation.OrderReservation
+
+/** 계산을 마쳤지만 아직 상태에 반영하지 않은 주문·자금·기록 묶음. */
+class OrderAdmissionCandidate internal constructor(
+    val order: OrderAdmissionInput,
+    val market: MarketDefinition,
+    val feePolicySnapshot: TradingFeePolicySnapshot,
+    previousBalance: Balance,
+    nextBalance: Balance,
+    val reservation: OrderReservation,
+    val reserveTransaction: LedgerTransaction,
+) {
+    private val balanceUserId = previousBalance.userId
+    private val balanceAssetId = previousBalance.assetId
+    private val previousAvailable = previousBalance.available.value
+    private val previousHold = previousBalance.hold.value
+    private val nextAvailable = nextBalance.available.value
+    private val nextHold = nextBalance.hold.value
+
+    val previousBalance: Balance
+        get() = Balance(balanceUserId, balanceAssetId, Amount(previousAvailable), Amount(previousHold))
+
+    val nextBalance: Balance
+        get() = Balance(balanceUserId, balanceAssetId, Amount(nextAvailable), Amount(nextHold))
+
+    init {
+        require(nextBalance.userId == balanceUserId && nextBalance.assetId == balanceAssetId)
+        validate()
+    }
+
+    internal fun hasPreviousBalance(balance: Balance): Boolean =
+        balance.userId == balanceUserId && balance.assetId == balanceAssetId &&
+            balance.available.value == previousAvailable && balance.hold.value == previousHold
+
+    internal fun validate() {
+        val expectedAssetId =
+            validateAdmissionTransition(
+                order,
+                market,
+                feePolicySnapshot,
+                reservation,
+                balanceUserId,
+                balanceAssetId,
+                previousAvailable,
+                previousHold,
+                nextAvailable,
+                nextHold,
+            )
+        val amount = reservation.reservedAmount
+
+        validateReserveTransaction(expectedAssetId, amount)
+    }
+
+    private fun validateReserveTransaction(
+        expectedAssetId: AssetId,
+        amount: Amount,
+    ) {
+        require(reserveTransaction.transactionType == LedgerTransactionType.RESERVE)
+        val postings = reserveTransaction.postings
+        require(postings.size == 2)
+        val debit = postings[0]
+        val credit = postings[1]
+        require(
+            debit.accountId == LedgerAccounts.available(order.userId, expectedAssetId) && debit.assetId == expectedAssetId &&
+                debit.side == LedgerPostingSide.DEBIT &&
+                debit.amount == amount,
+        )
+        require(
+            credit.accountId == LedgerAccounts.hold(order.userId, expectedAssetId) && credit.assetId == expectedAssetId &&
+                credit.side == LedgerPostingSide.CREDIT &&
+                credit.amount == amount,
+        )
+    }
+}

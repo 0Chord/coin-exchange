@@ -3,6 +3,8 @@ package com.exchange.core.api.ledger.infrastructure.persistence
 import com.exchange.core.api.config.LedgerPersistenceConfig
 import com.exchange.core.api.ledger.application.PrepareDevelopmentBalanceUseCase
 import com.exchange.core.api.ledger.application.ReconcileLedgerUseCase
+import com.exchange.core.api.ledger.application.ReconcileLedgerUseCaseImpl
+import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
 import com.exchange.core.api.order.application.OrderFundingService
 import com.exchange.core.api.order.application.OrderReservationReleaseService
 import com.exchange.core.api.order.application.TradeSettlementService
@@ -18,18 +20,17 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerReconciliationReport
-import com.exchange.core.ledger.LedgerReconciliationScope
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.ReconciliationFailure
-import com.exchange.core.ledger.ReconciliationItem
-import com.exchange.core.ledger.ReconciliationStatus
-import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.ledger.reconciliation.LedgerReconciliationReport
+import com.exchange.core.ledger.reconciliation.LedgerReconciliationScope
+import com.exchange.core.ledger.reconciliation.ReconciliationFailure
+import com.exchange.core.ledger.reconciliation.ReconciliationItem
+import com.exchange.core.ledger.reconciliation.ReconciliationStatus
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
@@ -357,7 +358,7 @@ class PostgresLedgerReconciliationStoreTest {
         val pool = Executors.newSingleThreadExecutor()
         val future =
             pool.submit<LedgerReconciliationReport> {
-                ReconcileLedgerUseCase(PostgresLedgerReconciliationStore(observingJdbc, transactionManager)).reconcile(scope)
+                ReconcileLedgerUseCaseImpl(PostgresLedgerReconciliationStore(observingJdbc, transactionManager)).reconcile(scope)
             }
         try {
             assertTrue(read.await(15, TimeUnit.SECONDS))
@@ -450,7 +451,7 @@ class PostgresLedgerReconciliationStoreTest {
                 }
             }
         val report =
-            ReconcileLedgerUseCase(
+            ReconcileLedgerUseCaseImpl(
                 PostgresLedgerReconciliationStore(NamedParameterJdbcTemplate(dataSource), failingManager),
             ).reconcile(scope)
         assertTrue(completionReached)

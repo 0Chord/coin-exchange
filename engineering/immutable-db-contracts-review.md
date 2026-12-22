@@ -21,7 +21,7 @@
 
 원장은 생성 시 자산별 차대 균형을 확인한다. 원장에 넘긴 mutable 목록을 나중에 바꿔도 이미 검증한 분개가 달라지면 안 된다. 입력 목록 복사와 반환 목록 변경 금지를 실제 목록 변경 요청으로 확인한다.
 
-근거: [잔고](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/Balance.kt), [주문 예약](../domain-order/src/main/kotlin/com/exchange/core/order/OrderReservation.kt), [원장](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/LedgerTransaction.kt). 도메인은 DB를 호출하지 않는다.
+근거: [잔고](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/balance/Balance.kt), [주문 예약](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt), [원장](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransaction.kt). 도메인은 DB를 호출하지 않는다.
 
 
 <details markdown="1">
@@ -49,7 +49,7 @@ hold가 이미 Long 최대값인데1을 더하는 것은 금액 부족과 다르
 
 SQL 오류가 난 트랜잭션 안에서 바로 조회하면 조회 자체도 실패할 수 있다. 해당 테스트는 기존 동시성 사례처럼 테스트 전체 트랜잭션을 끄고, 저장소 호출의 실패·롤백이 끝난 뒤 원래 행을 조회한다. 제품 SQL과 트랜잭션 조립을 바꾸지 않는다.
 
-근거: [조건부 잔고 갱신](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt), [실제 DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStoreTest.kt).
+근거: [조건부 잔고 갱신](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt), [실제 DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStoreTest.kt).
 
 
 <details markdown="1">
@@ -130,7 +130,7 @@ Service의 rollback은 해당 DB 호출 안의 변경에 적용된다. 앞선 �
 
 취소 전에는 정산 원장1건·자산별 차대 균형을 확인한다. 원장 거래와 분개를 그대로 읽어 두고 취소 뒤 전체 목록이 같은지 비교한다. 개수만 유지하면서 기존 원장을 바꾸거나 새로 기록하는 결과도 실패해야 한다. 저장 이벤트는 SELL 진입 → 체결 → BUY 잔량 진입 → BUY 취소의4개다. 이벤트의 가격·주문 ID·잔량은 HTTP 응답에서, 저장 순서·타입은 실제 DB에서 확인한다. DB 이벤트 payload의 모든 필드까지 비교하는 테스트는 아니다.
 
-근거: [HTTP·DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt), [주문 제출](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [주문 취소](../app-api/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt), [테스트의 고정 수수료 설정](../app-api/src/test/kotlin/com/exchange/core/support/ExchangeIntegrationTestConfiguration.kt). 실제 코드 발췌는 아래 접힌 근거에서 읽을 수 있다.
+근거: [HTTP·DB 테스트](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderLifecycleE2ETest.kt), [주문 제출](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt), [주문 취소](../app-order/src/main/kotlin/com/exchange/core/api/order/application/CancelOrderUseCase.kt), [테스트의 고정 수수료 설정](../app-api/src/test/kotlin/com/exchange/core/support/ExchangeIntegrationTestConfiguration.kt). 실제 코드 발췌는 아래 접힌 근거에서 읽을 수 있다.
 
 <details markdown="1">
 <summary>근거 테스트 보기 · 취소 전후 원장을 그대로 비교</summary>
@@ -191,10 +191,10 @@ JAVA_HOME=/Users/0chord/Library/Java/JavaVirtualMachines/corretto-25.0.2/Content
 
 | 변경 파일 | 성격·읽을 목적 | 신규/보강 |
 | --- | --- | --- |
-| [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/BalanceTest.kt) | 제품 동작 테스트 · 새 잔고와 원본/식별자를 따로 확인 | 신규5개, 기존 정상·부족·credit overflow 보강 |
-| [LedgerTransactionTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/LedgerTransactionTest.kt) | 제품 동작 테스트 · 입력/노출 목록을 실제 변경하려고 시도 | 기존 생성 사례 보강 |
-| [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/OrderReservationTest.kt) | 제품 동작 테스트 · 별도 거래/수수료 한도와 고정 정보/원본 보존 | 신규2개, 기존 상태 전이/거절 보강 |
-| [OrderFillSettlementCalculatorTest](../domain-order/src/test/kotlin/com/exchange/core/order/OrderFillSettlementCalculatorTest.kt) | 제품 동작 테스트 · 계산에 넣은 최초/중간 예약 보존 | 기존 분할 수수료3개 사례 보강 |
+| [BalanceTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/balance/BalanceTest.kt) | 제품 동작 테스트 · 새 잔고와 원본/식별자를 따로 확인 | 신규5개, 기존 정상·부족·credit overflow 보강 |
+| [LedgerTransactionTest](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/transaction/LedgerTransactionTest.kt) | 제품 동작 테스트 · 입력/노출 목록을 실제 변경하려고 시도 | 기존 생성 사례 보강 |
+| [OrderReservationTest](../domain-order/src/test/kotlin/com/exchange/core/order/reservation/OrderReservationTest.kt) | 제품 동작 테스트 · 별도 거래/수수료 한도와 고정 정보/원본 보존 | 신규2개, 기존 상태 전이/거절 보강 |
+| [OrderFillSettlementCalculatorTest](../domain-order/src/test/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculatorTest.kt) | 제품 동작 테스트 · 계산에 넣은 최초/중간 예약 보존 | 기존 분할 수수료3개 사례 보강 |
 | [PostgresBalanceStoreTest](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStoreTest.kt) | 실제 DB 테스트 · 반환 객체와 실제 행, 산술 오류의 정확한 원인 | 신규3개, 기존 행 확인의 식별자 보강 |
 | [OrderFundingServiceTest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderFundingServiceTest.kt) | 실제 DB·Bean 테스트 · 예약 INSERT와 잔고 이동이 함께 끝나는가 | 신규3개. 기존 latch/executor 방식과 예약 개수 확인 재사용 |
 | [OrderReservationReleaseServiceTest](../app-api/src/test/kotlin/com/exchange/core/api/order/application/OrderReservationReleaseServiceTest.kt) | 실제 DB·Bean 테스트 · 서로 다른 예약 경쟁의 패자 상태 | 신규1개, 기존 부족 롤백의 예약 전체 보존 보강 |

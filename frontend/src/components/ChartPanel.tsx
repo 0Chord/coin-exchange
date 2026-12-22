@@ -21,22 +21,22 @@ export function ChartPanel({ market, reading, interval, onIntervalChange, idPref
   const readout = useRef<HTMLDivElement>(null);
   const chart = useRef<ReturnType<typeof createChart> | null>(null);
   const { data, status } = reading;
-  const { baseAssetScale, quoteAssetScale } = market;
+  const { baseAssetScale, quoteAssetScale, orderRules } = market;
   const prefix = idPrefix ? idPrefix + "-" : "";
 
   useLayoutEffect(() => {
     if (!plot.current || !area.current || !readout.current) return;
-    const renderer = createChart(plot.current, area.current, readout.current, baseAssetScale, quoteAssetScale);
+    const renderer = createChart(plot.current, area.current, readout.current, baseAssetScale, quoteAssetScale, orderRules);
     chart.current = renderer;
     return () => {
       renderer.dispose();
       chart.current = null;
     };
-  }, [baseAssetScale, quoteAssetScale]);
+  }, [baseAssetScale, quoteAssetScale, orderRules]);
 
   useLayoutEffect(() => {
     chart.current?.update(data, interval);
-  }, [data, interval, baseAssetScale, quoteAssetScale]);
+  }, [data, interval, baseAssetScale, quoteAssetScale, orderRules]);
 
   return (
     <section className="chart" id={prefix + "chart-panel"} aria-labelledby={prefix + "chart-title"}>

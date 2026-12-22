@@ -6,8 +6,8 @@ import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide.CREDIT
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide.CREDIT
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingStateFixtures.admit

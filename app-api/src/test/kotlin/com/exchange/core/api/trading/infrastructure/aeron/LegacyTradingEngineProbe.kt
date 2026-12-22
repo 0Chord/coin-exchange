@@ -2,15 +2,15 @@ package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.common.Amount
 import com.exchange.core.common.OrderId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.TradingState
 
 /** 이 파일과 TradingEngineProbeSupport는 수정하지 않은 a39b0d8 제품 API로도 컴파일된다. */
 internal fun runLegacyTradingEngineProbe(options: TradingEngineProbeOptions): String {
@@ -53,7 +53,7 @@ internal fun runLegacyTradingEngineProbe(options: TradingEngineProbeOptions): St
                 workload.quantity(market),
             )
         val accepted = state.admit(id, input, market, workload.policy, "reserve-$id", workload.time)
-        check(accepted is OrderAdmissionState.Result.Accepted)
+        check(accepted is AdmissionDecision.Accepted)
         val completed = state.executePending(accepted.record.sequence, workload.time)
         if (side == Side.BUY) check(completed.settlement.settlements.size == 1)
     }

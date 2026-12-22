@@ -1,10 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -14,15 +18,14 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.MatchingEngine
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionInput
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingState
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.cluster.client.ClusterException
@@ -436,13 +439,14 @@ class AutomaticOrderExecutionTest {
         fund(f, "buyer", "USDT", 1_000)
         admitAndExecute(f, command(f, "S1", "seller", Side.SELL, 100, 1))
         admit(f, command(f, "B1", "buyer", Side.BUY, 100, 1))
-        val before = rawStateValues(f.state)
+        val before = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
 
         val fatal = assertFailsWith<AgentTerminationException> { execute(f, 1) }
 
         assertIs<ArithmeticException>(fatal.cause)
         assertSame(fatal.cause, f.failures.single())
-        assertEquals(before, rawStateValues(f.state), "계산 오류는 실제 잔고·예약·원장·주문장 반영 전이다")
+        val after = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
+        assertEquals(before, after, "계산 오류는 실제 잔고·예약·원장·주문장 반영 전이다")
         assertBlocked(f)
     }
 
@@ -453,32 +457,21 @@ class AutomaticOrderExecutionTest {
         fund(f, "buyer", "USDT", 1_000)
         admitAndExecute(f, command(f, "S1", "seller", Side.SELL, 100, 1))
         admit(f, command(f, "B1", "buyer", Side.BUY, 100, 1))
-        val before = rawStateValues(f.state)
+        val before = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
         val failure = IllegalStateException("실제 잔고 쓰기 직후 실패")
-        val admission = readPrivate(f.state, "admission")
-        val balancesField = admission.javaClass.getDeclaredField("balances").apply { isAccessible = true }
-        val balances = mutableMap(admission, "balances")
         var writes = 0
-        balancesField.set(
-            admission,
-            object : MutableMap<Any, Any> by balances {
-                override fun put(
-                    key: Any,
-                    value: Any,
-                ): Any? {
-                    balances[key] = value
-                    writes++
-                    throw failure
-                }
-            },
-        )
+        TradingStateTestAccess.failAfterBalanceWrite(f.state) {
+            writes++
+            throw failure
+        }
 
         val fatal = assertFailsWith<AgentTerminationException> { execute(f, 1) }
 
         assertSame(failure, fatal.cause)
         assertSame(failure, f.failures.single())
         assertEquals(1, writes)
-        assertNotEquals(before, rawStateValues(f.state), "실제 쓰기를 마친 오류를 원상복구됐다고 취급하지 않는다")
+        val after = TradingStateTestAccess.rawValues(f.state, f.context.market.marketId)
+        assertNotEquals(before, after, "실제 쓰기를 마친 오류를 원상복구됐다고 취급하지 않는다")
         assertBlocked(f)
     }
 
@@ -486,7 +479,7 @@ class AutomaticOrderExecutionTest {
     fun `밀리초가 아닌 Cluster clock은 거래 처리 전에 노드를 실패시킨다`() {
         val state = tradingState()
         val failures = mutableListOf<Throwable>()
-        val service = DevelopmentFundingAdapter(state, onFatal = { failures += it })
+        val service = DevelopmentFundingAdapter(state, markets = MarketFixtures.btcOnly, onFatal = { failures += it })
         val cluster = mock(Cluster::class.java)
         `when`(cluster.timeUnit()).thenReturn(TimeUnit.MICROSECONDS)
 
@@ -569,7 +562,7 @@ class AutomaticOrderExecutionTest {
         clockUnit: TimeUnit? = TimeUnit.MILLISECONDS,
     ): Fixture {
         val context =
-            DevelopmentMarketContext.BTC_USDT.let { original ->
+            MarketFixtures.btcUsdt.let { original ->
                 original.copy(
                     market = MarketDefinition(MarketId("BTC-USDT"), AssetId("BTC"), AssetId("USDT"), 0),
                     feePolicySnapshot = original.feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(feePpm), FeeRate(feePpm))),
@@ -599,7 +592,7 @@ class AutomaticOrderExecutionTest {
         val service =
             DevelopmentFundingAdapter(
                 state,
-                markets = DevelopmentMarketRegistry(listOf(context)),
+                markets = MarketRegistry(listOf(context)),
                 maxExecutionOfferAttempts = maxExecutionAttempts,
                 executionOfferTimeoutNs = executionTimeoutNs,
                 onFatal = { failures += it },
@@ -712,41 +705,9 @@ class AutomaticOrderExecutionTest {
         assertEquals(1, f.failures.size)
     }
 
-    /** 실패 뒤 정상 조회가 금지되므로 테스트 안에서만 실제 저장 필드를 복사해 대조한다. */
-    private fun rawStateValues(state: TradingState): List<Any> {
-        val admission = readPrivate(state, "admission")
-        val engine = readPrivate(state, "engine") as MatchingEngine
-        return listOf(
-            mutableMap(admission, "balances").toMap(),
-            mutableMap(admission, "currentReservations").toMap(),
-            (readPrivate(admission, "ledgerTransactions") as List<*>).toList(),
-            mutableMap(state, "completions").toMap(),
-            mutableMap(admission, "pendingByMarket").mapValues { (_, pending) -> (pending as Collection<*>).toList() },
-            engine.restingOrders(MarketId("BTC-USDT")),
-            engine.lastEngineSequence(MarketId("BTC-USDT")),
-        )
-    }
-
-    private fun readPrivate(
-        owner: Any,
-        name: String,
-    ): Any =
-        assertNotNull(
-            owner.javaClass
-                .getDeclaredField(name)
-                .apply { isAccessible = true }
-                .get(owner),
-        )
-
-    @Suppress("UNCHECKED_CAST")
-    private fun mutableMap(
-        owner: Any,
-        name: String,
-    ): MutableMap<Any, Any> = readPrivate(owner, name) as MutableMap<Any, Any>
-
     private data class Fixture(
         val state: TradingState,
-        val context: DevelopmentMarketContext,
+        val context: ConfiguredMarket,
         val cluster: Cluster,
         val session: ClientSession,
         val idle: IdleStrategy,

@@ -12,11 +12,18 @@ data class MatchingStateBoundaryResult(
     val evaluated: Boolean get() = problems.isEmpty()
 }
 
-/** 운영 app-api의 매칭 상태 직접 참조만 검사한다. 내부 변경·콜백 실행은 동작 테스트의 범위다. */
+/** 운영 앱 모듈의 매칭 상태 직접 참조만 검사한다. 내부 변경·콜백 실행은 동작 테스트의 범위다. */
 object MatchingStateBoundary {
-    private const val MATCHING = "com.exchange.core.matching."
-    private val coreTypes = setOf("MatchingEngine", "BookOrder", "PriceLevel", "OrderBook").map { MATCHING + it }.toSet()
-    private const val PROCESSOR_IMPLEMENTATION = MATCHING + "InMemoryMarketCommandProcessor"
+    private val coreTypes =
+        setOf(
+            "com.exchange.core.matching.engine.MatchingEngine",
+            "com.exchange.core.matching.engine.MarketState",
+            "com.exchange.core.matching.book.BookOrder",
+            "com.exchange.core.matching.book.PriceLevel",
+            "com.exchange.core.matching.book.OrderBook",
+        )
+    private const val PROCESSOR_CONTRACT = "com.exchange.core.matching.processor.MarketCommandProcessor"
+    private const val PROCESSOR_IMPLEMENTATION = "com.exchange.core.matching.processor.InMemoryMarketCommandProcessor"
 
     fun inspect(scope: ScopeImportResult): MatchingStateBoundaryResult {
         val problems = scope.problems.toMutableList()
@@ -33,12 +40,16 @@ object MatchingStateBoundary {
                 ?.map { it.name }
                 .orEmpty()
                 .toSet()
-        for (name in coreTypes + PROCESSOR_IMPLEMENTATION + (MATCHING + "MarketCommandProcessor")) {
+        for (name in coreTypes + PROCESSOR_IMPLEMENTATION + PROCESSOR_CONTRACT) {
             if (name !in definitions) problems += ScopeProblem(ScopeProblemCode.MISSING_REQUIRED_TYPE, name)
         }
         if (problems.isNotEmpty()) return MatchingStateBoundaryResult(problems.distinct(), emptyList(), emptySet())
 
-        val sources = scope.classesByModule.getValue("app-api")
+        val sources =
+            scope.classesByModule
+                .filterKeys { it.startsWith("app-") }
+                .values
+                .flatten()
         val violations =
             sources
                 .flatMap { origin ->

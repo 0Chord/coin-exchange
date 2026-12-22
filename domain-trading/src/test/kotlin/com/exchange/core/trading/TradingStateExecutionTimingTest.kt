@@ -3,7 +3,6 @@ package com.exchange.core.trading
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingStateFailureTestSupport.actualValues
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterPut
-import com.exchange.core.trading.TradingStateFailureTestSupport.read
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.btc
 import com.exchange.core.trading.TradingStateFixtures.buyer
@@ -14,6 +13,9 @@ import com.exchange.core.trading.TradingStateFixtures.seller
 import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
+import com.exchange.core.trading.request.execution.TradingExecutionPhase
+import com.exchange.core.trading.runtime.TradingExecutionObserver
+import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -48,6 +50,40 @@ class TradingStateExecutionTimingTest {
         assertSame(completion, observed.state.executePending(observed.sequence, time.plusSeconds(1), observer))
         assertEquals(callbackCount, observer.boundaries.size, "완료 재사용은 후보를 다시 만들거나 시간을 재지 않는다")
         assertEquals(after, actualValues(observed.state))
+    }
+
+    @Test
+    fun `주문장 반영을 시작하면 완료 기록이 끝날 때까지 정상 입구가 닫힌다`() {
+        val pending = pendingMatch()
+        val observations = mutableListOf<Pair<TradingExecutionPhase, Boolean>>()
+        val observer =
+            object : TradingExecutionObserver {
+                override fun onPhaseStarted(
+                    admissionSequence: Long,
+                    phase: TradingExecutionPhase,
+                ) {
+                    if (phase == TradingExecutionPhase.COMPLETION) observations.add(phase to pending.state.isBlocked)
+                }
+
+                override fun onPhaseCompleted(
+                    admissionSequence: Long,
+                    phase: TradingExecutionPhase,
+                    failure: Throwable?,
+                ) {
+                    if (phase == TradingExecutionPhase.APPLY || phase == TradingExecutionPhase.COMPLETION) {
+                        observations.add(phase to pending.state.isBlocked)
+                    }
+                }
+            }
+        pending.state.executePending(pending.sequence, time, observer)
+        assertEquals(
+            listOf(
+                TradingExecutionPhase.APPLY to true,
+                TradingExecutionPhase.COMPLETION to true,
+                TradingExecutionPhase.COMPLETION to false,
+            ),
+            observations,
+        )
     }
 
     @Test
@@ -111,7 +147,7 @@ class TradingStateExecutionTimingTest {
             val before = actualValues(pending.state)
             val probe =
                 if (phase == TradingExecutionPhase.APPLY) {
-                    failAfterPut(read(pending.state, "admission"), "balances", failure)
+                    failAfterPut(admissionLedger(admissionBook(pending.state)), "balances", failure)
                 } else {
                     failAfterPut(pending.state, "completions", failure)
                 }

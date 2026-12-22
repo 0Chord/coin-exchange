@@ -11,6 +11,8 @@ const defaultMarket = {
   baseAssetScale: 8, quoteAssetScale: 6, priceTick: "5", quantityStep: "20000000", marketOrderEnabled: true,
 };
 const marketPrices = {
+  "BTC-KRW": "10000000000000000",
+  "PEPE-KRW": "6000",
   "SUI-BTC": "1250000",
   "SUI-KRW": "2400",
   "SUI-USDT": "2000000",

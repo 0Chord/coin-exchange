@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "frontend/**"
+      - "engineering/examples/krw-markets.json"
       - ".github/workflows/frontend.yml"
 
 permissions:

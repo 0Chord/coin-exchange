@@ -1,10 +1,18 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.MatchingResultSource
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitResultDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitResultDeliveryConnectionFactory
 import com.exchange.core.api.trading.infrastructure.codec.SplitBatchCompression
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
 import com.exchange.core.api.trading.infrastructure.codec.generated.SplitResultCommand
-import com.exchange.core.trading.MatchingResultRead
-import com.exchange.core.trading.MatchingResultStream
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.trading.protocol.result.MatchingResultRead
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
@@ -75,7 +83,6 @@ internal class ComparisonSettlementProbe {
                 .toLong(),
         )
         var agent: MatchingResultDeliveryAgent? = null
-        val windowField = MatchingResultDeliveryAgent::class.java.getDeclaredField("inFlightEntries").apply { isAccessible = true }
         val observed =
             object : MatchingResultSource by source {
                 override fun readResults(
@@ -119,8 +126,9 @@ internal class ComparisonSettlementProbe {
                             flight.fundsReplyAt = now
                         }
                         ackSent.remove(reply.correlationId)?.let { ackReplies.record(now - it) }
-                        if (reply.role == com.exchange.core.trading.TradingServiceRole.MATCHING && reply.ack != null) {
-                            val completed = flights.filterValues { it.through <= reply.ack.through }
+                        val ack = reply.ack
+                        if (reply.role == TradingServiceRole.MATCHING && ack != null) {
+                            val completed = flights.filterValues { it.through <= ack.through }
                             completed.forEach { (id, sent) ->
                                 creditRoundTrip.record(now - sent.sentAt)
                                 flights.remove(id)
@@ -207,7 +215,7 @@ internal class ComparisonSettlementProbe {
             settings.endpoint(true),
             connectionFactory = factory,
             nanoTime = {
-                System.nanoTime().also { now -> agent?.let { updateOccupancy(now, windowField.getInt(it)) } }
+                System.nanoTime().also { now -> agent?.let { updateOccupancy(now, SplitServiceInspection.inFlightEntries(it)) } }
             },
         ).also { agent = it }
     }

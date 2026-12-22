@@ -1,7 +1,10 @@
 package com.exchange.core.benchmark
 
-import com.exchange.core.matching.MatchingCommand
-import com.exchange.core.matching.MatchingEngine
+import com.exchange.core.matching.command.MatchingCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.engine.MatchingCheckpoint
+import com.exchange.core.matching.engine.MatchingEngine
+import com.exchange.core.order.Side
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Fork
@@ -25,12 +28,26 @@ import java.util.concurrent.TimeUnit
 open class MatchingEngineReplayBenchmark {
     private lateinit var singleMarketCommands: List<MatchingCommand>
     private lateinit var multiMarketCommands: List<MatchingCommand>
+    private lateinit var source: MatchingEngine
+    private lateinit var checkpoint: MatchingCheckpoint
 
     @Setup(Level.Trial)
     fun setUp() {
         singleMarketCommands = BenchmarkCommands.singleMarketReplayCommands()
         multiMarketCommands = BenchmarkCommands.multiMarketReplayCommands()
+
+        source = MatchingEngine()
+        for (command in multiMarketCommands) {
+            if (command is SubmitOrderCommand && command.side == Side.SELL) source.process(command)
+        }
+        checkpoint = source.activeCheckpoint()
     }
+
+    @Benchmark
+    open fun createMultiMarketCheckpoint(): MatchingCheckpoint = source.activeCheckpoint()
+
+    @Benchmark
+    open fun restoreMultiMarketCheckpoint(): MatchingEngine = MatchingEngine().apply { restoreActiveCheckpoint(checkpoint) }
 
     @Benchmark
     open fun replaySingleMarketCommandStream(blackhole: Blackhole) {

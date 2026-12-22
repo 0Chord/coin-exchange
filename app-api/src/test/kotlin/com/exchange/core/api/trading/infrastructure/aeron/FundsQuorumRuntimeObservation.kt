@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
 import io.aeron.archive.status.RecordingPos
 import io.aeron.cluster.ElectionState
 import io.aeron.cluster.service.Cluster
@@ -156,19 +157,16 @@ internal class FundsQuorumRuntimeObservation(
         val inactiveAppend =
             inactiveEvidence?.let { evidence ->
                 val previous = checkNotNull(previousAppend)
-                val originalRegistration = previous.getValue("registrationId") as Long
-                val currentRegistration = evidence.getValue("currentRegistrationId") as Long
-                val released =
-                    evidence["currentRecordState"] == CountersReader.RECORD_RECLAIMED && currentRegistration == originalRegistration &&
-                        evidence["currentTypeId"] == RecordingPos.RECORDING_POSITION_TYPE_ID
-                val reused =
-                    evidence["currentRecordState"] == CountersReader.RECORD_ALLOCATED && currentRegistration > 0 &&
-                        currentRegistration != originalRegistration
                 baseStable && append.isEmpty() && electionAllowsInactive &&
                     electionCountAfter > (previous.getValue("observedElectionCount") as Long) &&
                     evidence["counterIdentityReadStable"] == true &&
                     evidence["activeRecordingCounterId"] == CountersReader.NULL_COUNTER_ID &&
-                    (released || reused)
+                    originalRecorderLeftSlot(
+                        previous.getValue("registrationId") as Long,
+                        evidence.getValue("currentRegistrationId") as Long,
+                        evidence.getValue("currentRecordState") as Int,
+                        evidence.getValue("currentTypeId") as Int,
+                    )
             } ?: false
         val appendState =
             when {

@@ -1,6 +1,6 @@
 package com.exchange.core.api.common
 
-import com.exchange.core.order.OrderReservationAlreadyExistsException
+import com.exchange.core.api.order.application.port.OrderReservationAlreadyExistsException
 import org.springframework.boot.test.context.TestComponent
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity

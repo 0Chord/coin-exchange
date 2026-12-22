@@ -1,9 +1,10 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
 import com.exchange.core.api.trading.infrastructure.aeron.haBoundedProbeManifest
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.recovery.run.RemotePromotionAuthority
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -17,9 +18,15 @@ class RemotePromotionAuthorityTest {
     @Test fun `the same source authority can claim only one exact target and one next epoch`(
         @TempDir root: Path,
     ) {
-        val certificate = RemoteRecoveryCertificate(ClusterLineage(1, 2), 7, 640, "a".repeat(64), "b".repeat(64))
+        val certificate = testRecoveryCertificate(ClusterLineage(1, 2), 7, 640, "a".repeat(64), "b".repeat(64))
         val manifest = haBoundedProbeManifest()
-        val target = DevelopmentFundingSettings(root.resolve("target-a"), 19700, boundedManifest = manifest)
+        val target =
+            DevelopmentFundingSettings(
+                root.resolve("target-a"),
+                19700,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
+            )
         val claim = RemotePromotionAuthority.claim(root, certificate, target)
         assertEquals(8L, claim.nextEpoch)
         assertEquals(claim, RemotePromotionAuthority.claim(root, certificate, target))
@@ -32,7 +39,13 @@ class RemotePromotionAuthorityTest {
         ) { RemotePromotionAuthority.claim(root, certificate, target.copy(basePort = 19800)) }
         assertThrows(
             IllegalArgumentException::class.java,
-        ) { RemotePromotionAuthority.claim(root, certificate.copy(authorityEpoch = 8), target) }
+        ) {
+            RemotePromotionAuthority.claim(
+                root,
+                testRecoveryCertificate(ClusterLineage(1, 2), 8, 640, "a".repeat(64), "b".repeat(64)),
+                target,
+            )
+        }
         val changedVersion =
             TradingClusterManifest(
                 manifest.lineage,
@@ -81,11 +94,13 @@ class RemotePromotionAuthorityTest {
         root: Path,
         trusted: Boolean,
     ) {
-        val certificate = RemoteRecoveryCertificate(ClusterLineage(1, 2), 7, 640, "a".repeat(64), "b".repeat(64))
+        val certificate = testRecoveryCertificate(ClusterLineage(1, 2), 7, 640, "a".repeat(64), "b".repeat(64))
+        val manifest = haBoundedProbeManifest()
         val target =
             DevelopmentFundingSettings(
                 root.resolve("target"),
-                boundedManifest = haBoundedProbeManifest(),
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
+                boundedManifest = manifest,
                 trustedBoundedControl = trusted,
             )
         val claim = RemotePromotionAuthority.claim(root, certificate, target)

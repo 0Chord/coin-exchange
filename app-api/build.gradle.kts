@@ -6,55 +6,37 @@ import java.security.MessageDigest
 plugins {
     kotlin("jvm")
     kotlin("plugin.spring")
-    kotlin("plugin.jpa")
     id("org.springframework.boot")
     id("io.spring.dependency-management")
-    id("com.google.protobuf")
-}
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-    }
-}
-
-kotlin {
-    compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
-    }
-}
-
-allOpen {
-    annotation("jakarta.persistence.Entity")
-    annotation("jakarta.persistence.MappedSuperclass")
-    annotation("jakarta.persistence.Embeddable")
-}
-
-val protobufVersion = "4.33.2"
-val aeronVersion = "1.53.3"
-protobuf {
-    protoc {
-        artifact = "com.google.protobuf:protoc:$protobufVersion"
-    }
-    generateProtoTasks {
-        all().configureEach {
-            // Boot가 자동 등록한 gRPC 생성기는 접수 메시지 변환에 사용하지 않는다.
-            plugins.remove(plugins.getByName("grpc"))
-        }
-    }
 }
 
 dependencies {
+    implementation(project(":app-trading-feed"))
+    implementation(project(":app-trading-gateway"))
+    implementation(project(":app-trading-recovery"))
+    implementation(project(":app-trading-engine"))
+    implementation(project(":app-trading-projection"))
+    implementation(project(":app-market-data"))
+    implementation(project(":app-trading-query"))
+    implementation(project(":app-ledger-stream"))
+    implementation(project(":app-market"))
+    implementation(project(":app-order"))
+    implementation(project(":app-matching"))
+    implementation(project(":app-ledger"))
+    implementation(project(":app-trading-protocol"))
+    implementation(libs.protobuf.java)
+    implementation(project(":app-trading-history"))
+    implementation(project(":domain-fee"))
     implementation(project(":domain-common"))
+    implementation(project(":domain-market"))
+    implementation(project(":domain-market-data"))
     implementation(project(":domain-order"))
     implementation(project(":domain-matching"))
     implementation(project(":domain-ledger"))
+    implementation(project(":domain-settlement"))
     implementation(project(":domain-trading"))
-    implementation("com.google.protobuf:protobuf-java:$protobufVersion")
-    implementation("at.yawk.lz4:lz4-java:1.10.1")
-    implementation("io.aeron:aeron-cluster:$aeronVersion")
+    implementation(libs.aeron.cluster)
     implementation("io.lettuce:lettuce-core")
-    implementation("org.rocksdb:rocksdbjni:10.1.3")
 
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
@@ -68,6 +50,13 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
 
+    testImplementation(libs.lz4.java)
+    testImplementation(testFixtures(project(":app-market")))
+    testImplementation(testFixtures(project(":app-trading-engine")))
+    testImplementation(testFixtures(project(":app-trading-recovery")))
+    testImplementation(testFixtures(project(":app-trading-protocol")))
+    testImplementation(testFixtures(project(":app-trading-history")))
+    testImplementation(testFixtures(project(":app-trading-projection")))
     testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-starter-kafka-test")
@@ -94,6 +83,10 @@ val stageDevelopmentFundingRuntime by tasks.registering(Sync::class) {
     }
 }
 
+val verificationFixtures =
+    configurations.testRuntimeClasspath.get().filter {
+        it.name.startsWith("app-") && it.name.endsWith("-test-fixtures.jar")
+    }
 val fundingVerificationDirectory = layout.buildDirectory.dir("aeron-verification")
 val stageFundingVerificationRuntime by tasks.registering(Sync::class) {
     group = "verification"
@@ -104,6 +97,9 @@ val stageFundingVerificationRuntime by tasks.registering(Sync::class) {
     }
     from(sourceSets["test"].output) {
         into("test-classes")
+    }
+    from(verificationFixtures) {
+        into("lib")
     }
     from(configurations.runtimeClasspath) {
         into("lib")
@@ -243,13 +239,16 @@ tasks.named<Test>("test") {
 
 tasks.withType<Test> {
     dependsOn(stageDevelopmentFundingRuntime, stageFundingVerificationRuntime)
-    useJUnitPlatform()
     jvmArgs("--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED", "--add-opens=java.base/java.util.zip=ALL-UNNAMED")
     systemProperty("developmentFundingRuntimeClasspath", sourceSets["main"].runtimeClasspath.asPath)
     systemProperty("marketConfigurationHttpTestClasspath", sourceSets["test"].runtimeClasspath.asPath)
     systemProperty(
         "fundingVerificationRuntimeClasspath",
-        sourceSets["test"].output.asPath + File.pathSeparator + sourceSets["main"].runtimeClasspath.asPath,
+        sourceSets["test"]
+            .output
+            .plus(sourceSets["main"].runtimeClasspath)
+            .plus(verificationFixtures)
+            .asPath,
     )
     systemProperty("fundingProjectDirectory", projectDir.absolutePath)
     systemProperty("fundingDistributionDirectory", fundingVerificationDirectory.get().asFile.absolutePath)
@@ -293,7 +292,7 @@ tasks.register<JavaExec>("runDevelopmentMarketRegistration") {
 
 tasks.register<JavaExec>("runDevelopmentMarketActivationPlan") {
     group = "application"
-    description = "등록한 마켓 설정과 기존 manifest를 대조해 다음 마켓 활성화 manifest를 생성한다."
+    description = "등록한 마켓 설정과 기존 manifest를 대조해 최초 또는 다음 마켓 활성화 manifest를 생성한다."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketActivationPlanKt")
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))

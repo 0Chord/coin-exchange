@@ -42,9 +42,9 @@ dependencies {
     testImplementation("jakarta.transaction:jakarta.transaction-api")
     testImplementation("tools.jackson.core:jackson-databind")
     // 생성 메시지의 상위 타입까지 읽기 위한 런타임이다. 검사 대상을 제외하지 않는다.
-    testRuntimeOnly("com.google.protobuf:protobuf-java:4.33.2")
+    testRuntimeOnly(libs.protobuf.java)
     // 실제 Aeron 어댑터의 상위 타입도 읽는다. 운영 검사 대상을 제외하지 않는다.
-    testRuntimeOnly("io.aeron:aeron-cluster:1.53.3")
+    testRuntimeOnly(libs.aeron.cluster)
     // Gateway HTTP protocol의 실제 상위 정의를 읽는다. 검사 대상과 규칙은 유지한다.
     testRuntimeOnly("org.apache.tomcat.embed:tomcat-embed-core")
     testRuntimeOnly("org.springframework:spring-websocket")
@@ -55,10 +55,27 @@ val productionModules =
     listOf(
         "domain-common",
         "domain-fee",
+        "domain-market",
+        "domain-market-data",
+        "domain-settlement",
         "domain-order",
         "domain-ledger",
         "domain-matching",
         "domain-trading",
+        "app-trading-protocol",
+        "app-trading-history",
+        "app-ledger",
+        "app-ledger-stream",
+        "app-market",
+        "app-market-data",
+        "app-matching",
+        "app-order",
+        "app-trading-engine",
+        "app-trading-feed",
+        "app-trading-gateway",
+        "app-trading-projection",
+        "app-trading-query",
+        "app-trading-recovery",
         "app-api",
     )
 val nonProductionModules = listOf("architecture-tests", "benchmark-jmh")

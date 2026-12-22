@@ -1,16 +1,26 @@
 package com.exchange.core.fee
 
-/** 월간 실제 체결 금액에 따라 사용자에게 부여하는 수수료 등급. */
-enum class FeeTier {
-    /** 거래량 우대가 적용되지 않는 기본 등급. */
-    NORMAL,
+/** 발행본에서 부여한 불변 등급 코드. 구형 포맷은 [valueOf]로 최초 네 코드만 받는다. */
+@JvmInline
+value class FeeTier private constructor(
+    val name: String,
+) {
+    override fun toString(): String = name
 
-    /** 첫 번째 거래량 기준을 충족한 등급. */
-    VIP,
+    companion object {
+        val NORMAL = FeeTier("NORMAL")
+        val VIP = FeeTier("VIP")
+        val VVIP = FeeTier("VVIP")
+        val VVVIP = FeeTier("VVVIP")
+        val entries: List<FeeTier> = java.util.List.of(NORMAL, VIP, VVIP, VVVIP)
 
-    /** 두 번째 거래량 기준을 충족한 등급. */
-    VVIP,
+        private val code = Regex("[A-Z][A-Z0-9_]{0,63}")
 
-    /** 가장 높은 거래량 기준을 충족한 등급. */
-    VVVIP,
+        fun of(name: String): FeeTier {
+            require(code.matches(name)) { "invalid fee tier code" }
+            return FeeTier(name)
+        }
+
+        fun valueOf(name: String): FeeTier = requireNotNull(entries.find { it.name == name }) { "unknown legacy fee tier" }
+    }
 }

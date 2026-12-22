@@ -1,11 +1,19 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
 import com.exchange.core.ExchangeCoreApplication
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.OrderQuerySourceCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.feed.OrderQuerySourceClient
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.query.OrderQuerySourceCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -15,19 +23,18 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsRoleRecoveryState
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingIdentifiers
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.ClusteredService
 import io.aeron.driver.MediaDriver
@@ -50,6 +57,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.Properties
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
@@ -80,7 +88,7 @@ class MultiMarketOrderQueryHttpTest {
                 environment(file, TradingServiceRole.MATCHING, base, 0, archive),
                 environment(file, TradingServiceRole.MATCHING, base, 1, archive),
             )
-        val (fundsSettings, btcSettings, ethSettings) = environments.map(::splitTradingSettings)
+        val (fundsSettings, btcSettings, ethSettings) = environments.map { SplitClusterSettings(it).node() }
         val archiveProperties =
             if (archive) {
                 val nodeFiles =
@@ -359,9 +367,8 @@ class MultiMarketOrderQueryHttpTest {
     private fun observeFunds(
         service: SplitTradingClusterAdapter,
         captured: AtomicReference<FundsRoleRecoveryState?>,
-    ): ClusteredService {
-        val field = service.javaClass.getDeclaredField("funds").also { it.isAccessible = true }
-        return object : ClusteredService by service {
+    ): ClusteredService =
+        object : ClusteredService by service {
             override fun onSessionMessage(
                 session: ClientSession?,
                 timestamp: Long,
@@ -372,13 +379,12 @@ class MultiMarketOrderQueryHttpTest {
             ) {
                 service.onSessionMessage(session, timestamp, buffer, offset, length, header)
                 if (service.lifecycle == TradingLifecycle.RUNNING) {
-                    captured.set((field.get(service) as BoundedFundingState).fundsRecoveryState())
+                    captured.set(checkNotNull(SplitServiceInspection.funds(service)).fundsRecoveryState())
                 }
             }
 
             override fun doBackgroundWork(nowNs: Long): Int = service.doBackgroundWork(nowNs)
         }
-    }
 
     private fun post(
         http: HttpClient,
@@ -496,7 +502,7 @@ class MultiMarketOrderQueryHttpTest {
 
     private fun availablePorts(): Int {
         repeat(100) {
-            val base = DatagramSocket(0).use { it.localPort }.coerceIn(1024, 65472)
+            val base = ThreadLocalRandom.current().nextInt(16_000, 30_000)
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 for (offset in (0..10) + (16..26) + (32..42) + 48) sockets.add(DatagramSocket(base + offset))

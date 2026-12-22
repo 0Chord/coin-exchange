@@ -3,21 +3,21 @@ package com.exchange.core.api.trading.api
 import com.exchange.core.api.common.TradingOrderHttpExceptionHandler
 import com.exchange.core.api.config.RemoteRecoveryGateConfig
 import com.exchange.core.api.config.TradingHttpConfig
-import com.exchange.core.api.trading.application.BoundedTradingOrderGateway
-import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
-import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronGateway
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedGatewayTransport
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCaseImpl
+import com.exchange.core.api.order.application.port.BoundedTradingOrderGateway
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.BoundedGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
 import com.exchange.core.api.trading.infrastructure.aeron.haBoundedProbeManifest
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCodec
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.recovery.FileRecoveryDurabilityGate
-import com.exchange.core.api.trading.infrastructure.recovery.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCodec
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.gate.FileRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
 import com.exchange.core.api.trading.infrastructure.recovery.remoteTestProof
 import com.exchange.core.common.OrderId
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
@@ -129,7 +129,7 @@ class RemoteProtectedTradingHttpTest {
 )
 @Import(RemoteRecoveryGateConfig::class, BoundedTradingOrderController::class, TradingOrderHttpExceptionHandler::class)
 internal class RemoteProtectedHttpConfig {
-    @Bean fun remoteHttpUseCase(gateway: BoundedTradingOrderGateway) = BoundedTradingOrderUseCase(gateway)
+    @Bean fun remoteHttpUseCase(gateway: BoundedTradingOrderGateway) = BoundedTradingOrderUseCaseImpl(gateway)
 
     @Bean fun remoteHttpProbe() = RemoteHttpProbe()
 

@@ -1,7 +1,6 @@
 package com.exchange.architecture
 
 import com.exchange.architecture.fixtures.naming.ActualEventRepository
-import com.exchange.architecture.fixtures.naming.AuditStore
 import com.exchange.architecture.fixtures.naming.FakeRepository
 import com.exchange.architecture.fixtures.naming.FakeWalletStore
 import com.exchange.architecture.fixtures.naming.JpaEvents
@@ -14,11 +13,12 @@ import com.exchange.architecture.fixtures.naming.PostgresBalanceStore
 import com.exchange.architecture.fixtures.naming.PostgresInheritedStore
 import com.exchange.architecture.fixtures.naming.PostgresMixedStore
 import com.exchange.architecture.fixtures.naming.PostgresWalletStore
-import com.exchange.architecture.fixtures.naming.ReservationStore
 import com.exchange.architecture.fixtures.naming.UnknownEventPublisher
-import com.exchange.architecture.fixtures.naming.WalletContract
-import com.exchange.architecture.fixtures.naming.WalletStore
+import com.exchange.architecture.fixtures.naming.ledger.AuditStore
+import com.exchange.architecture.fixtures.naming.ledger.WalletContract
+import com.exchange.architecture.fixtures.naming.ledger.WalletStore
 import com.exchange.architecture.fixtures.naming.ports.EventPublisher
+import com.exchange.architecture.fixtures.naming.ports.ReservationStore
 import com.exchange.architecture.rules.NamingRules
 import com.exchange.architecture.support.AllowedSourceRoot
 import com.exchange.architecture.support.LayoutPolicy
@@ -37,16 +37,27 @@ import kotlin.test.assertTrue
 
 class NamingPlacementPortTest {
     @TempDir lateinit var root: Path
-    private val policy = namingPolicy("domain-ledger" to namingPkg, "domain-order" to namingPkg, "ledger-persistence" to namingPkg)
+    private val policy =
+        namingPolicy(
+            "ledger-ports" to WalletStore::class.java.packageName,
+            "order-ports" to ReservationStore::class.java.packageName,
+            "ledger-persistence" to namingPkg,
+        )
 
     private fun inspect(
         impl: Class<*>,
         ledger: List<Class<*>> = listOf(WalletStore::class.java),
-        order: List<Class<*>> = emptyList(),
+        orderPorts: List<Class<*>> = emptyList(),
         p: LayoutPolicy = policy,
     ): PlacementResult {
-        val groups = listOf("app-api" to listOf(impl), "domain-ledger" to ledger, "domain-order" to order).filter { it.second.isNotEmpty() }
-        return NamingRules.inspectTypes(namingScope(*groups.toTypedArray()), p, p.roots.map { it.module }.toSet())
+        val input = namingScope("app-api" to (listOf(impl) + orderPorts + ledger))
+        return NamingRules.inspectTypes(input, p, p.roots.map { it.module }.toSet())
+    }
+
+    @Test fun `원장 도메인에 남아 있는 저장 포트는 거절한다`() {
+        val result = namingInspect(policy, WalletStore::class.java, module = "domain-ledger")
+        result.assertReady()
+        assertTrue("module" in result.items(WalletStore::class.java))
     }
 
     @Test fun `실제 포트 소속으로 Store 구현 위치를 정한다`() {
@@ -60,15 +71,10 @@ class NamingPlacementPortTest {
     @Test fun `동등한 포트 위치 ID와 추가 루트는 한 영역으로 합친다`() {
         val p =
             policy.copy(
-                roots =
-                    policy.roots +
-                        AllowedSourceRoot(
-                            "domain-ledger",
-                            "src/extra/kotlin",
-                        ) + AllowedSourceRoot("app-api", "src/extra/kotlin"),
+                roots = policy.roots + AllowedSourceRoot("app-api", "src/extra/kotlin"),
                 folders =
                     policy.folders +
-                        policy.folders.single { it.id == "domain-ledger" }.copy(id = "ledger-extra", sourceRoot = "src/extra/kotlin") +
+                        policy.folders.single { it.id == "ledger-ports" }.copy(id = "ledger-extra", sourceRoot = "src/extra/kotlin") +
                         policy.folders.single { it.id == "ledger-persistence" }.copy(
                             id = "ledger-db-extra",
                             sourceRoot = "src/extra/kotlin",
@@ -83,10 +89,10 @@ class NamingPlacementPortTest {
     @Test fun `다른 위치 ID가 실제로 다른 영역을 가리키면 Store 영역 위반이다`() {
         val p =
             policy.copy(
-                roots = policy.roots + AllowedSourceRoot("domain-ledger", "src/extra/kotlin"),
+                roots = policy.roots + AllowedSourceRoot("app-api", "src/extra/kotlin"),
                 folders =
                     policy.folders +
-                        policy.folders.single { it.id == "domain-ledger" }.copy(id = "ledger-extra", sourceRoot = "src/extra/kotlin"),
+                        policy.folders.single { it.id == "ledger-ports" }.copy(id = "ledger-extra", sourceRoot = "src/extra/kotlin"),
                 naming = policy.naming.copy(storeTargets = policy.naming.storeTargets + ("ledger-extra" to "order-persistence")),
             )
         val r = inspect(PostgresWalletStore::class.java, p = p)
@@ -119,7 +125,7 @@ class NamingPlacementPortTest {
         val same = inspect(JpaWalletStore::class.java, listOf(WalletStore::class.java, AuditStore::class.java))
         same.assertReady()
         assertEquals(emptyList(), same.violations)
-        val mixed = inspect(PostgresMixedStore::class.java, order = listOf(ReservationStore::class.java))
+        val mixed = inspect(PostgresMixedStore::class.java, orderPorts = listOf(ReservationStore::class.java))
         mixed.assertReady()
         assertEquals(setOf("storeArea"), mixed.items(PostgresMixedStore::class.java))
     }
@@ -143,7 +149,7 @@ class NamingPlacementPortTest {
                         naming =
                             policy.naming.copy(
                                 storeTargets =
-                                    policy.naming.storeTargets - "domain-ledger",
+                                    policy.naming.storeTargets - "ledger-ports",
                             ),
                     ),
             )
@@ -157,7 +163,7 @@ class NamingPlacementPortTest {
                 folders =
                     policy.folders.map {
                         if (it.id ==
-                            "domain-ledger"
+                            "ledger-ports"
                         ) {
                             it.copy(folder = "com/example/ledger")
                         } else {
@@ -175,7 +181,7 @@ class NamingPlacementPortTest {
         for ((impl, portArea, area) in listOf(
             Triple(PersistentEventPublisher::class.java, "matching-ports", "matching-persistence"),
             Triple(NoOpEventPublisher::class.java, "matching-ports", "matching-publish"),
-            Triple(KafkaEventPublisher::class.java, "trading-ports", "trading-kafka"),
+            Triple(KafkaEventPublisher::class.java, "ledger-stream-ports", "trading-kafka"),
         )) {
             val p = namingPolicy(portArea to EventPublisher::class.java.packageName, area to namingPkg)
             val r = namingInspect(p, impl, EventPublisher::class.java)
@@ -225,7 +231,7 @@ class NamingPlacementPortTest {
         assertEquals(setOf("declaration"), r.items(FakeRepository::class.java))
         assertEquals(setOf("name"), r.items(JpaEvents::class.java))
         assertEquals(
-            setOf("package"),
+            setOf("module", "package"),
             namingInspect(namingPolicy(), ActualEventRepository::class.java).items(ActualEventRepository::class.java),
         )
     }

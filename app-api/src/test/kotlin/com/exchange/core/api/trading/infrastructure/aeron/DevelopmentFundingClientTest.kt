@@ -1,13 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultCodec
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceResult
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceResult
 import io.aeron.Publication
 import io.aeron.cluster.client.AeronCluster
 import io.aeron.logbuffer.Header
@@ -34,7 +38,7 @@ import kotlin.test.assertTrue
 
 /** 실물 노드 검사는 NodeTest가 맡고, 여기서는 클라이언트의 전송 반환값·표시 시점만 통제한다. */
 class DevelopmentFundingClientTest {
-    private val settings = DevelopmentFundingSettings(Path.of("/unused-funding-client-test"))
+    private val settings = DevelopmentFundingSettings(Path.of("/unused-funding-client-test"), markets = MarketFixtures.btcOnly)
     private val command =
         DevelopmentBalanceCommandPayload(
             OpeningBalance("P1", UserId("A"), AssetId("USDT"), Amount(1_000_000_000)),
@@ -67,7 +71,7 @@ class DevelopmentFundingClientTest {
     }
 
     @Test
-    fun `실제 main은 전송 수용과 결과 대기를 먼저 표시한 뒤 수신 결과를 표시한다`() {
+    fun `자금 클라이언트는 전송 수용과 결과 대기를 먼저 표시한 뒤 수신 결과를 표시한다`() {
         val connection = mock(AeronCluster::class.java)
         `when`(connection.context()).thenReturn(AeronCluster.Context())
         `when`(connection.offer(any(DirectBuffer::class.java), anyInt(), anyInt())).thenReturn(123L)
@@ -95,22 +99,7 @@ class DevelopmentFundingClientTest {
             val original = System.out
             try {
                 System.setOut(PrintStream(output, true, Charsets.UTF_8))
-                Class
-                    .forName("com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingClientKt")
-                    .getMethod("main", Array<String>::class.java)
-                    .invoke(
-                        null,
-                        arrayOf(
-                            settings.runRoot.toString(),
-                            settings.basePort.toString(),
-                            "P1",
-                            "A",
-                            "USDT",
-                            "1000000000",
-                            "L1",
-                            command.occurredAt.toString(),
-                        ),
-                    )
+                runFundingClient(settings, command, structured = false)
             } finally {
                 System.setOut(original)
             }

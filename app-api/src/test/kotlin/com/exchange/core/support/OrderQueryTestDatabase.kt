@@ -25,8 +25,8 @@ internal class OrderQueryTestDatabase(
 
     init {
         database.withStartupTimeout(Duration.ofSeconds(60))
+        database.withUrlParam("sslmode", "disable")
         if (socketTimeoutSeconds != null) {
-            database.withUrlParam("sslmode", "disable")
             database.withUrlParam("socketTimeout", socketTimeoutSeconds.toString())
         }
         try {
@@ -49,6 +49,30 @@ internal class OrderQueryTestDatabase(
             )
 
     fun jdbc(): JdbcTemplate = JdbcTemplate(DriverManagerDataSource(database.jdbcUrl, database.username, database.password))
+
+    fun clearLegacyProjection() {
+        val connection = jdbc()
+        check(connection.queryForObject("select count(*) from order_query.order_policy_origin", Long::class.java) == 0L)
+        connection.execute(
+            """
+            delete from order_query.candle;
+            delete from order_query.candle_progress;
+            delete from order_query.balance_projection;
+            delete from order_query.balance_progress;
+            delete from order_query.settlement_posting;
+            delete from order_query.settlement_transaction;
+            delete from order_query.source_receipt;
+            delete from order_query.kafka_funds_ledger_position;
+            delete from order_query.funds_ledger_batch;
+            delete from order_query.feed_stream;
+            delete from order_query.published_asset_scale;
+            delete from order_query.feed_consumer;
+            delete from order_query.applied_batch;
+            delete from order_query.order_record;
+            delete from order_query.query_progress;
+            """.trimIndent(),
+        )
+    }
 
     /** 일시 정지한 컨테이너를 같은 연결 설정과 데이터로 재개한다. */
     fun whilePaused(work: () -> Unit) {

@@ -90,9 +90,9 @@ flowchart LR
 
 통합 커밋 `335c4ff6e5940405bf2122e8f9aae18c61abf389`에서 WAS 안의 공개 주문장 작업과 GET을 연결했다. 기존 `exchange.order-query.source=archive` 구성에서 `exchange.order-query.order-book-enabled=true`를 공급하면 별도 호가 작업이 시작된다. 이 설정으로 같은 WAS 구성에서 Archive 읽기 비용을 켜고 끈 조건을 비교한다. 조회를 활성화한 한 마켓은 WAS의 기존 조회 마켓·자금 계보와 일치해야 한다.
 
-- **실제 3+3·sync=2.** 기존 통합 시험에서 실행 중인 PostgreSQL을 멈추고 매칭 리더를 교체했다. 매도 잔량이 새 리더를 따라 줄고, 별도로 넣은 매수 주문의 100 가격대 잔량은 `5 → 4 → 2`로 바뀌었다. 같은 취소를 재전송해도 취소 ID와 호가 위치가 유지됐다. 클러스터와 WAS를 재시작해 동일 Archive를 재생한 뒤에는 결과 순번 13·매수 2가 복원됐고 PostgreSQL에는 반환 분개 한 건이 남았다. [통합 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L406)
-- **집계와 오류.** 실제 매칭 결과를 만들어 가격별 수량, 여러 가격대 동시 체결, 11번째 호가 승격, 중복·거절, `Long`을 넘는 정확한 합계와 수량 불일치의 원자적 거절을 대조했다. 초기 확인이 끝난 빈 주문장과 미설정·확인 중인 503을 구분했다. [집계 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/application/PublicOrderBookTest.kt#L47)
-- **독립 리뷰에서 고친 복구.** 일부 적용 실패 전의 공개 위치를 기준으로, 재생한 모든 애플리케이션 입력의 누적 지문과 업무 순번을 대조한다. 짧은 원본이나 마지막 프레임이 같아도 앞선 주문이 바뀐 원본은 503을 유지한다. 정상 원본이 확인되면 같은 순번·수량으로 다시 열린다. 낮아진 리더 임기나 확인한 범위보다 이른 명시적 재생 종료는 일시 연결 오류와 구분한다. 독립 리뷰어가 고정본을 별도 컨텍스트·JVM에서 대조했다. [복구 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L656)
+- **실제 3+3·sync=2.** 기존 통합 시험에서 실행 중인 PostgreSQL을 멈추고 매칭 리더를 교체했다. 매도 잔량이 새 리더를 따라 줄고, 별도로 넣은 매수 주문의 100 가격대 잔량은 `5 → 4 → 2`로 바뀌었다. 같은 취소를 재전송해도 취소 ID와 호가 위치가 유지됐다. 클러스터와 WAS를 재시작해 동일 Archive를 재생한 뒤에는 결과 순번 13·매수 2가 복원됐고 PostgreSQL에는 반환 분개 한 건이 남았다. [통합 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L434)
+- **집계와 오류.** 실제 매칭 결과를 만들어 가격별 수량, 여러 가격대 동시 체결, 11번째 호가 승격, 중복·거절, `Long`을 넘는 정확한 합계와 수량 불일치의 원자적 거절을 대조했다. 초기 확인이 끝난 빈 주문장과 미설정·확인 중인 503을 구분했다. [집계 시험](../app-trading-feed/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/feed/PublicOrderBookTest.kt#L49)
+- **독립 리뷰에서 고친 복구.** 일부 적용 실패 전의 공개 위치를 기준으로, 재생한 모든 애플리케이션 입력의 누적 지문과 업무 순번을 대조한다. 짧은 원본이나 마지막 프레임이 같아도 앞선 주문이 바뀐 원본은 503을 유지한다. 정상 원본이 확인되면 같은 순번·수량으로 다시 열린다. 낮아진 리더 임기나 확인한 범위보다 이른 명시적 재생 종료는 일시 연결 오류와 구분한다. 독립 리뷰어가 고정본을 별도 컨텍스트·JVM에서 대조했다. [복구 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitTradingClusterAdapterTest.kt#L682)
 
 앱 관련 통합·회귀 65건이 실패·건너뜀 없이 통과했다. 최종 후보 패치 SHA-256은 `3d371d3e60307959f0a21ff66909944765c461d93396bb125fe63b783292edda`이다.
 

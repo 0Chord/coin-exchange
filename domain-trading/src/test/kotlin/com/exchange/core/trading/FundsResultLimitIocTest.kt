@@ -2,11 +2,22 @@ package com.exchange.core.trading
 
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
-import com.exchange.core.matching.LimitIocTerminated
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.matching.event.LimitIocTerminated
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.protocol.MatchingIntakeLimits
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultAckStatus
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -92,7 +103,6 @@ class FundsResultLimitIocTest {
         val admissionSequence = assertNotNull(admission.receipt.marketAdmissionSequence)
         val input = funds.pendingDispatch(maker.stream, admissionSequence, 1, 1_048_576).entries.single()
 
-        // maker 체결 한 건과 IOC 종료 한 건이 필요하다. 앞 결과 보관 중에는 최종 거절도 보관할 수 없다.
         val beforeBusy = funds.fundsRecoveryState()
         val busy = matching.apply(input)
         assertEquals(MatchingIntakeStatus.BUSY, busy.status)

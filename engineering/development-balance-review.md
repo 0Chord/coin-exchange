@@ -118,22 +118,22 @@ ledger/application **정확한 폴더 하나**를 허용했다. UseCase는 주�
 
 | 성격과 역할 | 실제 코드·검사 |
 | --- | --- |
-| 제품 실행 · 입력·분개·계정 상태 판단 | [OpeningBalance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/OpeningBalance.kt#L1) |
-| 제품 실행 · 저장 계약 | [DevelopmentBalanceStore.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/DevelopmentBalanceStore.kt#L1) |
-| 제품 실행 · 개시 종류 | [LedgerTransactionType.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/LedgerTransactionType.kt#L1) |
-| 제품 실행 · 명시적 진입점 | [PrepareDevelopmentBalanceUseCase.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/application/PrepareDevelopmentBalanceUseCase.kt#L1) |
-| 제품 실행 · 잠금·원본 재조회·커밋·오류 | [PostgresDevelopmentBalanceStore.kt](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt#L1) |
-| 제품 실행 · 기존 config의 새 Bean 연결 | [LedgerPersistenceConfig.kt](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt#L143) |
+| 제품 실행 · 입력·분개·계정 상태 판단 | [OpeningBalance.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/opening/OpeningBalance.kt#L1) |
+| 제품 실행 · 저장 계약 | [DevelopmentBalanceStore.kt](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/application/port/DevelopmentBalanceStore.kt#L1) |
+| 제품 실행 · 개시 종류 | [LedgerTransactionType.kt](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/transaction/LedgerTransactionType.kt#L1) |
+| 제품 실행 · 명시적 진입점 | [PrepareDevelopmentBalanceUseCaseImpl.kt](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/application/PrepareDevelopmentBalanceUseCaseImpl.kt#L1) |
+| 제품 실행 · 잠금·원본 재조회·커밋·오류 | [PostgresDevelopmentBalanceStore.kt](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt#L1) |
+| 개발용 잔고 저장소 연결 (현재 테스트 구성) | [LedgerPersistenceConfig.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt#L141) |
 | DB 이행 · 기존 데이터 보존 | [V7__allow_opening_ledger_transactions.sql](../app-api/src/main/resources/db/migration/V7__allow_opening_ledger_transactions.sql#L1) |
 | 검증 도구 · 정확한 ledger 폴더 | [ProjectLayoutPolicy.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt#L1) |
-| 검증 도구 · UseCase 허용 위치 | [NamingRules.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/NamingRules.kt#L79) |
+| 검증 도구 · UseCase 허용 위치 | [NamingRules.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/NamingRules.kt#L87) |
 | 검증 도구 · 실제 UseCase 대상 선택 | [ProductionBoundaryInputs.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionBoundaryInputs.kt#L1) |
 | 검증 도구 · 실제 포트 대상 | [ProductionScope.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt#L1) |
-| 테스트 · 도메인의 독립 기대값 | [OpeningBalanceTest.kt](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/OpeningBalanceTest.kt#L1) |
-| 테스트 · 입력 거절과 저장 계약 전달 | [PrepareDevelopmentBalanceUseCaseTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/ledger/application/PrepareDevelopmentBalanceUseCaseTest.kt#L1) |
+| 테스트 · 도메인의 독립 기대값 | [OpeningBalanceTest.kt](../domain-ledger/src/test/kotlin/com/exchange/core/ledger/opening/OpeningBalanceTest.kt#L1) |
+| 테스트 · 입력 거절과 저장 계약 전달 | [PrepareDevelopmentBalanceUseCaseTest.kt](../app-ledger/src/test/kotlin/com/exchange/core/api/ledger/application/PrepareDevelopmentBalanceUseCaseTest.kt#L1) |
 | 테스트 · 실제 DB 정상·충돌·실패·동시성·이행 | [PostgresDevelopmentBalanceStoreTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStoreTest.kt#L1) |
 | 테스트 · 설정 true/false와 생성 시 SQL 없음 | [LedgerPersistenceConfigurationTest.kt](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfigurationTest.kt#L1) |
-| 테스트 · 새 실제 경계와 반례 | [ProductionBoundaryInputsTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L50) |
+| 테스트 · 새 실제 경계와 반례 | [ProductionBoundaryInputsTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/ProductionBoundaryInputsTest.kt#L51) |
 | 테스트 · 코어 UseCase 금지 유지 | [NamingPlacementRuleTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementRuleTest.kt#L23) |
 | 테스트 · 위치 검사 예제의 명시적 정책 | [NamingPlacementIntegrationTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementIntegrationTest.kt#L1) |
 | 검증 예제 · 허용 폴더 목록 확인 | [NamingPlacementScopeTest.kt](../architecture-tests/src/test/kotlin/com/exchange/architecture/NamingPlacementScopeTest.kt#L1) |
@@ -144,8 +144,8 @@ ledger/application **정확한 폴더 하나**를 허용했다. UseCase는 주�
 
 처음 1,000을 준비하고 기존 예약 동작으로 available/hold가 700/300이 됐을 때 같은 준비 ID로 다시 호출한다. 기대는 **최초 준비액·원장 ID·시각 유지, 추가 지급 없음, 현재 700/300 보존**이다. 현재 잔고를 초기값으로 복구하면 사용한 자금을 되돌려 잘못 지급할 수 있다.
 
-- [원본 준비 결과](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/OpeningBalance.kt#L71)는 현재 잔고를 담지 않는다.
-- [반복 요청 판단](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt#L80)은 원본 입력과 잔고 존재를 대조한다.
+- [원본 준비 결과](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/opening/OpeningBalanceResult.kt)는 현재 잔고를 담지 않는다.
+- [반복 요청 판단](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStore.kt#L84)은 원본 입력과 잔고 존재를 대조한다.
 - [사용 후 재호출 검사](../app-api/src/test/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresDevelopmentBalanceStoreTest.kt#L86)는 실제 예약·hold 소비 뒤 상태와 원본 결과를 확인한다.
 
 이 판단 하나가 동시 요청·부분 저장 실패·커밋 결과 불명·0 잔고·이행 검토를 대신하지 않는다. 나머지 분기는 위 전체 흐름과 명세 A01~A15로 이어서 확인한다.

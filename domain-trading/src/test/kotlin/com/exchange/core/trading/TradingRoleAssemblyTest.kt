@@ -13,17 +13,32 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.SubmitOrderCommand
-import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.command.SubmitOrderCommand
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.matching.MatchingRole
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.execution.InitializationReceipt
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.runtime.TradingRoleAssembly
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,8 +67,43 @@ class TradingRoleAssemblyTest {
         )
     private val topology = TradingRoleTopology(manifest, assignments)
 
-    private fun admissionCalculator() =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+    @Test
+    fun `마켓 추가는 종전 마켓과 최초 버전을 보존하고 구성 이력 변경을 거절한다`() {
+        val third = firstMarket.copy(marketId = MarketId("THIRD-USDT"), baseAssetId = AssetId("THIRD"))
+        val nextMarkets = contexts + TradingMarketContext(third, fee, contexts.last().ordinal + 1)
+        val nextIds = nextMarkets.map { it.market.marketId }.toSet()
+
+        fun successor(
+            markets: List<TradingMarketContext> = nextMarkets,
+            previousVersion: Long = manifest.configurationVersion,
+            scales: Map<AssetId, Int> = mapOf(usdt to 6),
+        ) = TradingClusterManifest(
+            manifest.lineage,
+            manifest.algorithmId,
+            manifest.executionArtifactSha256,
+            manifest.schemaSha256,
+            8,
+            markets,
+            manifest.limits,
+            mapOf(previousVersion to contexts.map { it.market.marketId }.toSet(), 8L to nextIds),
+            scales,
+        )
+
+        val next = successor()
+        manifest.requireAppendOnlySuccessor(next)
+        assertEquals(7L, next.marketStreamVersion(firstMarket.marketId))
+        assertEquals(8L, next.marketStreamVersion(third.marketId))
+        assertFailsWith<IllegalArgumentException> { manifest.requireAppendOnlySuccessor(successor(previousVersion = 6)) }
+        assertFailsWith<IllegalArgumentException> { manifest.requireAppendOnlySuccessor(successor(scales = emptyMap())) }
+        val duplicate = third.copy(baseAssetId = firstMarket.baseAssetId)
+        val duplicatePair = successor(contexts + nextMarkets.last().copy(market = duplicate))
+        assertFailsWith<IllegalArgumentException> { manifest.requireAppendOnlySuccessor(duplicatePair) }
+        val changed = nextMarkets.toMutableList()
+        changed[0] = changed.first().copy(feePolicySnapshot = fee.copy(scheduleVersion = 2))
+        assertFailsWith<IllegalArgumentException> { manifest.requireAppendOnlySuccessor(successor(changed)) }
+    }
+
+    private fun admissionCalculator() = OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     private fun declaration(
         role: TradingServiceRole = TradingServiceRole.FUNDS,

@@ -17,6 +17,7 @@ kotlin {
 
 dependencies {
     api(project(":domain-common"))
+    api(project(":domain-market"))
     api(project(":domain-order"))
 
     testImplementation(kotlin("test-junit5"))

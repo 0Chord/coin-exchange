@@ -78,7 +78,7 @@ class NamingPlacementRuleTest {
         val normal = namingInspect(namingPolicy("matching-application" to namingPkg), MatchingCoordinator::class.java)
         normal.assertReady()
         assertEquals(emptyList(), normal.violations)
-        assertEquals(setOf("package"), namingInspect(p, MatchingCoordinator::class.java).items(MatchingCoordinator::class.java))
+        assertEquals(setOf("module", "package"), namingInspect(p, MatchingCoordinator::class.java).items(MatchingCoordinator::class.java))
     }
 
     @Test fun `UseCase와 Service의 업무상 정확한 이름은 형식 검사로 결정하지 않는다`() {
@@ -93,8 +93,8 @@ class NamingPlacementRuleTest {
     }
 
     @Test fun `코어 모듈의 UseCase는 허용하지 않는다`() {
-        for (module in listOf("domain-order", "domain-ledger")) {
-            val r = namingInspect(namingPolicy(module to namingPkg), CancelOrderUseCase::class.java, module = module)
+        for ((module, folder) in listOf("domain-order" to "domain-order", "domain-ledger" to "ledger-balance")) {
+            val r = namingInspect(namingPolicy(folder to namingPkg), CancelOrderUseCase::class.java, module = module)
             r.assertReady()
             assertTrue("module" in r.items(CancelOrderUseCase::class.java))
         }
@@ -122,7 +122,7 @@ class NamingPlacementRuleTest {
         }
         val r =
             namingInspect(
-                namingPolicy("domain-ledger" to namingPkg),
+                namingPolicy("ledger-balance" to namingPkg),
                 TradingFeeCalculator::class.java,
                 EnumResolver::class.java,
                 module = "domain-ledger",
@@ -136,7 +136,7 @@ class NamingPlacementRuleTest {
         // 패키지를 같게 두어 Resolver의 추가 허용 여부를 실제 모듈 소속으로만 확인한다.
         val result =
             namingInspect(
-                namingPolicy("domain-trading" to namingPkg, "domain-order" to namingPkg),
+                namingPolicy("domain-trading-admission" to namingPkg, "domain-order" to namingPkg),
                 TradingFeeCalculator::class.java,
                 RuleCalculator::class.java,
                 FeeTierResolver::class.java,
@@ -153,7 +153,7 @@ class NamingPlacementRuleTest {
     @Test fun `trading Calculator 허용이 app의 계산기 위치까지 열지 않는다`() {
         val result =
             namingInspect(
-                namingPolicy("order-application" to namingPkg, "domain-trading" to namingPkg),
+                namingPolicy("order-application" to namingPkg, "domain-trading-admission" to namingPkg),
                 TradingFeeCalculator::class.java,
             )
 
@@ -198,7 +198,8 @@ class NamingPlacementRuleTest {
             r.assertReady()
             assertEquals(emptySet(), r.items(good))
             assertEquals(setOf("name"), r.items(bad))
-            assertEquals(setOf("package"), namingInspect(namingPolicy(), good).items(good))
+            val missingLocation = if (area == "http-errors") setOf("package") else setOf("package", "module")
+            assertEquals(missingLocation, namingInspect(namingPolicy(), good).items(good))
         }
     }
 

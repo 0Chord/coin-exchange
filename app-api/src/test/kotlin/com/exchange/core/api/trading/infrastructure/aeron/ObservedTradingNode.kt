@@ -1,8 +1,12 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.TradingSnapshot
 import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 
@@ -57,8 +61,9 @@ internal fun awaitAutomaticCompletion(
         check(node.error == null) { "자동 실행 중 노드 오류: ${node.error}" }
         val completion = capturedTradingObservations(node).lastOrNull { it.executionSequence == result.sequence }
         if (completion != null) {
-            check(completion.snapshot!!.pendingOrders.none { it.sequence == result.sequence }) { "완료 후에도 처리 대기가 남았습니다" }
-            check(completion.snapshot.completions.count { it.admission.sequence == result.sequence } == 1) { "전체 완료가 없거나 중복됐습니다" }
+            val snapshot = checkNotNull(completion.snapshot)
+            check(snapshot.pendingOrders.none { it.sequence == result.sequence }) { "완료 후에도 처리 대기가 남았습니다" }
+            check(snapshot.completions.count { it.admission.sequence == result.sequence } == 1) { "전체 완료가 없거나 중복됐습니다" }
             return
         }
         Thread.sleep(1)
@@ -66,5 +71,5 @@ internal fun awaitAutomaticCompletion(
     error("승인 ${result.sequence} 자동 실행을 확인하지 못했습니다")
 }
 
-internal fun originalApprovalRecords(snapshot: TradingState.Snapshot): List<OrderAdmissionState.Record> =
-    snapshot.requests.mapNotNull { (it.result as? OrderAdmissionState.Result.Accepted)?.record }.distinctBy { it.sequence }
+internal fun originalApprovalRecords(snapshot: TradingSnapshot): List<AdmissionRecord> =
+    snapshot.requests.mapNotNull { (it.result as? AdmissionDecision.Accepted)?.record }.distinctBy { it.sequence }

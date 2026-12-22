@@ -1,6 +1,18 @@
 package com.exchange.architecture
 
 import com.exchange.architecture.fixtures.moduledeps.ApiMarker
+import com.exchange.architecture.fixtures.moduledeps.AppLedgerMarker
+import com.exchange.architecture.fixtures.moduledeps.AppLedgerStreamMarker
+import com.exchange.architecture.fixtures.moduledeps.AppMarketDataMarker
+import com.exchange.architecture.fixtures.moduledeps.AppMarketMarker
+import com.exchange.architecture.fixtures.moduledeps.AppMatchingMarker
+import com.exchange.architecture.fixtures.moduledeps.AppOrderMarker
+import com.exchange.architecture.fixtures.moduledeps.AppTradingEngineMarker
+import com.exchange.architecture.fixtures.moduledeps.AppTradingFeedMarker
+import com.exchange.architecture.fixtures.moduledeps.AppTradingGatewayMarker
+import com.exchange.architecture.fixtures.moduledeps.AppTradingProjectionMarker
+import com.exchange.architecture.fixtures.moduledeps.AppTradingQueryMarker
+import com.exchange.architecture.fixtures.moduledeps.AppTradingRecoveryMarker
 import com.exchange.architecture.fixtures.moduledeps.CommonMarker
 import com.exchange.architecture.fixtures.moduledeps.ExternalOnly
 import com.exchange.architecture.fixtures.moduledeps.FeeAnnotation
@@ -10,13 +22,18 @@ import com.exchange.architecture.fixtures.moduledeps.FeeReadingExecutor
 import com.exchange.architecture.fixtures.moduledeps.FeeReadingPort
 import com.exchange.architecture.fixtures.moduledeps.FeeValue
 import com.exchange.architecture.fixtures.moduledeps.GeneratedAction
+import com.exchange.architecture.fixtures.moduledeps.HistoryMarker
 import com.exchange.architecture.fixtures.moduledeps.LedgerMarker
+import com.exchange.architecture.fixtures.moduledeps.MarketDataMarker
+import com.exchange.architecture.fixtures.moduledeps.MarketMarker
 import com.exchange.architecture.fixtures.moduledeps.MatchingMarker
 import com.exchange.architecture.fixtures.moduledeps.MatchingUsesFee
 import com.exchange.architecture.fixtures.moduledeps.MatchingUsesOrder
 import com.exchange.architecture.fixtures.moduledeps.OrderMarker
 import com.exchange.architecture.fixtures.moduledeps.OrderValue
+import com.exchange.architecture.fixtures.moduledeps.ProtocolMarker
 import com.exchange.architecture.fixtures.moduledeps.ReferenceShapes
+import com.exchange.architecture.fixtures.moduledeps.SettlementMarker
 import com.exchange.architecture.fixtures.moduledeps.TradingMarker
 import com.exchange.architecture.rules.ModuleDependencyDirection
 import com.exchange.architecture.support.GradleModuleInventory
@@ -97,36 +114,182 @@ class ModuleDependencyContractTest {
     }
 
     @Test
-    fun `일곱 운영 모듈의 모든 직접 방향을 명세의 허용 쌍과 대조한다`() {
+    fun `운영 모듈의 모든 직접 방향을 명세의 허용 쌍과 대조한다`() {
         // 구현의 허용표에서 정답을 만들지 않고 명세의 허용 쌍을 별도로 적는다.
         val permitted =
             setOf(
                 "domain-fee" to "domain-common",
+                "domain-market" to "domain-common",
+                "domain-market-data" to "domain-common",
+                "domain-settlement" to "domain-common",
+                "domain-settlement" to "domain-fee",
+                "domain-settlement" to "domain-ledger",
+                "domain-settlement" to "domain-market",
+                "domain-settlement" to "domain-order",
                 "domain-order" to "domain-common",
                 "domain-order" to "domain-fee",
+                "domain-order" to "domain-market",
                 "domain-ledger" to "domain-common",
                 "domain-matching" to "domain-common",
+                "domain-matching" to "domain-market",
                 "domain-matching" to "domain-order",
                 "domain-trading" to "domain-common",
                 "domain-trading" to "domain-fee",
+                "domain-trading" to "domain-market",
                 "domain-trading" to "domain-order",
                 "domain-trading" to "domain-ledger",
                 "domain-trading" to "domain-matching",
+                "domain-trading" to "domain-settlement",
+                "app-ledger" to "domain-common",
+                "app-ledger" to "domain-ledger",
+                "app-ledger-stream" to "domain-trading",
+                "app-ledger-stream" to "app-trading-protocol",
+                "app-market" to "domain-common",
+                "app-market" to "domain-fee",
+                "app-market" to "domain-market",
+                "app-market" to "domain-order",
+                "app-market" to "domain-trading",
+                "app-market-data" to "domain-common",
+                "app-market-data" to "domain-market",
+                "app-market-data" to "domain-market-data",
+                "app-market-data" to "domain-order",
+                "app-market-data" to "domain-trading",
+                "app-market-data" to "app-trading-query",
+                "app-matching" to "domain-common",
+                "app-matching" to "domain-matching",
+                "app-matching" to "domain-order",
+                "app-order" to "domain-common",
+                "app-order" to "domain-fee",
+                "app-order" to "domain-ledger",
+                "app-order" to "domain-market",
+                "app-order" to "domain-matching",
+                "app-order" to "domain-order",
+                "app-order" to "domain-settlement",
+                "app-order" to "domain-trading",
+                "app-order" to "app-ledger",
+                "app-order" to "app-matching",
+                "app-trading-engine" to "domain-common",
+                "app-trading-engine" to "domain-fee",
+                "app-trading-engine" to "domain-ledger",
+                "app-trading-engine" to "domain-market",
+                "app-trading-engine" to "domain-matching",
+                "app-trading-engine" to "domain-order",
+                "app-trading-engine" to "domain-settlement",
+                "app-trading-engine" to "domain-trading",
+                "app-trading-engine" to "app-market",
+                "app-trading-engine" to "app-trading-history",
+                "app-trading-engine" to "app-trading-protocol",
+                "app-trading-feed" to "domain-common",
+                "app-trading-feed" to "domain-ledger",
+                "app-trading-feed" to "domain-market",
+                "app-trading-feed" to "domain-market-data",
+                "app-trading-feed" to "domain-order",
+                "app-trading-feed" to "domain-trading",
+                "app-trading-feed" to "app-ledger-stream",
+                "app-trading-feed" to "app-trading-engine",
+                "app-trading-feed" to "app-trading-protocol",
+                "app-trading-feed" to "app-trading-query",
+                "app-trading-feed" to "app-trading-recovery",
+                "app-trading-gateway" to "domain-common",
+                "app-trading-gateway" to "domain-fee",
+                "app-trading-gateway" to "domain-market",
+                "app-trading-gateway" to "domain-order",
+                "app-trading-gateway" to "domain-trading",
+                "app-trading-gateway" to "app-market",
+                "app-trading-gateway" to "app-order",
+                "app-trading-gateway" to "app-trading-engine",
+                "app-trading-gateway" to "app-trading-protocol",
+                "app-trading-gateway" to "app-trading-query",
+                "app-trading-gateway" to "app-trading-recovery",
+                "app-trading-history" to "domain-common",
+                "app-trading-history" to "domain-fee",
+                "app-trading-history" to "domain-ledger",
+                "app-trading-history" to "domain-market",
+                "app-trading-history" to "domain-matching",
+                "app-trading-history" to "domain-order",
+                "app-trading-history" to "domain-settlement",
+                "app-trading-history" to "domain-trading",
+                "app-trading-history" to "app-trading-protocol",
+                "app-trading-projection" to "domain-common",
+                "app-trading-projection" to "domain-ledger",
+                "app-trading-projection" to "domain-market",
+                "app-trading-projection" to "domain-market-data",
+                "app-trading-projection" to "domain-matching",
+                "app-trading-projection" to "domain-order",
+                "app-trading-projection" to "domain-trading",
+                "app-trading-projection" to "app-ledger-stream",
+                "app-trading-projection" to "app-trading-protocol",
+                "app-trading-projection" to "app-trading-query",
+                "app-trading-protocol" to "domain-common",
+                "app-trading-protocol" to "domain-fee",
+                "app-trading-protocol" to "domain-ledger",
+                "app-trading-protocol" to "domain-market",
+                "app-trading-protocol" to "domain-matching",
+                "app-trading-protocol" to "domain-order",
+                "app-trading-protocol" to "domain-trading",
+                "app-trading-query" to "domain-common",
+                "app-trading-query" to "domain-fee",
+                "app-trading-query" to "domain-ledger",
+                "app-trading-query" to "domain-market",
+                "app-trading-query" to "domain-market-data",
+                "app-trading-query" to "domain-matching",
+                "app-trading-query" to "domain-order",
+                "app-trading-query" to "domain-trading",
+                "app-trading-recovery" to "domain-fee",
+                "app-trading-recovery" to "domain-order",
+                "app-trading-recovery" to "domain-settlement",
+                "app-trading-recovery" to "domain-trading",
+                "app-trading-recovery" to "app-trading-engine",
+                "app-trading-recovery" to "app-trading-history",
                 "app-api" to "domain-common",
                 "app-api" to "domain-fee",
-                "app-api" to "domain-order",
                 "app-api" to "domain-ledger",
+                "app-api" to "domain-market",
+                "app-api" to "domain-market-data",
                 "app-api" to "domain-matching",
+                "app-api" to "domain-order",
+                "app-api" to "domain-settlement",
                 "app-api" to "domain-trading",
+                "app-api" to "app-ledger",
+                "app-api" to "app-ledger-stream",
+                "app-api" to "app-market",
+                "app-api" to "app-market-data",
+                "app-api" to "app-matching",
+                "app-api" to "app-order",
+                "app-api" to "app-trading-engine",
+                "app-api" to "app-trading-feed",
+                "app-api" to "app-trading-gateway",
+                "app-api" to "app-trading-history",
+                "app-api" to "app-trading-projection",
+                "app-api" to "app-trading-protocol",
+                "app-api" to "app-trading-query",
+                "app-api" to "app-trading-recovery",
             )
         val markers =
             mapOf(
                 "domain-common" to CommonMarker::class.java,
                 "domain-fee" to FeeMarker::class.java,
+                "domain-market" to MarketMarker::class.java,
+                "domain-market-data" to MarketDataMarker::class.java,
+                "domain-settlement" to SettlementMarker::class.java,
                 "domain-order" to OrderMarker::class.java,
                 "domain-ledger" to LedgerMarker::class.java,
                 "domain-matching" to MatchingMarker::class.java,
                 "domain-trading" to TradingMarker::class.java,
+                "app-trading-protocol" to ProtocolMarker::class.java,
+                "app-trading-history" to HistoryMarker::class.java,
+                "app-ledger" to AppLedgerMarker::class.java,
+                "app-ledger-stream" to AppLedgerStreamMarker::class.java,
+                "app-market" to AppMarketMarker::class.java,
+                "app-market-data" to AppMarketDataMarker::class.java,
+                "app-matching" to AppMatchingMarker::class.java,
+                "app-order" to AppOrderMarker::class.java,
+                "app-trading-engine" to AppTradingEngineMarker::class.java,
+                "app-trading-feed" to AppTradingFeedMarker::class.java,
+                "app-trading-gateway" to AppTradingGatewayMarker::class.java,
+                "app-trading-projection" to AppTradingProjectionMarker::class.java,
+                "app-trading-query" to AppTradingQueryMarker::class.java,
+                "app-trading-recovery" to AppTradingRecoveryMarker::class.java,
                 "app-api" to ApiMarker::class.java,
             )
         val all =
@@ -150,7 +313,7 @@ class ModuleDependencyContractTest {
                 checked++
             }
         }
-        assertEquals(49, checked, "빈 반복으로 허용표 검증을 대신하지 않는다")
+        assertEquals(576, checked, "빈 반복으로 허용표 검증을 대신하지 않는다")
     }
 
     @Test

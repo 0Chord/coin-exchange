@@ -56,7 +56,7 @@
 ## 구현과 실행 결과
 
 - [기존 컨트롤러 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/api/BoundedTradingOrderHttpTest.kt#L77)은 가격 0 요청의 응답 본문과 전송 건수 불변을 확인한다.
-- [실제 HTTP 통합 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L135)은 400·409·422 뒤 자금 엔진의 거절 기록과 잔고, Archive로 읽은 주문장, PostgreSQL 원장을 대조한다. 독립 리뷰에서 확인한 누락을 보강해 0원 매도 거절 전후의 활성 예약과 주문 GET, 최종 두 주문의 예약 300·100과 수수료 0을 확인한다.
+- [실제 HTTP 통합 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitFundsTradingHttpTest.kt#L163)은 400·409·422 뒤 자금 엔진의 거절 기록과 잔고, Archive로 읽은 주문장, PostgreSQL 원장을 대조한다. 독립 리뷰에서 확인한 누락을 보강해 0원 매도 거절 전후의 활성 예약과 주문 GET, 최종 두 주문의 예약 300·100과 수수료 0을 확인한다.
 - 리뷰 보강 전 전체 회귀에서 `BoundedTradingOrderHttpTest` 4건과 `SplitFundsTradingHttpTest` 32건이 통과했다. 32건에 기존 전송 전 503·응답 유실 504와 신규 거절 시험이 포함된다.
 - 최종 변경에서 컨트롤러 4건과 변경된 통합 시험 1건을 다시 실행했다. 정산 도메인 회귀 `FundsResultSettlementTest` 17건, `:app-api:ktlintCheck`와 `:app-api:verifyCiTestPartition`까지 통과했다. 테스트에서 WAS·Aeron·PostgreSQL을 기동했다.
 - 최종 코드 변경의 SHA-256 `f22f4fd8e6041b88c133cf5bd84b5aa21c20db8a21cceb9ce2e67ac76477bef5`를 작성 대화를 공유하지 않은 리뷰어가 재검토했다. 위 예약·주문 조회·수수료 검증 보강을 확인했고 추가 지적은 없었다.

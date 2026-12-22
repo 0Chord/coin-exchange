@@ -129,14 +129,81 @@ class NamingPlacementScopeTest {
         assertFalse(inspect(ProductionScopeImporter().load(listOf(ModuleOutput("app-api", listOf(output))), expectations)).evaluated)
     }
 
-    @Test fun `프로젝트 정책은 이유를 가진 정확한 33개 폴더다`() {
+    @Test fun `프로젝트 정책은 허용 폴더와 저장 포트의 구현 위치를 명시한다`() {
         val p = ProjectLayoutPolicy.target
         assertEquals(emptyList(), LayoutPolicyValidation.inspect(p, ProductionScope.requiredTypes.keys))
         assertEquals(emptyList(), PortPlacementPolicy.validate(p))
-        assertEquals(33, p.folders.size)
-        assertEquals("com.exchange.core.ledger", p.folders.single { it.id == "domain-ledger" }.packageName)
-        assertEquals("com.exchange.core.trading", p.folders.single { it.id == "domain-trading" }.packageName)
+        assertEquals(139, p.folders.size)
+        assertEquals("com.exchange.core.marketdata.book", p.folders.single { it.id == "market-data-book" }.packageName)
+        assertEquals("com.exchange.core.marketdata.candle", p.folders.single { it.id == "market-data-candle" }.packageName)
+        assertEquals("com.exchange.core.market", p.folders.single { it.id == "domain-market" }.packageName)
+        assertEquals("com.exchange.core.order.market", p.folders.single { it.id == "order-market" }.packageName)
+        assertEquals("com.exchange.core.order.reservation", p.folders.single { it.id == "order-reservation" }.packageName)
+        assertEquals("com.exchange.core.settlement", p.folders.single { it.id == "domain-settlement" }.packageName)
+        assertEquals("com.exchange.core.order.settlement", p.folders.single { it.id == "order-settlement" }.packageName)
+        val matchingFolders = p.folders.filter { it.module == "domain-matching" }.associate { it.id to it.packageName }
+        assertEquals(
+            mapOf(
+                "matching-command" to "com.exchange.core.matching.command",
+                "matching-event" to "com.exchange.core.matching.event",
+                "matching-book" to "com.exchange.core.matching.book",
+                "matching-result" to "com.exchange.core.matching.result",
+                "matching-engine" to "com.exchange.core.matching.engine",
+                "matching-processor" to "com.exchange.core.matching.processor",
+            ),
+            matchingFolders,
+        )
+        val ledgerFolders = p.folders.filter { it.module == "domain-ledger" }.associate { it.id to it.packageName }
+        assertEquals(
+            mapOf(
+                "ledger-balance" to "com.exchange.core.ledger.balance",
+                "ledger-transaction" to "com.exchange.core.ledger.transaction",
+                "ledger-account" to "com.exchange.core.ledger.account",
+                "ledger-opening" to "com.exchange.core.ledger.opening",
+                "ledger-reconciliation" to "com.exchange.core.ledger.reconciliation",
+            ),
+            ledgerFolders,
+        )
+        assertEquals("com.exchange.core.api.ledger.application.port", p.folders.single { it.id == "ledger-ports" }.packageName)
+        assertEquals("ledger-persistence", p.naming.storeTargets["ledger-ports"])
+        assertFalse(ledgerFolders.keys.any { it in p.naming.storeTargets })
+        val tradingFolders =
+            p.folders
+                .filter { it.module == "domain-trading" }
+                .map { it.packageName }
+                .toSet()
+        assertEquals(
+            setOf(
+                "request",
+                "request.inbox",
+                "request.topology",
+                "request.execution",
+                "encoding",
+                "admission",
+                "settlement",
+                "matching",
+                "runtime",
+                "protocol",
+                "protocol.capacity",
+                "protocol.dispatch",
+                "protocol.result",
+                "funding",
+                "funding.state",
+                "funding.dispatch",
+                "funding.ledger",
+                "funding.recovery",
+                "policy",
+                "history",
+                "history.query",
+                "history.checkpoint",
+            ).map { "com.exchange.core.trading.$it" }.toSet(),
+            tradingFolders,
+        )
+        assertEquals("com.exchange.core.trading.history", p.folders.single { it.id == "domain-trading-history" }.packageName)
         assertEquals("com.exchange.core.api.ledger.application", p.folders.single { it.id == "ledger-application" }.packageName)
+        assertEquals("com.exchange.core.api.order.application.port", p.folders.single { it.id == "order-ports" }.packageName)
+        assertEquals("order-persistence", p.naming.storeTargets["order-ports"])
+        assertFalse("domain-order" in p.naming.storeTargets)
         assertEquals("com.exchange.core.api.market.api", p.folders.single { it.id == "market-http" }.packageName)
         assertEquals("com.exchange.core.api.market.application", p.folders.single { it.id == "market-application" }.packageName)
         assertEquals("com.exchange.core.api.trading.api", p.folders.single { it.id == "trading-http" }.packageName)
@@ -147,21 +214,31 @@ class NamingPlacementScopeTest {
             p.folders.single { it.id == "market-persistence" }.packageName,
         )
         assertEquals("market-persistence", p.naming.storeTargets["market-ports"])
-        assertEquals("com.exchange.core.api.trading.infrastructure.kafka", p.folders.single { it.id == "trading-kafka" }.packageName)
-        assertEquals("com.exchange.core.api.trading.infrastructure.redis", p.folders.single { it.id == "trading-redis" }.packageName)
+        assertEquals("com.exchange.core.api.ledger.stream.infrastructure.kafka", p.folders.single { it.id == "trading-kafka" }.packageName)
+        assertEquals("com.exchange.core.api.marketdata.infrastructure.redis", p.folders.single { it.id == "trading-redis" }.packageName)
+        assertEquals("com.exchange.core.api.marketdata.application.port", p.folders.single { it.id == "marketdata-ports" }.packageName)
+        val marketDataQuery = p.folders.single { it.id == "marketdata-query" }
+        assertEquals("app-market-data", marketDataQuery.module)
+        assertEquals("com.exchange.core.api.marketdata.infrastructure.query", marketDataQuery.packageName)
         assertEquals("trading-persistence", p.naming.storeTargets["trading-ports"])
-        assertEquals("trading-history", p.naming.storeTargets["domain-trading"])
+        assertEquals("trading-persistence", p.naming.storeTargets["ledger-stream-ports"])
+        assertEquals("app-market-data", p.folders.single { it.id == "trading-redis" }.module)
+        assertEquals("app-ledger-stream", p.folders.single { it.id == "trading-kafka" }.module)
+        assertEquals("app-trading-projection", p.folders.single { it.id == "trading-persistence" }.module)
+        assertEquals("trading-history", p.naming.storeTargets["domain-trading-history"])
         assertEquals("com.exchange.core.api.trading.infrastructure.history", p.folders.single { it.id == "trading-history" }.packageName)
         assertEquals("com.exchange.core.api.trading.infrastructure.recovery", p.folders.single { it.id == "trading-recovery" }.packageName)
         assertEquals("com.exchange.core.api.matching.application.port", p.folders.single { it.id == "matching-ports" }.packageName)
         assertEquals("com.exchange.core.api.trading.infrastructure.aeron", p.folders.single { it.id == "development-aeron" }.packageName)
         val generatedRoot = "build/generated/sources/proto/main/java"
         assertEquals(
-            listOf(AllowedSourceRoot("app-api", generatedRoot, ":app-api:generateProto")),
+            listOf(AllowedSourceRoot("app-trading-protocol", generatedRoot, ":app-trading-protocol:generateProto")),
             p.roots.filter { it.producer != null },
         )
         val generatedFolder = p.folders.single { it.id == "admission-generated-codec" }
-        assertEquals("app-api", generatedFolder.module)
+        assertEquals("app-trading-protocol", generatedFolder.module)
+        assertEquals("app-trading-protocol", p.folders.single { it.id == "admission-codec" }.module)
+        assertEquals("app-trading-history", p.folders.single { it.id == "trading-history" }.module)
         assertEquals(generatedRoot, generatedFolder.sourceRoot)
         assertEquals("com/exchange/core/api/trading/infrastructure/codec/generated", generatedFolder.folder)
         assertEquals("com.exchange.core.api.trading.infrastructure.codec", p.folders.single { it.id == "admission-codec" }.packageName)

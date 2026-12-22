@@ -341,7 +341,7 @@ JDK 25가 필요하며 위 작업은 주석 변경의 컴파일 확인이다. DB
 
 정상 요청이라도 NoOp면 이벤트 저장이 없다. 저장 오류가 나면 먼저 커밋한 예약·메모리 주문장 상태가 남을 수 있다. 3초를 넘겨 대기가 끝나도 작업 취소나 전체 롤백은 일어나지 않는다. [설정·Bean·결과 표](flow-and-scope-contract.md#영속화-설정과-후속-처리)와 함께 읽는다.
 
-수정: MatchingCommand, SubmitOrderUseCase, MatchingConfig, OrderBook의 인덱스 설명. 기존 근거는 [설정 테스트](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingPublisherConfigurationTest.kt), [실제 저장 실패 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt), [엔진 거절 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingEngineTest.kt)다. 소스를 대조했으며 이번에 이 테스트들을 재실행한 것은 아니다.
+수정: MatchingCommand, SubmitOrderUseCase, MatchingConfig, OrderBook의 인덱스 설명. 기존 근거는 [설정 테스트](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingPublisherConfigurationTest.kt), [실제 저장 실패 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorPersistenceFailureTest.kt), [엔진 거절 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/engine/MatchingEngineTest.kt)다. 소스를 대조했으며 이번에 이 테스트들을 재실행한 것은 아니다.
 
 **Ask 문답:** 위 차이를 제시하고 ‘설정→Bean→저장 여부→후속 처리’, ‘실제 저장 실패 뒤 상태’, ‘현재 설명이면 충분’ 중 더 자세히 볼 부분을 물었다. 아직 답변이 없어 사용자 이해나 선호를 확정하지 않았다. 현재는 설정 표와 실패 경계를 둘 다 제공한다.
 
@@ -349,7 +349,7 @@ JDK 25가 필요하며 위 작업은 주석 변경의 컴파일 확인이다. DB
 
 이전 수수료 나머지 510,000은 최소 단위가 1원일 때 0.51원이다 → 이번 금액×ppm에 더한다 → 1,000,000으로 나눈 몫을 청구하고 나머지를 넘긴다. 이미 요율이 반영된 나머지에 요율을 다시 곱하지 않는다. BUY의 남은 수수료 예약은 올림하고 전량 체결이면 0이다. 실제 수수료를 BUY 소비액·SELL 지급액 외에 다시 차감하지 않는다.
 
-수정: FeeRemainder의 값 객체 반복, QuoteAmountCalculator의 중복 인라인, OrderFillSettlementCalculator의 긴 클래스 설명. 유지: TradingFeeCalculator와 LedgerTransaction의 계산·목록 격리 이유, 함수 가까이의 반올림·정확한 나눗셈·overflow 계약. [BUY/SELL 비교](flow-and-scope-contract.md#buy와-sell-정산-계산)와 [기존 계산 테스트](../domain-order/src/test/kotlin/com/exchange/core/order/OrderFillSettlementCalculatorTest.kt)를 연결한다.
+수정: FeeRemainder의 값 객체 반복, QuoteAmountCalculator의 중복 인라인, OrderFillSettlementCalculator의 긴 클래스 설명. 유지: TradingFeeCalculator와 LedgerTransaction의 계산·목록 격리 이유, 함수 가까이의 반올림·정확한 나눗셈·overflow 계약. [BUY/SELL 비교](flow-and-scope-contract.md#buy와-sell-정산-계산)와 [기존 계산 테스트](../domain-order/src/test/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculatorTest.kt)를 연결한다.
 
 ### 3. 내부에서 바꾼다는 것과 외부에 열었다는 것은 다르다
 
@@ -357,7 +357,7 @@ JDK 25가 필요하며 위 작업은 주석 변경의 컴파일 확인이다. DB
 
 before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. before 정상 반환 뒤 엔진 실패 또는 매칭 뒤 eventHandler 실패면 같은 마켓의 대기·신규 명령을 거절한다. before 없는 엔진 실패는 해당 명령만 실패시키며, 이 차이를 전체 상태 복구 보장으로 해석하지 않는다. close는 접수를 막고 종료를 시작하지만 기존 작업 완료를 기다리지 않는다.
 
-수정: Processor/Worker·Coordinator·PriceLevel·BookOrder와 OrderBook 그림/인덱스. [실패 표·종료 경계](flow-and-scope-contract.md#거절부분-실패시간-초과), [동일 참조 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MatchingStateOwnershipTest.kt), [worker 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/MarketCommandProcessorTest.kt), [timeout·interrupt 테스트](../app-api/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt)를 연결한다.
+수정: Processor/Worker·Coordinator·PriceLevel·BookOrder와 OrderBook 그림/인덱스. [실패 표·종료 경계](flow-and-scope-contract.md#거절부분-실패시간-초과), [동일 참조 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/book/MatchingStateOwnershipTest.kt), [worker 테스트](../domain-matching/src/test/kotlin/com/exchange/core/matching/processor/MarketCommandProcessorTest.kt), [timeout·interrupt 테스트](../app-matching/src/test/kotlin/com/exchange/core/api/matching/application/MatchingCoordinatorContractTest.kt)를 연결한다.
 
 ### 4. 한 체결의 DB 계약을 전체 요청으로 확대하지 않는다
 
@@ -371,20 +371,20 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 
 | 구분 | 파일 | 읽기 단위 |
 | --- | --- | --- |
-| 제품 파일의 주석만 수정 | [MatchingConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 1 |
-| 제품 파일의 주석만 수정 | [PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt) | 4 |
-| 제품 파일의 주석만 수정 | [MatchingCoordinator](../app-api/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 3 |
-| 제품 파일의 주석만 수정 | [OrderController](../app-api/src/main/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 4 |
-| 제품 파일의 주석만 수정 | [SubmitOrderUseCase](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) | 1 |
-| 제품 파일의 주석만 수정 | [TradeSettlementService](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) | 4 |
+| 제품 파일의 주석만 수정 | [MatchingConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 1 |
+| 제품 파일의 주석만 수정 | [PostgresBalanceStore](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt) | 4 |
+| 제품 파일의 주석만 수정 | [MatchingCoordinator](../app-matching/src/main/kotlin/com/exchange/core/api/matching/application/MatchingCoordinator.kt) | 3 |
+| 제품 파일의 주석만 수정 | [OrderController](../app-api/src/test/kotlin/com/exchange/core/api/order/api/OrderController.kt) | 4 |
+| 제품 파일의 주석만 수정 | [SubmitOrderUseCase](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) | 1 |
+| 제품 파일의 주석만 수정 | [TradeSettlementService](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) | 4 |
 | 제품 파일의 주석만 수정 | [FeeRemainder](../domain-fee/src/main/kotlin/com/exchange/core/fee/FeeRemainder.kt) | 2 |
-| 제품 파일의 주석만 수정 | [BookOrder](../domain-matching/src/main/kotlin/com/exchange/core/matching/BookOrder.kt) | 3 |
-| 제품 파일의 주석만 수정 | [MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/MarketCommandProcessor.kt) | 3 |
-| 제품 파일의 주석만 수정 | [MatchingCommand](../domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingCommand.kt) | 1·3 |
-| 제품 파일의 주석만 수정 | [OrderBook](../domain-matching/src/main/kotlin/com/exchange/core/matching/OrderBook.kt) | 1·3 |
-| 제품 파일의 주석만 수정 | [PriceLevel](../domain-matching/src/main/kotlin/com/exchange/core/matching/PriceLevel.kt) | 3 |
-| 제품 파일의 주석만 수정 | [OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/OrderFillSettlementCalculator.kt) | 2 |
-| 제품 파일의 주석만 수정 | [QuoteAmountCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt) | 2 |
+| 제품 파일의 주석만 수정 | [BookOrder](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/BookOrder.kt) | 3 |
+| 제품 파일의 주석만 수정 | [MarketCommandProcessor](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) | 3 |
+| 제품 파일의 주석만 수정 | [MatchingCommand](../domain-matching/src/main/kotlin/com/exchange/core/matching/command/MatchingCommand.kt) | 1·3 |
+| 제품 파일의 주석만 수정 | [OrderBook](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/OrderBook.kt) | 1·3 |
+| 제품 파일의 주석만 수정 | [PriceLevel](../domain-matching/src/main/kotlin/com/exchange/core/matching/book/PriceLevel.kt) | 3 |
+| 제품 파일의 주석만 수정 | [OrderFillSettlementCalculator](../domain-order/src/main/kotlin/com/exchange/core/order/settlement/OrderFillSettlementCalculator.kt) | 2 |
+| 제품 파일의 주석만 수정 | [당시 QuoteAmountCalculator](https://github.com/0Chord/coin-exchange/blob/9be693631c158eac630f3017f5b0a05c813bd067/domain-order/src/main/kotlin/com/exchange/core/order/QuoteAmountCalculator.kt) | 2 |
 | 문서 | [흐름](flow-and-scope-contract.md)·[공통 컨벤션](conventions-design.md)·[README](../README.md)·이 명세 | 전체 설명·기록 |
 
 테스트·검사 도구·빌드 설정 변경은 없다. 전체 클래스에 새 주석을 붙이거나 유지한 파일을 수정 성과로 세지 않는다.
@@ -396,7 +396,7 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 <details markdown="1">
 <summary>SubmitOrderUseCase의 실제 변경 후 계약</summary>
 
-[전체 파일](../app-api/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) · 실제 반영 35~46행 · SHA256 `3943daebafb7745561819e15f42f9249688927246f03718acbb80056336e75ec`.
+[전체 파일](../app-order/src/main/kotlin/com/exchange/core/api/order/application/SubmitOrderUseCase.kt) · 실제 반영 35~46행 · SHA256 `3943daebafb7745561819e15f42f9249688927246f03718acbb80056336e75ec`.
 
 ```kotlin
     /**
@@ -436,7 +436,7 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 <details markdown="1">
 <summary>MarketCommandProcessor의 실제 변경 후 계약</summary>
 
-[전체 파일](../domain-matching/src/main/kotlin/com/exchange/core/matching/MarketCommandProcessor.kt) · 실제 반영 143~158행 · SHA256 `58d26c9e64f8258c00901976608086fd97736cccd4f154f873ad5aec8129ad91`.
+[전체 파일](../domain-matching/src/main/kotlin/com/exchange/core/matching/processor/MarketCommandProcessor.kt) · 실제 반영 143~158행 · SHA256 `58d26c9e64f8258c00901976608086fd97736cccd4f154f873ad5aec8129ad91`.
 
 ```kotlin
     /**
@@ -462,7 +462,7 @@ before 실패면 엔진을 실행하지 않고 그 명령만 실패한다. befor
 <details markdown="1">
 <summary>TradeSettlementService의 실제 변경 후 계약</summary>
 
-[전체 파일](../app-api/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) · 실제 반영 24~32행 · SHA256 `f2d75dfdfa470a60a27a78dff9ee327f46c460e4bff510a54a86d412af55305e`.
+[전체 파일](../app-order/src/main/kotlin/com/exchange/core/api/order/application/TradeSettlementService.kt) · 실제 반영 24~32행 · SHA256 `f2d75dfdfa470a60a27a78dff9ee327f46c460e4bff510a54a86d412af55305e`.
 
 ```kotlin
 /**

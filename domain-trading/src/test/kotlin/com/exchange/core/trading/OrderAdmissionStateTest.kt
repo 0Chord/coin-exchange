@@ -13,17 +13,23 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.settlement.BalanceChange
+import com.exchange.core.settlement.OrderSettlementCandidate
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,7 +55,7 @@ class OrderAdmissionStateTest {
         )
     private val time = Instant.parse("2026-10-16T00:00:00Z")
     private val calculator =
-        OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())))
+        OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator()))
 
     @Test
     fun `BUY 300을 반영하면 잔고와 예약 원본 정책 원장 대기 순번이 함께 남는다`() {
@@ -57,7 +63,7 @@ class OrderAdmissionStateTest {
         val state = OrderAdmissionState(listOf(initial), calculator)
         val input = order()
 
-        val accepted = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, input)).record
+        val accepted = assertIs<AdmissionDecision.Accepted>(admit(state, input)).record
         val snapshot = state.snapshot()
 
         assertEquals(1L, accepted.sequence)
@@ -94,13 +100,13 @@ class OrderAdmissionStateTest {
     @Test
     fun `다른 마켓도 바뀐 공통 잔고를 사용하고 거절은 순번을 소비하지 않는다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-        val first = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, order(quantity = 600_000_000))).record
+        val first = assertIs<AdmissionDecision.Accepted>(admit(state, order(quantity = 600_000_000))).record
         val before = state.snapshot()
         val sui = MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), usdt, 8)
         val second = order("sui-order", quantity = 500_000_000).copy(marketId = sui.marketId)
 
         assertEquals(
-            OrderAdmissionState.Result.Rejected(
+            AdmissionDecision.Rejected(
                 OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE,
                 OrderAdmissionResult.InsufficientBalance(usdt, Amount(400_000_000), Amount(500_000_000), Amount(100_000_000)),
             ),
@@ -108,7 +114,7 @@ class OrderAdmissionStateTest {
         )
         assertEquals(before, state.snapshot())
         val accepted =
-            assertIs<OrderAdmissionState.Result.Accepted>(admit(state, second.copy(quantity = Quantity(400_000_000)), sui)).record
+            assertIs<AdmissionDecision.Accepted>(admit(state, second.copy(quantity = Quantity(400_000_000)), sui)).record
         assertEquals(2L, accepted.sequence)
         assertEquals(2L, state.snapshot().lastSequence)
         assertEquals(balance(400_000_000, 600_000_000), accepted.candidate.previousBalance)
@@ -126,7 +132,7 @@ class OrderAdmissionStateTest {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val applied = policy.copy(feeRates = MakerTakerFeeRates(FeeRate(1_000), FeeRate(2_000)))
 
-        val record = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, appliedPolicy = applied)).record
+        val record = assertIs<AdmissionDecision.Accepted>(admit(state, appliedPolicy = applied)).record
 
         assertEquals(listOf(balance(699_400_000, 300_600_000)), state.snapshot().balances)
         assertEquals(Amount(300_600_000), record.candidate.reservation.reservedAmount)
@@ -147,7 +153,7 @@ class OrderAdmissionStateTest {
         val sell = order(quantity = 200_000_000).copy(side = Side.SELL)
         val applied = policy.copy(feeRates = MakerTakerFeeRates(FeeRate(1_000), FeeRate(2_000)))
 
-        val record = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, sell, appliedPolicy = applied)).record
+        val record = assertIs<AdmissionDecision.Accepted>(admit(state, sell, appliedPolicy = applied)).record
 
         assertEquals(listOf(Balance(user, btc, Amount(100_000_000), Amount(200_000_000))), state.snapshot().balances)
         assertEquals(Amount(200_000_000), record.candidate.reservation.reservedAmount)
@@ -174,7 +180,7 @@ class OrderAdmissionStateTest {
         val sell = order(quantity = 100_000_000).copy(side = Side.SELL)
 
         assertEquals(
-            OrderAdmissionState.Result.Rejected(
+            AdmissionDecision.Rejected(
                 OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE,
                 OrderAdmissionResult.InsufficientBalance(btc, Amount.ZERO, Amount(100_000_000), Amount(100_000_000)),
             ),
@@ -182,7 +188,7 @@ class OrderAdmissionStateTest {
         )
         assertEquals(before, state.snapshot())
         assertFalse(state.isBlocked)
-        assertEquals(1L, assertIs<OrderAdmissionState.Result.Accepted>(admit(state)).record.sequence)
+        assertEquals(1L, assertIs<AdmissionDecision.Accepted>(admit(state)).record.sequence)
     }
 
     @Test
@@ -191,7 +197,7 @@ class OrderAdmissionStateTest {
         val before = state.snapshot()
 
         assertEquals(
-            OrderAdmissionState.Result.Rejected(
+            AdmissionDecision.Rejected(
                 OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE,
                 OrderAdmissionResult.InsufficientBalance(usdt, Amount.ZERO, Amount(300_000_000), Amount(300_000_000)),
             ),
@@ -209,20 +215,20 @@ class OrderAdmissionStateTest {
         val before = state.snapshot()
 
         listOf(input, input.copy(quantity = Quantity(100_000_000)), input.copy(userId = UserId("other-user"))).forEach { repeated ->
-            assertEquals(OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), admit(state, repeated))
+            assertEquals(AdmissionDecision.Rejected(OrderAdmissionResult.Reason.DUPLICATE_ORDER), admit(state, repeated))
             assertEquals(before, state.snapshot())
             assertFalse(state.isBlocked)
         }
-        assertEquals(2L, assertIs<OrderAdmissionState.Result.Accepted>(admit(state, order("next"))).record.sequence)
+        assertEquals(2L, assertIs<AdmissionDecision.Accepted>(admit(state, order("next"))).record.sequence)
     }
 
     @Test
     fun `마켓이 다르면 같은 주문 ID를 각각 승인하고 두 원장 ID를 구분한다`() {
         val state = OrderAdmissionState(listOf(balance(2_000_000_000)), calculator)
         val sui = MarketDefinition(MarketId("SUI-USDT"), AssetId("SUI"), usdt, 8)
-        val first = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, order(quantity = 600_000_000))).record
+        val first = assertIs<AdmissionDecision.Accepted>(admit(state, order(quantity = 600_000_000))).record
         val second =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 admit(state, order(quantity = 500_000_000).copy(marketId = sui.marketId), sui, ledgerId = "sui-ledger"),
             ).record
 
@@ -240,7 +246,7 @@ class OrderAdmissionStateTest {
 
         admit(state, order())
         val record =
-            assertIs<OrderAdmissionState.Result.Accepted>(admit(state, order("other-order").copy(userId = other))).record
+            assertIs<AdmissionDecision.Accepted>(admit(state, order("other-order").copy(userId = other))).record
 
         assertEquals(
             listOf(balance(700_000_000, 300_000_000), balance(200_000_000, 300_000_000).copy(userId = other)),
@@ -267,7 +273,7 @@ class OrderAdmissionStateTest {
         assertFailsWith<IllegalStateException> { admit(state, order("second"), ledgerId = "ledger-order-1") }
         assertEquals(before, state.snapshot())
         assertFalse(state.isBlocked)
-        val record = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, order("second"))).record
+        val record = assertIs<AdmissionDecision.Accepted>(admit(state, order("second"))).record
         assertEquals(2L, record.sequence)
         assertEquals(listOf(balance(400_000_000, 600_000_000)), state.snapshot().balances)
     }
@@ -279,7 +285,7 @@ class OrderAdmissionStateTest {
         val before = state.snapshot()
 
         assertEquals(
-            OrderAdmissionState.Result.Rejected(
+            AdmissionDecision.Rejected(
                 OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE,
                 OrderAdmissionResult.InsufficientBalance(usdt, Amount.ZERO, Amount(300_000_000), Amount(300_000_000)),
             ),
@@ -302,11 +308,11 @@ class OrderAdmissionStateTest {
             val state = OrderAdmissionState(initial, calculator)
             val before = state.snapshot()
             cases.forEach { (input, reason) ->
-                assertEquals(OrderAdmissionState.Result.Rejected(reason), admit(state, input))
+                assertEquals(AdmissionDecision.Rejected(reason), admit(state, input))
                 assertEquals(before, state.snapshot())
                 assertFalse(state.isBlocked)
             }
-            if (initial.isNotEmpty()) assertEquals(1L, assertIs<OrderAdmissionState.Result.Accepted>(admit(state)).record.sequence)
+            if (initial.isNotEmpty()) assertEquals(1L, assertIs<AdmissionDecision.Accepted>(admit(state)).record.sequence)
         }
     }
 
@@ -376,8 +382,8 @@ class OrderAdmissionStateTest {
     @Test
     fun `승인 순번 Long 최대값 다음에는 변경 전에 중단하며 순번이 되돌아가지 않는다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-        field("lastSequence").setLong(state, Long.MAX_VALUE - 1)
-        assertEquals(Long.MAX_VALUE, assertIs<OrderAdmissionState.Result.Accepted>(admit(state)).record.sequence)
+        setLastAdmissionSequence(state, Long.MAX_VALUE - 1)
+        assertEquals(Long.MAX_VALUE, assertIs<AdmissionDecision.Accepted>(admit(state)).record.sequence)
         val before = state.snapshot()
 
         assertFailsWith<ArithmeticException> { admit(state, order("second")) }
@@ -395,7 +401,7 @@ class OrderAdmissionStateTest {
             ).candidate
 
         @Suppress("UNCHECKED_CAST")
-        val sourceIds = field("sourceEventIds").get(state) as MutableSet<String>
+        val sourceIds = admissionLedgerField("sourceEventIds").get(admissionLedger(admissionBook(state))) as MutableSet<String>
         sourceIds.add(candidate.reserveTransaction.sourceEventId)
         val before = state.snapshot()
 
@@ -424,11 +430,11 @@ class OrderAdmissionStateTest {
         val firstMarket = market.copy(marketId = MarketId("a:b"))
         val secondMarket = market.copy(marketId = MarketId("a"))
         val first =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 admit(state, order("c").copy(marketId = firstMarket.marketId), firstMarket, ledgerId = "first"),
             ).record
         val second =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 admit(state, order("b:c").copy(marketId = secondMarket.marketId), secondMarket, ledgerId = "second"),
             ).record
 
@@ -461,11 +467,11 @@ class OrderAdmissionStateTest {
     fun `오래된 정산 기준 잔고는 다른 소유 상태를 반영하기 전에 거절한다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val candidate =
-            OrderSettlementCandidate(
+            OrderSettlementCandidate.restoreForHistory(
                 order(),
                 market,
                 emptyList(),
-                listOf(OrderSettlementCandidate.BalanceChange(balance(900_000_000), balance(800_000_000))),
+                listOf(BalanceChange(balance(900_000_000), balance(800_000_000))),
                 emptyList(),
             )
         val before = state.snapshot()
@@ -479,7 +485,7 @@ class OrderAdmissionStateTest {
     fun `자금 검증 뒤 다른 소유 상태를 반영하는 동안 접수 재진입과 조회를 막는다`() {
         val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val before = state.snapshot()
-        val candidate = OrderSettlementCandidate(order(), market, emptyList(), emptyList(), emptyList())
+        val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), emptyList(), emptyList())
         val preparation = state.prepareSettlement(candidate)
 
         assertTrue(state.isBlocked)
@@ -494,14 +500,14 @@ class OrderAdmissionStateTest {
         assertFalse(state.isBlocked)
         assertEquals(before, state.snapshot())
         assertFailsWith<IllegalStateException> { state.applySettlement(preparation) {} }
-        assertIs<OrderAdmissionState.Result.Accepted>(admit(state))
+        assertIs<AdmissionDecision.Accepted>(admit(state))
     }
 
     @Test
     fun `자금 검증 뒤 다른 소유 상태의 반영이 실패하면 접수 상태도 차단한다`() {
         listOf(IllegalStateException("다른 소유 상태 실패"), AssertionError("다른 소유 상태 Error")).forEach { failure ->
             val state = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-            val candidate = OrderSettlementCandidate(order(), market, emptyList(), emptyList(), emptyList())
+            val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), emptyList(), emptyList())
             val preparation = state.prepareSettlement(candidate)
 
             assertSame(failure, assertFailsWith<Throwable> { state.applySettlement(preparation) { throw failure } })
@@ -514,10 +520,26 @@ class OrderAdmissionStateTest {
     }
 
     @Test
+    fun `정산 반영 도중 소유자가 차단되면 정상 반환으로 차단을 해제할 수 없다`() {
+        val initial = balance(1_000_000_000)
+        val state = OrderAdmissionState(listOf(initial), calculator)
+        val changes = listOf(BalanceChange(initial, balance(900_000_000)))
+        val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), changes, emptyList())
+        val preparation = state.prepareSettlement(candidate)
+
+        assertFailsWith<IllegalStateException> { state.applySettlement(preparation) { state.block() } }
+
+        assertTrue(state.isBlocked)
+        assertEquals(initial, installedBalances(admissionBook(state)).single())
+        assertFailsWith<IllegalStateException> { state.snapshot() }
+        assertFailsWith<IllegalStateException> { state.applySettlement(preparation) {} }
+    }
+
+    @Test
     fun `다른 소유자의 정산 준비나 차단 후 폐기된 준비는 반영할 수 없다`() {
         val first = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
         val second = OrderAdmissionState(listOf(balance(1_000_000_000)), calculator)
-        val candidate = OrderSettlementCandidate(order(), market, emptyList(), emptyList(), emptyList())
+        val candidate = OrderSettlementCandidate.restoreForHistory(order(), market, emptyList(), emptyList(), emptyList())
         val firstPreparation = first.prepareSettlement(candidate)
         val secondPreparation = second.prepareSettlement(candidate)
         var otherStateApplied = false
@@ -532,13 +554,12 @@ class OrderAdmissionStateTest {
         assertTrue(first.isBlocked)
     }
 
-    // 공개 장애 주입 API 없이 실제 잔고 쓰기 직후의 실패만 통제한다. SQL 롤백을 기대하지 않는다.
     private fun failAfterBalanceWrite(
         state: OrderAdmissionState,
         failure: Throwable,
     ) {
         @Suppress("UNCHECKED_CAST")
-        val original = field("balances").get(state) as MutableMap<Any, Balance>
+        val original = admissionLedgerField("balances").get(admissionLedger(admissionBook(state))) as MutableMap<Any, Balance>
         val failing =
             object : MutableMap<Any, Balance> by original {
                 override fun put(
@@ -549,10 +570,8 @@ class OrderAdmissionStateTest {
                     throw failure
                 }
             }
-        field("balances").set(state, failing)
+        admissionLedgerField("balances").set(admissionLedger(admissionBook(state)), failing)
     }
-
-    private fun field(name: String) = OrderAdmissionState::class.java.getDeclaredField(name).apply { isAccessible = true }
 
     private fun order(
         id: String = "order-1",

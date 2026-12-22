@@ -20,6 +20,7 @@ const terminationReasonLabel: Record<string, string> = {
   BUDGET_EXHAUSTED: "남은 예산으로 추가 체결 불가",
   NO_LIQUIDITY: "체결 가능한 호가 없음",
   PRICE_PROTECTION: "가격 보호로 종료",
+  ORDER_AMOUNT_OUT_OF_RANGE: "주문 금액이 허용 범위를 벗어남",
 };
 
 const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "short", timeStyle: "short" });
@@ -45,7 +46,10 @@ function financialLabel(order: TradeOrder) {
   const returnedRemainder = remainderFields.some((field) => BigInt(order[field] ?? "0") > 0n);
   const released = ["CANCELLED", "NOT_EXECUTED", "EXPIRED"].includes(order.state) ||
     (order.state === "TERMINATED" && returnedRemainder);
-  if (released) return applied ? "예약금 반환 완료" : "예약금 반환 대기";
+  if (released) {
+    const asset = order.side === "SELL" ? "예약 수량" : "예약금";
+    return asset + (applied ? " 반환 완료" : " 반환 대기");
+  }
   if (order.state === "MATCHING_PENDING") return "매칭 반영 대기";
   if (order.state === "RESTING") return applied ? "원장 반영 완료" : "원장 반영 대기";
   return applied ? "정산 완료" : "정산 대기";
@@ -73,6 +77,7 @@ function detailValues(order: TradeOrder, market: Market): [string, string][] {
   ];
   if (order.initialQuantity !== undefined) values.push(["주문 수량", base(order.initialQuantity)]);
   if (order.quoteBudget !== undefined) values.push(["주문 예산", quote(order.quoteBudget)]);
+  if (order.referencePrice !== undefined) values.push(["매칭 기준가", quote(order.referencePrice)]);
   values.push(["체결 수량", base(order.filledQuantity)]);
   if (order.remainingQuantity !== undefined) values.push(["잔량", base(order.remainingQuantity)]);
   if (order.cancelledQuantity !== "0") values.push(["취소 수량", base(order.cancelledQuantity)]);
@@ -81,7 +86,7 @@ function detailValues(order: TradeOrder, market: Market): [string, string][] {
   }
   if (order.executedQuoteAmount !== undefined) values.push(["체결 대금", quote(order.executedQuoteAmount)]);
   if (order.releasedAmount !== undefined && order.financialStatus === "APPLIED") {
-    values.push(["반환 금액", (order.side === "BUY" ? quote : base)(order.releasedAmount)]);
+    values.push(order.side === "BUY" ? ["반환 금액", quote(order.releasedAmount)] : ["반환 수량", base(order.releasedAmount)]);
   }
   if (order.expiresAt) values.push(["만료 시각", dateFormatter.format(new Date(order.expiresAt))]);
   if (order.terminationReason) {

@@ -29,8 +29,13 @@ class NamingPlacementIntegrationTest {
         AllowedFolder("market-application", "app-api", "src/main/java", "com/example/market/application", "마켓 설정 유즈케이스")
     private val tradingFolder =
         AllowedFolder("trading-application", "app-api", "src/main/java", "com/example/trading/application", "Aeron 주문 접수 유즈케이스")
+    private val marketDataFolder =
+        AllowedFolder("marketdata-application", "app-api", "src/main/java", "com/example/marketdata/application", "시세 조회 유즈케이스")
     private val policy =
-        LayoutPolicy(listOf(AllowedSourceRoot("app-api", "src/main/java")), listOf(folder, ledgerFolder, marketFolder, tradingFolder))
+        LayoutPolicy(
+            listOf(AllowedSourceRoot("app-api", "src/main/java")),
+            listOf(folder, ledgerFolder, marketFolder, tradingFolder, marketDataFolder),
+        )
 
     private fun prepare(): Pair<ScopeImportResult, MainSourceSnapshot> {
         val source = root.resolve("src/main/java/com/example/order/application/SubmitOrderUseCase.java")
@@ -92,6 +97,7 @@ class NamingPlacementIntegrationTest {
                         ledgerFolder,
                         marketFolder,
                         tradingFolder,
+                        marketDataFolder,
                     ),
             )
         val r = inspect(scope, sources, p)

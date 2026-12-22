@@ -1,13 +1,15 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitResultDeliveryReply
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitTradingConfiguration
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.result.SplitResultDeliveryReply
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -19,31 +21,31 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.FundsDispatchLimits
-import com.exchange.core.trading.FundsOrderDispatch
-import com.exchange.core.trading.FundsRoleRecoveryState
-import com.exchange.core.trading.MarketFundsDispatchLimits
-import com.exchange.core.trading.MatchingResultEnvelope
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.ReservedMatchingState
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketAssignment
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingRoleDeclaration
-import com.exchange.core.trading.TradingRoleTopology
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.cluster.service.ClientSession
@@ -93,8 +95,9 @@ class SplitCancellationFlowTest {
         val request = cancel(buy)
         val first = funds.command(request)
         assertEquals("ACCEPTED", first.code)
-        assertEquals(3L, assertNotNull(first.cancellation).inputSequence)
-        assertEquals(buy.order.orderId, first.cancellation.targetOrderId)
+        val receipt = assertNotNull(first.cancellation)
+        assertEquals(3L, receipt.inputSequence)
+        assertEquals(buy.order.orderId, receipt.targetOrderId)
         balance(funds, 700, 200)
         assertEquals(first.cancellation, funds.command(request).cancellation)
         val cancelInput = funds.read(3).single()
@@ -109,7 +112,8 @@ class SplitCancellationFlowTest {
 
         val settled = funds.resultCommand(SplitResultDeliveryCommand.Apply(result))
         assertEquals("APPLIED", settled.code)
-        assertEquals(3L, assertNotNull(settled.ack).through)
+        val settledAck = assertNotNull(settled.ack)
+        assertEquals(3L, settledAck.through)
         balance(funds, 900, 0)
         val saved = funds.funds().fundsRecoveryState()
         assertEquals(2L, saved.financial.lastAdmissionSequence)
@@ -119,7 +123,7 @@ class SplitCancellationFlowTest {
         unchanged(funds, saved)
         assertEquals(first.cancellation, funds.command(request).cancellation)
         assertEquals("ACKNOWLEDGED", funds.command(SplitOrderDeliveryCommand.RecordAck(assertNotNull(applied.ack))).code)
-        assertEquals("ACKNOWLEDGED", matching.resultCommand(SplitResultDeliveryCommand.RecordAck(settled.ack)).code)
+        assertEquals("ACKNOWLEDGED", matching.resultCommand(SplitResultDeliveryCommand.RecordAck(settledAck)).code)
         assertEquals(0, matching.matching().recoveryState().resultEntries)
         assertEquals(
             0,
@@ -389,15 +393,9 @@ class SplitCancellationFlowTest {
                 }.join()
                 .entries
 
-        fun funds(): BoundedFundingState = owner("funds")
+        fun funds(): BoundedFundingState = checkNotNull(SplitServiceInspection.funds(service))
 
-        fun matching(): ReservedMatchingState = owner("matching")
-
-        private inline fun <reified T> owner(name: String): T =
-            service.javaClass.getDeclaredField(name).let {
-                it.isAccessible = true
-                it.get(service) as T
-            }
+        fun matching(): ReservedMatchingState = checkNotNull(SplitServiceInspection.matching(service))
 
         fun snapshot(): Snapshot {
             val chunks = mutableListOf<ByteArray>()

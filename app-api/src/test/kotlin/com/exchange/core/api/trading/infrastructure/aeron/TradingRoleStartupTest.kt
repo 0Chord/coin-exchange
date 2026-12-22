@@ -1,6 +1,11 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
+import com.exchange.core.api.trading.infrastructure.recovery.run.DevelopmentFundingRun
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -23,7 +28,7 @@ class TradingRoleStartupTest {
 
     @Test
     fun `역할 미지정과 명시한 통합 역할은 같은 기존 실행 설정을 선택한다`() {
-        val environment = environment(directory.resolve("integrated"))
+        val environment = environment(directory.resolve("integrated")) + ("FUNDING_BOUNDED_MANIFEST" to writeProbeManifest(directory))
         val defaults = developmentClusterSettings(environment)
         val explicit = developmentClusterSettings(environment + ("TRADING_SERVICE_ROLE" to "INTEGRATED"))
 
@@ -36,7 +41,8 @@ class TradingRoleStartupTest {
             DevelopmentFundingRun.configurationIdentitySha256(defaults),
             DevelopmentFundingRun.configurationIdentitySha256(explicit),
         )
-        assertEquals(DevelopmentMarketContext.BTC_USDT, defaults.markets.single())
+        assertEquals(TradingEngineProbeWorkload.markets, defaults.markets.all().map { it.market })
+        defaults.markets.all().forEach { assertEquals(TradingEngineProbeWorkload.policy, it.feePolicySnapshot) }
     }
 
     @Test
@@ -65,6 +71,7 @@ class TradingRoleStartupTest {
                 val config =
                     DevelopmentFundingSettings(
                         root,
+                        markets = MarketFixtures.btcOnly,
                         basePort = occupied.localPort.coerceAtMost(65528),
                         serviceRole = role,
                     )
@@ -89,7 +96,8 @@ class TradingRoleStartupTest {
             FileChannel.open(lockFile, CREATE, WRITE).use { channel ->
                 channel.lock().use {
                     val before = Files.list(root).use { it.toList().toSet() }
-                    val config = DevelopmentFundingSettings(root, recoverExisting = true, serviceRole = role)
+                    val config =
+                        DevelopmentFundingSettings(root, markets = MarketFixtures.btcOnly, recoverExisting = true, serviceRole = role)
 
                     val failure = assertFailsWith<IllegalStateException> { DevelopmentFundingNode.start(config) }
 

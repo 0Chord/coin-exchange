@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures.BTC_DOCUMENT
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
@@ -15,7 +16,7 @@ class DockerFundingReplicationTest {
     @Test
     fun `한 번 보낸 P1의 자금과 OPENING이 세 독립 컨테이너의 같은 위치에 복제된다`() {
         val verification = DockerFundingVerification()
-        val result = verification.run()
+        val result = verification.use { it.run() }
         assertTrue(
             result.succeeded,
             "${result.issues.joinToString("\n") { "${it.category}: ${it.message}" }}\n보고서: ${verification.reportDirectory}",
@@ -27,7 +28,7 @@ internal class DockerFundingVerification(
     private val scenario: OrderReplicationScenario? = null,
     sharedImage: String? = null,
     private val concurrentScenario: ConcurrentOrderReplicationScenario? = null,
-) {
+) : AutoCloseable {
     init {
         require(scenario == null || concurrentScenario == null) { "순차·동시 사례를 함께 선택할 수 없습니다" }
     }
@@ -44,6 +45,7 @@ internal class DockerFundingVerification(
     private val dockerfile = projectDirectory.resolve("src/test/docker/aeron-funding/Dockerfile")
     val image = sharedImage ?: "exchange-funding:$runId"
     private val buildImage = sharedImage == null
+    private var ownsImage = false
     private val controlDirectory = reportDirectory.resolve("control")
     private val environment =
         mutableMapOf(
@@ -51,9 +53,10 @@ internal class DockerFundingVerification(
             "FUNDING_RUN_ID" to runId,
             "FUNDING_CONTROL_DIRECTORY" to controlDirectory.toString(),
         )
-    private val usesMarketDatabase =
+    private val multiMarket =
         scenario == OrderReplicationScenario.MULTI_MARKET_SHARED_FUNDS ||
             concurrentScenario == ConcurrentOrderReplicationScenario.MULTI_MARKET_SHARED_FUNDS
+    private val expectedMarkets = if (multiMarket) expectedMultiMarketSettings() else expectedFundingMarkets()
     private val databasePassword = "issue116-${UUID.randomUUID()}"
     private var marketDatabase: MarketConfigurationDatabase? = null
     private var marketNetwork: String? = null
@@ -83,6 +86,7 @@ internal class DockerFundingVerification(
     private var inputAttempted = false
     private var composeAttempted = false
     private var cleanStop = false
+    private var recordVolumesDeleted = false
     private var comparison = FundingReplicationComparison(null, emptyList())
     private var stage = "준비"
 
@@ -101,39 +105,33 @@ internal class DockerFundingVerification(
                         ),
                         "이미지 준비",
                     )
+                    ownsImage = true
                 }
                 must(command(listOf("docker", "image", "inspect", image), 15_000), "이미지 식별")
             }
-            if (usesMarketDatabase) {
-                timed("market-database") {
-                    stage = "설정 DB 준비"
-                    val database = MarketConfigurationDatabase(databasePassword)
-                    marketDatabase = database
-                    val settings = database.register(MULTI_MARKET_DOCUMENT)
-                    environment.putAll(settings)
-                    environment["FUNDING_MARKET_DB_URL"] = database.containerJdbcUrl
-                    expectedConfiguration =
-                        ExpectedMarketConfiguration(
-                            settings.getValue("FUNDING_MARKET_CONFIG_VERSION").toLong(),
-                            settings.getValue("FUNDING_MARKET_CONFIG_SHA256"),
-                        )
-                }
+            timed("market-database") {
+                stage = "설정 DB 준비"
+                val database = MarketConfigurationDatabase(databasePassword)
+                marketDatabase = database
+                val settings = database.register(if (multiMarket) MULTI_MARKET_DOCUMENT else BTC_DOCUMENT)
+                environment.putAll(settings)
+                environment["FUNDING_MARKET_DB_URL"] = database.containerJdbcUrl
+                expectedConfiguration =
+                    ExpectedMarketConfiguration(
+                        settings.getValue("FUNDING_MARKET_CONFIG_VERSION").toLong(),
+                        settings.getValue("FUNDING_MARKET_CONFIG_SHA256"),
+                    )
             }
             timed("startup") {
                 stage = "기동"
                 val deadline = deadline(60_000)
                 composeAttempted = true
-                if (usesMarketDatabase) connectMarketDatabase(deadline)
+                connectMarketDatabase(deadline)
                 must(compose(listOf("up", "-d", "node0", "node1", "node2"), remaining(deadline)), "세 노드 동시 기동")
                 findNodeIds(deadline)
                 while (true) {
                     collectNodes(deadline, requireRunning = true)
-                    val readiness =
-                        if (usesMarketDatabase) {
-                            compareFundingReadiness(runId, events, expectedMultiMarketSettings(), checkNotNull(expectedConfiguration))
-                        } else {
-                            compareFundingReadiness(runId, events)
-                        }
+                    val readiness = compareFundingReadiness(runId, events, expectedMarkets, checkNotNull(expectedConfiguration))
                     if (readiness.isEmpty()) break
                     check(System.nanoTime() < deadline) { readiness.joinToString("; ") { it.message } }
                     if (events.values.flatten().any { it.path("kind").asString() == "ERROR" }) error("노드 오류로 준비를 완료하지 못했습니다")
@@ -171,12 +169,18 @@ internal class DockerFundingVerification(
                     FundingReplicationComparison(comparison.position, issues.distinct())
                 }
             writeReport()
-            if (usesMarketDatabase) {
-                val leaked = credentialLeakFiles(reportDirectory, databasePassword)
-                check(leaked.isEmpty()) { "설정 DB 비밀번호가 보고서에 포함됐습니다: ${leaked.map(reportDirectory::relativize)}" }
-            }
+            val leaked = credentialLeakFiles(reportDirectory, databasePassword)
+            check(leaked.isEmpty()) { "설정 DB 비밀번호가 보고서에 포함됐습니다: ${leaked.map(reportDirectory::relativize)}" }
         }
         return comparison
+    }
+
+    override fun close() {
+        if (ownsImage) {
+            must(command(listOf("docker", "image", "rm", image), 15_000), "실행 전용 이미지 정리")
+            ownsImage = false
+        }
+        if (comparison.succeeded) commandProcesses.archiveOutputs()
     }
 
     /** JVM을 시작하기 전에 외부 테스트 DB를 이번 실행의 전용 bridge에 연결한다. */
@@ -773,15 +777,15 @@ internal class DockerFundingVerification(
             timed("records") {
                 val deadline = deadline(15_000)
                 for ((member, id) in nodeIds) {
-                    val target = reportDirectory.resolve("node$member-records")
-                    Files.createDirectories(target)
-                    for (directory in listOf("archive", "cluster")) {
-                        val copied =
-                            command(listOf("docker", "cp", "$id:/records/$runId/$directory", target.toString()), remaining(deadline))
-                        if (!copied.succeeded) {
-                            issues.add(
-                                FundingVerificationIssue("COLLECTION", "node$member $directory 미생성 또는 복사 실패: ${copied.failure()}"),
-                            )
+                    collectRecordSummary(reportDirectory, member) { target ->
+                        for (directory in listOf("archive", "cluster")) {
+                            val copied =
+                                command(listOf("docker", "cp", "$id:/records/$runId/$directory", target.toString()), remaining(deadline))
+                            if (!copied.succeeded) {
+                                issues.add(
+                                    FundingVerificationIssue("COLLECTION", "node$member $directory 미생성 또는 복사 실패: ${copied.failure()}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -791,8 +795,13 @@ internal class DockerFundingVerification(
         } finally {
             timed("cleanup") {
                 closeMarketDatabase()
-                val removed = compose(listOf("down", "--remove-orphans", "--timeout", "1"), 15_000)
-                if (!removed.succeeded) issues.add(FundingVerificationIssue("CLEANUP", "컨테이너·네트워크 정리 실패: ${removed.failure()}"))
+                try {
+                    must(compose(listOf("down", "--volumes", "--remove-orphans", "--timeout", "1"), 15_000), "Compose 정리")
+                    commandProcesses.verifyNoRecordVolumes(runId)
+                    recordVolumesDeleted = true
+                } catch (error: Exception) {
+                    issues.add(FundingVerificationIssue("CLEANUP", "컨테이너·네트워크·기록 볼륨 정리 실패: ${error.message}"))
+                }
             }
         }
     }
@@ -803,10 +812,10 @@ internal class DockerFundingVerification(
                 "runId" to runId,
                 "scenario" to (scenario?.name ?: concurrentScenario?.let { "CONCURRENT_${it.name}" } ?: "FUNDING"),
                 "image" to image,
-                "imageBuilt" to buildImage,
+                "imageBuilt" to ownsImage,
                 "marketConfiguration" to expectedConfiguration,
-                "marketConfigurationFixture" to if (usesMarketDatabase) "MULTI_MARKET_DOCUMENT" else null,
-                "expectedMarkets" to if (usesMarketDatabase) expectedMultiMarketSettings() else null,
+                "marketConfigurationFixture" to if (multiMarket) "MULTI_MARKET_DOCUMENT" else "BTC_DOCUMENT",
+                "expectedMarkets" to expectedMarkets,
                 "steps" to stepReports,
                 "createdAt" to Instant.now().toString(),
                 "success" to comparison.succeeded,
@@ -815,7 +824,7 @@ internal class DockerFundingVerification(
                 "transportAccepted" to clientEvents.any { it.path("kind").asString() == "TRANSPORT_ACCEPTED" },
                 "resultReceived" to clientEvents.any { it.path("kind").asString() == "RESULT_RECEIVED" },
                 "cleanStop" to cleanStop,
-                "recordVolumesDeleted" to false,
+                "recordVolumesDeleted" to recordVolumesDeleted,
                 "limitsMs" to
                     mapOf(
                         "image" to 300_000,
@@ -861,7 +870,7 @@ internal class DockerFundingVerification(
                 appendLine(
                     "${scenario?.name ?: if (concurrentOrders) "두 클라이언트 동시 주문" else "P1 한 건"}, 세 독립 Docker JVM. 복구·장애 전환·성능 검증은 포함하지 않습니다.",
                 )
-                appendLine("입력 시도=$inputAttempted; 정상 종료 확인=$cleanStop; 기록 볼륨 삭제는 요청하지 않았습니다.")
+                appendLine("입력 시도=$inputAttempted; 정상 종료 확인=$cleanStop; 기록 볼륨 삭제 확인=$recordVolumesDeleted")
                 comparison.issues.forEach { appendLine("${it.category}: ${it.message}") }
                 appendLine("durationMs=$timings")
             },

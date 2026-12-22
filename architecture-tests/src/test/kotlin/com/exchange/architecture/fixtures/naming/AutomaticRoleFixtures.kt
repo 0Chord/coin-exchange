@@ -1,6 +1,10 @@
 package com.exchange.architecture.fixtures.naming
 
+import com.exchange.architecture.fixtures.naming.ledger.AuditStore
+import com.exchange.architecture.fixtures.naming.ledger.WalletContract
+import com.exchange.architecture.fixtures.naming.ledger.WalletStore
 import com.exchange.architecture.fixtures.naming.ports.EventPublisher
+import com.exchange.architecture.fixtures.naming.ports.ReservationStore
 import jakarta.persistence.Entity
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.context.annotation.Configuration
@@ -56,12 +60,6 @@ sealed interface CoreEvent
 @JvmInline value class CoreAmount(
     val value: Long,
 )
-
-interface WalletStore
-
-interface AuditStore
-
-interface ReservationStore
 
 class PostgresWalletStore : WalletStore
 
@@ -142,8 +140,6 @@ enum class EnumResolver { ONE }
 class OrderResponse
 
 class ErrorResponse
-
-interface WalletContract : WalletStore
 
 class PostgresInheritedStore : WalletContract
 

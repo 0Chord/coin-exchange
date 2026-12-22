@@ -1,29 +1,37 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.application.BoundedTradingCancellation
-import com.exchange.core.api.trading.application.BoundedTradingOrderSubmission
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryEnvelope
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryReply
-import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
+import com.exchange.core.api.order.application.model.BoundedTradingCancellation
+import com.exchange.core.api.order.application.model.BoundedTradingOrderSubmission
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitClusterIds
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.SplitFundsGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryEnvelope
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryReply
+import com.exchange.core.api.trading.infrastructure.recovery.gate.RecoveryDurabilityGate
 import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.UserId
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.AdmissionReceipt
-import com.exchange.core.trading.CancelCode
-import com.exchange.core.trading.CancelIntent
-import com.exchange.core.trading.CancelReceipt
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingIdentifiers
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.CancelCode
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.CancelReceipt
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Publication
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -65,7 +73,7 @@ class SplitFundsGatewayTransportTest {
             assertEquals(listOf(7L, 8L), factory.requests.map { assertIs<BoundedTradingCommand.Admit>(control(it)).token.sequence })
             assertEquals(listOf(1L, 2L), factory.requests.map { it.correlationId })
             assertEquals(2, factory.endpoint.inputContractVersion)
-            assertEquals(SplitTradingNodeSettings.FUNDS_CLUSTER_ID, factory.endpoint.clusterId)
+            assertEquals(SplitClusterIds.FUNDS, factory.endpoint.clusterId)
             assertTrue(Path.of(factory.endpoint.driverDirectory).startsWith(settings.runRoot))
             assertTrue(Files.exists(Path.of(factory.endpoint.driverDirectory)))
         }

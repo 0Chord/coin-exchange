@@ -1,10 +1,24 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCodec
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cluster.SplitTradingClusterAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.configuration.SplitClusterIds
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.orders.FundsOrderDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectAttempt
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnection
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryConnectionFactory
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCodec
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -16,21 +30,19 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.BoundedFundingState
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.ReservedMatchingState
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingLifecycle
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.ExclusivePublication
 import io.aeron.Image
 import io.aeron.Publication
@@ -118,10 +130,8 @@ private class SplitVerificationService(
             )
         if (delegate.lifecycle == TradingLifecycle.RUNNING) {
             // 시험 wrapper는 같은 서비스 callback 안에서만 소유 상태를 읽는다.
-            val field = delegate.javaClass.getDeclaredField(if (settings.role == TradingServiceRole.FUNDS) "funds" else "matching")
-            field.isAccessible = true
             if (settings.role == TradingServiceRole.FUNDS) {
-                val saved = (field.get(delegate) as BoundedFundingState).fundsRecoveryState()
+                val saved = checkNotNull(SplitServiceInspection.funds(delegate)).fundsRecoveryState()
                 val balance = saved.financial.balances.singleOrNull { it.userId == splitBuyer && it.assetId == AssetId("USDT") }
                 val dispatch = saved.dispatch.streams.single()
                 val progress = saved.financial.markets.single()
@@ -138,7 +148,7 @@ private class SplitVerificationService(
                         "resultThrough" to checkNotNull(saved.results).streams.single().resultThrough,
                     )
             } else {
-                val saved = (field.get(delegate) as ReservedMatchingState).recoveryState()
+                val saved = checkNotNull(SplitServiceInspection.matching(delegate)).recoveryState()
                 val market = saved.matching.markets.singleOrNull()
                 val stream = saved.streams.single()
                 values["matching"] =
@@ -175,14 +185,15 @@ private fun verificationConnections(bootId: String): SplitOrderDeliveryConnectio
     SplitOrderDeliveryConnectionFactory { endpoint, timeout, onReply ->
         val attempt =
             AeronSplitOrderDeliveryConnectionFactory.begin(endpoint, timeout) { reply ->
-                if (endpoint.clusterId == SplitTradingNodeSettings.MATCHING_CLUSTER_ID && reply.ack != null) {
+                val ack = reply.ack
+                if (endpoint.clusterId == SplitClusterIds.DEFAULT_MATCHING && ack != null) {
                     writeSplitTestJson(
                         splitControl.resolve("received-matching-ack.json"),
                         mapOf(
                             "bootId" to bootId,
                             "code" to reply.code,
                             "correlationId" to reply.correlationId,
-                            "through" to reply.ack.through,
+                            "through" to ack.through,
                             "topologySha256" to reply.topologySha256,
                         ),
                     )
@@ -212,7 +223,7 @@ private fun verificationConnections(bootId: String): SplitOrderDeliveryConnectio
     }
 
 private fun splitVerificationNode() {
-    val settings = splitTradingSettings()
+    val settings = SplitClusterSettings().node()
     val bootId = UUID.randomUUID().toString()
     val workerFailure = AtomicReference<Throwable?>()
     DevelopmentSplitTradingNode
@@ -302,7 +313,7 @@ private fun setupSplitVerification() {
 private fun splitVerificationCommand(args: Array<String>) {
     val env = System.getenv()
     val manifest = BoundedTradingStateCodec().decodeManifest(Files.readAllBytes(Path.of(env["SPLIT_MANIFEST"] ?: "/control/manifest.bin")))
-    val configuration = splitTradingConfiguration(manifest, env)
+    val configuration = SplitClusterSettings(env).configuration(manifest)
     MediaDriver
         .launch(
             MediaDriver
@@ -317,7 +328,7 @@ private fun splitVerificationCommand(args: Array<String>) {
                     driver.aeronDirectoryName(),
                     requireNotNull(env[if (matching) "SPLIT_MATCHING_INGRESS" else "SPLIT_FUNDS_INGRESS"]),
                     "${env["FUNDING_HOST"] ?: "client"}:0",
-                    if (matching) SplitTradingNodeSettings.MATCHING_CLUSTER_ID else SplitTradingNodeSettings.FUNDS_CLUSTER_ID,
+                    if (matching) SplitClusterIds.DEFAULT_MATCHING else SplitClusterIds.FUNDS,
                 )
             SplitOrderDeliveryClient(endpoint(false), 10_000).use { funds ->
                 when (args[0]) {

@@ -1,20 +1,28 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingCommand
-import com.exchange.core.api.trading.infrastructure.codec.BoundedTradingReply
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.SplitOrderDeliveryCommand
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.recovery.PrimaryProcessFence
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_ARCHIVE_APPLIED_TYPE_ID
+import com.exchange.core.api.trading.infrastructure.aeron.recording.splitArchiveAppliedLabel
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryEndpoint
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingCommand
+import com.exchange.core.api.trading.infrastructure.codec.bounded.BoundedTradingReply
+import com.exchange.core.api.trading.infrastructure.codec.order.SplitOrderDeliveryCommand
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Aeron
 import io.aeron.AeronCounters
 import io.aeron.CommonContext
@@ -44,10 +52,11 @@ import java.util.concurrent.TimeUnit
 /** 같은 기록 경로에서 별도 WAS·자금·매칭 JVM을 교체하는 시험 준비. */
 internal class GtcRestartCluster(
     private val directory: Path,
-    private val database: OrderQueryTestDatabase,
+    private val database: OrderQueryTestDatabase?,
     private val matchingCrashDispatch: Long?,
     controlFundsResults: Boolean,
     private val advertisedHost: String = "127.0.0.1",
+    private val policyPublicKey: String? = null,
 ) : AutoCloseable {
     private val lineage = ClusterLineage(41, 42)
     private val testSettings = SplitTradingHttpTestSettings(directory, lineage)
@@ -70,7 +79,14 @@ internal class GtcRestartCluster(
         beforeWas: () -> Unit = {},
     ): String {
         val fees = MakerTakerFeeRates(makerFeeRate = FeeRate(10_000), takerFeeRate = FeeRate(20_000))
-        val definition = testSettings.manifest(fees, maxFundingAccounts = 8)
+        startEngines(testSettings.manifest(fees, maxFundingAccounts = 8))
+        beforeWas()
+        return startWas(0, wasOverrides)
+    }
+
+    fun connectFunds(): SplitOrderDeliveryClient = funds.connect()
+
+    fun startEngines(definition: TradingClusterManifest) {
         Files.write(manifest, BoundedTradingStateCodec().encodeManifest(definition))
         nodes.forEach { it.start(recover = false) }
 
@@ -95,8 +111,6 @@ internal class GtcRestartCluster(
                 check(reply.code == "PREPARED") { "초기 자금 지급에 실패했습니다 ($user): ${reply.code}" }
             }
         }
-        beforeWas()
-        return startWas(0, wasOverrides)
     }
 
     fun backupPort(role: TradingServiceRole): Int = basePort + if (role == TradingServiceRole.FUNDS) 40 else 56
@@ -111,7 +125,7 @@ internal class GtcRestartCluster(
         PrimaryProcessFence.captureSplit(nodes.map { node -> node.runningProcess() to node.settings }, backupRoot)
 
     fun discardAllPrimaryStorage() {
-        checkNotNull(was).close()
+        was?.close()
         was = null
         for (node in nodes) {
             val root = node.settings.transport.runRoot
@@ -319,7 +333,7 @@ internal class GtcRestartCluster(
                 file
             }
         val values =
-            database.properties +
+            checkNotNull(database).properties +
                 mapOf(
                     "exchange.order-query.supported-markets" to "BTC-USDT",
                     "exchange.order-query.source" to "archive",
@@ -354,7 +368,7 @@ internal class GtcRestartCluster(
             appendLine("마지막 HTTP 응답 $lastHttpResponse")
             val ledger =
                 runCatching {
-                    database.jdbc().queryForObject("select max(sequence) from order_query.funds_ledger_batch", Long::class.java)
+                    database?.jdbc()?.queryForObject("select max(sequence) from order_query.funds_ledger_batch", Long::class.java)
                 }.getOrElse { it.message }
             appendLine("PostgreSQL 원장 순번 $ledger")
             Files.list(directory).use { files ->
@@ -401,14 +415,17 @@ internal class GtcRestartCluster(
     ) {
         var environment =
             testSettings.settingsEnvironment(manifest, role, basePort, archiveQuery = true, advertisedHost = advertisedHost) +
-                if (fundsResultControl != null) mapOf("SPLIT_TRANSFER_BATCH_ENABLED" to "false") else emptyMap()
+                buildMap {
+                    if (fundsResultControl != null) put("SPLIT_TRANSFER_BATCH_ENABLED", "false")
+                    if (policyPublicKey != null) put("TRADING_POLICY_PUBLIC_KEY", policyPublicKey)
+                }
             private set
         private var parsedSettings: SplitTradingNodeSettings? = null
         val settings: SplitTradingNodeSettings
             get() {
                 val existing = parsedSettings
                 if (existing != null) return existing
-                val parsed = splitTradingSettings(environment)
+                val parsed = SplitClusterSettings(environment).node()
                 parsedSettings = parsed
                 return parsed
             }
@@ -450,6 +467,7 @@ internal class GtcRestartCluster(
                     "FUNDING_",
                 ) || it.startsWith("SPLIT_") || it.startsWith("EXCHANGE_ORDER_QUERY_")
             }
+            childEnvironment.remove("TRADING_POLICY_PUBLIC_KEY")
             childEnvironment.putAll(environment)
             childEnvironment["FUNDING_RECOVER_EXISTING"] = recover.toString()
             val started = builder.start()

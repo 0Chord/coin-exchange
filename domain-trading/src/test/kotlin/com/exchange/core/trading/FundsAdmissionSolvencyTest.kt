@@ -16,16 +16,37 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.AdmissionTransitionResult
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingFundingInputException
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketAssignment
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingRoleTopology
+import com.exchange.core.trading.request.topology.TradingServiceRole
+import com.exchange.core.trading.runtime.TradingRoleAssembly
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,7 +63,7 @@ class FundsAdmissionSolvencyTest {
     private val at = Instant.parse("2026-11-02T00:00:00Z")
     private val zeroFees = policy(0, 0)
     private val fees = policy(4_000, 7_000)
-    private val reserveCalculator = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+    private val reserveCalculator = OrderReservationCalculator(TradingFeeReserveCalculator())
     private val admissionCalculator = OrderAdmissionCalculator(reserveCalculator)
     private val fillCalculator = OrderFillSettlementCalculator(TradingFeeCalculator(), TradingFeeReserveCalculator())
 
@@ -83,7 +104,6 @@ class FundsAdmissionSolvencyTest {
         assertEquals(OrderReservationStatus.SETTLED, reservation.status)
         assertEquals(Quantity.ZERO, reservation.remainingQuantity)
         assertEquals(Amount.ZERO, reservation.remainingAmount)
-        // 순수 금융 후보 계산이며 원격 결과를 실제 자금 상태에 적용한 검사가 아니다.
         assertEquals(original, state.liveOrder(market.marketId, requireNotNull(receipt.orderId))?.reservation)
         assertEquals(Balance(buyer, usdt, Amount(697), Amount(303)), state.currentBalance(buyer, usdt))
     }
@@ -187,7 +207,6 @@ class FundsAdmissionSolvencyTest {
         fund(state, buyer, usdt, Long.MAX_VALUE)
         state.rotateEpoch(buyer, 0, 0)
 
-        // 첫 주문은 대금 자체, 둘째는 표현 가능한 대금에 수수료를 더한 합계가 넘친다.
         for ((index, quantity) in listOf(2L, 1L).withIndex()) {
             val receipt =
                 assertIs<AdmissionReply.Recorded>(
@@ -287,7 +306,6 @@ class FundsAdmissionSolvencyTest {
         assertEquals("asset total limit exceeded", error.message)
         assertTrue(restored.isBlocked)
         assertFailsWith<IllegalStateException> { restored.currentBalance(UserId("first"), usdt) }
-        // 기존 통합 소유자의 허용 범위와 현재 상태는 바꾸지 않는다.
         assertEquals(Balance(UserId("first"), usdt, Amount(Long.MAX_VALUE), Amount.ZERO), oldOwner.currentBalance(UserId("first"), usdt))
         assertEquals(Balance(UserId("second"), usdt, Amount(1), Amount.ZERO), oldOwner.currentBalance(UserId("second"), usdt))
         assertFalse(oldOwner.isBlocked)

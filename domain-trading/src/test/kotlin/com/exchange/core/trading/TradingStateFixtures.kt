@@ -14,15 +14,21 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.TradingHistoryStore
+import com.exchange.core.trading.runtime.TradingState
 import java.time.Instant
 import kotlin.test.assertIs
 
@@ -40,7 +46,7 @@ internal object TradingStateFixtures {
         historyBatchLimit: Int = 1_024,
     ): TradingState {
         val feeReserve = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(feeReserve))
+        val reservation = OrderReservationCalculator(feeReserve)
         return TradingState(
             OrderAdmissionCalculator(reservation),
             OrderSettlementCalculator(
@@ -87,8 +93,8 @@ internal object TradingStateFixtures {
         definition: MarketDefinition = market,
         policy: TradingFeePolicySnapshot = zeroPolicy,
         requestId: String = "request-${input.orderId.value}",
-    ): OrderAdmissionState.Result.Accepted =
-        assertIs<OrderAdmissionState.Result.Accepted>(
+    ): AdmissionDecision.Accepted =
+        assertIs<AdmissionDecision.Accepted>(
             state.admit(requestId, input, definition, policy, "reserve-${input.orderId.value}", time),
         )
 

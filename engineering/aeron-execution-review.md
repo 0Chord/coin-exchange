@@ -46,12 +46,12 @@ flowchart TD
 
 | 순서 | 코드 | 이 코드가 하는 일 |
 | --- | --- | --- |
-| 노드 준비 | [DevelopmentFundingNode](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt) | 기존 접수 상태 대신 `TradingState` 하나를 조립한다. 자금 준비·접수·매칭·정산이 같은 잔고를 쓴다. 합의 모듈의 clock을 밀리초로 고정한다. |
-| 확정 입력 수신 | [DevelopmentFundingAdapter.onSessionMessage](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt) | 입력의 출처·바이트 종류를 구분하고 자금 준비, 접수, 내부 실행을 각각 호출한다. |
+| 노드 준비 | [DevelopmentFundingNode](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt) | 기존 접수 상태 대신 `TradingState` 하나를 조립한다. 자금 준비·접수·매칭·정산이 같은 잔고를 쓴다. 합의 모듈의 clock을 밀리초로 고정한다. |
+| 확정 입력 수신 | [DevelopmentFundingAdapter.onSessionMessage](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt) | 입력의 출처·바이트 종류를 구분하고 자금 준비, 접수, 내부 실행을 각각 호출한다. |
 | 신규 승인 연결 | 같은 파일의 `admit` → `submitExecution` | 최초 결과가 없고 새로 승인한 때만 내부 메시지를 제출한다. 최초 결과 재전송·거절에는 제출하지 않는다. |
-| 내부 바이트 | [ExecuteAdmissionCodec](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/ExecuteAdmissionCodec.kt) | 기존 8바이트 외부 헤더의 kind 7과 Protobuf 승인 순번 한 개를 쓴다. 주문·돈·정책을 다시 복사하지 않는다. |
+| 내부 바이트 | [ExecuteAdmissionCodec](../app-trading-protocol/src/main/kotlin/com/exchange/core/api/trading/infrastructure/codec/admission/ExecuteAdmissionCodec.kt) | 기존 8바이트 외부 헤더의 kind 7과 Protobuf 승인 순번 한 개를 쓴다. 주문·돈·정책을 다시 복사하지 않는다. |
 | 확정 실행 | 같은 어댑터의 `Command.Execution` 분기 | `state.executePending(sequence, Instant.ofEpochMilli(timestamp))`를 호출한다. 현재 시각·난수를 새로 만들지 않는다. |
-| 실제 돈과 주문장 | [TradingState.executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/TradingState.kt) | 기존 매칭·정산 계산, 전체 검증, 실제 반영, 완료 기록을 재사용한다. 이번에 계산기를 다시 만들지 않는다. |
+| 실제 돈과 주문장 | [TradingState.executePending](../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/TradingState.kt#L128) | 기존 매칭·정산 계산, 전체 검증, 실제 반영, 완료 기록을 재사용한다. 이번에 계산기를 다시 만들지 않는다. |
 
 어댑터의 핵심 연결은 다음과 같다. 전체 소스가 아니라 읽을 순서를 보여주는 짧은 발췌다.
 
@@ -65,7 +65,7 @@ val result =
         command.ledgerTransactionId,
         command.occurredAt,
     )
-if (!knownRequest && result is OrderAdmissionState.Result.Accepted) {
+if (!knownRequest && result is AdmissionDecision.Accepted) {
     submitExecution(result.record.sequence)
 }
 // submitExecution이 수용된 뒤 기존 작은 접수 결과를 응답한다.
@@ -87,7 +87,7 @@ state.executePending(executionSequence, Instant.ofEpochMilli(timestamp))
 
 외부 클라이언트가 kind 7 바이트를 보내도 실행하지 않는다. `session == null`만으로 내부라고 판단하지도 않는다. 외부 세션이 이미 없어도 확정된 외부 명령은 적용해야 하기 때문이다.
 
-[ClusterMessageOrigin](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/ClusterMessageOrigin.kt)은 **Aeron 1.53.3의 실제 콜백 직전 세션 헤더**를 읽는다. 음수가 아닌 클러스터 세션은 외부다. 음수 서비스 세션은 기대 서비스 ID까지 일치해야 내부다. 조각이 합쳐진 메시지도 같은 경계를 시험한다. transport `Header.sessionId()`와 클러스터 세션 ID는 다르다.
+[ClusterMessageOrigin](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/cluster/ClusterMessageOrigin.kt)은 **Aeron 1.53.3의 실제 콜백 직전 세션 헤더**를 읽는다. 음수가 아닌 클러스터 세션은 외부다. 음수 서비스 세션은 기대 서비스 ID까지 일치해야 내부다. 조각이 합쳐진 메시지도 같은 경계를 시험한다. transport `Header.sessionId()`와 클러스터 세션 ID는 다르다.
 
 새 클러스터의 `onStart`에서는 Aeron의 시간 단위가 아직 null이다. 실제 leadership term을 받은 때와 매 업무 입력 전에 MILLISECONDS인지 검사한다. 내부 실행 시각은 해당 콜백의 timestamp에서만 만든다. 실제 통신 시험이 이 생명주기 차이를 드러내 시작 검사를 바로잡았다.
 
@@ -158,7 +158,7 @@ state.executePending(executionSequence, Instant.ofEpochMilli(timestamp))
 
 ### 대표 시험: 예약은 했지만 매칭은 아직 하지 않았다
 
-[새 SELL의 두 확정 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AutomaticOrderExecutionTest.kt#L62)을 먼저 읽으면 된다.
+[새 SELL의 두 확정 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AutomaticOrderExecutionTest.kt#L64)을 먼저 읽으면 된다.
 
 - **준비:** 실제 `TradingState`에 판매자의 BTC 1개를 준비한다. 마켓은 scale0·tick1·step1·수수료0이다. 돈 계산기는 실제 코드이며, 전송 반환값과 콜백 시점만 대역으로 통제한다. DB·네트워크를 띄우는 시험은 아니다.
 - **실행 1:** SELL100×1을 외부 입력으로 접수한다.
@@ -168,7 +168,7 @@ state.executePending(executionSequence, Instant.ofEpochMilli(timestamp))
 
 ### 실제 UDP에서 응답을 놓친 뒤 재전송한다
 
-[체결 후 응답 손실 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L455)은 실제 노드·클라이언트·UDP를 쓰며 HTTP API 시험은 아니다.
+[체결 후 응답 손실 시험](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentOrderNodeTest.kt#L463)은 실제 노드·클라이언트·UDP를 쓰며 HTTP API 시험은 아니다.
 
 - **준비:** 이 실제 UDP 사례는 기존 기본 마켓의 원시 단위를 쓴다. 구매자USDT 금액1,000,000,000·판매자BTC 수량100,000,000(1BTC)을 준비하고, 가격100,000,000·수량100,000,000의 SELL을 먼저 처리한다. USDT의 표시 소수점을 이 테스트가 정하는 것은 아니다.
 - **실행 1:** 같은 가격·수량의 BUY를 보내되 클라이언트가 받은 접수 응답을 버리도록 한다. UDP 패킷 손실을 직접 주입하는 대신 수신 결과 전달을 폐기한다.

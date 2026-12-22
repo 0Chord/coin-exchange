@@ -7,13 +7,42 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.history.query.QueryFactsAckStatus
+import com.exchange.core.trading.history.query.QueryFactsReadStatus
+import com.exchange.core.trading.history.query.QueryFactsRecovery
+import com.exchange.core.trading.history.query.QueryRetentionConfiguration
+import com.exchange.core.trading.history.query.QueryRetentionLimits
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.MatchingRoleRecoveryState
+import com.exchange.core.trading.protocol.dispatch.FundsCancelDispatch
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.result.MatchingFundsSettledAck
+import com.exchange.core.trading.protocol.result.MatchingNotExecutedReason
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -153,8 +182,8 @@ class QueryRetentionCoreTest {
         assertSame(first, facts[0])
         assertSame(second, facts[1])
         assertEquals(listOf(0L, 2L), second.effects.map { requireNotNull(it.afterQuantity).value })
-        assertEquals(1L, funds.currentBalance(buyer, f.a.baseAssetId)!!.available.value)
-        assertEquals(100L, funds.currentBalance(seller, f.quote)!!.available.value)
+        assertEquals(1L, funds.currentBalance(buyer, f.a.baseAssetId).available.value)
+        assertEquals(100L, funds.currentBalance(seller, f.quote).available.value)
         assertEquals(
             2L,
             matching
@@ -458,7 +487,6 @@ class QueryRetentionCoreTest {
             assertEquals(saved.financial.liveOrders, restored.fundsRecoveryState().financial.liveOrders)
             assertEquals(original, restored.readQueryAdmissions(1, 1, 10_000).entries.single())
 
-            // 순번과 주문 ID는 같고 예약 계산도 유효하지만 실제 금융 주문의 최초 수량과 다르다.
             val changed = f.input(1, quantity = 4)
             assertEquals(original.order.orderId, changed.order.orderId)
             val retained = assertNotNull(saved.queryAdmissions)
@@ -506,7 +534,7 @@ class QueryRetentionCoreTest {
         query: QueryRetentionConfiguration,
         initialize: Boolean = true,
     ): BoundedFundingState {
-        val reserve = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))
+        val reserve = OrderReservationCalculator(TradingFeeReserveCalculator())
         return BoundedFundingState(
             OrderAdmissionCalculator(reserve),
             f.manifest,
@@ -546,7 +574,7 @@ class QueryRetentionCoreTest {
         sequence: Long,
         side: Side = Side.BUY,
         quantity: Long = 1,
-        market: com.exchange.core.order.MarketDefinition = f.a,
+        market: MarketDefinition = f.a,
         user: UserId = buyer,
     ): AdmissionReply =
         funds.admit(
@@ -560,7 +588,7 @@ class QueryRetentionCoreTest {
         sequence: Long,
         side: Side = Side.BUY,
         quantity: Long = 1,
-        market: com.exchange.core.order.MarketDefinition = f.a,
+        market: MarketDefinition = f.a,
         user: UserId = buyer,
     ): AdmissionReply.Recorded =
         assertIs<AdmissionReply.Recorded>(submit(funds, sequence, side, quantity, market, user)).also {
@@ -586,7 +614,7 @@ class QueryRetentionCoreTest {
         val fees = TradingFeeReserveCalculator()
         return OrderSettlementCalculator(
             OrderFillSettlementCalculator(TradingFeeCalculator(), fees),
-            OrderReservationCalculator(BuyOrderFundingQuoteCalculator(fees)),
+            OrderReservationCalculator(fees),
             fees,
             SettlementLedgerTransactions(),
         )

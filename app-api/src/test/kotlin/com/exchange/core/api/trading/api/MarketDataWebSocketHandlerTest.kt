@@ -1,12 +1,14 @@
 package com.exchange.core.api.trading.api
 
-import com.exchange.core.api.trading.application.CandleInterval
-import com.exchange.core.api.trading.application.CandleQueryResult
-import com.exchange.core.api.trading.application.CandleQueryWindow
-import com.exchange.core.api.trading.application.OrderQueryCode
-import com.exchange.core.api.trading.application.PublicMarketAccess
-import com.exchange.core.api.trading.application.PublicOrderBookLevel
-import com.exchange.core.api.trading.application.PublicOrderBookQueryResult
+import com.exchange.core.api.marketdata.api.websocket.MarketDataWebSocketHandler
+import com.exchange.core.api.marketdata.application.PublicMarketDataUseCase
+import com.exchange.core.api.marketdata.application.model.PublicMarketAccess
+import com.exchange.core.api.trading.application.model.OrderQueryCode
+import com.exchange.core.api.trading.application.model.market.CandleQueryResult
+import com.exchange.core.api.trading.application.model.market.CandleQueryWindow
+import com.exchange.core.api.trading.application.model.market.PublicOrderBookQueryResult
+import com.exchange.core.marketdata.book.PublicOrderBookLevel
+import com.exchange.core.marketdata.candle.CandleInterval
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -27,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -35,13 +38,24 @@ class MarketDataWebSocketHandlerTest {
     private val json = JsonMapper.builder().build()
 
     @Test
+    fun `시세 전송 시작과 종료는 반복할 수 있고 종료 후 재시작은 거절한다`() {
+        val handler = testHandler(::legacyMarketAccess, { book(1) }, { _, interval, _ -> candles(interval) })
+        handler.use {
+            handler.start()
+            handler.start()
+        }
+        handler.close()
+        assertFailsWith<IllegalStateException> { handler.start() }
+    }
+
+    @Test
     fun `조회 중 구독을 바꿔도 이전 봉은 제외하고 승인 뒤 새 구간을 보낸다`() {
         val firstRead = CountDownLatch(1)
         val releaseRead = CountDownLatch(1)
         val outgoing = LinkedBlockingQueue<JsonNode>()
         val browser = session("browser") { outgoing.add(it) }
         val handler =
-            MarketDataWebSocketHandler(
+            testHandler(
                 ::legacyMarketAccess,
                 { book(103) },
                 { _, interval, count ->
@@ -52,9 +66,9 @@ class MarketDataWebSocketHandlerTest {
                     }
                     candles(interval)
                 },
-                json,
             )
         handler.use {
+            handler.start()
             try {
                 handler.afterConnectionEstablished(browser)
                 handler.handleMessage(browser, subscribe("s1", topics = """"candles"""", interval = "1m"))
@@ -86,7 +100,7 @@ class MarketDataWebSocketHandlerTest {
         val outgoing = LinkedBlockingQueue<JsonNode>()
         val browser = session("browser") { outgoing.add(it) }
         val handler =
-            MarketDataWebSocketHandler(
+            testHandler(
                 ::legacyMarketAccess,
                 { book(bookSequence.get()) },
                 { _, interval, _ ->
@@ -98,9 +112,9 @@ class MarketDataWebSocketHandlerTest {
                     }
                     candles(interval)
                 },
-                json,
             )
         handler.use {
+            handler.start()
             try {
                 handler.afterConnectionEstablished(browser)
                 handler.handleMessage(browser, subscribe("s1", topics = """"orderBook","candles""""))
@@ -149,16 +163,16 @@ class MarketDataWebSocketHandlerTest {
         val normalFrames = List(100) { LinkedBlockingQueue<JsonNode>() }
         val normal = normalFrames.mapIndexed { index, frames -> session("normal-$index") { frames.add(it) } }
         val handler =
-            MarketDataWebSocketHandler(
+            testHandler(
                 ::legacyMarketAccess,
                 {
                     reads.incrementAndGet()
                     book(sequence.get())
                 },
                 { _, interval, _ -> candles(interval) },
-                json,
             )
         handler.use {
+            handler.start()
             try {
                 handler.afterConnectionEstablished(slow)
                 val orderBook = """"orderBook""""
@@ -204,7 +218,7 @@ class MarketDataWebSocketHandlerTest {
         val browser = session("browser") { outgoing.add(it) }
         val supported = setOf("BTC-USDT", "SUI-KRW")
         val handler =
-            MarketDataWebSocketHandler(
+            testHandler(
                 { market ->
                     when {
                         !available.get() -> PublicMarketAccess.CATALOG_UNAVAILABLE
@@ -214,10 +228,10 @@ class MarketDataWebSocketHandlerTest {
                 },
                 { market -> book(if (market == "BTC-USDT") btcSequence.get() else 1L).copy(marketId = market) },
                 { _, interval, _ -> candles(interval) },
-                json,
             )
 
         handler.use {
+            handler.start()
             handler.afterConnectionEstablished(browser)
             val orderBook = """"orderBook""""
             handler.handleMessage(browser, subscribe("btc", topics = orderBook))
@@ -302,4 +316,28 @@ class MarketDataWebSocketHandlerTest {
         )
 
     private fun LinkedBlockingQueue<JsonNode>.next(): JsonNode = assertNotNull(poll(5, TimeUnit.SECONDS), "WebSocket 프레임을 받지 못했습니다")
+
+    private fun testHandler(
+        accessFor: (String) -> PublicMarketAccess,
+        readBook: (String) -> PublicOrderBookQueryResult,
+        readCandles: (String, CandleInterval, Int) -> CandleQueryWindow,
+    ): MarketDataWebSocketHandler =
+        MarketDataWebSocketHandler(
+            object : PublicMarketDataUseCase {
+                override fun access(market: String) = accessFor(market)
+
+                override fun orderBook(market: String) = readBook(market)
+
+                override fun candles(
+                    market: String,
+                    interval: CandleInterval,
+                    count: Int,
+                ) = readCandles(market, interval, count)
+
+                override fun latestTrade(market: String): Nothing = error("unexpected ticker request")
+
+                override fun catalog(): Nothing = error("unexpected catalog request")
+            },
+            json,
+        )
 }

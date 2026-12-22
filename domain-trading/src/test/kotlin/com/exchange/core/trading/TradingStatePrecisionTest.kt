@@ -1,6 +1,6 @@
 package com.exchange.core.trading
 
-import com.exchange.core.order.MarketDefinition
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.Side
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.balance
@@ -14,6 +14,8 @@ import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,7 +32,7 @@ class TradingStatePrecisionTest {
         val input = order("S1", seller, Side.SELL, 10, 1, scaled)
 
         val rejected =
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit("R1", input, scaled, zeroPolicy, "reserve-S1", time),
             )
 
@@ -52,7 +54,7 @@ class TradingStatePrecisionTest {
             )
         assertEquals(
             OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit("R1", corrected, scaled, zeroPolicy, "corrected-ledger", time),
             ).reason,
         )
@@ -74,7 +76,7 @@ class TradingStatePrecisionTest {
         val book = state.book(scaled.marketId)
 
         val rejected =
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit("R1", order("B1", buyer, Side.BUY, 11, 10, scaled), scaled, zeroPolicy, "bad-buy", time),
             )
 
@@ -121,7 +123,7 @@ class TradingStatePrecisionTest {
         fund(state, seller, btc, 10)
         fund(state, buyer, usdt, 100)
         val rejected =
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit("S-R1", order("S1", seller, Side.SELL, 11, 10, scaled), scaled, zeroPolicy, "bad-sell", time),
             )
         assertEquals(OrderAdmissionResult.Reason.UNREPRESENTABLE_RESERVATION, rejected.reason)
@@ -133,7 +135,7 @@ class TradingStatePrecisionTest {
             val user = if (side == Side.BUY) buyer else seller
             val input = order("Q$index", user, side, 20, 1, coarse)
             val before = state.snapshot()
-            val result = assertIs<OrderAdmissionState.Result.Rejected>(state.admit(input, coarse, zeroPolicy, "bad-$index", time))
+            val result = assertIs<AdmissionDecision.Rejected>(state.admit(input, coarse, zeroPolicy, "bad-$index", time))
             assertEquals(OrderAdmissionResult.Reason.UNREPRESENTABLE_RESERVATION, result.reason)
             assertEquals(before, state.snapshot())
         }

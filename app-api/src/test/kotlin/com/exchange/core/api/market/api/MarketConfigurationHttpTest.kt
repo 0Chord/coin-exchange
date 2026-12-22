@@ -1,7 +1,8 @@
 package com.exchange.core.api.market.api
 
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
 import com.exchange.core.api.trading.infrastructure.aeron.MarketConfigurationDatabase
-import com.exchange.core.api.trading.infrastructure.aeron.readDevelopmentMarkets
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -42,6 +43,57 @@ class MarketConfigurationHttpTest {
     }
 
     @Test
+    fun `원화 주문 정책은 관리 HTTP와 DB 원문 및 노드 설정에서 유지되고 같은 버전에서 제거할 수 없다`() {
+        val markets = mapper.readTree(MarketFixtures.krwRulesDocument)
+        val request = """{"markets":$markets}"""
+        val created = server.put("5900", request)
+        assertEquals(200, created.statusCode(), created.body())
+        val detail = json(server.get("/5900"))
+        val document = detail.path("document").asString()
+        assertEquals(markets, mapper.readTree(document))
+        val settings = MarketSettingsLoader.load(database.environment(5900, document))
+        assertEquals(json(created).path("sha256").asString(), settings.contentSha256)
+        assertEquals(listOf("BTC-KRW", "PEPE-KRW"), settings.all().map { it.market.marketId.value })
+        for (context in settings.all()) {
+            val rules = context.market.rules
+            assertTrue(rules.isConfigured)
+            assertEquals(15, rules.bands.size)
+            assertEquals(500_000_000_000L, rules.minimumAmount)
+            assertEquals(100_000_000_000_000_000L, rules.maximumAmount)
+            assertEquals(8, context.quoteAssetScale)
+        }
+        assertEquals(200, server.put("5900", request).statusCode())
+        val changed = request.replace("\"minimumAmount\":500000000000", "\"minimumAmount\":700000000000")
+        assertEquals(409, server.put("5900", changed).statusCode())
+        assertEquals(detail, json(server.get("/5900")))
+        assertEquals(200, server.put("5905", changed).statusCode())
+        val next = json(server.get("/5905")).path("document").asString()
+        val updated = MarketSettingsLoader.load(database.environment(5905, next))
+        assertTrue(updated.all().all { it.market.rules.minimumAmount == 700_000_000_000L })
+        assertInvalidRequest(5904, request.replace("\"quoteAssetScale\":8,", "").toByteArray(), expectedStage = "document")
+        assertInvalidRequest(
+            5906,
+            request.replace("\"orderRules\":", "\"orderPolicy\":1,\"orderRules\":").toByteArray(),
+        )
+        assertInvalidRequest(
+            5907,
+            request.replace("\"tick\":10,", "\"tick\":13,").replace("\"tick\":10}", "\"tick\":13}").toByteArray(),
+            "document",
+        )
+    }
+
+    @Test
+    fun `호가표 대신 식별자를 보내거나 한도와 구간을 빠뜨린 요청은 등록하지 않는다`() {
+        val markets = mapper.readTree(MarketFixtures.krwRulesDocument)
+        val rules = markets.path(0).path("orderRules")
+        val request = """{"markets":$markets}"""
+        assertInvalidRequest(5901, request.replace("\"orderRules\":", "\"orderPolicy\":").toByteArray())
+        assertInvalidRequest(5902, request.replace("\"minimumAmount\":500000000000,", "").toByteArray())
+        assertInvalidRequest(5903, request.replaceFirst(rules.path("bands").toString(), "[]").toByteArray())
+        assertInvalidRequest(5908, request.replaceFirst(rules.toString(), "1").toByteArray())
+    }
+
+    @Test
     fun `시장가 보호 비율은 관리 HTTP 버전 등록과 저장 원문 및 노드 복원에서 유지된다`() {
         val configured = REQUEST.replace("\"feePolicy\":", "\"marketOrderProtectionBps\":1000,\"feePolicy\":")
         val created = server.put("5800", configured)
@@ -56,7 +108,13 @@ class MarketConfigurationHttpTest {
                 .path("marketOrderProtectionBps")
                 .asInt(),
         )
-        assertEquals(1_000, readDevelopmentMarkets(database.environment(5800, document)).single().market.marketOrderProtectionBps)
+        assertEquals(
+            1_000,
+            MarketSettingsLoader
+                .load(database.environment(5800, document))
+                .single()
+                .market.marketOrderProtectionBps,
+        )
         assertEquals(json(created).path("sha256"), detail.path("sha256"))
         assertEquals(1, rowCount(5800))
         assertEquals(200, server.put("5800", configured).statusCode())
@@ -75,7 +133,7 @@ class MarketConfigurationHttpTest {
         val stored = mapper.readTree(document).first()
         assertEquals(25L, stored.path("priceTick").asLong())
         assertEquals(4_000_000L, stored.path("quantityStep").asLong())
-        val market = readDevelopmentMarkets(database.environment(5400, document)).single().market
+        val market = MarketSettingsLoader.load(database.environment(5400, document)).single().market
         assertEquals(25L, market.priceTick)
         assertEquals(4_000_000L, market.quantityStep)
         assertEquals(json(created).path("sha256"), detail.path("sha256"))

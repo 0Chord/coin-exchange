@@ -13,22 +13,27 @@ import com.exchange.core.fee.FeeRemainder
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 
 /** 잔고·예약·원장을 독립적으로 준비하여 SELL 후보의 조합 검증을 직접 확인한다. */
@@ -58,7 +63,7 @@ class OrderAdmissionCandidateTest {
     private val previous = Balance(user, btc, Amount(300_000_000), Amount.ZERO)
     private val next = Balance(user, btc, Amount(100_000_000), Amount(200_000_000))
     private val reservation =
-        OrderReservation(
+        OrderReservation.restore(
             marketId = market.marketId,
             orderId = order.orderId,
             userId = user,
@@ -150,21 +155,33 @@ class OrderAdmissionCandidateTest {
 
     @Test
     fun `새 SELL의 주문 예약 정책 상태 잔량 나머지가 다르면 거절한다`() {
+        val reservedOrder = assertIs<ReservedLimitSell>(reservation.order)
         val invalidReservations =
             listOf(
                 reservation.copy(marketId = MarketId("OTHER-USDT")),
                 reservation.copy(orderId = OrderId("other-order")),
                 reservation.copy(userId = UserId("other-user")),
-                reservation.copy(side = Side.BUY),
-                reservation.copy(limitPrice = Price(200_000_000)),
-                reservation.copy(initialQuantity = Quantity(300_000_000)),
-                reservation.copy(remainingQuantity = Quantity(100_000_000)),
+                reservation.copy(
+                    order =
+                        ReservedLimitBuy(
+                            limitPrice = reservedOrder.limitPrice,
+                            initialQuantity = reservedOrder.initialQuantity,
+                            remainingQuantity = reservedOrder.remainingQuantity,
+                        ),
+                ),
+                reservation.copy(order = reservedOrder.copy(limitPrice = Price(200_000_000))),
+                reservation.copy(order = reservedOrder.copy(initialQuantity = Quantity(300_000_000))),
+                reservation.copy(order = reservedOrder.copy(remainingQuantity = Quantity(100_000_000))),
                 reservation.copy(remainingAmount = Amount(100_000_000)),
                 reservation.copy(feePolicySnapshot = policy.copy(scheduleVersion = 8)),
                 reservation.copy(initialFeeReserveAmount = Amount(1)),
                 reservation.copy(feeRemainder = FeeRemainder(1)),
                 reservation.release(),
-                reservation.copy(remainingQuantity = Quantity.ZERO, remainingAmount = Amount.ZERO, status = OrderReservationStatus.SETTLED),
+                reservation.copy(
+                    order = reservedOrder.copy(remainingQuantity = Quantity.ZERO),
+                    remainingAmount = Amount.ZERO,
+                    status = OrderReservationStatus.SETTLED,
+                ),
             )
 
         invalidReservations.forEach { wrong ->
@@ -223,7 +240,6 @@ class OrderAdmissionCandidateTest {
                 "u:x" to "y",
                 "u" to "x:y",
                 " user " to " asset ",
-                // 직접 후보 생성에는 계산기의 64 code point·NUL·서로게이트 제한을 새로 적용하지 않는다.
                 "u".repeat(65) to "a".repeat(65),
                 "u\u0000x" to "a\u0000x",
                 "\uD800" to "\uDC00",
@@ -291,7 +307,6 @@ class OrderAdmissionCandidateTest {
                             )
                         }
                     assertEquals("Failed requirement.", construction.message)
-                    // 보존한 최초 원본이 손상된 상황에서도 같은 공개 검증 경로를 다시 호출한다.
                     field.set(value, corrupted)
                     val revalidation = assertFailsWith<IllegalArgumentException> { value.validate() }
                     assertEquals("Failed requirement.", revalidation.message)

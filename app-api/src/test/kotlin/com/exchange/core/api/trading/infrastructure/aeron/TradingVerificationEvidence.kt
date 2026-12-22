@@ -1,18 +1,21 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
 import com.exchange.core.common.MarketId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.OrderEnteredBook
-import com.exchange.core.matching.RestingOrderSnapshot
-import com.exchange.core.matching.TradeExecuted
-import com.exchange.core.order.OrderFillSettlementPlan
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.trading.TradingState
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.matching.engine.RestingOrderSnapshot
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.OrderEnteredBook
+import com.exchange.core.matching.event.TradeExecuted
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.settlement.OrderFillSettlementPlan
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.runtime.TradingSnapshot
+import com.exchange.core.trading.runtime.TradingState
 
 private val verificationTradingStateField = DevelopmentFundingAdapter::class.java.getDeclaredField("state").apply { isAccessible = true }
 
-private fun verificationTradingState(service: DevelopmentFundingAdapter): TradingState =
+internal fun verificationTradingState(service: DevelopmentFundingAdapter): TradingState =
     verificationTradingStateField.get(service) as TradingState
 
 internal fun isVerificationTradingBlocked(service: DevelopmentFundingAdapter): Boolean = verificationTradingState(service).isBlocked
@@ -23,7 +26,7 @@ internal fun captureVerificationRetention(service: DevelopmentFundingAdapter) = 
 /** 전체 상태의 학습·대조용 값이다. 명시적으로 캡처한 callback 상태를 재사용한다. */
 internal fun tradingVerificationEvidence(
     service: DevelopmentFundingAdapter,
-    captured: TradingState.Snapshot? = null,
+    captured: TradingSnapshot? = null,
 ): Map<String, Any?> {
     val state = verificationTradingState(service)
     if (state.isBlocked) return mapOf("blocked" to true)
@@ -38,7 +41,7 @@ internal fun tradingVerificationEvidence(
     )
 }
 
-internal fun verificationCompletionFields(completion: TradingState.Completion): Map<String, Any?> {
+internal fun verificationCompletionFields(completion: TradingCompletion): Map<String, Any?> {
     val matching = completion.matchingResult
     return mapOf(
         "admissionSequence" to completion.admission.sequence,

@@ -1,11 +1,11 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.infrastructure.aeron.readSplitTradingConfiguration
-import com.exchange.core.api.trading.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.ledger.stream.infrastructure.kafka.KafkaFundsLedgerIngestionWorker
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresFundsLedgerIngestionStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryFeedStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -51,7 +51,7 @@ class KafkaLedgerIngestionConfig {
                     ) {
                         "자금 노드 설정이 필요합니다"
                     }
-                readSplitTradingConfiguration(fundsProperties)
+                SplitClusterSettings(fundsProperties).readConfiguration()
             } else {
                 requireNotNull(archiveNodes) { "Kafka 원장 전환에는 기존 Archive 노드 구성이 필요합니다" }
                     .funds

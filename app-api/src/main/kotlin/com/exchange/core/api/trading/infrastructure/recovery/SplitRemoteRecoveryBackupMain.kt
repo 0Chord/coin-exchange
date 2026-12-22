@@ -1,8 +1,10 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
-import com.exchange.core.api.trading.infrastructure.aeron.SplitTradingNodeSettings
-import com.exchange.core.api.trading.infrastructure.aeron.splitTradingSettings
-import com.exchange.core.trading.TradingServiceRole
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitClusterSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
+import com.exchange.core.api.trading.infrastructure.recovery.backup.RemoteAeronBackup
+import com.exchange.core.api.trading.infrastructure.recovery.backup.SplitRemoteRecoveryWriter
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -73,5 +75,5 @@ internal fun loadSplitRecoverySettings(path: Path): SplitTradingNodeSettings {
     val properties = Properties()
     Files.newInputStream(path).use { properties.load(it) }
     val values = properties.stringPropertyNames().associateWith(properties::getProperty)
-    return splitTradingSettings(values)
+    return SplitClusterSettings(values).node()
 }

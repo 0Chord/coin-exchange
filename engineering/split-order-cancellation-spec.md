@@ -126,14 +126,14 @@ sequenceDiagram
 
 | 확인한 현재 사실 | 이번 책임 |
 | --- | --- |
-| [자금 소유자](../domain-trading/src/main/kotlin/com/exchange/core/trading/BoundedFundingState.kt)는 신규 접수만 제공 | 취소의 최초 응답·원본·전달 의무·진행 중 대상을 한 변경 경계에서 기록 |
-| [전달 상태](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsDispatch.kt)는 `dispatchSequence == marketAdmissionSequence`를 요구 | 신규 승인 번호와 신규/취소 공통 입력 순서를 분리. 대상 원본 수명도 전달 payload와 분리 |
-| [매칭 입력 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/MatchingInputValidation.kt)·[매칭 소유자](../domain-trading/src/main/kotlin/com/exchange/core/trading/ReservedMatchingState.kt)는 submit와 신규 승인 증가를 전제 | 입력 종류별 검증·적용·복원, 취소 결과 보존과 적용 확인을 같은 상태 변경으로 연결 |
-| [결과 값](../domain-trading/src/main/kotlin/com/exchange/core/trading/MatchingIntakeValues.kt)은 입력/첫 효과 모두 신규 원본을 전제 | 취소 명령 원본과 대상 주문 원본을 구별. 최종 거절·잔량 없음도 완결된 결과로 표현 |
+| [자금 소유자](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/BoundedFundingState.kt)는 신규 접수만 제공 | 취소의 최초 응답·원본·전달 의무·진행 중 대상을 한 변경 경계에서 기록 |
+| [전달 상태](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/dispatch/FundsDispatchData.kt)는 `dispatchSequence == marketAdmissionSequence`를 요구 | 신규 승인 번호와 신규/취소 공통 입력 순서를 분리. 대상 원본 수명도 전달 payload와 분리 |
+| [매칭 입력 검증](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/MatchingInputValidation.kt)·[매칭 소유자](../domain-trading/src/main/kotlin/com/exchange/core/trading/matching/ReservedMatchingState.kt)는 submit와 신규 승인 증가를 전제 | 입력 종류별 검증·적용·복원, 취소 결과 보존과 적용 확인을 같은 상태 변경으로 연결 |
+| [결과 값](../domain-trading/src/main/kotlin/com/exchange/core/trading/protocol/result/MatchingResultEnvelope.kt)은 입력/첫 효과 모두 신규 원본을 전제 | 취소 명령 원본과 대상 주문 원본을 구별. 최종 거절·잔량 없음도 완결된 결과로 표현 |
 | 자금 정산은 pending 신규를 매 결과마다 소비하며 `resultSequence == marketAdmissionSequence`를 검사 | 공통 결과 순서로 진행하고, 취소 결과가 신규 pending을 소비하지 않게 함 |
-| [결과 보관](../domain-trading/src/main/kotlin/com/exchange/core/trading/FundsResultSettlement.kt)은 비교 원문을 FIFO 회수 | 미완료 취소의 terminal 증거를 이 캐시에만 의존시키지 않음 |
-| [순수 매칭 취소](../domain-matching/src/main/kotlin/com/exchange/core/matching/MatchingEngine.kt)의 후보·적용은 이미 존재 | 재사용. 결과 공간 검사 전 주문장을 바꾸거나 취소 계획을 재계산하는 경로를 추가하지 않음 |
-| [예약 release](../domain-order/src/main/kotlin/com/exchange/core/order/OrderReservation.kt)는 잔여 금액·잔여 수수료 예약을 0으로 하고 소수 나머지는 보존 | 기존 의미 유지. 소수 나머지를 현금으로 더하거나 취소 수수료로 올림하지 않음 |
+| [결과 보관](../domain-trading/src/main/kotlin/com/exchange/core/trading/funding/state/FundsResultData.kt)은 비교 원문을 FIFO 회수 | 미완료 취소의 terminal 증거를 이 캐시에만 의존시키지 않음 |
+| [순수 매칭 취소](../domain-matching/src/main/kotlin/com/exchange/core/matching/engine/MatchingEngine.kt)의 후보·적용은 이미 존재 | 재사용. 결과 공간 검사 전 주문장을 바꾸거나 취소 계획을 재계산하는 경로를 추가하지 않음 |
+| [예약 release](../domain-order/src/main/kotlin/com/exchange/core/order/reservation/OrderReservation.kt)는 잔여 금액·잔여 수수료 예약을 0으로 하고 소수 나머지는 보존 | 기존 의미 유지. 소수 나머지를 현금으로 더하거나 취소 수수료로 올림하지 않음 |
 
 ## 4. 식별·순서 계약
 

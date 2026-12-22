@@ -3,26 +3,30 @@ package com.exchange.core.api.trading.api
 import com.exchange.core.api.common.TradingOrderHttpExceptionHandler
 import com.exchange.core.api.config.MarketDataQueryConfig
 import com.exchange.core.api.config.OrderQueryConfig
-import com.exchange.core.api.trading.application.BoundedTradingOrderGateway
-import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
-import com.exchange.core.api.trading.application.CandleInterval
-import com.exchange.core.api.trading.application.OrderQueryBatch
-import com.exchange.core.api.trading.application.OrderQueryLifecycle
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.application.OrderQueryOrderState
-import com.exchange.core.api.trading.application.OrderQueryRecord
+import com.exchange.core.api.marketdata.api.PublicMarketDataController
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCase
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCaseImpl
+import com.exchange.core.api.order.application.port.BoundedTradingOrderGateway
+import com.exchange.core.api.trading.api.query.OrderQueryController
+import com.exchange.core.api.trading.application.model.OrderQueryLifecycle
+import com.exchange.core.api.trading.application.model.order.OrderQueryBatch
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
+import com.exchange.core.api.trading.application.model.order.OrderQueryOrderState
+import com.exchange.core.api.trading.application.model.order.OrderQueryRecord
 import com.exchange.core.api.trading.application.port.OrderQueryStore
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresCandleProjection
 import com.exchange.core.api.trading.infrastructure.persistence.PostgresOrderQueryStore
+import com.exchange.core.api.trading.infrastructure.persistence.ProjectionInspection
 import com.exchange.core.common.MarketId
-import com.exchange.core.matching.MarketOrderTerminationReason
+import com.exchange.core.marketdata.candle.CandleInterval
+import com.exchange.core.matching.event.MarketOrderTerminationReason
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
 import com.exchange.core.support.OrderQueryTestDatabase
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.MatchingResultStream
-import com.exchange.core.trading.TradingIdentifiers
+import com.exchange.core.trading.protocol.result.MatchingResultStream
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.topology.ClusterLineage
 import com.zaxxer.hikari.HikariDataSource
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
@@ -91,18 +95,9 @@ class OrderQueryHttpTest {
 
     @BeforeEach
     fun resetProjection() {
-        database.jdbc().execute(
-            """
-            truncate order_query.candle, order_query.candle_progress, order_query.balance_projection, order_query.balance_progress,
-                order_query.settlement_posting, order_query.settlement_transaction, order_query.source_receipt,
-                order_query.kafka_funds_ledger_position,
-                order_query.funds_ledger_batch, order_query.feed_stream, order_query.published_asset_scale,
-                order_query.feed_consumer, order_query.applied_batch,
-                order_query.order_record, order_query.query_progress
-            """.trimIndent(),
-        )
+        database.clearLegacyProjection()
         store.initialize()
-        (store as PostgresOrderQueryStore).verifySourceReads()
+        ProjectionInspection.verifySourceReads((store as PostgresOrderQueryStore))
     }
 
     @Test
@@ -305,7 +300,7 @@ class OrderQueryHttpTest {
         val unverified = userOrders("U1")
         assertResponse(503, "QUERY_NOT_READY", unverified)
         assertTrue(body(unverified).path("orders").isNull)
-        postgresStore.verifySourceReads()
+        ProjectionInspection.verifySourceReads(postgresStore)
 
         store.transitionLifecycle(OrderQueryLifecycle.BLOCKED)
         val blocked = userOrders("U1")
@@ -344,16 +339,7 @@ class OrderQueryHttpTest {
         store.transitionLifecycle(OrderQueryLifecycle.BLOCKED)
         assertResponse(503, "QUERY_NOT_READY", get(record.orderId), hideOrder = true)
         assertResponse(503, "QUERY_NOT_READY", get(orderId(99)), hideOrder = true)
-        database.jdbc().execute(
-            """
-            truncate order_query.balance_projection, order_query.balance_progress,
-                order_query.settlement_posting, order_query.settlement_transaction, order_query.source_receipt,
-                order_query.kafka_funds_ledger_position,
-                order_query.funds_ledger_batch, order_query.feed_stream, order_query.published_asset_scale,
-                order_query.feed_consumer, order_query.applied_batch,
-                order_query.order_record, order_query.query_progress
-            """.trimIndent(),
-        )
+        database.clearLegacyProjection()
         assertResponse(503, "QUERY_NOT_READY", get(orderId(99)), hideOrder = true)
     }
 
@@ -473,7 +459,7 @@ class OrderQueryHttpTest {
         val queryStore = store as PostgresOrderQueryStore
         queryStore.suspendSourceReads()
         assertResponse(503, "QUERY_NOT_READY", latestTrade())
-        queryStore.verifySourceReads()
+        ProjectionInspection.verifySourceReads(queryStore)
 
         database.jdbc().execute("alter table order_query.settlement_transaction rename to unavailable_settlement_transaction")
         try {
@@ -602,6 +588,14 @@ class OrderQueryHttpTest {
             context.close()
             openContext()
         }
+    }
+
+    @Test
+    fun `활성 목록 원본이 없으면 설정한 마켓을 공개 목록으로 대신 노출하지 않는다`() {
+        val response = getPath("/markets")
+        assertResponse(503, "QUERY_NOT_READY", response)
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow())
+        assertFalse(body(response).has("markets"))
     }
 
     @Test
@@ -808,7 +802,7 @@ class OrderQueryHttpTest {
         context.close()
         openContext(sourceVerified = false)
         assertResponse(503, "QUERY_NOT_READY", candles())
-        (store as PostgresOrderQueryStore).verifySourceReads()
+        ProjectionInspection.verifySourceReads((store as PostgresOrderQueryStore))
         assertFalse(projection().applyNextPage("BTC-USDT"))
         assertCandleValues(projected = 3, source = 3, open = 90, low = 90, volume = "9223372036854775810")
 
@@ -946,7 +940,7 @@ class OrderQueryHttpTest {
         store = context.getBean(OrderQueryStore::class.java)
         if (sourceVerified) {
             // 이 기반 검사는 직접 준비한 검증된 원본을 전제로 GET·DB를 검사한다. 실제 수집은 native 검사에서 다룬다.
-            (store as PostgresOrderQueryStore).verifySourceReads()
+            ProjectionInspection.verifySourceReads((store as PostgresOrderQueryStore))
         }
         url = "http://127.0.0.1:${(context as ServletWebServerApplicationContext).webServer!!.port}"
     }
@@ -1233,5 +1227,6 @@ internal class OrderQueryHttpTestConfig {
     fun orderQueryHttpGateway(): BoundedTradingOrderGateway = mock(BoundedTradingOrderGateway::class.java)
 
     @Bean
-    fun orderQueryHttpOrderUseCase(gateway: BoundedTradingOrderGateway): BoundedTradingOrderUseCase = BoundedTradingOrderUseCase(gateway)
+    fun orderQueryHttpOrderUseCase(gateway: BoundedTradingOrderGateway): BoundedTradingOrderUseCase =
+        BoundedTradingOrderUseCaseImpl(gateway)
 }

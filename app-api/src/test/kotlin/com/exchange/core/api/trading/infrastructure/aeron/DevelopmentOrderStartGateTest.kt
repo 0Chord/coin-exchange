@@ -1,5 +1,8 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
 import io.aeron.cluster.client.AeronCluster
 import org.agrona.DirectBuffer
 import org.junit.jupiter.api.io.TempDir
@@ -194,7 +197,8 @@ class DevelopmentOrderStartGateTest {
 
         mockStatic(AeronCluster::class.java).use { factory ->
             factory.`when`<AeronCluster> { AeronCluster.connect(any(AeronCluster.Context::class.java)) }.thenReturn(connection)
-            DevelopmentOrderClient(DevelopmentFundingSettings(directory.resolve("client"))).use { client ->
+            val settings = DevelopmentFundingSettings(directory.resolve("client"), markets = MarketFixtures.btcOnly)
+            DevelopmentOrderClient(settings).use { client ->
                 gate.await(client::pollConnection, { start = System.nanoTime() }, {})
             }
         }

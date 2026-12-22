@@ -16,14 +16,14 @@
 | --- | --- | --- |
 | 순수 도메인 | 금액·수수료·예약·주문 판단은 전달받은 값과 상태로 수행한다. Spring·웹·DB 구현에 의존하거나 외부 I/O를 수행하지 않는다 | ARCH-01 운영 검사. 판단이 실제로 도메인에 있는지는 의미 리뷰 |
 | 애플리케이션 | 필요한 상태를 준비하고 도메인 판단·예약·매칭·저장·정산 순서를 조율한다 | ARCH-04 운영 P07. Spring·DB 실행은 별도 통합 테스트 |
-| HTTP API | 요청·응답을 변환하고 업무 진입점을 호출한다. 저장 구현·정산 협력자를 직접 호출하지 않는다 | ARCH-03 운영 P06. HTTP 계약은 별도 API 테스트 |
+| HTTP와 공개 시세 WebSocket | 진입점에서 유스케이스를 호출하고 요청과 응답을 변환한다. 저장 구현이나 정산 협력자를 직접 호출하지 않는다 | ARCH-03 운영 P06. 공개 시세는 두 진입점이 같은 조회 유스케이스를 호출하는지 추가로 검사 |
 | 인프라 | 포트를 DB 기술에 연결한다. 의도한 조건부 SQL·잠금·트랜잭션 계약을 보존한다 | 타입 계약은 ARCH-06 운영 검사. 실제 저장은 #21~22 |
 | 불변 상태 | `Balance`·`OrderReservation` 등의 전이는 도메인이 검사하고 새 객체를 반환한다. 원본 유지와 전이 불변식을 확인한다 | 도메인 테스트와 #22. 복사 자체를 일괄 금지하지 않는다 |
 | 가변 주문장·실행기 | 매칭 상태 판단과 큐·스레드·콜백 실행 책임을 구분한다. 모든 객체에 불변을 강제하지 않는다 | 상태 소유·접근·실패 후 진행은 #23 |
 
 도메인에 `Store` 인터페이스를 선언하는 것과 도메인 판단 중 DB를 호출하는 것은 다르다. 필요한 외부 상태는 애플리케이션이 준비한다. 실행기의 콜백이 예약·저장 작업을 호출해도 순수 매칭 엔진의 외부 호출을 허용한다는 뜻은 아니다.
 
-[PostgresBalanceStore](../app-api/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt)의 조건부 `UPDATE … RETURNING`은 갱신 조건 확인과 변경 직후 잔고 반환을 한 SQL로 처리하려는 설계다. 이를 읽기→수정→별도 조회로 교체하지 않는다. 생성 시 값 검증과 상태 전이 검증, DB에서의 동시 갱신 보장은 각각 구분한다.
+[PostgresBalanceStore](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/infrastructure/persistence/PostgresBalanceStore.kt)의 조건부 `UPDATE … RETURNING`은 갱신 조건 확인과 변경 직후 잔고 반환을 한 SQL로 처리하려는 설계다. 이를 읽기→수정→별도 조회로 교체하지 않는다. 생성 시 값 검증과 상태 전이 검증, DB에서의 동시 갱신 보장은 각각 구분한다.
 
 ## 이름을 맞추는 기준
 
@@ -35,7 +35,7 @@
 | 내부 예약·정산 작업 | 책임+`Service`: `OrderFundingService`, `TradeSettlementService` | 유즈케이스가 호출하는 협력 작업. 자동 Bean 등록과는 무관 |
 | 실행 연결 | 대상+`Coordinator`: `MatchingCoordinator` | 실행 순서를 연결하는 책임. 기존 실행기의 `Processor`와 구분 |
 | 계산 | 대상+`Calculator`: `TradingFeeCalculator` | 계산 결과 산출 |
-| 기준에 따른 선택 | 대상+`Resolver`: `FeeTierResolver` | 등급·정책 선택. 계산기와 억지로 같은 이름을 쓰지 않음 |
+| 기준에 따른 선택 | 대상+`Resolver` | 상태나 설정에 따라 적용할 정책을 선택 |
 | 저장 포트 | 대상+`Store`: `OrderReservationStore` | 우리 코드가 요구하는 저장 계약 |
 | 저장 포트 구현 | 기술+대상+`Store`: `PostgresBalanceStore`, `JpaMatchingEventStore` | SQL·JPA 구현과 변환 |
 | Spring Data 인터페이스 | 대상+`Repository`: `MatchingEventRepository` | 저장 구현 안에서 사용하는 프레임워크 도구. JDBC에 추가할 의무 없음 |
@@ -62,32 +62,44 @@ ARCH-05는 이름·어노테이션·상속·포트 구현 관계로 확인 가�
 - 기존 HTTP `@RestController`·`@RestControllerAdvice`는 유지한다. 검사기는 표준 `@Controller`·`@ControllerAdvice`, `@Configuration`, `@SpringBootApplication`도 명시한 프레임워크 예외로 구분한다. 합성 자동 등록이 이 예외를 무제한 확장하는 것은 아니다.
 - 트랜잭션 메타데이터와 실제 Spring 프록시·주입 성공은 구분한다. 구조 검사는 선언을 확인하며 컨텍스트를 띄워 조립을 실행하지 않는다.
 
-[BeanAssemblyRules](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/BeanAssemblyRules.kt)는 현재 운영에 적용돼 있다. 실제 조립 예는 [OrderApplicationConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/OrderApplicationConfig.kt), [LedgerPersistenceConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt)에서 읽는다.
+[BeanAssemblyRules](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/BeanAssemblyRules.kt)는 현재 운영에 적용돼 있다. 실제 조립 예는 [BoundedTradingGatewayConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/BoundedTradingGatewayConfig.kt), [OrderQueryConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/OrderQueryConfig.kt)에서 읽는다.
 
 ## 목표 폴더와 확장 방법
 
-`app-api`에는 API·application·infrastructure와 조립 코드가 있고, 도메인 모듈은 Kotlin 코어를 둔다. 허용 루트·폴더의 기준은 [ProjectLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt) 한 곳이다. 아래는 최종 목표 위치다. 운영 P08은 `target`으로 전체 main 원본과 17개 이름 규칙을 검사한다. #21에서 order/persistence·ledger/persistence·matching/persistence·matching/publish 네 이행 폴더를 종료했으므로 그곳에 파일과 package를 함께 되돌려도 위반이다.
+[ProjectLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ProjectLayoutPolicy.kt)는 도메인과 애플리케이션의 전체 소스 위치를 검사한다. [ApplicationLayoutPolicy](../architecture-tests/src/test/kotlin/com/exchange/architecture/policy/ApplicationLayoutPolicy.kt)는 앱별로 허용한 폴더를 정의한다. 상위 폴더의 허용은 하위 폴더로 전파되지 않는다. Kotlin `package` 선언과 실제 경로가 일치해야 한다.
 
-모든 루트는 현재 `src/main/kotlin`이다. 표의 경로는 그 루트 아래이며 정확한 폴더를 허용한다. 상위 폴더를 허용했다는 이유로 임의 하위 폴더가 허용되지는 않는다. `package` 선언과 실제 폴더도 일치해야 한다.
+아래 표는 `src/main/kotlin`에서 시작하는 대표 경로다. 모든 애플리케이션의 책임과 실제 소스는 [모듈별 안내](application-modules.md#모듈별-책임)에 연결했다.
 
-| 모듈 | 허용 폴더 | 책임 |
+| 모듈 | 대표 폴더 | 책임 |
 | --- | --- | --- |
 | app-api | `com/exchange/core` | 앱 시작점 |
 | app-api | `com/exchange/core/api/config` | 명시적 Bean 조립 |
-| app-api | `com/exchange/core/api/common` | 공통 HTTP 오류 |
-| app-api | `com/exchange/core/api/order/api` | 주문 HTTP·DTO |
-| app-api | `com/exchange/core/api/order/application` | 주문 진입점·내부 작업 |
-| app-api | `com/exchange/core/api/order/infrastructure/persistence` | 주문 예약 저장 |
-| app-api | `com/exchange/core/api/ledger/infrastructure/persistence` | 잔고·원장 저장 |
-| app-api | `com/exchange/core/api/matching/application` | 매칭 실행 연결 |
-| app-api | `com/exchange/core/api/matching/application/port` | 매칭 저장·발행 계약 |
-| app-api | `com/exchange/core/api/matching/infrastructure/persistence` | 매칭 영속화 |
-| app-api | `com/exchange/core/api/matching/infrastructure/publish` | 미저장 발행 구현 |
+| app-api | `com/exchange/core/api/trading/api` | 주문 HTTP 요청과 응답 |
+| app-api | `com/exchange/core/api/marketdata/api/websocket` | 공개 시세 WebSocket |
+| app-order | `com/exchange/core/api/order/application/port` | 예약 저장, 주문 접수 계약 |
+| app-ledger | `com/exchange/core/api/ledger/application/port` | 잔고, 분개, 초기 자금과 대사 계약 |
+| app-matching | `com/exchange/core/api/matching/application/port` | 매칭 저장과 발행 계약 |
+| app-market | `com/exchange/core/api/market/application/model` | 마켓 설정과 등록 데이터 |
+| app-market-data | `com/exchange/core/api/marketdata/application` | 공개 시세 조회 |
+| app-trading-query | `com/exchange/core/api/trading/application/port` | 거래 조회와 반영 계약 |
+| domain-trading | `com/exchange/core/trading/runtime` | 거래 실행과 역할 조립 |
 | domain-common | `com/exchange/core/common` | 공통 값 |
 | domain-fee | `com/exchange/core/fee` | 수수료 코어 |
-| domain-order | `com/exchange/core/order` | 주문·예약·정산 코어와 저장 포트 |
-| domain-ledger | `com/exchange/core/ledger` | 잔고·원장 코어와 저장 포트 |
-| domain-matching | `com/exchange/core/matching` | 매칭 코어와 명시한 실행기 경계 |
+| domain-order | `com/exchange/core/order` | 주문과 예약에 공통으로 쓰는 enum |
+| domain-order | `com/exchange/core/order/market` | 마켓 거래 단위와 대금 환산 |
+| domain-order | `com/exchange/core/order/reservation` | 주문별 자금 예약과 반환 |
+| domain-order | `com/exchange/core/order/settlement` | 체결 정산 계산과 결과 |
+| domain-ledger | `com/exchange/core/ledger/account` | 계정명 생성과 해석 |
+| domain-ledger | `com/exchange/core/ledger/balance` | 자산별 잔고 예약, 소비, 반환과 지급 |
+| domain-ledger | `com/exchange/core/ledger/transaction` | 분개와 자산별 차변·대변 균형 검증 |
+| domain-ledger | `com/exchange/core/ledger/opening` | 최초 자금 지급과 원본 검증 |
+| domain-ledger | `com/exchange/core/ledger/reconciliation` | 잔고 복원과 원장, 잔고, 예약 간 대사 |
+| domain-matching | `com/exchange/core/matching/command` | 주문·취소 명령과 주문 방식별 규칙 |
+| domain-matching | `com/exchange/core/matching/event` | 매칭 결과 이벤트 |
+| domain-matching | `com/exchange/core/matching/book` | 단일 주문과 가격별 주문장 상태 |
+| domain-matching | `com/exchange/core/matching/result` | 결과 검증과 이력 |
+| domain-matching | `com/exchange/core/matching/engine` | 매칭 후보, 적용, 복원 |
+| domain-matching | `com/exchange/core/matching/processor` | 마켓별 명령 직렬 실행 |
 
 새 폴더·생성 소스 루트가 필요하면 정책에 정확한 경로·역할·이유를 추가하고 정상/금지 폴더 사례를 대조한다. 소스 코드만 옮기거나 넓은 wildcard 예외를 추가해 우회하지 않는다. 파일 검사는 클래스 없는 파일도 확인하며, 개별 역할의 위치 검사는 별도로 적용한다.
 
@@ -95,16 +107,11 @@ ARCH-05는 이름·어노테이션·상속·포트 구현 관계로 확인 가�
 
 ## 직접 모듈 의존 방향
 
-현재 [ARCH-02 정책](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/ModuleDependencyDirection.kt)은 코드 직접 참조와 Gradle 직접 프로젝트 선언을 모두 확인한다. 같은 모듈 내부를 제외한 허용 목적지는 다음과 같다.
+현재 [ARCH-02 정책](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/ModuleDependencyDirection.kt)은 코드 직접 참조와 Gradle 직접 프로젝트 선언을 모두 확인한다. 모듈별 목록은 [Gradle 직접 의존성](application-modules.md#gradle-직접-의존성)에서 확인한다.
 
-| 출발 모듈 | 허용 목적지 |
-| --- | --- |
-| domain-common | 없음 |
-| domain-fee | domain-common |
-| domain-order | domain-common, domain-fee |
-| domain-ledger | domain-common |
-| domain-matching | domain-common, domain-order |
-| app-api | 위 도메인 모듈 전체 |
+- `domain-*`은 다른 도메인의 필요한 규칙과 값만 참조한다. `app-*`을 참조할 수 없다.
+- 다른 업무 모듈을 사용할 때는 `application`의 인터페이스 또는 `application.port`와 `application.model`의 타입을 사용한다. `app-api`에서 구체 구현을 연결한다.
+- 앱 패키지 사이의 순환과 계약 밖 참조는 [ApplicationPackageDirection](../architecture-tests/src/test/kotlin/com/exchange/architecture/rules/ApplicationPackageDirection.kt)으로 확인한다.
 
 테스트·벤치마크와 명시한 외부 테스트 도구의 운영 역의존은 ARCH-08이 별도로 검사한다. 전이 의존·동적 로딩 전체나 라이브러리의 업무 의미를 검사한다고 해석하지 않는다.
 

@@ -1,11 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.TradingValueFields
+import com.exchange.core.api.trading.infrastructure.aeron.service.DevelopmentFundingAdapter
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.aeron.settings.developmentClusterSettings
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.trading.ExecutionReceipt
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingRecoveryState
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.execution.ExecutionReceipt
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import io.aeron.Image
 import io.aeron.cluster.service.ClientSession
 import io.aeron.cluster.service.Cluster
@@ -165,7 +171,7 @@ fun main(args: Array<String>) {
             Runtime.getRuntime().addShutdownHook(shutdown)
             try {
                 boundedHttpEvent(
-                    fundingReadyFields(config, node) + boundedHttpManifestFields(manifestBytes, manifest) +
+                    FundingNodeFields.ready(config, node) + boundedHttpManifestFields(manifestBytes, manifest) +
                         mapOf(
                             "sync" to node.storageLevels,
                             "driver" to config.driverDirectory,
@@ -343,8 +349,8 @@ internal fun boundedHttpManifestFields(
         "javaVersion" to System.getProperty("java.version"),
         "javaVendor" to System.getProperty("java.vendor"),
         "markets" to
-            fundingMarketFields(
-                DevelopmentMarketRegistry(manifest.markets.map { DevelopmentMarketContext(it.market, it.feePolicySnapshot) }),
+            TradingValueFields.markets(
+                DevelopmentFundingSettings.marketsFrom(manifest),
             ),
     )
 

@@ -7,16 +7,19 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.order.reservation.ReservedLimitSell
 import com.exchange.core.trading.TradingStateFailureTestSupport.actualValues
+import com.exchange.core.trading.TradingStateFailureTestSupport.engineMarket
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterListAdd
-import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterNestedSetAdd
+import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterOrderIdAdd
 import com.exchange.core.trading.TradingStateFailureTestSupport.failAfterPut
 import com.exchange.core.trading.TradingStateFailureTestSupport.map
 import com.exchange.core.trading.TradingStateFailureTestSupport.read
@@ -32,6 +35,11 @@ import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.request.execution.TradingExecutionPhase
+import com.exchange.core.trading.runtime.TradingExecutionObserver
+import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -95,7 +103,10 @@ class TradingStateFailureTest {
         state.executePending(firstFill.record.sequence, time)
         val pending = admit(state, order("next-fill", buyer, Side.BUY, 100, 1))
         assertEquals(Quantity(1), state.book(market.marketId).single().remainingQuantity)
-        changeReservation(state, "maker") { it.copy(remainingQuantity = Quantity(2)) }
+        changeReservation(state, "maker") {
+            val reservedOrder = assertIs<ReservedLimitSell>(it.order)
+            it.copy(order = reservedOrder.copy(remainingQuantity = Quantity(2)))
+        }
 
         assertPreWriteFailure(state, pending.record.sequence)
     }
@@ -104,9 +115,9 @@ class TradingStateFailureTest {
     fun `maker 현재 예약의 최초 수량 소유자 지정가 마켓 자산 정책 손상을 쓰기 전에 거절한다`() {
         val corruptions: List<Pair<String, (OrderReservation) -> OrderReservation>> =
             listOf(
-                "최초 수량" to { it.copy(initialQuantity = Quantity(2)) },
+                "최초 수량" to { it.copy(order = assertIs<ReservedLimitSell>(it.order).copy(initialQuantity = Quantity(2))) },
                 "소유자" to { it.copy(userId = UserId("wrong-owner")) },
-                "지정가" to { it.copy(limitPrice = Price(89)) },
+                "지정가" to { it.copy(order = assertIs<ReservedLimitSell>(it.order).copy(limitPrice = Price(89))) },
                 "마켓" to { it.copy(marketId = otherMarket.marketId) },
                 "자산" to { it.copy(assetId = usdt) },
                 "정책" to { it.copy(feePolicySnapshot = zeroPolicy.copy(scheduleVersion = 2)) },
@@ -142,7 +153,8 @@ class TradingStateFailureTest {
     fun `taker 최초 처리 전 현재 예약은 최초 승인 예약과 같아야 한다`() {
         val f = twoMakers()
         changeReservation(f.state, f.taker.record.candidate.order.orderId.value) {
-            it.copy(remainingQuantity = Quantity(2), remainingAmount = Amount(200))
+            val reservedOrder = assertIs<ReservedLimitBuy>(it.order)
+            it.copy(order = reservedOrder.copy(remainingQuantity = Quantity(2)), remainingAmount = Amount(200))
         }
 
         assertPreWriteFailure(f.state, f.taker.record.sequence)
@@ -163,11 +175,16 @@ class TradingStateFailureTest {
         val corruptions: List<Pair<String, (TradingState) -> Unit>> =
             listOf(
                 "예약 소유자" to { state -> changeReservation(state, "unmatched") { it.copy(userId = UserId("wrong-owner")) } },
-                "예약 지정가" to { state -> changeReservation(state, "unmatched") { it.copy(limitPrice = Price(99)) } },
+                "예약 지정가" to { state ->
+                    changeReservation(state, "unmatched") {
+                        val reservedOrder = assertIs<ReservedLimitBuy>(it.order)
+                        it.copy(order = reservedOrder.copy(limitPrice = Price(99)))
+                    }
+                },
                 "예약 누락" to
                     { state -> reservationMap(state).entries.removeIf { (it.value as OrderReservation).orderId == OrderId("unmatched") } },
                 "hold 부족" to { state ->
-                    val balances = map(read(state, "admission"), "balances")
+                    val balances = map(admissionLedger(admissionBook(state)), "balances")
                     val entry = balances.entries.single { (it.value as Balance).userId == buyer }
                     balances[entry.key] = (entry.value as Balance).copy(hold = Amount(99))
                 },
@@ -204,7 +221,7 @@ class TradingStateFailureTest {
     @Test
     fun `신규 실행의 엔진 순번 overflow는 실제 값을 보존하고 차단한다`() {
         val f = twoMakers()
-        map(read(f.state, "engine"), "lastEngineSequences")[market.marketId] = Long.MAX_VALUE
+        write(engineMarket(read(f.state, "engine"), market.marketId), "lastEngineSequence", Long.MAX_VALUE)
         map(read(f.state, "resultState"), "lastSequences")[market.marketId] = Long.MAX_VALUE
         val before = actualValues(f.state)
 
@@ -261,7 +278,7 @@ class TradingStateFailureTest {
     @Test
     fun `새 SETTLEMENT의 실제 체결 사건 ID가 사용 이력과 충돌하면 쓰기 전에 차단한다`() {
         val f = twoMakers()
-        TradingStateFailureTestSupport.set(read(f.state, "admission"), "sourceEventIds").add("MATCHING:BTC-USDT:3")
+        TradingStateFailureTestSupport.set(admissionLedger(admissionBook(f.state)), "sourceEventIds").add("MATCHING:BTC-USDT:3")
 
         assertPreWriteFailure(f.state, f.taker.record.sequence)
     }
@@ -335,15 +352,15 @@ class TradingStateFailureTest {
         val f = twoMakers()
         val state = f.state
         val rejectedInput = order("rejected", buyer, Side.BUY, 100, 1).copy(orderType = OrderType.MARKET)
-        assertIs<OrderAdmissionState.Result.Rejected>(state.admit("rejected-request", rejectedInput, market, zeroPolicy, "unused", time))
-        val admission = read(state, "admission")
+        assertIs<AdmissionDecision.Rejected>(state.admit("rejected-request", rejectedInput, market, zeroPolicy, "unused", time))
+        val admission = admissionLedger(admissionBook(state))
         val engine = read(state, "engine")
         val balancesBefore = map(admission, "balances").toMap()
         val ledgerCountBefore = (read(admission, "ledgerTransactions") as List<*>).size
         val before = actualValues(state)
         val probe =
             when (target) {
-                WriteTarget.FIRST_SEEN_ID -> failAfterNestedSetAdd(engine, "seenOrderIds", market.marketId, failure)
+                WriteTarget.FIRST_SEEN_ID -> failAfterOrderIdAdd(engineMarket(engine, market.marketId), failure)
                 WriteTarget.MIDDLE_BALANCE -> failAfterPut(admission, "balances", failure)
                 WriteTarget.LEDGER_APPEND -> failAfterListAdd(admission, "ledgerTransactions", failure)
                 WriteTarget.LAST_COMPLETION -> failAfterPut(state, "completions", failure)
@@ -355,15 +372,15 @@ class TradingStateFailureTest {
         when (target) {
             WriteTarget.FIRST_SEEN_ID -> {
                 assertEquals(f.taker.record.candidate.order.orderId, probe.writtenKey)
-                assertTrue((map(engine, "seenOrderIds").getValue(market.marketId) as Set<*>).contains(probe.writtenKey))
-                assertEquals(2L, map(engine, "lastEngineSequences")[market.marketId])
+                assertTrue((read(engineMarket(engine, market.marketId), "seenOrderIds") as Set<*>).contains(probe.writtenKey))
+                assertEquals(2L, read(engineMarket(engine, market.marketId), "lastEngineSequence"))
             }
 
             WriteTarget.MIDDLE_BALANCE -> {
                 val key = assertNotNull(probe.writtenKey)
                 assertTrue(map(admission, "balances").containsKey(key))
                 assertNotEquals(balancesBefore[key], map(admission, "balances")[key])
-                assertEquals(5L, map(engine, "lastEngineSequences")[market.marketId])
+                assertEquals(5L, read(engineMarket(engine, market.marketId), "lastEngineSequence"))
             }
 
             WriteTarget.LAST_COMPLETION -> {
@@ -382,7 +399,7 @@ class TradingStateFailureTest {
                 assertEquals(settlementIdAtThree, transaction.ledgerTransactionId)
                 assertTrue(transaction.ledgerTransactionId in TradingStateFailureTestSupport.set(admission, "transactionIds"))
                 assertTrue(transaction.sourceEventId in TradingStateFailureTestSupport.set(admission, "sourceEventIds"))
-                assertEquals(5L, map(engine, "lastEngineSequences")[market.marketId])
+                assertEquals(5L, read(engineMarket(engine, market.marketId), "lastEngineSequence"))
             }
         }
         assertNotEquals(before, actualValues(state), "실제 적용 실패를 계산 실패처럼 원상복구했다고 검증하면 안 됩니다")
@@ -468,7 +485,7 @@ class TradingStateFailureTest {
         assertTrue(state.isBlocked, label)
     }
 
-    private fun reservationMap(state: TradingState) = map(read(state, "admission"), "currentReservations")
+    private fun reservationMap(state: TradingState) = map(admissionOrders(admissionBook(state)), "currentReservations")
 
     private fun changeReservation(
         state: TradingState,
@@ -492,7 +509,7 @@ class TradingStateFailureTest {
         if (secondSellerQuote != null) fund(state, secondSeller, usdt, secondSellerQuote)
         val firstInput = order("S1-order", firstSeller, Side.SELL, 90, 1)
         val first =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 state.admit("request-S1-order", firstInput, market, zeroPolicy, firstReserveId, time),
             )
         state.executePending(first.record.sequence, time)
@@ -504,8 +521,8 @@ class TradingStateFailureTest {
 
     private data class Fixture(
         val state: TradingState,
-        val firstMaker: OrderAdmissionState.Result.Accepted,
-        val taker: OrderAdmissionState.Result.Accepted,
+        val firstMaker: AdmissionDecision.Accepted,
+        val taker: AdmissionDecision.Accepted,
     )
 
     private enum class WriteTarget {

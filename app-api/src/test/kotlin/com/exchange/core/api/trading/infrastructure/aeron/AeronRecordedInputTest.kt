@@ -1,11 +1,22 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandCodec
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionCodec
-import com.exchange.core.api.trading.infrastructure.codec.ExecuteAdmissionPayload
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingRecording
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.ExecuteAdmissionPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
@@ -15,11 +26,12 @@ import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.trading.OrderAdmissionState
-import com.exchange.core.trading.TradingState
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.runtime.TradingSnapshot
 import io.aeron.ChannelUri
 import org.junit.jupiter.api.io.TempDir
 import java.net.DatagramSocket
@@ -197,9 +209,9 @@ class AeronRecordedInputTest {
         val config =
             basic.copy(
                 markets =
-                    DevelopmentMarketRegistry(
+                    MarketRegistry(
                         listOf(
-                            DevelopmentMarketContext(
+                            ConfiguredMarket(
                                 market,
                                 basic.feePolicySnapshot.copy(feeRates = MakerTakerFeeRates(FeeRate(1_000), FeeRate(2_000))),
                             ),
@@ -408,7 +420,7 @@ class AeronRecordedInputTest {
                 }
         ).sortedBy { it.position }
 
-    private fun assertRepresentativeState(snapshot: TradingState.Snapshot) {
+    private fun assertRepresentativeState(snapshot: TradingSnapshot) {
         assertEquals(Amount(700_000_000), snapshot.balances.single().available)
         assertEquals(Amount(300_000_000), snapshot.balances.single().hold)
         assertEquals(1L, snapshot.lastAdmissionSequence)
@@ -424,8 +436,8 @@ class AeronRecordedInputTest {
         assertEquals("RESERVE", pending.candidate.reserveTransaction.transactionType.name)
         assertEquals(Amount(300_000_000), pending.candidate.reservation.remainingAmount)
         assertEquals(listOf("R1", "R2"), snapshot.requests.map { it.requestId })
-        assertIs<OrderAdmissionState.Result.Accepted>(snapshot.requests[0].result)
-        assertIs<OrderAdmissionState.Result.Rejected>(snapshot.requests[1].result)
+        assertIs<AdmissionDecision.Accepted>(snapshot.requests[0].result)
+        assertIs<AdmissionDecision.Rejected>(snapshot.requests[1].result)
     }
 
     private fun completed(read: RecordedArchiveRead): RecordedArchiveRead.Complete = assertIs(read, read.toString())
@@ -456,7 +468,7 @@ class AeronRecordedInputTest {
         return value
     }
 
-    private fun snapshotValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun snapshotValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
             snapshot.balances,
             snapshot.lastAdmissionSequence,
@@ -478,7 +490,7 @@ class AeronRecordedInputTest {
             },
         )
 
-    private fun recordValues(record: OrderAdmissionState.Record): List<Any?> =
+    private fun recordValues(record: AdmissionRecord): List<Any?> =
         record.candidate.let {
             listOf(
                 record.sequence,
@@ -492,10 +504,10 @@ class AeronRecordedInputTest {
             )
         }
 
-    private fun resultValues(result: OrderAdmissionState.Result): List<Any?> =
+    private fun resultValues(result: AdmissionDecision): List<Any?> =
         when (result) {
-            is OrderAdmissionState.Result.Accepted -> listOf("승인", recordValues(result.record))
-            is OrderAdmissionState.Result.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
+            is AdmissionDecision.Accepted -> listOf("승인", recordValues(result.record))
+            is AdmissionDecision.Rejected -> listOf("거절", result.reason, result.insufficientBalance)
         }
 
     private fun transactionValues(transaction: LedgerTransaction): List<Any?> =
@@ -513,7 +525,11 @@ class AeronRecordedInputTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(Files.createTempDirectory(temporaryDirectory, "recorded99-").resolve("run"), base)
+                return DevelopmentFundingSettings(
+                    Files.createTempDirectory(temporaryDirectory, "recorded99-").resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                )
             } catch (_: java.net.BindException) {
                 // 테스트마다 별도 포트 묶음과 새 실행 폴더를 사용한다.
             } finally {

@@ -1,5 +1,6 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.RemoteRecoveryPromotion
 import io.aeron.archive.Archive
 import io.aeron.archive.client.AeronArchive
 import io.aeron.driver.MediaDriver

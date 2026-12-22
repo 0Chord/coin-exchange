@@ -1,6 +1,11 @@
 package com.exchange.core.api.order.application
 
 import com.exchange.core.api.config.LedgerPersistenceConfig
+import com.exchange.core.api.ledger.application.port.BalanceNotFoundException
+import com.exchange.core.api.ledger.application.port.BalanceStore
+import com.exchange.core.api.ledger.application.port.LedgerTransactionStore
+import com.exchange.core.api.order.application.port.OrderReservationNotFoundException
+import com.exchange.core.api.order.application.port.OrderReservationStore
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.MarketId
@@ -13,20 +18,16 @@ import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
-import com.exchange.core.ledger.BalanceNotFoundException
-import com.exchange.core.ledger.BalanceStore
-import com.exchange.core.ledger.InsufficientHoldException
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.ledger.LedgerTransactionStore
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationNotFoundException
+import com.exchange.core.ledger.balance.InsufficientHoldException
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransaction
+import com.exchange.core.ledger.transaction.LedgerTransactionType
 import com.exchange.core.order.OrderReservationStatus
-import com.exchange.core.order.OrderReservationStore
-import com.exchange.core.order.ReservationRequirement
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.ReservationRequirement
+import com.exchange.core.order.reservation.ReservedQuantityOrder
 import com.exchange.core.support.LegacyPersistenceTestApplication
 import com.exchange.core.support.PostgresTestConfiguration
 import org.junit.jupiter.api.BeforeEach
@@ -437,8 +438,13 @@ class OrderReservationReleaseServiceTest {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `전량 체결된 예약은 반환할 수 없고 반환 기록과 동시 존재하면 모순이다`(ledgerExists: Boolean) {
+        val active = reservation()
         reservationStore.update(
-            reservation().copy(remainingAmount = Amount.ZERO, remainingQuantity = Quantity.ZERO, status = OrderReservationStatus.SETTLED),
+            active.copy(
+                order = (active.order as ReservedQuantityOrder).withRemainingQuantity(Quantity.ZERO),
+                remainingAmount = Amount.ZERO,
+                status = OrderReservationStatus.SETTLED,
+            ),
         )
         if (ledgerExists) ledgerStore.append(existingLedger(DEFAULT_SOURCE_ID, 500))
         val before = databaseState()

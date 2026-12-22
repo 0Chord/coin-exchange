@@ -1,5 +1,9 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.OrderId
@@ -10,10 +14,11 @@ import com.exchange.core.fee.FeeProductType
 import com.exchange.core.fee.FeeRate
 import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
-import com.exchange.core.ledger.Balance
+import com.exchange.core.ledger.balance.Balance
 import com.exchange.core.order.Side
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.runtime.OrderAdmissionState
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -46,7 +51,7 @@ class AdmissionProtocolFlowTest {
             )
         val decoded = commands.decode(commands.encode(command))
         assertEquals(command, decoded)
-        val accepted = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, decoded))
+        val accepted = assertIs<AdmissionDecision.Accepted>(admit(state, decoded))
         assertEquals(command.feePolicySnapshot, accepted.record.candidate.feePolicySnapshot)
         assertEquals(Amount(200_000_000), accepted.record.candidate.reservation.reservedAmount)
         assertEquals(Amount.ZERO, accepted.record.candidate.reservation.initialFeeReserveAmount)
@@ -257,6 +262,7 @@ class AdmissionProtocolFlowTest {
                 AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER to 7,
                 AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT to 8,
                 AdmissionResultPayload.Reason.EXECUTION_CONTEXT_MISMATCH to 9,
+                AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE to 10,
             )
         assertEquals(AdmissionResultPayload.Reason.entries.toSet(), expectedCodes.keys)
         expectedCodes.forEach { (reason, code) ->

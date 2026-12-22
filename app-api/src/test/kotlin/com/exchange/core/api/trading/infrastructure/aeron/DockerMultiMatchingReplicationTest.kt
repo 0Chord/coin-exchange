@@ -1,10 +1,17 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.trading.ClusterLineage
-import com.exchange.core.trading.TradingClusterManifest
-import com.exchange.core.trading.TradingMarketContext
-import com.exchange.core.trading.TradingResourceLimits
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentSplitTradingNode
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.orders.FundsOrderDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.aeron.transport.SplitOrderDeliveryClient
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import io.aeron.cluster.service.ClusteredServiceContainer
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
@@ -223,7 +230,8 @@ internal class MultiMatchingRun(
     private var latestStates = emptyMap<String, JsonNode>()
     private var sourceHashes = emptyMap<String, String>()
     private var temporaryDataPeak = 0L
-    private val stoppedServices = linkedSetOf<String>()
+    private val stoppedAtNanos = linkedMapOf<String, Long>()
+    private val stoppedServices: Set<String> get() = stoppedAtNanos.keys
     private val stoppedService: String? get() = stoppedServices.singleOrNull()
     private val recoveredServices = linkedSetOf<String>()
     private var activeQuorumClient: Pair<JsonNode, Long>? = null
@@ -296,6 +304,7 @@ internal class MultiMatchingRun(
             writeReport()
         }
         assertTrue(issues.isEmpty() && resourcesRemoved, "실제9노드 검증 실패: $issues · 보고서 $reports")
+        commands.archiveOutputs()
     }
 
     fun quorumLive(): Set<String> = SERVICES.toSet() - stoppedServices
@@ -390,7 +399,7 @@ internal class MultiMatchingRun(
             val actual = mapper.readTree(command(listOf("docker", "inspect", id), 10_000).stdout).path(0)
             check(!actual.path("State").path("Running").asBoolean())
             check(actual.path("State").path("ExitCode").asInt() == 137 && !actual.path("State").path("OOMKilled").asBoolean())
-            stoppedServices.add(service)
+            stoppedAtNanos[service] = System.nanoTime()
             rows[service] = mapOf("before" to before, "terminated" to actual)
         }
         verifyLiveNodes()
@@ -820,7 +829,7 @@ internal class MultiMatchingRun(
                             },
                         )
                     val dbEnvironment = database.register(document)
-                    val registry = readDevelopmentMarkets(dbEnvironment)
+                    val registry = MarketSettingsLoader.load(dbEnvironment)
                     check(registry.all().map { it.market.marketId.value } == listOf("BTC-USDT", "SUI-USDT"))
                     check(registry.contentSha256 == sha(document.toByteArray()))
                     check(
@@ -831,7 +840,7 @@ internal class MultiMatchingRun(
                     )
                     val invalid =
                         runCatching {
-                            readDevelopmentMarkets(
+                            MarketSettingsLoader.load(
                                 dbEnvironment + ("FUNDING_MARKET_CONFIG_SHA256" to "0".repeat(64)),
                             )
                         }.exceptionOrNull()
@@ -1465,7 +1474,7 @@ internal class MultiMatchingRun(
         val inspected = mapper.readTree(command(listOf("docker", "inspect", containers.getValue(target)), 10_000).stdout).path(0)
         val state = inspected.path("State")
         check(!state.path("Running").asBoolean() && state.path("ExitCode").asInt() == 137 && !state.path("OOMKilled").asBoolean())
-        stoppedServices.add(target)
+        stoppedAtNanos[target] = System.nanoTime()
         mark("killConfirmed")
         lifecycle["stopped"] =
             mapOf(
@@ -1498,6 +1507,21 @@ internal class MultiMatchingRun(
 
     fun rejoinLeader() = rejoinService(checkNotNull(stoppedService))
 
+    /** SIGKILL은 마지막 heartbeat를 지우지 않는다. 종료 확인 이후 경과한 시간만큼 대기를 줄인다. */
+    private fun awaitMarkExpiry(
+        target: String,
+        deadlineNanos: Long,
+    ) {
+        val archiveTimeoutMs = TimeUnit.SECONDS.toMillis(10) // Aeron 1.53.3 Archive.Configuration.LIVENESS_TIMEOUT_MS
+        val timeoutMs = maxOf(archiveTimeoutMs, ClusteredServiceContainer.Configuration.LIVENESS_TIMEOUT_MS)
+        val now = System.nanoTime()
+        val elapsed = now - stoppedAtNanos.getValue(target)
+        val remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMs + 1) - elapsed
+        if (remaining <= 0) return
+        check(remaining < deadlineNanos - now) { "$target 재합류 기한 안에 이전 노드의 heartbeat가 만료되지 않습니다" }
+        TimeUnit.NANOSECONDS.sleep(remaining)
+    }
+
     /** 종료한 대상별로 원래 기록을 다시 열며 생존한 다른 노드는 재생성하지 않는다. */
     fun rejoinService(target: String) {
         check(target in stoppedServices)
@@ -1506,6 +1530,7 @@ internal class MultiMatchingRun(
         val until = minOf(workDeadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(90))
         val previous = runtimes.getValue(target)
         val volume = recordVolume(previous)
+        awaitMarkExpiry(target, until)
         val beforeFiles = recoveryFiles(target)
         lifecycle["recoveryBefore"] =
             mapOf(
@@ -1527,7 +1552,7 @@ internal class MultiMatchingRun(
         Files.delete(control.resolve("runtime-$target.json"))
         compose(listOf("up", "-d", "--no-deps", "--force-recreate", target), TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime()))
         while (!Files.isRegularFile(control.resolve("runtime-$target.json"))) {
-            check(System.nanoTime() < until) { "구 $failoverOwner 리더의 새 runtime 미관측" }
+            check(System.nanoTime() < until) { "$target 재기동 후 새 runtime 미관측" }
             Thread.sleep(100)
         }
         val runtime = read(control.resolve("runtime-$target.json")) as ObjectNode
@@ -1589,7 +1614,7 @@ internal class MultiMatchingRun(
         check(recordVolume(runtime) == volume)
         runtimes[target] = runtime
         containers[target] = id
-        stoppedServices.remove(target)
+        stoppedAtNanos.remove(target)
         if (quorumCase != null &&
             quorumNetworkControl != null
         ) {
@@ -1871,7 +1896,7 @@ internal class MultiMatchingRun(
                     Files.writeString(reports.resolve("$service.log"), log)
                 }
             }
-            attempt { compose(listOf("down", "--remove-orphans", "--timeout", "10"), 25_000, true) }
+            attempt { compose(listOf("down", "--volumes", "--remove-orphans", "--timeout", "10"), 25_000, true) }
         }
         var containersRemoved = false
         attempt {
@@ -2025,30 +2050,29 @@ internal class MultiMatchingRun(
         Files.write(reports.resolve("result.json"), mapper.writeValueAsBytes(finalReport))
     }
 
-    private fun currentSourceHashes() =
-        (
-            SOURCES +
-                if (quorumCase == null) {
-                    emptyList()
-                } else {
-                    listOf(
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumObservation.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumRuntimeObservation.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AeronSplitOrderDeliveryObservation.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumClient.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumNetworkControl.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumConvergence.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumScenario.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumLossTest.kt",
-                        "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumPartitionTest.kt",
-                        "src/test/docker/aeron-multi-matching/quorum.Dockerfile",
-                        "src/test/docker/aeron-multi-matching/quorum.compose.yml",
-                        "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/SplitOrderDeliveryClient.kt",
-                        "../.github/ci-test-groups.json",
-                        "../gradle.properties",
-                    )
-                }
-        ).associateWith { sha(Files.readAllBytes(project.resolve(it))) }
+    private fun currentSourceHashes(): Map<String, String> {
+        val scenarioFiles =
+            if (quorumCase == null) {
+                emptyList()
+            } else {
+                listOf(
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumObservation.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumRuntimeObservation.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/AeronSplitOrderDeliveryObservation.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumClient.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumNetworkControl.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumConvergence.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsQuorumScenario.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumLossTest.kt",
+                    "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundsQuorumPartitionTest.kt",
+                    "src/test/docker/aeron-multi-matching/quorum.Dockerfile",
+                    "src/test/docker/aeron-multi-matching/quorum.compose.yml",
+                    "../.github/ci-test-groups.json",
+                    "../gradle.properties",
+                )
+            }
+        return TradingVerificationSources(project).fingerprints(SOURCES + scenarioFiles)
+    }
 
     private fun elapsedMs() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
 
@@ -2071,10 +2095,6 @@ internal class MultiMatchingRun(
                 "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MarketConfigurationDatabase.kt",
                 "src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/VerificationCommands.kt",
                 "src/test/docker/aeron-multi-matching/compose.yml",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingMain.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundsOrderDeliveryAgent.kt",
-                "src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MatchingResultDeliveryAgent.kt",
             )
 
         private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

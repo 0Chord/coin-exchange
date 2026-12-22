@@ -1,13 +1,15 @@
 package com.exchange.core.api.trading.api
 
-import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
-import com.exchange.core.api.trading.application.BoundedTradingResult
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCase
+import com.exchange.core.api.order.application.model.BoundedTradingResult
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.core.env.Environment
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PathVariable
@@ -22,18 +24,24 @@ import java.util.concurrent.CompletableFuture
 @RequestMapping("/api/trading/v3")
 internal class BoundedTradingOrderController(
     private val useCase: BoundedTradingOrderUseCase,
+    environment: Environment,
 ) {
+    private val authentication = TradingUserAuthentication(environment)
+
     @PostMapping("/markets/{marketId}/orders", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun submit(
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
+        http: HttpServletRequest,
         @RequestBody @Valid request: BoundedTradingOrderRequest,
-    ): CompletableFuture<ResponseEntity<BoundedTradingOrderResponse>> =
-        useCase.submit(request.toSubmission(marketId)).thenApply { result ->
+    ): CompletableFuture<ResponseEntity<BoundedTradingOrderResponse>> {
+        authentication.requireOwner(http, request.userId)
+        return useCase.submit(request.toSubmission(marketId)).thenApply { result ->
             val response =
                 base(result, request.userId, request.channel, request.epoch)
                     .copy(sequence = request.sequence, marketId = marketId)
             ResponseEntity.status(httpStatus(result)).body(response)
         }
+    }
 
     @PostMapping(
         "/markets/{marketId}/orders/{orderId}/cancel",
@@ -43,8 +51,10 @@ internal class BoundedTradingOrderController(
     fun cancel(
         @PathVariable @NotBlank @Size(max = 256) marketId: String,
         @PathVariable @Pattern(regexp = "O2[A-Za-z0-9_-]{32}") orderId: String,
+        http: HttpServletRequest,
         @RequestBody @Valid request: BoundedTradingCancellationRequest,
     ): CompletableFuture<ResponseEntity<BoundedTradingCancellationResponse>> {
+        authentication.requireOwner(http, request.userId)
         val cancellation = request.toCancellation(marketId, orderId)
         return useCase.cancel(cancellation).thenApply { result ->
             val response =
@@ -74,20 +84,26 @@ internal class BoundedTradingOrderController(
     @PostMapping("/channels/{channel}/ack", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun acknowledge(
         @PathVariable @PositiveOrZero channel: Int,
+        http: HttpServletRequest,
         @RequestBody @Valid request: BoundedReceiptAcknowledgementRequest,
-    ): CompletableFuture<ResponseEntity<BoundedTradingOrderResponse>> =
-        useCase.acknowledge(request.userId, channel, request.epoch, request.through).thenApply { result ->
+    ): CompletableFuture<ResponseEntity<BoundedTradingOrderResponse>> {
+        authentication.requireOwner(http, request.userId)
+        return useCase.acknowledge(request.userId, channel, request.epoch, request.through).thenApply { result ->
             ResponseEntity.status(httpStatus(result)).body(base(result, request.userId, channel, request.epoch))
         }
+    }
 
     @PostMapping("/channels/{channel}/epoch", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun epoch(
         @PathVariable @PositiveOrZero channel: Int,
+        http: HttpServletRequest,
         @RequestBody @Valid request: BoundedEpochRequest,
-    ): CompletableFuture<ResponseEntity<BoundedTradingOrderResponse>> =
-        useCase.rotate(request.userId, channel, request.expectedEpoch).thenApply { result ->
+    ): CompletableFuture<ResponseEntity<BoundedTradingOrderResponse>> {
+        authentication.requireOwner(http, request.userId)
+        return useCase.rotate(request.userId, channel, request.expectedEpoch).thenApply { result ->
             ResponseEntity.status(httpStatus(result)).body(base(result, request.userId, channel, result.epoch))
         }
+    }
 
     private fun base(
         result: BoundedTradingResult,
@@ -105,6 +121,10 @@ internal class BoundedTradingOrderController(
             marketAdmissionSequence = result.marketAdmissionSequence,
             reason = result.reason,
             retiredThrough = result.retiredThrough,
+            configurationVersion = result.policyConfigurationVersion?.toString(),
+            policyVersion = result.policyVersion?.toString(),
+            marketRevision = result.marketRevision?.toString(),
+            memberRevision = result.memberRevision?.toString(),
             appliedLogPosition = result.appliedLogPosition,
             protection = result.protection,
         )

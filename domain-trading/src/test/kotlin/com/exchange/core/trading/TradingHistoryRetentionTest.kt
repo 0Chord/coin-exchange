@@ -6,9 +6,9 @@ import com.exchange.core.common.MarketId
 import com.exchange.core.common.OrderId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.LedgerTransaction
-import com.exchange.core.order.OrderReservation
+import com.exchange.core.ledger.transaction.LedgerTransaction
 import com.exchange.core.order.Side
+import com.exchange.core.order.reservation.OrderReservation
 import com.exchange.core.trading.TradingStateFixtures.admit
 import com.exchange.core.trading.TradingStateFixtures.balance
 import com.exchange.core.trading.TradingStateFixtures.btc
@@ -21,6 +21,18 @@ import com.exchange.core.trading.TradingStateFixtures.state
 import com.exchange.core.trading.TradingStateFixtures.time
 import com.exchange.core.trading.TradingStateFixtures.usdt
 import com.exchange.core.trading.TradingStateFixtures.zeroPolicy
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
+import com.exchange.core.trading.history.AdmissionRecord
+import com.exchange.core.trading.history.AdmissionRequestRecord
+import com.exchange.core.trading.history.BalancePreparationRecord
+import com.exchange.core.trading.history.TradingCompletion
+import com.exchange.core.trading.history.TradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryStore
+import com.exchange.core.trading.history.TradingHistoryStore.PreparedTradingHistoryBatch
+import com.exchange.core.trading.history.TradingHistoryValues
+import com.exchange.core.trading.history.TradingHistoryWatermarks
+import com.exchange.core.trading.runtime.TradingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -66,7 +78,7 @@ class TradingHistoryRetentionTest {
         val state = state(store)
         fund(state, seller, btc, 2)
         fund(state, buyer, usdt, 200)
-        assertIs<OrderAdmissionState.Result.Rejected>(
+        assertIs<AdmissionDecision.Rejected>(
             state.admit("unfunded", order("U", UserId("unfunded"), Side.BUY, 100, 1), market, zeroPolicy, "unused", time),
         )
         val expensive = admit(state, order("expensive", seller, Side.SELL, 95, 1))
@@ -177,20 +189,20 @@ class TradingHistoryRetentionTest {
             assertEquals(listOf(false, true), knownRequests)
             assertEquals(ordinal, store.lastOrdinal)
             if (funded) {
-                val original = assertIs<OrderAdmissionState.Result.Accepted>(first).record
-                val restored = assertIs<OrderAdmissionState.Result.Accepted>(replay).record
+                val original = assertIs<AdmissionDecision.Accepted>(first).record
+                val restored = assertIs<AdmissionDecision.Accepted>(replay).record
                 assertNotSame(original, restored)
                 assertEquals(original.sequence, restored.sequence)
                 assertEquals(original.candidate.order, restored.candidate.order)
                 assertEquals(zeroPolicy, restored.candidate.feePolicySnapshot)
                 assertEquals(original.candidate.reserveTransaction, restored.candidate.reserveTransaction)
             } else {
-                assertEquals(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE, assertIs<OrderAdmissionState.Result.Rejected>(first).reason)
+                assertEquals(OrderAdmissionResult.Reason.INSUFFICIENT_BALANCE, assertIs<AdmissionDecision.Rejected>(first).reason)
                 assertEquals(first, replay)
             }
             assertEquals(
                 OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT,
-                assertIs<OrderAdmissionState.Result.Rejected>(
+                assertIs<AdmissionDecision.Rejected>(
                     state.admitWithContextCheck("R", input.copy(quantity = Quantity(2)), market, zeroPolicy, "unused", time) { it },
                 ).reason,
             )
@@ -211,13 +223,13 @@ class TradingHistoryRetentionTest {
         assertNull(state.admitWithContextCheck("", invalidOrder, market, zeroPolicy, "reserve", time) { false })
         assertEquals(
             OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admitWithContextCheck("", invalidOrder, market, zeroPolicy, "reserve", time) { true },
             ).reason,
         )
         assertEquals(
             OrderAdmissionResult.Reason.INVALID_ORDER_IDENTIFIER,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admitWithContextCheck("R", invalidOrder, market, zeroPolicy, "reserve", time) { true },
             ).reason,
         )
@@ -225,19 +237,19 @@ class TradingHistoryRetentionTest {
         assertEquals(0L, state.snapshot().lastAdmissionSequence)
         assertTrue(state.snapshot().requests.isEmpty())
         val first =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 state.admitWithContextCheck("R", input, market, zeroPolicy, "reserve", time) { true },
             )
         assertEquals(1L, first.record.sequence)
         assertEquals(
             OrderAdmissionResult.Reason.INVALID_ORDER_IDENTIFIER,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admitWithContextCheck("R", invalidOrder, market, zeroPolicy, "unused", time) { it },
             ).reason,
         )
         assertEquals(
             OrderAdmissionResult.Reason.DUPLICATE_ORDER,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admitWithContextCheck("other-request", input, market, zeroPolicy, "unused", time) { !it },
             ).reason,
         )
@@ -247,7 +259,7 @@ class TradingHistoryRetentionTest {
         store.readFailure = true
         assertEquals(
             OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER,
-            assertIs<OrderAdmissionState.Result.Rejected>(state.admit("", invalidOrder, market, zeroPolicy, "unused", time)).reason,
+            assertIs<AdmissionDecision.Rejected>(state.admit("", invalidOrder, market, zeroPolicy, "unused", time)).reason,
         )
         assertEquals(6, store.requestReadCount, "the original domain entry still validates identifiers before history access")
         assertFalse(state.isBlocked)
@@ -276,7 +288,7 @@ class TradingHistoryRetentionTest {
         }
         assertEquals(before, state.snapshot())
         val admitted =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 state.admitWithContextCheck("R", input, market, zeroPolicy, "reserve", time) { !it },
             )
         assertEquals(3, store.requestReadCount, "each new invocation must resolve the request again")
@@ -355,7 +367,6 @@ class TradingHistoryRetentionTest {
                         backend.append(prepared.batch)
                     }
 
-                    // 실제 영속화 지점을 전진시키지 않고 1을 반환해 성공한 것으로 응답한다.
                     override fun awaitDurable(ordinal: Long): Long = reported
                 }
             val state = state(store, historyBatchLimit = 1)
@@ -366,8 +377,8 @@ class TradingHistoryRetentionTest {
             assertTrue(state.isBlocked)
             assertEquals(1L, backend.lastOrdinal)
             assertEquals(0L, backend.durableOrdinal)
-            assertEquals(1, retainedCollectionSize(state, "admission", "historyBatches"))
-            assertEquals(1, retainedMapSize(state, "admission", "preparations"))
+            assertEquals(1, admissionHistoryBuffer(admissionBook(state)).size)
+            assertEquals(1, admissionLedger(admissionBook(state)).preparationCount)
         }
     }
 
@@ -378,7 +389,7 @@ class TradingHistoryRetentionTest {
         fund(state, seller, btc, 80)
         fund(state, buyer, usdt, 8_000)
         val firstInput = order("S0", seller, Side.SELL, 90, 1)
-        var first: TradingState.Completion? = null
+        var first: TradingCompletion? = null
         repeat(80) { index ->
             val sell = admit(state, order("S$index", seller, Side.SELL, 90, 1))
             val completion = state.executePending(sell.record.sequence, time.plusSeconds(index.toLong()))
@@ -403,7 +414,8 @@ class TradingHistoryRetentionTest {
         assertEquals(0, stats.pendingOrders)
         assertEquals(0, stats.activeOrders)
         assertTrue(store.flushCount > 1)
-        assertEquals(0, retainedMapSize(state, "engine", "seenOrderIds"))
+        val engine = TradingStateFailureTestSupport.read(state, "engine")
+        assertEquals(0, TradingStateFailureTestSupport.retainedOrderIdSetCount(engine))
         assertEquals(0, retainedMapSize(state, "resultState", "records"))
         assertEquals(0, retainedCollectionSize(state, "resultState", "submittedOrders"))
 
@@ -421,10 +433,10 @@ class TradingHistoryRetentionTest {
         val replay = state.executePending(1, time.plusSeconds(9_999))
         assertNotSame(first, replay)
         assertEquals(first!!.occurredAt, replay.occurredAt)
-        assertEquals(first!!.matchingResult, replay.matchingResult)
+        assertEquals(first.matchingResult, replay.matchingResult)
         assertEquals(firstInput, replay.admission.candidate.order)
         val admitted =
-            assertIs<OrderAdmissionState.Result.Accepted>(
+            assertIs<AdmissionDecision.Accepted>(
                 state.admit("request-S0", firstInput, market, zeroPolicy.copy(scheduleVersion = 2), "unused", time.plusSeconds(99)),
             )
         assertEquals(1L, admitted.record.sequence)
@@ -432,7 +444,7 @@ class TradingHistoryRetentionTest {
         assertEquals(time, admitted.record.candidate.reserveTransaction.occurredAt)
         assertEquals(
             OrderAdmissionResult.Reason.DUPLICATE_ORDER,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit("new-request", firstInput, market, zeroPolicy, "unused", time),
             ).reason,
         )
@@ -449,7 +461,7 @@ class TradingHistoryRetentionTest {
         val store = ControlledHistoryStore(autoAcknowledge = true)
         val state = state(store, 2)
         val input = order("B", buyer, Side.BUY, 100, 1)
-        val first = assertIs<OrderAdmissionState.Result.Rejected>(state.admit("R", input, market, zeroPolicy, "reserve", time))
+        val first = assertIs<AdmissionDecision.Rejected>(state.admit("R", input, market, zeroPolicy, "reserve", time))
         assertEquals(Amount.ZERO, first.insufficientBalance!!.available)
         assertEquals(1L, state.historyRetention().lastOrdinal)
         assertEquals(0L, state.snapshot().lastAdmissionSequence)
@@ -458,7 +470,7 @@ class TradingHistoryRetentionTest {
         assertEquals(first, state.admit("R", input, market, zeroPolicy.copy(scheduleVersion = 2), "changed", time.plusSeconds(1)))
         assertEquals(
             OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT,
-            assertIs<OrderAdmissionState.Result.Rejected>(
+            assertIs<AdmissionDecision.Rejected>(
                 state.admit("R", input.copy(quantity = Quantity(2)), market, zeroPolicy, "changed", time),
             ).reason,
         )
@@ -565,15 +577,8 @@ class TradingHistoryRetentionTest {
         owner: String,
         field: String,
     ): Any {
-        val nested =
-            state.javaClass
-                .getDeclaredField(owner)
-                .apply { isAccessible = true }
-                .get(state)
-        return nested.javaClass
-            .getDeclaredField(field)
-            .apply { isAccessible = true }
-            .get(nested)
+        val target = TradingStateFailureTestSupport.read(state, owner)
+        return TradingStateFailureTestSupport.read(target, field)
     }
 }
 
@@ -597,11 +602,11 @@ private class ControlledHistoryStore(
     var flushFailure = false
     val awaitedOrdinals = mutableListOf<Long>()
     val preparedBatches = mutableListOf<PreparedTradingHistoryBatch>()
-    private val requestValues = linkedMapOf<Pair<UserId, String>, OrderAdmissionState.RequestRecord>()
-    private val admissionValues = linkedMapOf<Long, OrderAdmissionState.Record>()
-    private val orderValues = linkedMapOf<Pair<MarketId, OrderId>, OrderAdmissionState.Record>()
-    private val completionValues = linkedMapOf<Long, TradingState.Completion>()
-    private val preparationValues = linkedMapOf<String, OrderAdmissionState.PreparationRecord>()
+    private val requestValues = linkedMapOf<Pair<UserId, String>, AdmissionRequestRecord>()
+    private val admissionValues = linkedMapOf<Long, AdmissionRecord>()
+    private val orderValues = linkedMapOf<Pair<MarketId, OrderId>, AdmissionRecord>()
+    private val completionValues = linkedMapOf<Long, TradingCompletion>()
+    private val preparationValues = linkedMapOf<String, BalancePreparationRecord>()
     private val reservationValues = linkedMapOf<Pair<MarketId, OrderId>, OrderReservation>()
     private val transactionValues = linkedMapOf<String, LedgerTransaction>()
     private val sourceValues = mutableSetOf<String>()
@@ -656,7 +661,7 @@ private class ControlledHistoryStore(
     override fun findRequest(
         userId: UserId,
         requestId: String,
-    ): OrderAdmissionState.RequestRecord? {
+    ): AdmissionRequestRecord? {
         requestReadCount++
         checkReadable()
         return requestValues[userId to requestId]?.let { original ->
@@ -668,8 +673,8 @@ private class ControlledHistoryStore(
                 original.feePolicySnapshot,
                 original.ledgerTransactionId,
                 original.occurredAt,
-                if (result is OrderAdmissionState.Result.Accepted) {
-                    OrderAdmissionState.Result.Accepted(
+                if (result is AdmissionDecision.Accepted) {
+                    AdmissionDecision.Accepted(
                         copyRecord(result.record),
                     )
                 } else {
@@ -682,24 +687,24 @@ private class ControlledHistoryStore(
     override fun findAdmission(
         marketId: MarketId,
         orderId: OrderId,
-    ): OrderAdmissionState.Record? {
+    ): AdmissionRecord? {
         checkReadable()
         return orderValues[marketId to orderId]?.let(::copyRecord)
     }
 
-    override fun findAdmission(sequence: Long): OrderAdmissionState.Record? {
+    override fun findAdmission(sequence: Long): AdmissionRecord? {
         checkReadable()
         return admissionValues[sequence]?.let(::copyRecord)
     }
 
-    override fun findCompletion(sequence: Long): TradingState.Completion? {
+    override fun findCompletion(sequence: Long): TradingCompletion? {
         checkReadable()
         return completionValues[sequence]?.let {
             TradingHistoryValues.completion(copyRecord(it.admission), it.executionId, it.occurredAt, it.matchingResult, it.settlement)
         }
     }
 
-    override fun findPreparation(preparationId: String): OrderAdmissionState.PreparationRecord? {
+    override fun findPreparation(preparationId: String): BalancePreparationRecord? {
         checkReadable()
         return preparationValues[preparationId]
     }
@@ -714,22 +719,22 @@ private class ControlledHistoryStore(
         return id in sourceValues
     }
 
-    override fun requests(): Sequence<OrderAdmissionState.RequestRecord> {
+    override fun requests(): Sequence<AdmissionRequestRecord> {
         checkReadable()
         return requestValues.values.asSequence()
     }
 
-    override fun admissions(): Sequence<OrderAdmissionState.Record> {
+    override fun admissions(): Sequence<AdmissionRecord> {
         checkReadable()
         return admissionValues.values.asSequence()
     }
 
-    override fun completions(): Sequence<TradingState.Completion> {
+    override fun completions(): Sequence<TradingCompletion> {
         checkReadable()
         return completionValues.values.asSequence()
     }
 
-    override fun preparations(): Sequence<OrderAdmissionState.PreparationRecord> {
+    override fun preparations(): Sequence<BalancePreparationRecord> {
         checkReadable()
         return preparationValues.values.asSequence()
     }
@@ -744,7 +749,7 @@ private class ControlledHistoryStore(
         return transactionValues.values.asSequence()
     }
 
-    private fun copyRecord(record: OrderAdmissionState.Record): OrderAdmissionState.Record {
+    private fun copyRecord(record: AdmissionRecord): AdmissionRecord {
         val candidate = record.candidate
         return TradingHistoryValues.admissionRecord(
             record.sequence,

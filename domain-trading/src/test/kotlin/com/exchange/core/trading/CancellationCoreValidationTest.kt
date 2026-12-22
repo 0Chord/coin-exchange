@@ -8,16 +8,54 @@ import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.MatchingEvent
-import com.exchange.core.matching.OrderCancelRejected
-import com.exchange.core.matching.OrderCancelled
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.matching.event.MatchingEvent
+import com.exchange.core.matching.event.OrderCancelRejected
+import com.exchange.core.matching.event.OrderCancelled
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.reservation.ReservedLimitBuy
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.funding.BoundedFundingState
+import com.exchange.core.trading.funding.FundsResultReply
+import com.exchange.core.trading.funding.dispatch.FundsCancellationSnapshot
+import com.exchange.core.trading.funding.recovery.FundsRoleRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultLimits
+import com.exchange.core.trading.funding.state.FundsResultReceipt
+import com.exchange.core.trading.funding.state.FundsResultRecoveryState
+import com.exchange.core.trading.funding.state.FundsResultStatus
+import com.exchange.core.trading.history.checkpoint.BoundedFundingRecoveryState
+import com.exchange.core.trading.matching.ReservedMatchingState
+import com.exchange.core.trading.protocol.MatchingIntakeConfiguration
+import com.exchange.core.trading.protocol.MatchingIntakeStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchAckStatus
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchConfiguration
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchLimits
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsDispatchStreamSnapshot
+import com.exchange.core.trading.protocol.dispatch.FundsMatchingAppliedAck
+import com.exchange.core.trading.protocol.dispatch.FundsOrderDispatch
+import com.exchange.core.trading.protocol.dispatch.MarketFundsDispatchLimits
+import com.exchange.core.trading.protocol.result.MatchingOrderEffect
+import com.exchange.core.trading.protocol.result.MatchingOutcome
+import com.exchange.core.trading.protocol.result.MatchingResultEnvelope
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.CancelCode
+import com.exchange.core.trading.request.CancelIntent
+import com.exchange.core.trading.request.CancelReply
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.inbox.AckStatus
+import com.exchange.core.trading.request.inbox.TradingInboxSnapshot
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingRoleDeclaration
+import com.exchange.core.trading.request.topology.TradingServiceRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -233,14 +271,15 @@ class CancellationCoreValidationTest {
         assertEquals(OrderReservationStatus.SETTLED, terminal.status)
         assertEquals(Amount.ZERO, terminal.remainingAmount)
         f.emptyOwner().restoreFundsRecoveryState(saved, f.calculator)
+        val reservedOrder = assertIs<ReservedLimitBuy>(terminal.order)
         val corruptions =
             listOf(
                 terminal.copy(orderId = OrderId("other-order")),
                 terminal.copy(userId = f.seller),
                 terminal.copy(assetId = f.base),
-                terminal.copy(limitPrice = Price(99)),
+                terminal.copy(order = reservedOrder.copy(limitPrice = Price(99))),
                 terminal.copy(reservedAmount = Amount(301)),
-                terminal.copy(initialQuantity = Quantity(4)),
+                terminal.copy(order = reservedOrder.copy(initialQuantity = Quantity(4))),
             )
         for (invalid in corruptions) {
             f.assertRestoreRejected(copyRecovery(saved, cancellations = listOf(protected.copy(terminalReservation = invalid))))
@@ -279,10 +318,8 @@ class CancellationCoreValidationTest {
                 copyRecovery(saved, results = FundsResultRecoveryState(results.limits, results.streams, altered, results.receiptBytes)),
             )
         }
-        // 이전 세대의 정상 완료 결과는 현재 세대로 바꾸지 않고도 복원할 수 있다.
         f.funds.rotateEpoch(f.buyer, 0, 1)
         f.emptyOwner().restoreFundsRecoveryState(f.saved(), f.calculator)
-        // 번호2가 비어 있어도 실제 접수한 번호3의 최초 응답이 있으면 정상 원본이다.
         val gap = CancellationValidationFixture()
         gap.fund(gap.buyer, gap.quote, 1_000)
         val target = gap.admit(1)
@@ -425,7 +462,6 @@ class CancellationCoreValidationTest {
     @Test
     fun `C22 UTF8 256바이트 소유자의 실제 취소 원본과 반환도 보존 한도 안에서 처리한다`() {
         val f = CancellationValidationFixture()
-        // 개시 잔고의 64 code point와 주문 원본의 UTF-8 256-byte 상한을 함께 만족한다.
         val user = UserId("😀".repeat(64))
         assertEquals(256, user.value.toByteArray(Charsets.UTF_8).size)
         f.fund(user, f.quote, 1_000)
@@ -494,7 +530,7 @@ private class CancellationValidationFixture(
 
     fun emptyOwner() =
         BoundedFundingState(
-            OrderAdmissionCalculator(OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()))),
+            OrderAdmissionCalculator(OrderReservationCalculator(TradingFeeReserveCalculator())),
             expectedManifest = existing.manifest,
             dispatchConfiguration = configuration,
             resultLimits = resultLimits,

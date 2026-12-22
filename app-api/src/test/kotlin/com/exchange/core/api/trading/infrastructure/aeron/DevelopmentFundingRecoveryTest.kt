@@ -1,18 +1,28 @@
 package com.exchange.core.api.trading.infrastructure.aeron
 
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.AdmissionResultPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceResultPayload
+import com.exchange.core.api.market.application.model.MarketRegistry
+import com.exchange.core.api.market.fixture.MarketFixtures
+import com.exchange.core.api.trading.infrastructure.aeron.bootstrap.DevelopmentFundingNode
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentFundingClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.DevelopmentOrderClient
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingNodeFields
+import com.exchange.core.api.trading.infrastructure.aeron.cli.FundingRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.cli.OrderRequestOutcome
+import com.exchange.core.api.trading.infrastructure.aeron.service.FundingObservation
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceResultPayload
 import com.exchange.core.api.trading.infrastructure.codec.admissionCommand
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.matching.TradeExecuted
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.matching.event.TradeExecuted
 import com.exchange.core.order.Side
-import com.exchange.core.trading.TradingState
+import com.exchange.core.trading.runtime.TradingSnapshot
 import io.aeron.Aeron
 import io.aeron.Image
 import io.aeron.cluster.ClusterControl
@@ -119,7 +129,7 @@ class DevelopmentFundingRecoveryTest {
         // 정책 불일치는 기록을 열어 재생하기 전에 거절한다. 실패 뒤 올바른 설정은 같은 기록으로 복구된다.
         val changed = config.markets.single().let { it.copy(feePolicySnapshot = it.feePolicySnapshot.copy(scheduleVersion = 2)) }
         assertFailsWith<IllegalArgumentException> {
-            DevelopmentFundingNode.start(recoveredConfig.copy(markets = DevelopmentMarketRegistry(listOf(changed))))
+            DevelopmentFundingNode.start(recoveredConfig.copy(markets = MarketRegistry(listOf(changed))))
         }
         val replayed = ConcurrentLinkedQueue<FundingObservation>()
         val restoredSnapshot = AtomicBoolean()
@@ -187,7 +197,7 @@ class DevelopmentFundingRecoveryTest {
     fun `확정 승인 뒤 내부 제출 전에 중단되면 Archive 재생이 대기 실행을 다시 생성한다`() {
         val config = config().copy(resultTimeoutMs = 300)
         val interruptSubmission = AtomicBoolean()
-        val interruptedState = AtomicReference<TradingState.Snapshot?>()
+        val interruptedState = AtomicReference<TradingSnapshot?>()
         val command = order("PENDING", "PENDING-ORDER")
         val node =
             DevelopmentFundingNode.start(config) { service ->
@@ -272,8 +282,8 @@ class DevelopmentFundingRecoveryTest {
     private fun snapshot(
         node: DevelopmentFundingNode,
         completed: Int,
-    ): TradingState.Snapshot {
-        var observed: TradingState.Snapshot? = null
+    ): TradingSnapshot {
+        var observed: TradingSnapshot? = null
         eventually {
             assertNull(node.error)
             observed = node.captureObservation()?.snapshot
@@ -282,10 +292,10 @@ class DevelopmentFundingRecoveryTest {
         return assertNotNull(observed)
     }
 
-    private fun stateValues(snapshot: TradingState.Snapshot): List<Any?> =
+    private fun stateValues(snapshot: TradingSnapshot): List<Any?> =
         listOf(
-            fundingAppliedFields(
-                DevelopmentFundingSettings(directory.resolve("evidence-only")),
+            FundingNodeFields.applied(
+                DevelopmentFundingSettings(directory.resolve("evidence-only"), markets = MarketFixtures.btcOnly),
                 FundingObservation(0, snapshot, null),
             )["state"],
             snapshot.reservations.map(::verificationReservation),
@@ -312,7 +322,12 @@ class DevelopmentFundingRecoveryTest {
             val sockets = mutableListOf<DatagramSocket>()
             try {
                 (0..7).forEach { sockets.add(DatagramSocket(base + it)) }
-                return DevelopmentFundingSettings(directory.resolve("run"), base, startupTimeoutMs = 30_000)
+                return DevelopmentFundingSettings(
+                    directory.resolve("run"),
+                    base,
+                    markets = MarketFixtures.btcOnly,
+                    startupTimeoutMs = 30_000,
+                )
             } catch (_: java.net.BindException) {
                 // 다른 테스트와 포트가 겹치면 다음 묶음을 확인한다.
             } finally {

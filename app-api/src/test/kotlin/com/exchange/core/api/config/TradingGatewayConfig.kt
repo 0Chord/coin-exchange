@@ -1,12 +1,13 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.application.SubmitTradingOrderUseCase
-import com.exchange.core.api.trading.application.TradingOrderGateway
-import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
-import com.exchange.core.api.trading.infrastructure.aeron.AeronOrderGateway
-import com.exchange.core.api.trading.infrastructure.aeron.GatewayMetrics
-import com.exchange.core.api.trading.infrastructure.aeron.GatewayRequestTimingObserver
-import com.exchange.core.api.trading.infrastructure.aeron.readDevelopmentMarkets
+import com.exchange.core.api.market.infrastructure.configuration.MarketSettingsLoader
+import com.exchange.core.api.order.application.SubmitTradingOrderUseCase
+import com.exchange.core.api.order.application.SubmitTradingOrderUseCaseImpl
+import com.exchange.core.api.order.application.port.TradingOrderGateway
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.AeronOrderGateway
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.GatewayMetrics
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.GatewayRequestTimingObserver
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
 import io.micrometer.core.instrument.MeterRegistry
 import org.apache.coyote.http11.Http11NioProtocol
 import org.slf4j.LoggerFactory
@@ -37,7 +38,7 @@ class TradingGatewayConfig {
     ): AeronOrderGateway {
         val environment = System.getenv()
         val settings = AeronGatewaySettings.from(environment)
-        val markets = readDevelopmentMarkets(environment)
+        val markets = MarketSettingsLoader.load(environment)
         require(markets.configurationVersion != null && markets.contentSha256 != null) {
             "Aeron HTTP gateway에는 RDB 마켓 설정 버전과 내용 SHA-256이 필요합니다"
         }
@@ -54,5 +55,5 @@ class TradingGatewayConfig {
     }
 
     @Bean
-    fun submitTradingOrderUseCase(gateway: TradingOrderGateway): SubmitTradingOrderUseCase = SubmitTradingOrderUseCase(gateway)
+    fun submitTradingOrderUseCase(gateway: TradingOrderGateway): SubmitTradingOrderUseCase = SubmitTradingOrderUseCaseImpl(gateway)
 }

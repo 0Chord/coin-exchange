@@ -40,7 +40,7 @@
 
 BTC는 수량 소수 8자리·수수료 정책 버전 1, SUI는 수량 소수 9자리·수수료 정책 버전 2다. 둘 다 USDT로 가격을 표시하고 maker/taker 수수료율은 0이다. **설정 문서의 버전 V와 마켓별 수수료 정책 버전 1·2는 다른 값**이다.
 
-기존 제품 [시작 로더][product-settings]는 지정 V를 읽고 H를 검사한 뒤 `DevelopmentMarketRegistry`를 반환한다. [JDBC 연결은 `use` 범위를 벗어나면서 닫힌다][product-connection]. 이 시점에 돈을 넣는 코드는 없다. [노드는 빈 초기 잔고로 `OrderAdmissionState`를 만든다][product-empty-state]. P1을 처리해야 사용 가능 금액 1,000 USDT가 생긴다.
+[시작 로더][product-settings]는 지정 V를 읽고 H를 검사한 뒤 `MarketRegistry`를 반환한다. [JDBC 연결은 `use` 범위를 벗어나면서 닫힌다][product-connection]. 이 시점에 돈을 넣는 코드는 없다. [노드는 빈 초기 잔고로 `TradingState`를 만든다][product-empty-state]. P1을 처리해야 사용 가능 금액 1,000 USDT가 생긴다.
 
 테스트 실행기는 노드 JVM을 시작하기 전에 전용 bridge를 만들고, PostgreSQL을 `market-db`라는 이름으로 연결한다. 호스트의 문서 등록 연결과 컨테이너의 조회 주소를 구분한다. [DB 연결 준비][runner-connect]와 [세 READY 비교][runner-ready]가 끝나기 전에는 P1도 보내지 않는다.
 
@@ -113,7 +113,7 @@ if (previous != null) {
 
 마지막 수집에서는 [모든 APPLIED 관찰을 전송 당시 확정한 위치에 다시 대응시킨다][runner-recheck]. 같은 요청 R-SUI가 세 위치에 나타나는 것은 정상이다. 같은 위치에서 응답 시도 진단만 PENDING/OFFERED/NOT_LEADER로 달라지는 것도 허용한다. 그 위치의 입력·업무 상태까지 달라지면 실패다. 계획 밖 위치·입력은 정상 여섯 단계 뒤에 붙어도 실패한다.
 
-테스트 스레드는 제품 `OrderAdmissionState`를 직접 읽거나 갱신하지 않는다. 기존 불변 관찰 자료를 수집해 대조한다. 여기서 상태 사본은 관찰용이며 디스크 복구용 스냅샷을 추가한 것이 아니다.
+테스트 스레드는 제품 `TradingState`를 직접 읽거나 갱신하지 않는다. 기존 불변 관찰 자료를 수집해 대조한다. 여기서 상태 사본은 관찰용이며 디스크 복구용 스냅샷을 추가한 것이 아니다.
 
 | 문제가 발견되는 때 | 남기는 판단 | 이후 처리 |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ if (previous != null) {
 | 기록 복사 실패 | COLLECTION | 기존 차이와 함께 보존 |
 | 프로세스·DB·네트워크 정리 실패 | CLEANUP | 성공으로 처리하지 않음 |
 
-[기록 복사 뒤 DB를 bridge에서 분리·종료하고 Compose를 내린다][runner-cleanup]. 부분 기동 실패에서도 `finally`가 DB 정리를 호출한다. 기록 볼륨은 기존 정책대로 보존한다. 시간 초과는 미접수나 예약 반환으로 해석하지 않는다.
+[기록 복사 뒤 DB를 bridge에서 분리·종료하고 Compose를 내린다][runner-cleanup]. 부분 기동 실패에서도 `finally`가 DB 정리를 호출한다. 파일 크기와 SHA-256을 보고서에 남기고 실행 전용 볼륨 삭제를 확인한다. 시간 초과는 미접수나 예약 반환으로 해석하지 않는다.
 
 Docker 조회는 필요한 필드만 Docker CLI 단계에서 출력한다. 이후 JSON에서 비밀번호를 지우는 방식이면 이미 `command-N.stdout.log`에 남을 수 있기 때문이다. 실제 #116 실행은 고유한 DB 비밀번호를 사용하고 [최종 보고서 작성 뒤 전체 파일을 검사한다][runner-secret-check]. 빠른 검사와 실제 실행 근거는 아래에서 구분한다.
 
@@ -285,14 +285,14 @@ EXCHANGE_CORE=/absolute/path/to/exchange-core
 [fixture-record]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MultiMarketOrderReplicationScenario.kt#L116
 [fixture-instant]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MultiMarketOrderReplicationScenario.kt#L226
 [database-start]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MarketConfigurationDatabase.kt#L32
-[product-settings]: ../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketSettings.kt#L48
-[product-connection]: ../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentMarketSettings.kt#L111
-[product-empty-state]: ../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt#L112
-[product-balance-key]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L27
-[product-prepare]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L237
-[product-reject]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L273
-[product-replay]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/OrderAdmissionState.kt#L178
-[product-adapter]: ../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt#L169
+[product-settings]: ../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketSettingsLoader.kt#L24
+[product-connection]: ../app-market/src/main/kotlin/com/exchange/core/api/market/infrastructure/configuration/MarketSettingsLoader.kt#L60
+[product-empty-state]: ../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt#L85
+[product-balance-key]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/request/TradingBalanceKey.kt
+[product-prepare]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L102
+[product-reject]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L145
+[product-replay]: ../domain-trading/src/main/kotlin/com/exchange/core/trading/runtime/AdmissionSubmission.kt#L71
+[product-adapter]: ../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingHandler.kt#L183
 [runner-run]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt#L82
 [runner-connect]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt#L176
 [runner-ready]: ../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DockerFundingReplicationTest.kt#L126

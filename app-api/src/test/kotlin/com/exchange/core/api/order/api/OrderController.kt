@@ -7,8 +7,8 @@ import com.exchange.core.common.OrderId
 import com.exchange.core.common.Price
 import com.exchange.core.common.Quantity
 import com.exchange.core.common.UserId
-import com.exchange.core.matching.CancelOrderCommand
-import com.exchange.core.matching.SubmitOrderCommand
+import com.exchange.core.matching.command.CancelOrderCommand
+import com.exchange.core.matching.command.SubmitOrderCommand
 import org.springframework.boot.test.context.TestComponent
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -59,7 +59,7 @@ class OrderController(
         val events = submitOrderUseCase.submit(command)
 
         return MatchingResponse(
-            events = events.map { it.toResponse() },
+            events = events.map(MatchingEventResponseMapper::toResponse),
         )
     }
 
@@ -90,7 +90,7 @@ class OrderController(
         val events = cancelOrderUseCase.cancel(command)
 
         return MatchingResponse(
-            events = events.map { it.toResponse() },
+            events = events.map(MatchingEventResponseMapper::toResponse),
         )
     }
 }

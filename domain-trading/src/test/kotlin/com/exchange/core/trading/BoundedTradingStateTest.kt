@@ -13,18 +13,52 @@ import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeeCalculator
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.OpeningBalance
-import com.exchange.core.ledger.OpeningBalanceConflictException
-import com.exchange.core.ledger.OpeningBalanceRequestConflictException
-import com.exchange.core.matching.MatchingCheckpoint
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderFillSettlementCalculator
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.balance.TradingBalanceKey
+import com.exchange.core.ledger.opening.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalanceConflictException
+import com.exchange.core.ledger.opening.OpeningBalanceRequestConflictException
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.matching.engine.MatchingCheckpoint
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.order.settlement.OrderFillSettlementCalculator
+import com.exchange.core.settlement.OrderSettlementCalculator
+import com.exchange.core.settlement.SettlementLedgerTransactions
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.checkpoint.TradingCheckpoint
+import com.exchange.core.trading.history.checkpoint.TradingLiveOrderSnapshot
+import com.exchange.core.trading.history.checkpoint.TradingRecoveryState
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.AdmissionReceipt
+import com.exchange.core.trading.request.AdmissionReply
+import com.exchange.core.trading.request.LiveOrderPhase
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.TradingFundingInputException
+import com.exchange.core.trading.request.TradingFundingRejection
+import com.exchange.core.trading.request.TradingIdentifiers
+import com.exchange.core.trading.request.execution.ExecuteAdmission
+import com.exchange.core.trading.request.execution.ExecutionReply
+import com.exchange.core.trading.request.execution.InitializationReceipt
+import com.exchange.core.trading.request.execution.TradingExecutionPhase
+import com.exchange.core.trading.request.execution.TradingIncident
+import com.exchange.core.trading.request.execution.TradingInvariantReason
+import com.exchange.core.trading.request.execution.TradingInvariantViolation
+import com.exchange.core.trading.request.execution.TradingLifecycle
+import com.exchange.core.trading.request.inbox.AckStatus
+import com.exchange.core.trading.request.inbox.EpochStatus
+import com.exchange.core.trading.request.inbox.TradingInboxSnapshot
+import com.exchange.core.trading.request.topology.ClusterLineage
+import com.exchange.core.trading.request.topology.TradingClusterManifest
+import com.exchange.core.trading.request.topology.TradingMarketContext
+import com.exchange.core.trading.request.topology.TradingResourceLimits
+import com.exchange.core.trading.runtime.TradingExecutionObserver
+import com.exchange.core.trading.runtime.TradingState
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.Test
@@ -37,6 +71,37 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class BoundedTradingStateTest {
+    @Test
+    fun `한도 모드는 이력 모드의 대기 목록 조회를 거절해도 거래를 계속한다`() {
+        val owner = state().also { it.initialize(manifest()) }
+        assertFailsWith<IllegalStateException> { owner.pendingOrders(btcMarket.marketId) }
+        assertFalse(owner.isBlocked)
+        assertEquals(TradingLifecycle.RUNNING, owner.lifecycle)
+        owner.progress()
+    }
+
+    @Test
+    fun `한도 모드는 이력 체크포인트 복원 요청을 거절하고 원래 상태를 유지한다`() {
+        val owner = state().also { it.initialize(manifest()) }
+        val previous = owner.progress()
+        val empty =
+            TradingCheckpoint(
+                balances = emptyList(),
+                usedBalances = emptyList(),
+                admissions = emptyList(),
+                reservations = emptyList(),
+                pendingAdmissionSequences = emptyList(),
+                completions = emptyList(),
+                lastAdmissionSequence = 0,
+                historyOrdinal = 0,
+                matching = MatchingCheckpoint(emptyList()),
+            )
+
+        assertFailsWith<IllegalStateException> { owner.restoreCheckpoint(empty) }
+        assertFalse(owner.isBlocked)
+        assertEquals(previous, owner.progress())
+    }
+
     private val btc = AssetId("BTC")
     private val sui = AssetId("SUI")
     private val usdt = AssetId("USDT")
@@ -49,7 +114,7 @@ class BoundedTradingStateTest {
 
     private fun state(): TradingState {
         val reserve = TradingFeeReserveCalculator()
-        val reservation = OrderReservationCalculator(BuyOrderFundingQuoteCalculator(reserve))
+        val reservation = OrderReservationCalculator(reserve)
         return TradingState(
             OrderAdmissionCalculator(reservation),
             OrderSettlementCalculator(
@@ -210,7 +275,7 @@ class BoundedTradingStateTest {
         val reference =
             assertIs<OrderAdmissionResult.Calculated>(
                 OrderAdmissionCalculator(
-                    OrderReservationCalculator(BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator())),
+                    OrderReservationCalculator(TradingFeeReserveCalculator()),
                 ).calculate(
                     OrderAdmissionInput(
                         btcMarket.marketId,
@@ -567,7 +632,6 @@ class BoundedTradingStateTest {
         assertTrue(saved.liveOrders.isEmpty())
         assertEquals(Amount.ZERO, original.currentBalance(buyer, usdt).available)
 
-        // 정상 복구 시 이미 비워진 대금 잔고로 다시 매수해서는 안 된다.
         val valid = state().also { it.restoreRecoveryState(saved) }
         val repeated = assertIs<AdmissionReply.Recorded>(valid.admit(RequestToken(buyer, 0, 1, 1), input, at))
         assertEquals(first, repeated.receipt)
@@ -674,7 +738,7 @@ class BoundedTradingStateTest {
         assertEquals(beforeMarketConflict.balances, state.recoveryState().balances)
         assertEquals(beforeMarketConflict.liveOrders, state.recoveryState().liveOrders)
         assertEquals(beforeMarketConflict.inbox, state.recoveryState().inbox)
-        assertEquals(2, state.boundedRetention().balances) // 충돌하는 SUI 내용으로 수신자 키를 할당해서는 안 된다.
+        assertEquals(2, state.boundedRetention().balances)
         assertEquals(AckStatus.ACKNOWLEDGED, state.acknowledgeReceipts(buyer, 0, 1, 2).status)
         assertEquals("RETIRED_UNAVAILABLE", assertIs<AdmissionReply.Refused>(state.admit(token, value, at)).reason)
         assertEquals(1, state.boundedRetention().pendingOrders)
@@ -781,7 +845,6 @@ class BoundedTradingStateTest {
             assertTrue(state.book(btcMarket.marketId).isEmpty())
             assertTrue(state.book(suiMarket.marketId).isEmpty())
         }
-        // 각 마켓 안의 순서만 제한하므로 SUI를 BTC보다 먼저 실행할 수 있다.
         assertIs<ExecutionReply.Applied>(execute(state, suiFirst, suiMarket))
         assertIs<ExecutionReply.Applied>(execute(state, btcFirst))
         assertIs<ExecutionReply.Applied>(execute(state, btcSecond))
@@ -888,7 +951,6 @@ class BoundedTradingStateTest {
         for (owner in listOf(newReceiver, restored)) {
             assertFailsWith<OpeningBalanceConflictException> { fund(owner, buyer, btc, 1) }
             assertTrue(fund(owner, buyer, usdt, 1000).alreadyPrepared)
-            // 조회에 보이는 합성 0원 잔고는 아직 준비할 수 있다.
             assertEquals(Amount.ZERO, owner.currentBalance(buyer, sui).available)
             assertFalse(fund(owner, buyer, sui, 1).alreadyPrepared)
         }
@@ -1033,7 +1095,6 @@ class BoundedTradingStateTest {
     }
 
     @Test
-    @Suppress("UNCHECKED_CAST")
     fun `classified read-only validation failure can persist stable quarantine without publishing partial money`() {
         val state =
             state().also {
@@ -1047,12 +1108,13 @@ class BoundedTradingStateTest {
         val buy = accepted(state, buyer, 1, intent(Side.BUY, 100, 1))
         val before = state.recoveryState()
         val engine = TradingStateFailureTestSupport.read(state, "engine")
-        val identities = TradingStateFailureTestSupport.map(engine, "seenOrderIds")
-        val delegate = identities.getValue(btcMarket.marketId) as MutableSet<Any>
-        identities[btcMarket.marketId] =
+        val market = TradingStateFailureTestSupport.engineMarket(engine, btcMarket.marketId)
+        val delegate = TradingStateFailureTestSupport.set(market, "seenOrderIds")
+        val failing =
             object : MutableSet<Any> by delegate {
                 override fun contains(element: Any): Boolean = throw IllegalStateException("injected-validation-detail-not-persisted")
             }
+        TradingStateFailureTestSupport.write(market, "seenOrderIds", failing)
         val failure = assertFailsWith<TradingInvariantViolation> { execute(state, buy) }
         assertEquals(TradingInvariantReason.MATCHING_CANDIDATE_INVALID, failure.reason)
         assertEquals(TradingExecutionPhase.MATCHING_CANDIDATE, failure.stage)
@@ -1086,7 +1148,8 @@ class BoundedTradingStateTest {
         val before = state.recoveryState()
         val failure = IllegalStateException("injected-after-engine-identity-write")
         val engine = TradingStateFailureTestSupport.read(state, "engine")
-        val probe = TradingStateFailureTestSupport.failAfterNestedSetAdd(engine, "seenOrderIds", btcMarket.marketId, failure)
+        val market = TradingStateFailureTestSupport.engineMarket(engine, btcMarket.marketId)
+        val probe = TradingStateFailureTestSupport.failAfterOrderIdAdd(market, failure)
         assertSame(failure, assertFailsWith<IllegalStateException> { execute(state, buy) })
         assertEquals(1, probe.count)
         assertTrue(state.isBlocked)

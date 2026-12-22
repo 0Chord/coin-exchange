@@ -1,11 +1,14 @@
 package com.exchange.core.api.trading.infrastructure.codec
 
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionCommandCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultCodec
+import com.exchange.core.api.trading.infrastructure.codec.admission.AdmissionResultPayload
 import com.exchange.core.common.Amount
 import com.exchange.core.common.AssetId
 import com.exchange.core.common.UserId
-import com.exchange.core.ledger.Balance
-import com.exchange.core.trading.OrderAdmissionResult
-import com.exchange.core.trading.OrderAdmissionState
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.history.AdmissionDecision
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -22,7 +25,7 @@ class AdmissionResultCodecTest {
     fun `실제 접수 승인은 자금 반영 뒤 작은 확인 응답으로 왕복한다`() {
         val state = admissionState()
         val command = commands.decode(commands.encode(admissionCommand()))
-        val result = assertIs<OrderAdmissionState.Result.Accepted>(admit(state, command))
+        val result = assertIs<AdmissionDecision.Accepted>(admit(state, command))
         val response = AdmissionResultPayload.from(command, result)
         assertEquals(AdmissionResultPayload.Accepted("user-1", "R1", "BTC-USDT", "O1", 1), response)
         assertEquals(response, results.decode(results.encode(response)))
@@ -86,9 +89,11 @@ class AdmissionResultCodecTest {
                 OrderAdmissionResult.Reason.DUPLICATE_ORDER to AdmissionResultPayload.Reason.DUPLICATE_ORDER,
                 OrderAdmissionResult.Reason.INVALID_REQUEST_IDENTIFIER to AdmissionResultPayload.Reason.INVALID_REQUEST_IDENTIFIER,
                 OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT to AdmissionResultPayload.Reason.REQUEST_CONTENT_CONFLICT,
+                OrderAdmissionResult.Reason.ORDER_AMOUNT_OUT_OF_RANGE to AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE,
             )
         assertEquals(
-            OrderAdmissionResult.Reason.entries.toSet() - OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION,
+            OrderAdmissionResult.Reason.entries.toSet() - OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION -
+                OrderAdmissionResult.Reason.MARKET_CLOSED,
             expectedReasons.keys,
         )
         val command = admissionCommand()
@@ -100,7 +105,7 @@ class AdmissionResultCodecTest {
                     null
                 }
 
-            val payload = AdmissionResultPayload.from(command, OrderAdmissionState.Result.Rejected(domainReason, detail))
+            val payload = AdmissionResultPayload.from(command, AdmissionDecision.Rejected(domainReason, detail))
 
             assertEquals(AdmissionResultPayload.Rejected("user-1", "R1", "BTC-USDT", "O1", publicReason, detail), payload)
         }
@@ -109,7 +114,7 @@ class AdmissionResultCodecTest {
     @Test
     fun `GTD 만료 거절은 기존 접수 코덱으로 변환할 수 없다`() {
         val command = admissionCommand()
-        val rejection = OrderAdmissionState.Result.Rejected(OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION)
+        val rejection = AdmissionDecision.Rejected(OrderAdmissionResult.Reason.EXPIRED_AT_ADMISSION)
 
         val failure = assertFailsWith<IllegalStateException> { AdmissionResultPayload.from(command, rejection) }
 
@@ -141,26 +146,22 @@ class AdmissionResultCodecTest {
     }
 
     @Test
-    fun `새 사유 다음의 미지원 숫자 10은 정상 식별자와 부족 상세 없이도 거절한다`() {
-        val unsupportedReason = "0e00030057000200080a1a01722201752a016d32016f".hexToByteArray()
+    fun `주문 금액 범위 거절은 코드 10으로 왕복하고 미지원 코드 11은 거절한다`() {
+        val golden = "0e00030057000200080a1a01722201752a016d32016f".hexToByteArray()
+        val decoded = assertIs<AdmissionResultPayload.Rejected>(results.decode(golden))
+        assertEquals(AdmissionResultPayload.Reason.ORDER_AMOUNT_OUT_OF_RANGE, decoded.reason)
+        assertContentEquals(golden, results.encode(decoded))
 
+        val unsupportedReason = "0e00030057000200080b1a01722201752a016d32016f".hexToByteArray()
         assertFailsWith<AdmissionMessageException> { results.decode(unsupportedReason) }
     }
 
     @Test
-    fun `기존 도메인 이름 매핑 검증 경계는 사유 8을 읽고 새 사유 9는 거절한다`() {
-        val oldReason = "0e0003005700020008081a01722201752a016d32016f".hexToByteArray()
-        val newReason = "0e0003005700020008091a01722201752a016d32016f".hexToByteArray()
-
-        assertEquals(OrderAdmissionResult.Reason.REQUEST_CONTENT_CONFLICT, legacyReasonBoundary(oldReason))
-        assertFailsWith<AdmissionMessageException> { legacyReasonBoundary(newReason) }
-    }
-
-    /** #97의 도메인 이름 매핑 검증만 고정한다. 구버전 런타임 전체를 실행하는 fixture는 아니다. */
-    private fun legacyReasonBoundary(bytes: ByteArray): OrderAdmissionResult.Reason =
-        AdmissionMessageFormat.readValues {
-            val reader = AdmissionMessageReader(bytes, 0, bytes.size)
-            val message = reader.parse(WireRejected.parser())
-            OrderAdmissionResult.Reason.valueOf(message.reason.name)
+    fun `금액 범위 거절 사유 10으로 잘리는 잘못된 정수 인코딩을 거절한다`() {
+        for (code in listOf("8a00", "8a80808010", "8a808080808080808002")) {
+            val frame = "000003005700020008${code}1a01722201752a016d32016f".hexToByteArray()
+            frame[0] = (frame.size - AdmissionMessageFormat.HEADER_LENGTH).toByte()
+            assertFailsWith<AdmissionMessageException> { results.decode(frame) }
         }
+    }
 }

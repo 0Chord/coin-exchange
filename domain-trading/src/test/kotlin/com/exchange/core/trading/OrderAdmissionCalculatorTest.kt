@@ -14,19 +14,23 @@ import com.exchange.core.fee.FeeTier
 import com.exchange.core.fee.MakerTakerFeeRates
 import com.exchange.core.fee.TradingFeePolicySnapshot
 import com.exchange.core.fee.TradingFeeReserveCalculator
-import com.exchange.core.ledger.Balance
-import com.exchange.core.ledger.LedgerPosting
-import com.exchange.core.ledger.LedgerPostingSide
-import com.exchange.core.ledger.LedgerTransactionType
-import com.exchange.core.order.BuyOrderFundingQuoteCalculator
-import com.exchange.core.order.MarketDefinition
-import com.exchange.core.order.OrderReservation
-import com.exchange.core.order.OrderReservationCalculator
+import com.exchange.core.ledger.balance.Balance
+import com.exchange.core.ledger.transaction.LedgerPosting
+import com.exchange.core.ledger.transaction.LedgerPostingSide
+import com.exchange.core.ledger.transaction.LedgerTransactionType
+import com.exchange.core.market.MarketDefinition
+import com.exchange.core.order.OrderAdmissionInput
 import com.exchange.core.order.OrderReservationStatus
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.OrderAdmissionResult.Reason
+import com.exchange.core.order.reservation.OrderReservation
+import com.exchange.core.order.reservation.OrderReservationCalculator
+import com.exchange.core.trading.admission.AdmissionTransitionResult
+import com.exchange.core.trading.admission.OrderAdmissionCalculator
+import com.exchange.core.trading.admission.OrderAdmissionCandidate
+import com.exchange.core.trading.admission.OrderAdmissionResult
+import com.exchange.core.trading.admission.OrderAdmissionResult.Reason
 import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.Test
@@ -64,9 +68,7 @@ class OrderAdmissionCalculatorTest {
     private val time = Instant.parse("2026-10-15T00:00:00Z")
     private val calculator =
         OrderAdmissionCalculator(
-            OrderReservationCalculator(
-                BuyOrderFundingQuoteCalculator(TradingFeeReserveCalculator()),
-            ),
+            OrderReservationCalculator(TradingFeeReserveCalculator()),
         )
 
     @Test
@@ -240,7 +242,6 @@ class OrderAdmissionCalculatorTest {
             assertEquals(preserved, original)
         }
 
-        // 최소 수량까지 허용하는 설정에서는 최대 수량도 대금 범위 안이면 여전히 허용한다.
         val fine = market.copy(priceTick = 100_000_000, quantityStep = 1)
         val maximum = order.copy(side = Side.SELL, quantity = Quantity(Long.MAX_VALUE))
         val original = btcBalance(Long.MAX_VALUE)
@@ -614,7 +615,6 @@ class OrderAdmissionCalculatorTest {
                 calculate(order = unicodeOrder, market = market.copy(marketId = unicodeOrder.marketId)),
             ).candidate
 
-        // 독립 고정 바이트: 00000003 eab080 00000004 f09f9880.
         assertEquals(
             "RESERVE:v1:f74dc04a3a228e5d8c4d2388ddd3631f062eda740e2125fab790fdb3de7d3e4d",
             candidate.reserveTransaction.sourceEventId,
@@ -818,7 +818,7 @@ class OrderAdmissionCalculatorTest {
         assertEquals(previous, candidate.previousBalance)
         assertEquals(next, candidate.nextBalance)
         assertEquals(
-            OrderReservation(
+            OrderReservation.restore(
                 marketId = expectedOrder.marketId,
                 orderId = expectedOrder.orderId,
                 userId = expectedOrder.userId,
@@ -842,7 +842,6 @@ class OrderAdmissionCalculatorTest {
         assertEquals(ledgerId, transaction.ledgerTransactionId)
         assertEquals(time, transaction.occurredAt)
         assertEquals(LedgerTransactionType.RESERVE, transaction.transactionType)
-        // 독립 고정 바이트: 00000008 + BTC-USDT + 00000007 + order-1.
         assertEquals(
             "RESERVE:v1:93da2d89e22f67a13d2b1026ef4c70c430d7e2dcab84c86c606007ff42cdd355",
             transaction.sourceEventId,
@@ -859,7 +858,6 @@ class OrderAdmissionCalculatorTest {
             ),
             transaction.postings,
         )
-        // 원본 총액 자체에 새 Long 상한을 만들지 않고 수학적 보존만 확인한다.
         assertEquals(
             BigInteger.valueOf(previous.available.value).add(BigInteger.valueOf(previous.hold.value)),
             BigInteger.valueOf(next.available.value).add(BigInteger.valueOf(next.hold.value)),

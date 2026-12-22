@@ -78,7 +78,7 @@ JAVA_HOME=/Users/0chord/Library/Java/JavaVirtualMachines/corretto-25.0.2/Content
 <details>
 <summary>코드와 테스트를 읽을 지도 · 준비 → 실행 → 실제 검증</summary>
 
-제품 실행 변경은 [노드의 기존 연결 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentSplitTradingNode.kt#L443)에 시험용 연결을 전달하는 부분이다. 원래 `start`의 기본값과 마지막 함수 인자 호출을 보존한다. 아래 보류·관찰·판정은 시험 코드다.
+제품 실행 변경은 [노드의 기존 연결 조립](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentSplitTradingNode.kt#L179)에 시험용 연결을 전달하는 부분이다. 원래 `start`의 기본값과 마지막 함수 인자 호출을 보존한다. 아래 보류·관찰·판정은 시험 코드다.
 
 ### 실제 거래·장애의 두 사례
 
@@ -103,7 +103,7 @@ JAVA_HOME=/Users/0chord/Library/Java/JavaVirtualMachines/corretto-25.0.2/Content
 
 ### 보류가 금융 처리 대신 가짜 성공을 만들지 않는지
 
-[MultiMatchingFailureControlTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MultiMatchingFailureControlTest.kt#L60)는4개 테스트다. 연결 대역의 offer 호출을 세어 BTC 대상만 실제 delegate 호출 전에 막고, 조회·다른 순번·SUI는 그대로 전달하는지 확인한다. 해제 marker 생성 뒤에는 같은 bytes를 delegate에 보내고, 재시도 상관번호가 달라도 업무 원문 지문은 같아야 한다. 주문 내용 변경과 손상된 최초 제어 JSON은 예외가 나고 delegate에 전달되지 않는다. 이 대역 검사를 실제 Aeron 송신 성공이라고 쓰지 않는다.
+[MultiMatchingFailureControlTest](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/MultiMatchingFailureControlTest.kt#L67)는4개 테스트다. 연결 대역의 offer 호출을 세어 BTC 대상만 실제 delegate 호출 전에 막고, 조회·다른 순번·SUI는 그대로 전달하는지 확인한다. 해제 marker 생성 뒤에는 같은 bytes를 delegate에 보내고, 재시도 상관번호가 달라도 업무 원문 지문은 같아야 한다. 주문 내용 변경과 손상된 최초 제어 JSON은 예외가 나고 delegate에 전달되지 않는다. 이 대역 검사를 실제 Aeron 송신 성공이라고 쓰지 않는다.
 
 ### 기록 공간을 세다가 시험을 깨거나 한도를 누락하지 않는지
 

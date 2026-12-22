@@ -1,5 +1,7 @@
 # #19 마무리 상세 명세 — 현재 기준·흐름·완료 근거
 
+> Phase 6의 주문 예약 저장 계약은 `app-order`, 원장 저장 계약은 `app-ledger`의 `application/port`에 있다. [모듈별 책임과 의존 방향](application-modules.md)과 [폴더별 책임](conventions-design.md)을 참고한다. 아래 이행 기록에는 당시 사용한 모듈명과 경로를 유지했다.
+
 > **#25 최종 확인 — 2026-10-03:** 현재 운영 검사는 P01~P09다. 같은 통합 커밋의 CI·HTML/XML, 실패 이유와 고칠 위치는 [#25 결과 읽기](ci-result-reading-review.md), 수용 조건은 [최종 명세](ci-result-reading-spec.md)에 연결한다. 아래 #19와 후속 구현 기록의 숫자·미실행 표시는 각 작성 시점의 이력이다. 구조 통과를 DB·시간 초과·복구 보장으로 확대하지 않는다.
 
 > **#23 구현 연결 — 2026-10-02:** #36 병합 통합 커밋 `59dfe6c`에서 내부 타입·잔량 직접 대입을 제한하고 내부 공유 참조를 유지했다. P09 매칭 접근 검사를 추가하고 콜백·실패·3초·interrupt·close를 실제 실행 테스트로 보강했다. [상세 명세](state-access-boundaries-spec.md), [구현 읽기](state-access-boundaries-review.md), [실행 기록](state-access-boundaries-verification.json)에 현재 진행·완료 결과를 연결한다. 아래 이전 병합 기록은 보존한다.
@@ -10,11 +12,11 @@
 
 | 현재 검사 | 실제 적용 | 남은 범위 |
 | --- | --- | --- |
-| P01~P05 | ARCH-01·02·06·08과 Bean 조립, 기존 적용 유지 | 각 검사에 명시한 직접 참조·계약의 한계 유지 |
-| P06 | 전체 실제 HTTP·변환 코드의 ARCH-03 | HTTP 요청·JSON·금액은 별도 API/DB 테스트 |
+| P01~P05 | ARCH-01·02·06·08과 Bean 조립. P02는 앱 패키지 순환과 업무 계약 밖 참조도 검사 | 각 검사에 명시한 직접 참조·계약의 한계 유지 |
+| P06 | HTTP와 공개 시세 WebSocket 진입점, 요청과 응답을 변환하는 코드에 ARCH-03 적용 | HTTP와 WebSocket의 실제 응답은 통합 테스트에서 검사 |
 | P07 | 전체 실제 application의 ARCH-04. 일반 보조 코드도 포함 | config는 구현 조립 허용. 실제 Spring 조립·프록시는 통합 테스트 |
 | P08 | 저장·발행·Repository·Entity를 포함한 이름 17개 규칙과 전체 main 원본의 정확한 폴더·package | 네 이행 폴더 종료. 일반 이름의 업무 의미와 동적 실행은 리뷰·제품 테스트 |
-| P09 | app-api 전체에서 매칭 엔진·내부 주문 직접 참조 금지, 정확한 config의 Configuration에서만 processor 구현 허용 | 직접 참조 범위이며 runtime·Java/reflection 차단이 아님. DB·불변 계약은 #22 |
+| P09 | 전체 앱 모듈에서 매칭 엔진·내부 주문 직접 참조 금지, 정확한 config의 Configuration에서만 processor 구현 허용 | 직접 참조 범위이며 runtime·Java/reflection 차단이 아님. DB·불변 계약은 #22 |
 | 보고서 확인 | P01~P09 각각 한 번 실행·성공. 누락·중복·skip·실패 거절 | 원격 PR·CI·병합은 이번 로컬 구현과 별도 |
 
 
@@ -802,7 +804,7 @@ flowchart TD
 
 ## config 조립 예외의 경계
 
-`LedgerPersistenceConfig`가 `PostgresBalanceStore`를 생성하고 `BalanceStore`로 서비스에 전달하는 현재 구조를 보존한다. 업무 코드가 config를 참조하는 방향까지 허용하는 예외가 아니다.
+통합 테스트에서 `LedgerPersistenceConfig`가 `PostgresBalanceStore`를 생성하고 `BalanceStore`로 서비스에 전달한다. 업무 코드가 config를 참조하는 방향까지 허용하는 예외가 아니다.
 
 1. **예외는 등록한 구체 타입에만 적용한다.** `config`라는 이름·폴더나 `@Configuration` 하나만으로 검사 대상에서 지우지 않는다. 설정 패키지에서 발견한 타입·설정 어노테이션이 붙은 타입을 역할 목록과 대조한다.
 2. **업무 역할과 config 역할을 동시에 부여하면 준비 오류다.** 애플리케이션 타입에 `@Configuration`을 붙였다는 이유로 조용히 검사 제외하지 않는다. 실제 중첩 타입도 업무 역할과 조립 역할이 겹치면 충돌이다.
@@ -834,8 +836,8 @@ flowchart TD
 | [OrderSubmissionService](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/order/OrderSubmissionService.kt), [OrderCancellationService](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/order/OrderCancellationService.kt) | 진입점이 예약·정산/해제와 매칭 조율을 호출함. 각각 #20에서 SubmitOrderUseCase·CancelOrderUseCase로 이행할 대상 |
 | [OrderFundingService](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/order/OrderFundingService.kt), [OrderReservationReleaseService](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/order/OrderReservationReleaseService.kt), [TradeSettlementService](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/order/TradeSettlementService.kt) | 도메인 계산/상태 전이와 BalanceStore·OrderReservationStore·LedgerTransactionStore를 사용하고 Spring `@Transactional`로 작업 경계를 지정함 |
 | [MatchingApplicationService](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/matching/MatchingApplicationService.kt) | MarketCommandProcessor와 MatchingEventPublisher를 사용하고 Future 결과를 기다림. #20의 MatchingCoordinator 후보이며 실행기 내부 구현을 application으로 재분류하지 않음 |
-| [LedgerPersistenceConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt), [MatchingPersistenceConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingPersistenceConfig.kt) | PostgreSQL/JPA 구현과 포트·업무 객체를 연결함. config 조립 예외의 정상 사례 |
-| [MatchingConfig](../app-api/src/main/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 실행기 구현, NoOp 발행 구현, 조율 서비스를 연결함. 구현 이름에 Store가 없거나 저장 동작이 없어도 조립 역할로 판단 |
+| [LedgerPersistenceConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/LedgerPersistenceConfig.kt), [MatchingPersistenceConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingPersistenceConfig.kt) | PostgreSQL/JPA 구현과 포트·업무 객체를 연결함. config 조립 예외의 정상 사례 |
+| [MatchingConfig](../app-api/src/test/kotlin/com/exchange/core/api/config/MatchingConfig.kt) | 실행기 구현, NoOp 발행 구현, 조율 서비스를 연결함. 구현 이름에 Store가 없거나 저장 동작이 없어도 조립 역할로 판단 |
 | [PersistentMatchingEventPublisher](https://github.com/0Chord/coin-exchange/blob/07d4e05/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/PersistentMatchingEventPublisher.kt) | 발행 포트 구현으로 저장 포트에 위임함. 애플리케이션에서 포트 대신 이 구현을 직접 사용하는 것은 금지 대상 |
 
 `MatchingEventPublisher`는 현재 `matching.publish`, `MatchingEventStore`는 `matching.persistence`에 있지만 포트다. `NoOpMatchingEventPublisher`는 저장하지 않아도 구체 구현이다. 옛 위치·이름만으로 허용/금지를 뒤집지 않는다. 현재 역할 예시는 실제 코드 이행 때 전체 출력·역할 목록과 다시 대조하며, 표에 나온 파일만 운영 검사 대상으로 제한하지 않는다.
@@ -1332,7 +1334,7 @@ NP-14는 테스트용 문자열로 Gradle 출력을 흉내 낸 결과만으로 �
 | `MatchingEventStore` | `app-api` · `com.exchange.core.api.matching.persistence` | `List<MatchingEvent>` 저장 |
 | `MatchingEventPublisher` | `app-api` · `com.exchange.core.api.matching.publish` | `List<MatchingEvent>` 발행 |
 
-실제 정의: [포트 등록](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt), [잔고 포트](../domain-ledger/src/main/kotlin/com/exchange/core/ledger/BalanceStore.kt), [매칭 저장 포트](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventStore.kt), [JPA 저장 구현](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/JpaMatchingEventStore.kt), [Spring Data 인터페이스](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventRepository.kt).
+실제 정의: [포트 등록](../architecture-tests/src/test/kotlin/com/exchange/architecture/support/ProductionScope.kt), [잔고 포트](../app-ledger/src/main/kotlin/com/exchange/core/api/ledger/application/port/BalanceStore.kt), [매칭 저장 포트](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventStore.kt), [JPA 저장 구현](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/JpaMatchingEventStore.kt), [Spring Data 인터페이스](https://github.com/0Chord/coin-exchange/blob/525a8cdc5861441fdfec50441e000755e36a1eea/app-api/src/main/kotlin/com/exchange/core/api/matching/persistence/MatchingEventRepository.kt).
 
 `MatchingEventRepository : JpaRepository<MatchingEventEntity, Long>`는 저장 구현 내부의 기술 도구다. 이름에 Repository가 붙었다고 외부 포트로 등록하지 않는다. 반대로 `MatchingEventStore`는 지금 `persistence` 패키지에 있지만 포트다. 패키지 이름으로 일괄 제외하면 이 대상을 놓친다.
 

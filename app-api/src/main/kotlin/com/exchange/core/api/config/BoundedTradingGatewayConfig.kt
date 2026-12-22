@@ -1,31 +1,27 @@
 package com.exchange.core.api.config
 
-import com.exchange.core.api.trading.application.BoundedTradingOrderGateway
-import com.exchange.core.api.trading.application.BoundedTradingOrderUseCase
-import com.exchange.core.api.trading.application.OrderQueryNamespace
-import com.exchange.core.api.trading.infrastructure.aeron.AeronGatewaySettings
-import com.exchange.core.api.trading.infrastructure.aeron.ArchiveOrderQueryFeedWorker
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronGateway
-import com.exchange.core.api.trading.infrastructure.aeron.BoundedExecutionIdentity
-import com.exchange.core.api.trading.infrastructure.aeron.OrderQueryFeedWorker
-import com.exchange.core.api.trading.infrastructure.aeron.SplitFundsGatewayTransport
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
-import com.exchange.core.api.trading.infrastructure.recovery.RecoveryDurabilityGate
-import com.exchange.core.api.trading.infrastructure.recovery.SplitRecoveryDurabilityGate
-import com.exchange.core.trading.ClusterLineage
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCase
+import com.exchange.core.api.order.application.BoundedTradingOrderUseCaseImpl
+import com.exchange.core.api.order.application.NewMarketAdmission
+import com.exchange.core.api.order.application.port.BoundedTradingOrderGateway
+import com.exchange.core.api.trading.application.model.order.OrderQueryNamespace
+import com.exchange.core.api.trading.infrastructure.aeron.feed.archive.ArchiveOrderQueryFeedWorker
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.SplitFundsGatewayTransport
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.AeronGatewaySettings
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.access.HttpOrderRecoveryGate
+import com.exchange.core.api.trading.infrastructure.aeron.gateway.bounded.BoundedAeronGateway
+import com.exchange.core.api.trading.infrastructure.aeron.identity.BoundedExecutionIdentity
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.gate.RecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.protection.SplitRecoveryDurabilityGate
+import com.exchange.core.trading.request.topology.ClusterLineage
 import org.springframework.beans.factory.ObjectProvider
-import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ApplicationContext
-import org.springframework.context.ApplicationListener
-import org.springframework.context.SmartLifecycle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.event.ContextClosedEvent
-import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** 주문은 자금 엔진에 전달하고 조회와 같은 funds lineage를 사용한다. */
 @Configuration(proxyBeanMethods = false)
@@ -41,30 +37,19 @@ class BoundedTradingGatewayConfig {
             archiveNodes.ifAvailable
                 ?.funds
                 ?.first()
-                ?.configuration ?: return BoundedTradingOrderUseCase(gateway)
-        if (configuration.previousConfiguration == null) return BoundedTradingOrderUseCase(gateway)
+                ?.configuration ?: return BoundedTradingOrderUseCaseImpl(gateway)
+        if (configuration.previousConfiguration == null) return BoundedTradingOrderUseCaseImpl(gateway)
         val manifest = configuration.topology.fundsManifest
-        val genesisMarkets =
-            configuration.genesisConfiguration.topology.fundsManifest.markets
-                .map { it.market.marketId }
-                .toSet()
-        val addedMarkets =
-            manifest.markets
-                .map { it.market.marketId }
-                .filterNot { it in genesisMarkets }
-                .map { it.value }
-                .toSet()
-        val initiallyVerified = AtomicBoolean()
-        return BoundedTradingOrderUseCase(gateway) { marketId ->
-            if (marketId !in addedMarkets || initiallyVerified.get()) {
-                true
-            } else if (archiveWorker.ifAvailable?.verifiedConfigurationVersion == manifest.configurationVersion) {
-                initiallyVerified.set(true)
-                true
-            } else {
-                false
-            }
-        }
+        val admission =
+            NewMarketAdmission(
+                originalMarkets =
+                    configuration.genesisConfiguration.topology.fundsManifest.markets
+                        .map { it.market.marketId },
+                configuredMarkets = manifest.markets.map { it.market.marketId },
+                version = manifest.configurationVersion,
+                verifiedVersion = { archiveWorker.ifAvailable?.verifiedConfigurationVersion },
+            )
+        return BoundedTradingOrderUseCaseImpl(gateway, admission::allows)
     }
 
     @Bean
@@ -76,7 +61,7 @@ class BoundedTradingGatewayConfig {
     @Bean(name = ["boundedAeronGateway"], destroyMethod = "close")
     internal fun boundedAeronGateway(
         gates: ObjectProvider<RecoveryDurabilityGate>,
-        queryWorkers: ObjectProvider<OrderQueryFeedWorker>,
+        liveRecovery: ObjectProvider<HttpOrderRecoveryGate>,
         source: Environment,
         namespace: OrderQueryNamespace,
     ): BoundedAeronGateway {
@@ -98,8 +83,7 @@ class BoundedTradingGatewayConfig {
         val recoveryGate =
             if (requiresRecoveryReady) {
                 require(namespace.markets.size == 1) { "복구 접수 보호는 단일 마켓 설정이 필요합니다" }
-                val worker = requireNotNull(queryWorkers.ifAvailable) { "복구 접수 보호는 exchange.order-query.consumer-id 설정이 필요합니다" }
-                worker.recoveryGate
+                requireNotNull(liveRecovery.ifAvailable) { "복구 접수 보호는 exchange.order-query.consumer-id 설정이 필요합니다" }
             } else {
                 splitProtection?.orderGate
             }
@@ -136,52 +120,5 @@ class BoundedTradingGatewayConfig {
                 "remote protection requires a configured recovery durability gate"
             },
         )
-    }
-}
-
-internal class TradingGatewayShutdown(
-    private val gateway: BoundedAeronGateway,
-    private val context: ApplicationContext,
-) : ApplicationListener<ContextClosedEvent>,
-    SmartLifecycle,
-    Ordered {
-    @Volatile private var running = false
-
-    @Volatile private var contextClosing = false
-
-    override fun supportsAsyncExecution(): Boolean = false
-
-    override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE
-
-    override fun onApplicationEvent(event: ContextClosedEvent) {
-        if (event.applicationContext !== context) return
-        contextClosing = true
-        gateway.beginShutdown()
-    }
-
-    override fun getPhase(): Int = WebServerApplicationContext.GRACEFUL_SHUTDOWN_PHASE - 1
-
-    override fun isRunning(): Boolean = running
-
-    override fun start() {
-        running = true
-    }
-
-    override fun stop(callback: Runnable) {
-        Thread.startVirtualThread {
-            try {
-                stop()
-            } finally {
-                callback.run()
-            }
-        }
-    }
-
-    override fun stop() {
-        try {
-            if (contextClosing) gateway.awaitShutdown()
-        } finally {
-            running = false
-        }
     }
 }

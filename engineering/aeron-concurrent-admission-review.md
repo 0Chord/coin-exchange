@@ -146,7 +146,7 @@ B가 먼저면 같은 규칙으로 B가 500을 예약하고 A가 거절된다. B
 
 실제 코어 오류는 기존 서비스의 치명 오류 경로와 원래 예외를 유지한다. 수집 래퍼는 `finally`에서 그 오류 관찰을 별도 슬롯에 보존하므로 큐가 가득 찼어도 원인을 잃지 않는다. 잘못된 메시지 관찰도 다음 정상 관찰과 함께 보존한다.
 
-코드: [FundingVerificationCollector.decorate()/drainObservations()와 테스트 노드 main](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundingVerificationNode.kt), [일반 어댑터의 최신 observation](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingAdapter.kt), [일반 노드 실행](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/DevelopmentFundingNode.kt).
+코드: [FundingVerificationCollector.decorate()/drainObservations()와 테스트 노드 main](../app-api/src/test/kotlin/com/exchange/core/api/trading/infrastructure/aeron/FundingVerificationNode.kt), [일반 어댑터의 최신 observation](../app-trading-engine/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/service/DevelopmentFundingAdapter.kt), [일반 노드 실행](../app-api/src/main/kotlin/com/exchange/core/api/trading/infrastructure/aeron/bootstrap/DevelopmentFundingNode.kt).
 
 ### 실패를 처리한 척하고 통과시키지 않는다
 
@@ -167,7 +167,7 @@ MediaDriver가 종료한 클라이언트의 주소를 다시 찾다가 내는 `C
 
 `VerificationCommands.start()`는 프로세스를 시작하기 전에 고유 로그 경로와 핸들을 등록한다. 두 프로세스를 먼저 시작해도 같은 출력 파일을 덮지 않으며, B 기동이 실패해도 먼저 띄운 A를 정리할 수 있다.
 
-Docker 명령 프로세스가 끝났다고 컨테이너 JVM도 끝났다고 가정하지 않는다. `preserveAndClose()`는 실제 클라이언트 컨테이너를 조회해 종료를 확인하고, 검증 노드 종료·Archive와 cluster 디렉터리 복사를 진행한다. 검증 노드 안의 테스트 main이 생산자를 닫은 뒤 남은 관찰을 배출하고, 종료 hook은 그 완료를 확인한다. 일반 개발 main에는 이 큐 배출 계약이 없다. 마지막에는 컨테이너와 네트워크를 정리하되 기록 볼륨은 보존한다.
+Docker 명령 프로세스가 끝났다고 컨테이너 JVM도 끝났다고 가정하지 않는다. `preserveAndClose()`는 실제 클라이언트 컨테이너를 조회해 종료를 확인하고, 검증 노드 종료·Archive와 cluster 디렉터리 복사를 진행한다. 검증 노드 안의 테스트 main이 생산자를 닫은 뒤 남은 관찰을 배출하고, 종료 hook은 그 완료를 확인한다. 일반 개발 main에는 이 큐 배출 계약이 없다. 파일 크기와 SHA-256을 보고서에 기록한 뒤 임시 사본, 컨테이너, 네트워크와 실행 전용 볼륨을 정리한다.
 
 연결 대기·GO 대기·응답·관찰·종료에는 각각 상한이 있다. 두 READY 수집 기한은 첫 클라이언트 기동 전부터 90초다. 이어지는 컨테이너 확인은 각각 5초이며, 테스트 클라이언트의 GO 대기는 이 전체 준비 시간과 여유 20초를 합친 120초다. Aeron 연결 기한 60초와 분리했다. GO 이후 두 응답 회수는 함께 20초, 두 위치의 관찰은 15초다. 각 클라이언트의 실제 GO 대기 상한도 READY에서 읽어 보고서에 남긴다. 단계별 실제 소요 시간은 실패해도 남긴다. A의 최종 로그 파일을 저장하지 못해도 COLLECTION 오류를 기록하고 B 로그·노드 종료·정리·보고서 작성을 계속한다. 출발 뒤 문제가 생겼다고 새 요청 ID를 만들어 자동으로 다시 보내지는 않는다.
 

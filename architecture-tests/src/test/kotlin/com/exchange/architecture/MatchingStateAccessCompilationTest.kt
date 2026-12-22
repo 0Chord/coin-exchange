@@ -26,13 +26,18 @@ class MatchingStateAccessCompilationTest {
         assertSuccessful(
             compile(
                 """
-            class Consumer {
-                fun throughEngine(command: com.exchange.core.matching.MatchingCommand): List<com.exchange.core.matching.MatchingEvent> =
-                    com.exchange.core.matching.MatchingEngine().process(command)
+            import com.exchange.core.matching.command.MatchingCommand
+            import com.exchange.core.matching.engine.MatchingEngine
+            import com.exchange.core.matching.event.MatchingEvent
+            import com.exchange.core.matching.processor.InMemoryMarketCommandProcessor
+            import com.exchange.core.matching.processor.MarketCommandProcessor
 
-                fun throughProcessor(command: com.exchange.core.matching.MatchingCommand) {
-                    val processor: com.exchange.core.matching.MarketCommandProcessor =
-                        com.exchange.core.matching.InMemoryMarketCommandProcessor()
+            class Consumer {
+                fun throughEngine(command: MatchingCommand): List<MatchingEvent> =
+                    MatchingEngine().process(command)
+
+                fun throughProcessor(command: MatchingCommand) {
+                    val processor: MarketCommandProcessor = InMemoryMarketCommandProcessor()
                     processor.submit(command)
                     processor.close()
                 }
@@ -77,7 +82,7 @@ class MatchingStateAccessCompilationTest {
         val source = """
             class Consumer {
                 fun useType() {
-                    com.exchange.core.matching.$type::class
+                    com.exchange.core.matching.book.$type::class
                 }
             }
         """
@@ -90,7 +95,7 @@ class MatchingStateAccessCompilationTest {
         """
         class Consumer {
             fun remaining(): com.exchange.core.common.Quantity {
-                val order = com.exchange.core.matching.BookOrder(
+                val order = com.exchange.core.matching.book.BookOrder(
                     orderId = com.exchange.core.common.OrderId("access-order"),
                     userId = com.exchange.core.common.UserId("access-user"),
                     side = com.exchange.core.order.Side.BUY,
@@ -141,8 +146,11 @@ class MatchingStateAccessCompilationTest {
             mapOf(
                 "domain-common" to "com/exchange/core/common/Quantity.class",
                 "domain-fee" to "com/exchange/core/fee/TradingFeeCalculator.class",
+                "domain-market" to "com/exchange/core/market/MarketDefinition.class",
+                "domain-market-data" to "com/exchange/core/marketdata/candle/CandleInterval.class",
+                "domain-settlement" to "com/exchange/core/settlement/OrderSettlementCalculator.class",
                 "domain-order" to "com/exchange/core/order/Side.class",
-                "domain-matching" to "com/exchange/core/matching/MatchingEngine.class",
+                "domain-matching" to "com/exchange/core/matching/engine/MatchingEngine.class",
             )
         val roots =
             required.flatMap { (module, representative) ->

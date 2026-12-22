@@ -30,6 +30,16 @@ object NamingRules {
     private const val BOOT = "org.springframework.boot.autoconfigure.SpringBootApplication"
     private const val ENTITY = "jakarta.persistence.Entity"
     private const val REPOSITORY = "org.springframework.data.repository.Repository"
+    private val storePortAreaIds =
+        listOf(
+            "order-ports",
+            "ledger-ports",
+            "domain-trading-history",
+            "matching-ports",
+            "market-ports",
+            "trading-ports",
+            "ledger-stream-ports",
+        )
 
     // 컴파일러의 운반 타입만 제외한다. Kt·달러 문자는 직접 선언한 이름에도 쓰일 수 있다.
     fun namedDeclaration(type: JavaClass): Boolean =
@@ -240,7 +250,20 @@ object NamingRules {
                 condition("Controller 이름·어노테이션·HTTP 위치를 지킨다") { type ->
                     name(type, input, "controller", "Controller") +
                         shape(type, input, "controller", tagged(type, controllerAnnotations), "표준 Controller 또는 RestController") +
-                        position(type, input, "controller", listOf("order-http", "market-http", "trading-http").map { area(policy, it) })
+                        position(
+                            type,
+                            input,
+                            "controller",
+                            listOf(
+                                "order-http",
+                                "market-http",
+                                "trading-http",
+                                "query-http",
+                                "marketdata-http",
+                            ).map {
+                                area(policy, it)
+                            },
+                        )
                 },
             ).allowEmptyShould(true)
 
@@ -276,7 +299,16 @@ object NamingRules {
     fun useCases(
         input: NamingPlacementInput,
         policy: LayoutPolicy,
-    ) = application(input, policy, "UseCase", "order-application", "ledger-application", "market-application", "trading-application")
+    ) = application(
+        input,
+        policy,
+        "UseCase",
+        "order-application",
+        "ledger-application",
+        "market-application",
+        "trading-application",
+        "marketdata-application",
+    )
 
     fun services(
         input: NamingPlacementInput,
@@ -306,7 +338,19 @@ object NamingRules {
     fun calculators(
         input: NamingPlacementInput,
         policy: LayoutPolicy,
-    ) = coreRule(input, policy, "Calculator", listOf("domain-fee", "domain-order", "domain-trading"))
+    ) = coreRule(
+        input,
+        policy,
+        "Calculator",
+        listOf(
+            "domain-fee",
+            "domain-order",
+            "order-reservation",
+            "order-settlement",
+            "domain-trading-admission",
+            "domain-settlement",
+        ),
+    )
 
     fun resolvers(
         input: NamingPlacementInput,
@@ -326,14 +370,7 @@ object NamingRules {
                             t,
                             input,
                             "store-port",
-                            listOf(
-                                "domain-order",
-                                "domain-ledger",
-                                "domain-trading",
-                                "matching-ports",
-                                "market-ports",
-                                "trading-ports",
-                            ).map { area(policy, it) },
+                            storePortAreaIds.map { area(policy, it) },
                         )
                 },
             ).allowEmptyShould(true)
@@ -391,15 +428,7 @@ object NamingRules {
                                     it.id in policy.naming.storeTargets
                             }
                         if (positions.isEmpty()) {
-                            val allowedPort =
-                                listOf(
-                                    "domain-order",
-                                    "domain-ledger",
-                                    "domain-trading",
-                                    "matching-ports",
-                                    "market-ports",
-                                    "trading-ports",
-                                ).map { area(policy, it) }
+                            val allowedPort = storePortAreaIds.map { area(policy, it) }
                             if (allowedPort.any { it.module == input.modules.getValue(port.name) && it.packageName == port.packageName }) {
                                 throw PolicyInputError(port.name, "필요한 Store 영역 매핑 누락")
                             }
@@ -578,7 +607,20 @@ object NamingRules {
             .should(
                 condition("Request·Response 이름·HTTP 위치를 지킨다") { t ->
                     name(t, input, "http-data", if (t.simpleName.endsWith("Request")) "Request" else "Response") +
-                        position(t, input, "http-data", listOf("order-http", "market-http", "trading-http").map { area(policy, it) })
+                        position(
+                            t,
+                            input,
+                            "http-data",
+                            listOf(
+                                "order-http",
+                                "market-http",
+                                "trading-http",
+                                "query-http",
+                                "marketdata-http",
+                            ).map {
+                                area(policy, it)
+                            },
+                        )
                 },
             ).allowEmptyShould(true)
 

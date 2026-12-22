@@ -1,23 +1,28 @@
 package com.exchange.core.api.trading.infrastructure.recovery
 
+import com.exchange.core.api.market.application.model.ConfiguredMarket
+import com.exchange.core.api.market.application.model.MarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.BoundedAeronClient
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentFundingSettings
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketContext
-import com.exchange.core.api.trading.infrastructure.aeron.DevelopmentMarketRegistry
 import com.exchange.core.api.trading.infrastructure.aeron.TradingEngineProbeWorkload
 import com.exchange.core.api.trading.infrastructure.aeron.haBoundedProbeManifest
-import com.exchange.core.api.trading.infrastructure.codec.DevelopmentBalanceCommandPayload
-import com.exchange.core.api.trading.infrastructure.history.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.aeron.settings.DevelopmentFundingSettings
+import com.exchange.core.api.trading.infrastructure.codec.admission.DevelopmentBalanceCommandPayload
+import com.exchange.core.api.trading.infrastructure.history.snapshot.BoundedTradingStateCodec
+import com.exchange.core.api.trading.infrastructure.recovery.bundle.RetainedExecutionBundle
+import com.exchange.core.api.trading.infrastructure.recovery.gate.FileRecoveryDurabilityGate
+import com.exchange.core.api.trading.infrastructure.recovery.promotion.RemoteRecoveryPromotion
+import com.exchange.core.api.trading.infrastructure.recovery.proof.RemoteRecoveryFiles
+import com.exchange.core.api.trading.infrastructure.recovery.run.PrimaryProcessFence
 import com.exchange.core.common.Amount
 import com.exchange.core.common.Quantity
-import com.exchange.core.ledger.OpeningBalance
+import com.exchange.core.ledger.opening.OpeningBalance
 import com.exchange.core.order.OrderType
 import com.exchange.core.order.Side
 import com.exchange.core.order.TimeInForce
-import com.exchange.core.trading.AdmissionCode
-import com.exchange.core.trading.OrderIntent
-import com.exchange.core.trading.RequestToken
-import com.exchange.core.trading.TradingClusterManifest
+import com.exchange.core.trading.request.AdmissionCode
+import com.exchange.core.trading.request.OrderIntent
+import com.exchange.core.trading.request.RequestToken
+import com.exchange.core.trading.request.topology.TradingClusterManifest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -149,6 +154,7 @@ class RemoteTradingRecoveryTest {
             DevelopmentFundingSettings(
                 clientRoot,
                 base,
+                markets = DevelopmentFundingSettings.marketsFrom(manifest),
                 startupTimeoutMs = 60_000,
                 resultTimeoutMs = 30_000,
                 clusterMembers = members,
@@ -162,7 +168,7 @@ class RemoteTradingRecoveryTest {
             val originals = (0..2).map { launchNode(it, roots[it], base + it * 16, members, false, classpath) }
             originals.forEachIndexed(::waitReady)
             val fence = PrimaryProcessFence.capture(originals.zip(roots))
-            var originalReceipt: com.exchange.core.trading.AdmissionReceipt? = null
+            var originalReceipt: com.exchange.core.trading.request.AdmissionReceipt? = null
             BoundedAeronClient(clientSettings).use { client ->
                 assertEquals("INITIALIZED", client.initialize(manifest).code)
                 assertEquals(
@@ -280,7 +286,7 @@ class RemoteTradingRecoveryTest {
                             targetBase,
                             startupTimeoutMs = 60_000,
                             resultTimeoutMs = 30_000,
-                            markets = DevelopmentMarketRegistry(workload.markets.map { DevelopmentMarketContext(it, workload.policy) }),
+                            markets = MarketRegistry(workload.markets.map { ConfiguredMarket(it, workload.policy) }),
                             runId = runId,
                             boundedManifest = manifest,
                             trustedBoundedControl = true,
