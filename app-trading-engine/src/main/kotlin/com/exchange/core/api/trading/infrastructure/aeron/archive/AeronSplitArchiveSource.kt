@@ -3,6 +3,7 @@ package com.exchange.core.api.trading.infrastructure.aeron.archive
 import com.exchange.core.api.trading.infrastructure.aeron.recording.RecordedApplicationFrame
 import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_ARCHIVE_READ_TIMEOUT_MS
 import com.exchange.core.api.trading.infrastructure.aeron.recording.TARGET_REPLAY_BYTES
+import com.exchange.core.api.trading.infrastructure.aeron.recording.splitQueryArchiveContext
 import io.aeron.Aeron
 import io.aeron.archive.client.AeronArchive
 import io.aeron.archive.client.ArchiveException
@@ -188,12 +189,9 @@ class AeronSplitArchiveSource(
         archive?.let { return it }
         val opened =
             AeronArchive.connect(
-                AeronArchive
-                    .Context()
+                splitQueryArchiveContext()
                     .aeron(aeron)
                     .ownsAeronClient(false)
-                    .controlRequestChannel("aeron:ipc")
-                    .controlResponseChannel("aeron:ipc")
                     .messageTimeoutNs(TimeUnit.MILLISECONDS.toNanos(timeoutMs)),
             )
         archive = opened

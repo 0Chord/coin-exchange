@@ -3178,13 +3178,9 @@ class SplitFundsTradingHttpTest {
                     runCatching { jdbc.queryForObject("select 1", Int::class.java) }.getOrNull() == 1
                 }
                 val archive = restarted.getBean(ArchiveOrderQueryFeedWorker::class.java)
-                awaitBalance(http, url, "USDT", sequence = 4, available = 1_000, reserved = 0, detail = {
-                    val lifecycle =
-                        runCatching {
-                            jdbc.queryForObject("select lifecycle from order_query.query_progress", String::class.java)
-                        }
-                    "PostgreSQL 조회 상태=$lifecycle, Archive 잔고 상태=${archive.balanceStatus}"
-                })
+                awaitBalance(http, url, "USDT", sequence = 4, available = 1_000, reserved = 0) {
+                    "Archive 잔고 상태=${archive.balanceStatus}, ${projectionDiagnostics(harness)}"
+                }
                 verifyBalanceProjectionFailure(harness, http, url)
             }
         }

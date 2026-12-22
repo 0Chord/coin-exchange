@@ -6,6 +6,8 @@ import com.exchange.core.api.trading.infrastructure.aeron.delivery.orders.FundsO
 import com.exchange.core.api.trading.infrastructure.aeron.delivery.results.MatchingResultDeliveryAgent
 import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_QUERY_REPLAY_ALIAS_PREFIX
 import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_QUERY_REPLAY_STREAM_ID
+import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_QUERY_RESPONSE_ALIAS
+import com.exchange.core.api.trading.infrastructure.aeron.recording.SPLIT_QUERY_RESPONSE_STREAM_ID
 import com.exchange.core.api.trading.infrastructure.aeron.runtime.TradingAeronRuntime
 import com.exchange.core.api.trading.infrastructure.aeron.settings.SplitTradingNodeSettings
 import com.exchange.core.api.trading.infrastructure.aeron.transport.AeronSplitOrderDeliveryConnectionFactory
@@ -17,6 +19,7 @@ import com.exchange.core.trading.request.topology.TradingServiceRole
 import io.aeron.Aeron
 import io.aeron.archive.Archive
 import io.aeron.archive.ArchiveThreadingMode
+import io.aeron.archive.client.ArchiveEvent
 import io.aeron.archive.client.ArchiveException
 import io.aeron.cluster.ClusterControl
 import io.aeron.cluster.ConsensusModule
@@ -265,6 +268,7 @@ internal class DevelopmentSplitTradingNode private constructor(
 /** 일시적 peer DNS 단절은 client가 재연결한다. 업무 오류는 이 분류를 거치지 않고 노드를 차단한다. */
 internal fun isSplitNodeFatalError(error: Throwable): Boolean {
     if (error is AeronException && error.category() == AeronException.Category.WARN) return false
+    if (error is ArchiveEvent && isClosedQueryResponse(error)) return false
     if (error is ArchiveException && error.errorCode() == ArchiveException.GENERIC) {
         val message = error.message.orEmpty()
         if (message.startsWith("ERROR - no connection established for replayChannel=aeron:ipc?") &&
@@ -280,4 +284,17 @@ internal fun isSplitNodeFatalError(error: Throwable): Boolean {
         return false
     }
     return true
+}
+
+/** Aeron은 재생 실패를 이미 종료된 조회 세션에 알릴 때 별도의 ArchiveEvent를 보낸다. */
+private fun isClosedQueryResponse(event: ArchiveEvent): Boolean {
+    if (event.category() != AeronException.Category.ERROR) return false
+    val message = event.message ?: return false
+    if (!message.startsWith("ERROR - response publication is closed: ControlSession{") ||
+        !message.contains(", state=DONE, controlPublication=Publication{") || !message.contains(", isClosed=true,")
+    ) {
+        return false
+    }
+    val channel = message.substringAfter(", streamId=$SPLIT_QUERY_RESPONSE_STREAM_ID, channel='", "").substringBefore("'")
+    return channel.startsWith("aeron:ipc?") && "alias=$SPLIT_QUERY_RESPONSE_ALIAS" in channel.substringAfter('?').split('|')
 }
